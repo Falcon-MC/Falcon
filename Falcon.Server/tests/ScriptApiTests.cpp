@@ -2436,6 +2436,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         ServerActor *wolf = owner.spawnActor(world.getOverworld(), "minecraft:wolf", Vector3f(8.5f, 100.0f, 8.5f));
         MobActor *wolfMob = dynamic_cast<MobActor *>(wolf);
         require(wolfMob != nullptr, "no fixture wolf");
+        // the spawn event makes one wolf in ten a pup, whose head is not as far ahead of its feet
+        wolfMob->setSpawnEvent("minecraft:spawn_wild_adult");
         wolfMob->startDefinition(owner);
         require(wolfMob->tameTo(owner, player, "minecraft:tameable", true), "the wolf was not tamed");
         ServerActor *horse = owner.spawnActor(world.getOverworld(), "minecraft:horse", Vector3f(-8.5f, 100.0f, 8.5f));

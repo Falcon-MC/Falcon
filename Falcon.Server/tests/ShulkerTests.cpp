@@ -352,9 +352,12 @@ namespace {
         arena.tick(20);
         require(arena.mLevel->getBlockState(28, 101, 28).mName == "minecraft:air", "the sand settled on the shulker");
         bool dropped = false;
-        for (const auto &entry: arena.mOwner.getActors()) {
-            const auto *item = dynamic_cast<const ItemActor *>(entry.second.get());
-            dropped = dropped || (item != nullptr && item->getPosition().x > 26.0f && item->getPosition().z > 26.0f);
+        // the items on the ground have a list of their own, apart from the actors
+        for (const auto &item: arena.mOwner.getItemEntities()) {
+            dropped = dropped
+                      || (item->getItem().mDefinition != nullptr
+                          && item->getItem().mDefinition->getIdentifier() == "minecraft:sand"
+                          && item->getPosition().x > 26.0f && item->getPosition().z > 26.0f);
         }
         require(dropped, "the sand that broke on the shulker dropped nothing");
         arena.clear(shulker);

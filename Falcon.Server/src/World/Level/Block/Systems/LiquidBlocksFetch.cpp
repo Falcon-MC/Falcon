@@ -13,6 +13,7 @@ namespace {
     struct LiquidProbeKey {
         const void *level = nullptr;
         int64_t tick = 0;
+        uint64_t blockRevision = 0;
         std::array<uint32_t, 3> feetBits{};
         uint32_t heightBits = 0;
         uint32_t scaleBits = 0;
@@ -27,14 +28,15 @@ namespace {
     };
 
     // a mob probes the same contact several times per tick (travel, breathing, goals, controls);
-    // the tick key drops every entry at the next tick. thread_local: packet handling and workers
-    // may probe from another thread without sharing state
+    // the tick key drops every entry at the next tick, the revision as soon as a block of the level changes.
+    // thread_local: packet handling and workers may probe from another thread without sharing state
     constexpr size_t PROBE_CACHE_SLOTS = 1024;
     thread_local CachedProbe probeCache[PROBE_CACHE_SLOTS];
 
     size_t probeSlot(const LiquidProbeKey &key) {
         uint64_t hash = reinterpret_cast<uintptr_t>(key.level);
         hash = hash * 0x9E3779B97F4A7C15ull ^ static_cast<uint64_t>(key.tick);
+        hash = hash * 0x9E3779B97F4A7C15ull ^ key.blockRevision;
         for (const uint32_t bits: key.feetBits) {
             hash ^= bits;
             hash *= 0x100000001B3ull;
@@ -156,6 +158,7 @@ LiquidContact LiquidBlocksFetch::at(const BlockView &blocks, const Vector3f &fee
     LiquidProbeKey key;
     key.level = &level;
     key.tick = level.getWorldTick();
+    key.blockRevision = level.getBlockRevision();
     key.feetBits = {std::bit_cast<uint32_t>(feet.x), std::bit_cast<uint32_t>(feet.y),
                     std::bit_cast<uint32_t>(feet.z)};
     key.heightBits = std::bit_cast<uint32_t>(bodyHeight);

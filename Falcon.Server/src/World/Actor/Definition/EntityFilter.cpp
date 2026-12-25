@@ -804,11 +804,13 @@ namespace {
 
     bool testBlock(const FilterTest &filter, ServerNetworkHandler &owner, const Actor &self) {
         const MobActor *mob = mobOf(self);
-        if (mob == nullptr || !mob->hasEventBlock())
+        // a damage sensor asks about the block that hurts: foxes and bees refuse the berry bush that way
+        const bool hurtByBlock = activeDamage != nullptr && activeDamage->mBlock.has_value();
+        if (mob == nullptr || (!hurtByBlock && !mob->hasEventBlock()))
             return false;
 
         Level &level = owner.getLevelFor(self);
-        const Vector3i &position = mob->getEventBlock();
+        const Vector3i &position = hurtByBlock ? *activeDamage->mBlock : mob->getEventBlock();
         const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
         if (state == nullptr)
             return false;

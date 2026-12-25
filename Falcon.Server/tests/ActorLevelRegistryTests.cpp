@@ -1307,25 +1307,31 @@ namespace {
         level.setBlockState(2, 64, 0, stone);
         level.setBlockState(2, 65, 0, stone);
 
-        RestitutionActor actor;
-        actor.moveToLevel(level);
-        actor.setPosition(Vector3f(0.5f, 64.25f, 0.5f));
-        actor.setHighestPosition(67.0f);
-        actor.setMotion(Vector3f(1.5f, -0.5f, 0.125f));
-        actor.getFlags().set(ActorFlag::Sneaking, true);
-        ActorMovementSystem::tick(owner, actor);
+        for (const bool sneaks: {false, true}) {
+            RestitutionActor actor;
+            actor.moveToLevel(level);
+            actor.setPosition(Vector3f(0.5f, 64.25f, 0.5f));
+            actor.setHighestPosition(67.0f);
+            actor.setMotion(Vector3f(1.5f, -0.5f, 0.125f));
+            actor.getFlags().set(ActorFlag::Sneaking, sneaks);
+            ActorMovementSystem::tick(owner, actor);
 
-        const Vector3f position = actor.getPosition();
-        require(std::fabs(position.x - 1.7f) < 0.00001f && position.y == 64.0f && position.z == 0.625f
-                        && actor.isOnGround() && actor.hasHorizontalCollision(),
-                "the corner collision did not commit the clipped feet position");
-        // the committed feet are over slime, while the move started above stone
-        const float corrected = RestitutionSystem::correctedGravity(PhysicsComponent::DEFAULT_GRAVITY, -0.5f, -0.25f);
-        const Vector3f motion = actor.getMotion();
-        require(motion.x == -0.75f && std::fabs(motion.y - (0.5f + corrected)) < 0.00001f && motion.z == 0.125f,
-                "wall and floor restitution must use the requested motion and the final block below");
-        require(actor.mLandingDistance == 3.0f && actor.getFallDistance() == 0.0f && actor.mLandingMotion == motion,
-                "landing did not retain the fall distance and observe the final motion");
+            const Vector3f position = actor.getPosition();
+            require(std::fabs(position.x - 1.7f) < 0.00001f && position.y == 64.0f && position.z == 0.625f
+                            && actor.isOnGround() && actor.hasHorizontalCollision(),
+                    "the corner collision did not commit the clipped feet position");
+            // the committed feet are over slime, while the move started above stone; sneaking, only the actor's own
+            // bounciness is left of the bounce
+            const float bounce = sneaks ? 0.25f : 0.5f;
+            const float corrected =
+                    RestitutionSystem::correctedGravity(PhysicsComponent::DEFAULT_GRAVITY, -0.5f, -0.25f);
+            const Vector3f motion = actor.getMotion();
+            require(motion.x == -0.75f && std::fabs(motion.y - (bounce + corrected)) < 0.00001f && motion.z == 0.125f,
+                    "wall and floor restitution must use the requested motion and the final block below");
+            require(actor.mLandingDistance == 3.0f && actor.getFallDistance() == 0.0f
+                            && actor.mLandingMotion == motion,
+                    "landing did not retain the fall distance and observe the final motion");
+        }
     }
 
     void physicsKindsFollowConstructorsAndTransfer() {

@@ -38,13 +38,18 @@ namespace {
 
     struct Arena {
         ServerNetworkHandler mOwner{"Shown blocks", "", 1};
-        Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
+        Level &mLevel = simulatedLevel(mOwner);
         const FalconServerApi &mApi = PluginServerApi::get();
 
-        Arena() {
+        // new properties close the worlds and open them again: a level taken before them is gone
+        static Level &simulatedLevel(ServerNetworkHandler &owner) {
             PropertiesSettings settings;
             settings.setProperty("movement-simulation", "true");
-            mOwner.setProperties(settings);
+            owner.setProperties(settings);
+            return owner.getWorlds().getDefault().getOverworld();
+        }
+
+        Arena() {
             for (int32_t x = -1; x <= 1; ++x) {
                 for (int32_t z = -1; z <= 1; ++z) {
                     mLevel.dropChunk(x, z);
