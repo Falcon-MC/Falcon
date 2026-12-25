@@ -46,4 +46,4 @@ jobs:
     with:
       platform: macos-arm64
       runner: macos-15
-      shards: '[1, 2, 3, 4, 5]'
+      shards: '[1, 2, 3, 4]'
