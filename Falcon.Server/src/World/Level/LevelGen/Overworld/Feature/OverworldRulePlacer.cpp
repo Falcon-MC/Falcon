@@ -1097,7 +1097,7 @@ struct OverworldRulePlacer::VegetationPatchDefinition {
     std::optional<BlockState> mPackGround;
     std::vector<std::pair<BlockState, int32_t>> mPackVegetation;
     // vegetation_feature of a data-driven patch: a pack feature reference placed on each column
-    std::unique_ptr<const std::string> mPackVegetationFeatureName;
+    std::shared_ptr<const std::string> mPackVegetationFeatureName;
 };
 
 // a minecraft:growing_plant_feature: a hanging or standing column of weighted body blocks
