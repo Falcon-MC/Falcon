@@ -556,6 +556,13 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     if (!player.isSpawned())
         return;
 
+    // NaN or infinite motion passes every downstream comparison and is broadcast as-is: drop the input
+    if (!std::isfinite(packet.mPosition.x) || !std::isfinite(packet.mPosition.y) || !std::isfinite(packet.mPosition.z)
+        || !std::isfinite(packet.mRotation.x) || !std::isfinite(packet.mRotation.y) || !std::isfinite(packet.mRotation.z)
+        || !std::isfinite(packet.mMotionX) || !std::isfinite(packet.mMotionY)
+        || !std::isfinite(packet.mDelta.x) || !std::isfinite(packet.mDelta.y) || !std::isfinite(packet.mDelta.z))
+        return;
+
     if (isActiveInput(player, packet))
         player.markActive(owner.getCurrentTick());
 
