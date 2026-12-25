@@ -974,32 +974,36 @@ namespace {
         return result;
     }
 
+    void compileComponents(const json::Value &data, EntityDefinitions::ComponentGroup &out) {
+        out.reserve(data.mKeys.size());
+        const auto add = [&out](std::string_view name, const json::Value &component) {
+            out.push_back(compileComponent(componentIds().intern(name), component));
+        };
+        for (const auto &name: data.mKeys)
+            add(name, *data.mObject.at(name));
+
+        // the older minecraft:pushable stands for the two components that took its place
+        const json::Value *pushable = data.get("minecraft:pushable");
+        if (pushable == nullptr)
+            return;
+        static const std::unique_ptr<json::Value> plain = json::Value::ofObject();
+        const auto stands = [&](const char *setting, const char *component) {
+            const json::Value *value = pushable->get(setting);
+            if ((value == nullptr || value->boolean(true)) && data.get(component) == nullptr)
+                add(component, *plain);
+        };
+        stands("is_pushable", "minecraft:pushable_by_entity");
+        stands("is_pushable_by_piston", "minecraft:pushable_by_block");
+    }
+
     EntityDefinitions::CompiledDefinition compileDefinition(const json::Value &definition) {
         EntityDefinitions::CompiledDefinition result;
-        const auto compileGroup = [&](const json::Value *data, EntityDefinitions::ComponentGroup &out) {
+        const auto compileGroup = [&result](const json::Value *data, EntityDefinitions::ComponentGroup &out) {
             if (data == nullptr)
                 return;
-            out.reserve(data->mKeys.size());
-            const auto add = [&](std::string_view name, const json::Value &component) {
-                const uint32_t id = componentIds().intern(name);
-                out.push_back(compileComponent(id, component));
-                result.mComponentSlots = std::max(result.mComponentSlots, (size_t) id + 1);
-            };
-            for (const auto &name: data->mKeys)
-                add(name, *data->mObject.at(name));
-
-            // the older minecraft:pushable stands for the two components that took its place
-            const json::Value *pushable = data->get("minecraft:pushable");
-            if (pushable == nullptr)
-                return;
-            static const std::unique_ptr<json::Value> plain = json::Value::ofObject();
-            const auto stands = [&](const char *setting, const char *component) {
-                const json::Value *value = pushable->get(setting);
-                if ((value == nullptr || value->boolean(true)) && data->get(component) == nullptr)
-                    add(component, *plain);
-            };
-            stands("is_pushable", "minecraft:pushable_by_entity");
-            stands("is_pushable_by_piston", "minecraft:pushable_by_block");
+            compileComponents(*data, out);
+            for (const auto &component: out)
+                result.mComponentSlots = std::max(result.mComponentSlots, (size_t) component.mId + 1);
         };
         compileGroup(definition.get("components"), result.mBase);
         const auto bandwidth = std::find_if(result.mBase.begin(), result.mBase.end(), [](const auto &component) {
@@ -1077,6 +1081,51 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
         packComponents.emplace(definition.get(), compileDefinition(*definition));
         EntityFilter::compilePackDefinition(*definition);
     }
+}
+
+const EntityDefinitions::OwnComponent *EntityDefinitions::internOwn(const std::string &name, const std::string &text,
+                                                                    bool saved) {
+    constexpr size_t MAX_NAME = 128;
+    constexpr size_t MAX_TOGETHER = 16 * 1024 * 1024;
+    static std::unordered_map<std::string, OwnComponent> components;
+    static size_t together = 0;
+
+    if (name.size() > MAX_NAME || name.find(':') == std::string::npos || text.size() > MAX_OWN_COMPONENT_TEXT)
+        return nullptr;
+
+    // no name holds a line break: the two never read as another pair
+    std::string key = name + '\n' + text;
+    if (const auto found = components.find(key); found != components.end())
+        return &found->second;
+    if (name.find('\n') != std::string::npos || (!saved && together + key.size() > MAX_TOGETHER))
+        return nullptr;
+
+    std::unique_ptr<json::Value> value = json::parse(text);
+    const bool hides = value != nullptr && value->mType == json::Value::Type::Null;
+    if (value == nullptr || (!hides && !value->isObject()))
+        return nullptr;
+
+    OwnComponent component;
+    component.mName = name;
+    component.mText = text;
+    component.mGroup = json::Value::ofObject();
+    if (!hides) {
+        component.mGroup->set(name, std::move(value));
+        compileComponents(*component.mGroup, component.mCompiled);
+        EntityFilter::compileOwnComponent(*component.mGroup);
+    } else {
+        const auto hide = [&component](std::string_view hidden) {
+            component.mCompiled.push_back({componentIds().intern(hidden), nullptr, {}});
+        };
+        hide(name);
+        // what compileComponents makes it stand for
+        if (name == "minecraft:pushable") {
+            hide("minecraft:pushable_by_entity");
+            hide("minecraft:pushable_by_block");
+        }
+    }
+    together += key.size();
+    return &components.emplace(std::move(key), std::move(component)).first->second;
 }
 
 std::shared_ptr<const EntityDefinitions::Rideable> EntityDefinitions::compileRideable(const json::Value &data) {

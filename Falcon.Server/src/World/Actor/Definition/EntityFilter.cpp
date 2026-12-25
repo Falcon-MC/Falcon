@@ -1363,6 +1363,10 @@ void EntityFilter::compilePackDefinition(const json::Value &definition) {
     compileTree(definition, &packFilters());
 }
 
+void EntityFilter::compileOwnComponent(const json::Value &component) {
+    compileTree(component, nullptr);
+}
+
 bool EntityFilter::test(const Group &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
     return testNode(filter, owner, self, other);
 }

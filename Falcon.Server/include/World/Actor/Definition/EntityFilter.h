@@ -38,6 +38,9 @@ public:
 
     static void compilePackDefinition(const json::Value &definition);
 
+    // component must outlive the filters, as the definitions do
+    static void compileOwnComponent(const json::Value &component);
+
     static bool test(const Group &filter, ServerNetworkHandler &owner, const Actor &self,
                      const Actor *other = nullptr);
 

@@ -3228,6 +3228,45 @@ namespace {
                         return;
                     call.resultS32(target != nullptr && api().entityTriggerEvent(target, event.c_str()) != 0);
                 }},
+                {"entities", "entity-set-component", "Iiiiii:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    std::string name;
+                    std::string json;
+                    bool present = false;
+                    const bool read = call.string(1, name) && optionalString(call, 3, present, json);
+                    call.resultS32(read && target != nullptr
+                                   && api().entitySetComponent(target, name.c_str(),
+                                                               present ? json.c_str() : nullptr) != 0);
+                }},
+                {"entities", "entity-remove-component", "Iii:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    std::string name;
+                    const bool read = call.string(1, name);
+                    call.resultS32(read && target != nullptr && api().entityRemoveComponent(target, name.c_str()) != 0);
+                }},
+                {"entities", "entity-has-component", "Iii:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    std::string name;
+                    const bool read = call.string(1, name);
+                    call.resultS32(read && target != nullptr && api().entityHasComponent(target, name.c_str()) != 0);
+                }},
+                {"entities", "entity-own-component", "Iiii:", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    std::string name;
+                    if (!call.string(1, name))
+                        return;
+                    call.returnOptionalString(3, target == nullptr ? nullptr
+                                                                   : api().entityOwnComponent(target, name.c_str()));
+                }},
+                {"entities", "entity-own-component-count", "I:i", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    call.resultS32(target == nullptr ? 0 : (int32_t) api().entityOwnComponentCount(target));
+                }},
+                {"entities", "entity-own-component-name", "Iii:", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    call.returnOptionalString(2, target == nullptr ? nullptr
+                                                                   : api().entityOwnComponentName(target, call.u32(1)));
+                }},
                 {"entities", "entity-property", "Iiii:", [](Call &call) {
                     FalconEntity *target = entity(call.u64(0));
                     std::string name;

@@ -309,6 +309,24 @@ void ServerPlayer::removeComponentGroup(const std::string &group) {
         DefinitionTimer::restart(_entity());
 }
 
+bool ServerPlayer::giveComponent(const std::string &name, const std::string &text) {
+    if (!mDefinition.giveComponent(name, text))
+        return false;
+    *mExhaustionCosts = mDefinition.getExhaustionCosts();
+    return true;
+}
+
+bool ServerPlayer::takeComponentBack(const std::string &name) {
+    const json::Value *removed = mDefinition.takeComponentBack(name);
+    if (removed == nullptr)
+        return false;
+
+    *mExhaustionCosts = mDefinition.getExhaustionCosts();
+    if (removed->get("minecraft:timer") != nullptr)
+        DefinitionTimer::restart(_entity());
+    return true;
+}
+
 void ServerPlayer::tickDefinition(ServerNetworkHandler &owner) {
     if (!isSpawned() || isDead())
         return;

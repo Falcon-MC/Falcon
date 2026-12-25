@@ -114,6 +114,8 @@ state into it.
   `SneakingComponent`, `StateVectorComponent`, `SwimAmountComponent`,
   `TagsComponent<IDType<LevelTagSetIDType>>`, `UnlockedRecipesServerComponent`,
   `UserEntityIdentifierComponent`, `WardenSpawnTrackerComponent`, which the classes reach through a cached pointer).
+- A plugin can give one actor an entity definition component of its own, or hide one (`DefinitionState::mOwnComponents`).
+  `getComponent` answers with it, so read a definition component through the actor, never from the compiled definition.
 - A component may point at shared read-only data, such as the `const EntityDefinitions::Component *mSource` of
   `DamageOverTimeComponent`; it never owns a network or session object.
 

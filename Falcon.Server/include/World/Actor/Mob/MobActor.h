@@ -394,6 +394,18 @@ public:
 
     void removeComponentGroup(const std::string &group);
 
+    // a component for this mob alone, over its definition and saved with it, as a pack writes it; in place of the one
+    // given before under that name. "null" hides the definition's own. False for what EntityDefinitions::internOwn
+    // refuses
+    bool giveComponent(const std::string &name, const std::string &text);
+
+    // the definition's own component, if it has one, counts again; false when none was given
+    bool takeComponentBack(const std::string &name);
+
+    const std::vector<const EntityDefinitions::OwnComponent *> &getOwnComponents() const {
+        return mDefinitionState->mOwnComponents;
+    }
+
     void spawnPendingRiders(ServerNetworkHandler &owner) {
         mAddRider.spawnPending(owner, *this);
     }
@@ -972,6 +984,10 @@ private:
     void _syncTarget(ServerNetworkHandler &owner);
 
     void _markComponentsChanged();
+
+    // what a component does once, when an event or a plugin adds it
+    void _onComponentsAdded(const json::Value &added);
+
     void _refreshTickSystemsMask();
     ActorSize _resolveDefinitionSize(const ActorSize &fallback) const;
     void _appendBoxData(EntityDataMap &metadata, int32_t id) const;
@@ -1216,6 +1232,8 @@ private:
     MobDefinitionState *const mDefinitionState;
     std::vector<std::string> mGoalGroups;
     std::vector<std::string> mBodyGroups;
+    std::vector<const EntityDefinitions::OwnComponent *> mGoalOwnComponents;
+    std::vector<const EntityDefinitions::OwnComponent *> mBodyOwnComponents;
     bool mBodySynced = false;
     mutable std::optional<ActorSize> mDefinitionSizeFallback;
     int64_t mLastHurtTick = INT64_MIN / 2;

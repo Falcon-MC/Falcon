@@ -626,11 +626,13 @@ void MobActor::_registerGoals(ServerNetworkHandler &owner) {
     mGoalsDirty = false;
     const auto &groups = mDefinitionState->mComponentGroups;
     const bool sameGroups = mGoalGroups.size() == groups.size()
-                            && std::is_permutation(mGoalGroups.begin(), mGoalGroups.end(), groups.begin());
+                            && std::is_permutation(mGoalGroups.begin(), mGoalGroups.end(), groups.begin())
+                            && mGoalOwnComponents == mDefinitionState->mOwnComponents;
     if (mGoalsRegistered && sameGroups)
         return;
 
     mGoalGroups = groups;
+    mGoalOwnComponents = mDefinitionState->mOwnComponents;
     PathOptions options = PathOptions::read(*this);
     const std::optional<EntityDefinitions::MovementControl> &movement = _getDefinitionPhysics().mMovement;
     getMoveControl().setDefinition(movement);
@@ -3290,11 +3292,13 @@ void MobActor::_syncBody(ServerNetworkHandler &owner) {
     mBodyDirty = false;
     const auto &groups = mDefinitionState->mComponentGroups;
     const bool sameGroups = mBodyGroups.size() == groups.size()
-                            && std::is_permutation(mBodyGroups.begin(), mBodyGroups.end(), groups.begin());
+                            && std::is_permutation(mBodyGroups.begin(), mBodyGroups.end(), groups.begin())
+                            && mBodyOwnComponents == mDefinitionState->mOwnComponents;
     if (getDefinition() == nullptr || (mBodySynced && sameGroups))
         return;
 
     mBodyGroups = groups;
+    mBodyOwnComponents = mDefinitionState->mOwnComponents;
     mBodySynced = true;
 
     _syncGrowsCrop();
@@ -3348,6 +3352,11 @@ ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
             return found == group.rend() ? nullptr : &*found;
         };
 
+        const auto &given = mDefinitionState->mOwnComponents;
+        for (auto own = given.rbegin(); own != given.rend(); ++own) {
+            if (const auto *found = findIn((*own)->mCompiled))
+                return found->mJson == nullptr ? nullptr : found;
+        }
         if (definition == nullptr)
             return nullptr;
         const auto &groups = mDefinitionState->mComponentGroups;
@@ -3560,7 +3569,11 @@ void MobActor::_rebuildComponents() const {
     state.mComponents.clear();
     mDefinitionPhysicsStale = true;
     state.rebuild(getTypeId(), [&state](const EntityDefinitions::Component &component) {
-        state.mComponents[EntityDefinitions::getComponentName(component.mId)] = component.mJson;
+        const std::string &name = EntityDefinitions::getComponentName(component.mId);
+        if (component.mJson == nullptr)
+            state.mComponents.erase(name);
+        else
+            state.mComponents[name] = component.mJson;
     });
 }
 
@@ -3675,21 +3688,47 @@ void MobActor::addComponentGroup(const std::string &group) {
 
     _markComponentsChanged();
 
-    const json::Value *added = getDefinition() == nullptr ? nullptr : mDefinitionState->findGroup(group);
-    if (added != nullptr && added->get("minecraft:strength") != nullptr)
+    if (const json::Value *added = getDefinition() == nullptr ? nullptr : mDefinitionState->findGroup(group))
+        _onComponentsAdded(*added);
+}
+
+void MobActor::_onComponentsAdded(const json::Value &added) {
+    if (added.get("minecraft:strength") != nullptr)
         _entity().remove<StrengthComponent>();
-    if (added != nullptr && added->get("minecraft:variant") != nullptr)
+    if (added.get("minecraft:variant") != nullptr)
         mInheritedVariant.reset();
-    if (added != nullptr && added->get("minecraft:ageable") != nullptr)
+    if (added.get("minecraft:ageable") != nullptr)
         *mAgeableComponent = AgeableComponent();
     // only an added group sets the color: one loaded back keeps the saved, maybe dyed, color
-    if (const json::Value *color = added == nullptr ? nullptr : added->get(COLOR_COMPONENT))
+    if (const json::Value *color = added.get(COLOR_COMPONENT))
         mColor = (int32_t) numberIn(color, "value", 0.0f);
-    if (added != nullptr)
-        mAddRider.queue(added->get(ADD_RIDER_COMPONENT));
+    mAddRider.queue(added.get(ADD_RIDER_COMPONENT));
     // the game restocks once per added minecraft:trade_resupply; the schedule removes the group again
-    if (added != nullptr && added->get(TRADE_RESUPPLY_COMPONENT) != nullptr)
+    if (added.get(TRADE_RESUPPLY_COMPONENT) != nullptr)
         mEconomy.resupply();
+}
+
+bool MobActor::giveComponent(const std::string &name, const std::string &text) {
+    const auto *component = EntityDefinitions::internOwn(name, text);
+    if (component == nullptr)
+        return false;
+    if (!mDefinitionState->give(*component))
+        return true;
+
+    _markComponentsChanged();
+    _onComponentsAdded(*component->mGroup);
+    return true;
+}
+
+bool MobActor::takeComponentBack(const std::string &name) {
+    const auto *component = mDefinitionState->takeBack(name);
+    if (component == nullptr)
+        return false;
+
+    _markComponentsChanged();
+    if (component->mGroup->get(TIMER_COMPONENT) != nullptr)
+        DefinitionTimer::restart(_entity());
+    return true;
 }
 
 void MobActor::removeComponentGroup(const std::string &group) {
@@ -3981,6 +4020,7 @@ Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
 
     mDefinitionState->saveGroups(data, getTypeId());
+    mDefinitionState->saveOwn(data);
     getAngerLevel().save(data);
     data.putInt(TAG_AGE, mAgeableComponent->mAgeTicks);
     // written only when set
@@ -4155,6 +4195,7 @@ void MobActor::loadNbt(const Tag &data) {
     getFlags().set(ActorFlag::Leashed, mLeash.isLeashed());
 
     const bool groupsLoaded = mDefinitionState->loadGroups(data, getTypeId());
+    mDefinitionState->loadOwn(data);
     const Tag *legacyGroups = data.get(TAG_COMPONENT_GROUPS);
     if (!groupsLoaded && legacyGroups != nullptr && legacyGroups->getType() == Tag::Type::List) {
         auto &groups = mDefinitionState->mComponentGroups;

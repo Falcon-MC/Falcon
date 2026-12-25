@@ -846,6 +846,11 @@ public:
 
     void removeComponentGroup(const std::string &group);
 
+    // a component for this player alone, as MobActor::giveComponent
+    bool giveComponent(const std::string &name, const std::string &text);
+
+    bool takeComponentBack(const std::string &name);
+
     // the attributes a player starts with, as its definition sets them
     void initializeAttributes();
 

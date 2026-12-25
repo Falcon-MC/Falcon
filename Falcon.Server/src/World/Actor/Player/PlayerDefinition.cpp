@@ -157,6 +157,27 @@ const json::Value *PlayerDefinition::removeComponentGroup(const std::string &gro
     return mState.findGroup(group);
 }
 
+bool PlayerDefinition::giveComponent(const std::string &name, const std::string &text) {
+    const auto *component = EntityDefinitions::internOwn(name, text);
+    if (component == nullptr)
+        return false;
+    if (!mState.give(*component))
+        return true;
+
+    mAddedGroups.push_back(component->mGroup.get());
+    mGroupsChanged = true;
+    return true;
+}
+
+const json::Value *PlayerDefinition::takeComponentBack(const std::string &name) {
+    const auto *component = mState.takeBack(name);
+    if (component == nullptr)
+        return nullptr;
+
+    mGroupsChanged = true;
+    return component->mGroup.get();
+}
+
 void PlayerDefinition::applyAttributes(ActorAttributes &attributes) const {
     for (const AttributeComponent &attribute: ATTRIBUTE_COMPONENTS) {
         if (const json::Value *component = getComponent(attribute.mName))
@@ -183,11 +204,13 @@ void PlayerDefinition::tickSpellEffects(ServerNetworkHandler &owner, Actor &play
 
 void PlayerDefinition::saveNbt(Tag &data) const {
     mState.saveGroups(data, PLAYER_IDENTIFIER);
+    mState.saveOwn(data);
 }
 
 void PlayerDefinition::loadNbt(const Tag &data) {
     mAddedGroups.clear();
     mState.loadGroups(data, PLAYER_IDENTIFIER);
+    mState.loadOwn(data);
     // a loaded player got its spell effects before it was saved
     mState.mSpellEffects = getComponent(SPELL_EFFECTS);
 }
