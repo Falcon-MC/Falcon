@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Network/Crypto/OpenSslPtr.h"
+
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -35,14 +37,14 @@ namespace nethernet {
 
         static bool verifyDetached(EVP_PKEY *key, const std::string &detached, const std::string &payload);
 
-        static EVP_PKEY *claimPublicKey(const std::string &token, std::string &failure);
+        static crypto::PkeyPtr claimPublicKey(const std::string &token, std::string &failure);
 
         static std::string encodeBase64(const std::string &data);
 
         static std::string encodeBase64Url(const std::string &data);
 
     private:
-        EVP_PKEY *mPrivateKey;
+        crypto::PkeyPtr mPrivateKey;
         mutable std::mutex mTokenMutex;
         std::string mToken;
         std::string mDomain;

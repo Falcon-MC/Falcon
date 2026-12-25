@@ -76,7 +76,7 @@ namespace {
     bool verifyServerIdentity(const nethernet::IdentityData &identity,
                               const std::vector<nethernet::Fingerprint> &fingerprints, std::string &outError) {
         std::string failure;
-        EVP_PKEY *publicKey = nethernet::Identity::claimPublicKey(identity.mAssertionToken, failure);
+        const crypto::PkeyPtr publicKey = nethernet::Identity::claimPublicKey(identity.mAssertionToken, failure);
 
         if (publicKey == nullptr) {
             outError = "verify server identity token: " + failure;
@@ -92,18 +92,16 @@ namespace {
         if (second != std::string::npos) {
             const std::string detachedToken = token.substr(0, first) + ".." + token.substr(second + 1);
             const std::string claims = ConnectionRequest::decodeBase64Url(token.substr(first + 1, second - first - 1));
-            verified = !claims.empty() && nethernet::Identity::verifyDetached(publicKey, detachedToken, claims);
+            verified = !claims.empty() && nethernet::Identity::verifyDetached(publicKey.get(), detachedToken, claims);
         }
 
         if (!verified) {
-            EVP_PKEY_free(publicKey);
             outError = "the server identity token is not self-signed by its cpk claim";
             return false;
         }
 
         const std::string payload = nethernet::Description::generateFingerprintsPayload(fingerprints);
-        verified = nethernet::Identity::verifyDetached(publicKey, identity.mAssertionFingerprints, payload);
-        EVP_PKEY_free(publicKey);
+        verified = nethernet::Identity::verifyDetached(publicKey.get(), identity.mAssertionFingerprints, payload);
 
         if (!verified) {
             outError = "verify server identity: fingerprints assertion could not be verified";

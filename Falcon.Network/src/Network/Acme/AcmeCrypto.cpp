@@ -1,6 +1,7 @@
 #include "Network/Acme/AcmeCrypto.h"
 
 #include "Network/Crypto/Base64.h"
+#include "Network/Crypto/OpenSslPtr.h"
 #include "Network/JsonText.h"
 
 #include <openssl/bio.h>
@@ -40,39 +41,34 @@ namespace acme {
 
         // ub-common-name is 64: a longer name lives in the SAN alone, which is all ACME reads.
         // built apart: OpenSSL 4 hands out the subject of a certificate read-only
-        X509_NAME *subjectName(const std::string &domain) {
-            X509_NAME *name = X509_NAME_new();
+        crypto::X509NamePtr subjectName(const std::string &domain) {
+            crypto::X509NamePtr name(X509_NAME_new());
             if (name == nullptr || domain.size() > MAX_COMMON_NAME)
                 return name;
-            if (X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const unsigned char *) domain.c_str(), -1, -1,
-                                           0) != 1) {
-                X509_NAME_free(name);
+            if (X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC, (const unsigned char *) domain.c_str(),
+                                           -1, -1, 0) != 1)
                 return nullptr;
-            }
             return name;
         }
 
-        X509_EXTENSION *subjectAltName(const std::string &domain) {
+        crypto::X509ExtensionPtr subjectAltName(const std::string &domain) {
             const std::string value = "DNS:" + domain;
-            return X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name, value.c_str());
+            return crypto::X509ExtensionPtr(X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name, value.c_str()));
         }
 
-        X509 *readFirstCertificate(const std::string &chainPem) {
-            BIO *bio = BIO_new_mem_buf(chainPem.data(), (int) chainPem.size());
+        crypto::X509Ptr readFirstCertificate(const std::string &chainPem) {
+            crypto::BioPtr bio(BIO_new_mem_buf(chainPem.data(), (int) chainPem.size()));
             if (bio == nullptr)
                 return nullptr;
 
-            X509 *certificate = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
-            BIO_free(bio);
-            return certificate;
+            return crypto::X509Ptr(PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr));
         }
 
         bool toUnixTime(const ASN1_TIME *time, int64_t &outSeconds) {
-            ASN1_TIME *epoch = ASN1_TIME_set(nullptr, 0);
+            crypto::Asn1TimePtr epoch(ASN1_TIME_set(nullptr, 0));
             int days = 0;
             int seconds = 0;
-            const bool converted = epoch != nullptr && ASN1_TIME_diff(&days, &seconds, epoch, time) == 1;
-            ASN1_TIME_free(epoch);
+            const bool converted = epoch != nullptr && ASN1_TIME_diff(&days, &seconds, epoch.get(), time) == 1;
             if (converted)
                 outSeconds = (int64_t) days * 86400 + seconds;
             return converted;
@@ -103,30 +99,25 @@ namespace acme {
     }
 
     std::shared_ptr<EcKey> EcKey::fromPem(const std::string &pem) {
-        BIO *bio = BIO_new_mem_buf(pem.data(), (int) pem.size());
+        crypto::BioPtr bio(BIO_new_mem_buf(pem.data(), (int) pem.size()));
         if (bio == nullptr)
             return nullptr;
 
-        EVP_PKEY *key = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
-        BIO_free(bio);
-
-        if (key == nullptr || EVP_PKEY_base_id(key) != EVP_PKEY_EC || EVP_PKEY_bits(key) != 256) {
-            EVP_PKEY_free(key);
+        crypto::PkeyPtr key(PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr));
+        if (key == nullptr || EVP_PKEY_base_id(key.get()) != EVP_PKEY_EC || EVP_PKEY_bits(key.get()) != 256)
             return nullptr;
-        }
 
-        return std::shared_ptr<EcKey>(new EcKey(key));
+        return std::shared_ptr<EcKey>(new EcKey(key.release()));
     }
 
     std::string EcKey::toPem() const {
-        BIO *bio = BIO_new(BIO_s_mem());
+        crypto::BioPtr bio(BIO_new(BIO_s_mem()));
         if (bio == nullptr)
             return std::string();
 
         std::string pem;
-        if (PEM_write_bio_PrivateKey(bio, mKey, nullptr, nullptr, 0, nullptr, nullptr) == 1)
-            pem = bioText(bio);
-        BIO_free(bio);
+        if (PEM_write_bio_PrivateKey(bio.get(), mKey, nullptr, nullptr, 0, nullptr, nullptr) == 1)
+            pem = bioText(bio.get());
         return pem;
     }
 
@@ -156,40 +147,38 @@ namespace acme {
     }
 
     std::string EcKey::signEs256(const std::string &data) const {
-        EVP_MD_CTX *context = EVP_MD_CTX_new();
+        crypto::MdCtxPtr context(EVP_MD_CTX_new());
         if (context == nullptr)
             return std::string();
 
         size_t length = 0;
         std::vector<unsigned char> der;
-        bool signedData = EVP_DigestSignInit(context, nullptr, EVP_sha256(), nullptr, mKey) == 1
-                          && EVP_DigestSign(context, nullptr, &length, (const unsigned char *) data.data(),
+        bool signedData = EVP_DigestSignInit(context.get(), nullptr, EVP_sha256(), nullptr, mKey) == 1
+                          && EVP_DigestSign(context.get(), nullptr, &length, (const unsigned char *) data.data(),
                                             data.size()) == 1;
         if (signedData) {
             der.resize(length);
-            signedData = EVP_DigestSign(context, der.data(), &length, (const unsigned char *) data.data(),
+            signedData = EVP_DigestSign(context.get(), der.data(), &length, (const unsigned char *) data.data(),
                                         data.size()) == 1;
         }
-        EVP_MD_CTX_free(context);
 
         if (!signedData)
             return std::string();
 
         // JWS wants the fixed-size r || s, OpenSSL emits DER
         const unsigned char *cursor = der.data();
-        ECDSA_SIG *signature = d2i_ECDSA_SIG(nullptr, &cursor, (long) length);
+        crypto::EcdsaSigPtr signature(d2i_ECDSA_SIG(nullptr, &cursor, (long) length));
         if (signature == nullptr)
             return std::string();
 
         const BIGNUM *r = nullptr;
         const BIGNUM *s = nullptr;
-        ECDSA_SIG_get0(signature, &r, &s);
+        ECDSA_SIG_get0(signature.get(), &r, &s);
 
         std::string raw(2 * P256_COORDINATE_SIZE, '\0');
         const bool converted = BN_bn2binpad(r, (unsigned char *) &raw[0], P256_COORDINATE_SIZE) == P256_COORDINATE_SIZE
                                && BN_bn2binpad(s, (unsigned char *) &raw[P256_COORDINATE_SIZE],
                                                P256_COORDINATE_SIZE) == P256_COORDINATE_SIZE;
-        ECDSA_SIG_free(signature);
         return converted ? raw : std::string();
     }
 
@@ -197,31 +186,31 @@ namespace acme {
         if (signature.size() != 2 * P256_COORDINATE_SIZE)
             return false;
 
-        BIGNUM *r = BN_bin2bn((const unsigned char *) signature.data(), P256_COORDINATE_SIZE, nullptr);
-        BIGNUM *s = BN_bin2bn((const unsigned char *) signature.data() + P256_COORDINATE_SIZE, P256_COORDINATE_SIZE,
-                              nullptr);
-        ECDSA_SIG *ecdsa = ECDSA_SIG_new();
-        if (r == nullptr || s == nullptr || ecdsa == nullptr || ECDSA_SIG_set0(ecdsa, r, s) != 1) {
-            BN_free(r);
-            BN_free(s);
-            ECDSA_SIG_free(ecdsa);
+        crypto::BignumPtr r(BN_bin2bn((const unsigned char *) signature.data(), P256_COORDINATE_SIZE, nullptr));
+        crypto::BignumPtr s(BN_bin2bn((const unsigned char *) signature.data() + P256_COORDINATE_SIZE,
+                                      P256_COORDINATE_SIZE, nullptr));
+        crypto::EcdsaSigPtr ecdsa(ECDSA_SIG_new());
+        if (r == nullptr || s == nullptr || ecdsa == nullptr)
             return false;
-        }
 
-        const int length = i2d_ECDSA_SIG(ecdsa, nullptr);
+        // set0 hands the numbers over to the signature
+        if (ECDSA_SIG_set0(ecdsa.get(), r.get(), s.get()) != 1)
+            return false;
+        r.release();
+        s.release();
+
+        const int length = i2d_ECDSA_SIG(ecdsa.get(), nullptr);
         std::vector<unsigned char> der(length > 0 ? (size_t) length : 0);
         unsigned char *cursor = der.data();
-        const bool encoded = length > 0 && i2d_ECDSA_SIG(ecdsa, &cursor) == length;
-        ECDSA_SIG_free(ecdsa);
+        const bool encoded = length > 0 && i2d_ECDSA_SIG(ecdsa.get(), &cursor) == length;
         if (!encoded)
             return false;
 
-        EVP_MD_CTX *context = EVP_MD_CTX_new();
+        crypto::MdCtxPtr context(EVP_MD_CTX_new());
         const bool verified = context != nullptr
-                              && EVP_DigestVerifyInit(context, nullptr, EVP_sha256(), nullptr, mKey) == 1
-                              && EVP_DigestVerify(context, der.data(), der.size(), (const unsigned char *) data.data(),
-                                                  data.size()) == 1;
-        EVP_MD_CTX_free(context);
+                              && EVP_DigestVerifyInit(context.get(), nullptr, EVP_sha256(), nullptr, mKey) == 1
+                              && EVP_DigestVerify(context.get(), der.data(), der.size(),
+                                                  (const unsigned char *) data.data(), data.size()) == 1;
         return verified;
     }
 
@@ -301,35 +290,32 @@ namespace acme {
         if (!isDomain(domain))
             return std::string();
 
-        X509_REQ *request = X509_REQ_new();
+        crypto::X509ReqPtr request(X509_REQ_new());
         STACK_OF(X509_EXTENSION) *extensions = sk_X509_EXTENSION_new_null();
-        X509_EXTENSION *names = subjectAltName(domain);
-        X509_NAME *subject = subjectName(domain);
+        crypto::X509ExtensionPtr names = subjectAltName(domain);
+        crypto::X509NamePtr subject = subjectName(domain);
         std::string der;
 
         const bool built = request != nullptr && extensions != nullptr && names != nullptr && subject != nullptr
-                           && X509_REQ_set_version(request, 0) == 1
-                           && X509_REQ_set_subject_name(request, subject) == 1
-                           && X509_REQ_set_pubkey(request, certificateKey.get()) == 1
-                           && sk_X509_EXTENSION_push(extensions, names) > 0;
+                           && X509_REQ_set_version(request.get(), 0) == 1
+                           && X509_REQ_set_subject_name(request.get(), subject.get()) == 1
+                           && X509_REQ_set_pubkey(request.get(), certificateKey.get()) == 1
+                           && sk_X509_EXTENSION_push(extensions, names.get()) > 0;
         if (built)
-            names = nullptr;
+            names.release();
 
-        if (built && X509_REQ_add_extensions(request, extensions) == 1
-            && X509_REQ_sign(request, certificateKey.get(), EVP_sha256()) > 0) {
-            const int length = i2d_X509_REQ(request, nullptr);
+        if (built && X509_REQ_add_extensions(request.get(), extensions) == 1
+            && X509_REQ_sign(request.get(), certificateKey.get(), EVP_sha256()) > 0) {
+            const int length = i2d_X509_REQ(request.get(), nullptr);
             if (length > 0) {
                 der.resize((size_t) length);
                 unsigned char *cursor = (unsigned char *) &der[0];
-                if (i2d_X509_REQ(request, &cursor) != length)
+                if (i2d_X509_REQ(request.get(), &cursor) != length)
                     der.clear();
             }
         }
 
-        X509_NAME_free(subject);
-        X509_EXTENSION_free(names);
         sk_X509_EXTENSION_pop_free(extensions, X509_EXTENSION_free);
-        X509_REQ_free(request);
         return der;
     }
 
@@ -349,86 +335,72 @@ namespace acme {
         identifier.push_back((char) digest.size());
         identifier += digest;
 
-        X509 *certificate = X509_new();
-        ASN1_OBJECT *oid = OBJ_txt2obj(ACME_IDENTIFIER_OID, 1);
-        ASN1_OCTET_STRING *value = ASN1_OCTET_STRING_new();
-        X509_EXTENSION *acmeIdentifier = nullptr;
-        X509_EXTENSION *names = subjectAltName(domain);
-        X509_NAME *subject = subjectName(domain);
+        crypto::X509Ptr certificate(X509_new());
+        crypto::Asn1ObjectPtr oid(OBJ_txt2obj(ACME_IDENTIFIER_OID, 1));
+        crypto::Asn1OctetStringPtr value(ASN1_OCTET_STRING_new());
+        crypto::X509ExtensionPtr acmeIdentifier;
+        crypto::X509ExtensionPtr names = subjectAltName(domain);
+        crypto::X509NamePtr subject = subjectName(domain);
         unsigned char serial[16];
-        BIGNUM *serialNumber = nullptr;
+        crypto::BignumPtr serialNumber;
 
         bool built = certificate != nullptr && oid != nullptr && value != nullptr && names != nullptr
                      && subject != nullptr
                      && RAND_bytes(serial, sizeof(serial)) == 1
-                     && ASN1_OCTET_STRING_set(value, (const unsigned char *) identifier.data(),
+                     && ASN1_OCTET_STRING_set(value.get(), (const unsigned char *) identifier.data(),
                                               (int) identifier.size()) == 1;
         if (built) {
             serial[0] &= 0x7f;
-            serialNumber = BN_bin2bn(serial, sizeof(serial), nullptr);
-            acmeIdentifier = X509_EXTENSION_create_by_OBJ(nullptr, oid, 1, value);
+            serialNumber.reset(BN_bin2bn(serial, sizeof(serial), nullptr));
+            acmeIdentifier.reset(X509_EXTENSION_create_by_OBJ(nullptr, oid.get(), 1, value.get()));
             built = serialNumber != nullptr && acmeIdentifier != nullptr
-                    && X509_set_version(certificate, 2) == 1
-                    && BN_to_ASN1_INTEGER(serialNumber, X509_get_serialNumber(certificate)) != nullptr
-                    && X509_gmtime_adj(X509_getm_notBefore(certificate), 0) != nullptr
-                    && X509_gmtime_adj(X509_getm_notAfter(certificate), CHALLENGE_VALIDITY_SECONDS) != nullptr
-                    && X509_set_subject_name(certificate, subject) == 1
-                    && X509_set_issuer_name(certificate, subject) == 1
-                    && X509_set_pubkey(certificate, key->get()) == 1
-                    && X509_add_ext(certificate, names, -1) == 1
-                    && X509_add_ext(certificate, acmeIdentifier, -1) == 1
-                    && X509_sign(certificate, key->get(), EVP_sha256()) > 0;
+                    && X509_set_version(certificate.get(), 2) == 1
+                    && BN_to_ASN1_INTEGER(serialNumber.get(), X509_get_serialNumber(certificate.get())) != nullptr
+                    && X509_gmtime_adj(X509_getm_notBefore(certificate.get()), 0) != nullptr
+                    && X509_gmtime_adj(X509_getm_notAfter(certificate.get()), CHALLENGE_VALIDITY_SECONDS) != nullptr
+                    && X509_set_subject_name(certificate.get(), subject.get()) == 1
+                    && X509_set_issuer_name(certificate.get(), subject.get()) == 1
+                    && X509_set_pubkey(certificate.get(), key->get()) == 1
+                    && X509_add_ext(certificate.get(), names.get(), -1) == 1
+                    && X509_add_ext(certificate.get(), acmeIdentifier.get(), -1) == 1
+                    && X509_sign(certificate.get(), key->get(), EVP_sha256()) > 0;
         }
 
         if (built) {
-            BIO *bio = BIO_new(BIO_s_mem());
-            built = bio != nullptr && PEM_write_bio_X509(bio, certificate) == 1;
+            crypto::BioPtr bio(BIO_new(BIO_s_mem()));
+            built = bio != nullptr && PEM_write_bio_X509(bio.get(), certificate.get()) == 1;
             if (built)
-                outCertificatePem = bioText(bio);
-            BIO_free(bio);
+                outCertificatePem = bioText(bio.get());
             outKeyPem = key->toPem();
             built = built && !outKeyPem.empty();
         }
 
-        BN_free(serialNumber);
-        X509_NAME_free(subject);
-        X509_EXTENSION_free(acmeIdentifier);
-        X509_EXTENSION_free(names);
-        ASN1_OCTET_STRING_free(value);
-        ASN1_OBJECT_free(oid);
-        X509_free(certificate);
         return built;
     }
 
     bool readValidity(const std::string &chainPem, int64_t &outNotBefore, int64_t &outNotAfter) {
-        X509 *certificate = readFirstCertificate(chainPem);
+        const crypto::X509Ptr certificate = readFirstCertificate(chainPem);
         if (certificate == nullptr)
             return false;
 
-        const bool read = toUnixTime(X509_get0_notBefore(certificate), outNotBefore)
-                          && toUnixTime(X509_get0_notAfter(certificate), outNotAfter);
-        X509_free(certificate);
-        return read;
+        return toUnixTime(X509_get0_notBefore(certificate.get()), outNotBefore)
+               && toUnixTime(X509_get0_notAfter(certificate.get()), outNotAfter);
     }
 
     bool certificateCovers(const std::string &chainPem, const std::string &domain) {
-        X509 *certificate = readFirstCertificate(chainPem);
+        const crypto::X509Ptr certificate = readFirstCertificate(chainPem);
         if (certificate == nullptr)
             return false;
 
-        const bool covers = X509_check_host(certificate, domain.c_str(), domain.size(), 0, nullptr) == 1;
-        X509_free(certificate);
-        return covers;
+        return X509_check_host(certificate.get(), domain.c_str(), domain.size(), 0, nullptr) == 1;
     }
 
     bool keyMatches(const std::string &chainPem, const EcKey &key) {
-        X509 *certificate = readFirstCertificate(chainPem);
+        const crypto::X509Ptr certificate = readFirstCertificate(chainPem);
         if (certificate == nullptr)
             return false;
 
-        const bool matches = X509_check_private_key(certificate, key.get()) == 1;
-        X509_free(certificate);
-        return matches;
+        return X509_check_private_key(certificate.get(), key.get()) == 1;
     }
 
     int64_t renewalTime(int64_t notBefore, int64_t notAfter) {

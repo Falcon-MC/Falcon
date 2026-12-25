@@ -229,13 +229,9 @@ namespace nethernet {
 
     }
 
-    Identity::Identity() : mPrivateKey(nullptr) {
-    }
+    Identity::Identity() = default;
 
-    Identity::~Identity() {
-        if (mPrivateKey != nullptr)
-            EVP_PKEY_free(mPrivateKey);
-    }
+    Identity::~Identity() = default;
 
     std::string Identity::encodeBase64(const std::string &data) {
         return encode(data, BASE64_ALPHABET, true);
@@ -246,23 +242,23 @@ namespace nethernet {
     }
 
     bool Identity::generate(const std::string &domain) {
-        if (mPrivateKey != nullptr) {
-            EVP_PKEY_free(mPrivateKey);
-            mPrivateKey = nullptr;
-        }
+        mPrivateKey.reset();
 
         EVP_PKEY_CTX *context = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
         if (context == nullptr)
             return false;
 
+        EVP_PKEY *key = nullptr;
         if (EVP_PKEY_keygen_init(context) != 1 ||
             EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context, NID_secp384r1) != 1 ||
-            EVP_PKEY_keygen(context, &mPrivateKey) != 1) {
+            EVP_PKEY_keygen(context, &key) != 1) {
             EVP_PKEY_CTX_free(context);
+            EVP_PKEY_free(key);
             return false;
         }
 
         EVP_PKEY_CTX_free(context);
+        mPrivateKey.reset(key);
         mDomain = domain;
         return issueToken();
     }
@@ -335,17 +331,12 @@ namespace nethernet {
         // twice at most: a second startup can save its key between this one's read and its write
         for (int attempt = 0; attempt < 2; ++attempt) {
             if (FILE *file = std::fopen(keyPath.c_str(), "rb")) {
-                EVP_PKEY *key = PEM_read_PrivateKey(file, nullptr, nullptr, nullptr);
+                crypto::PkeyPtr key(PEM_read_PrivateKey(file, nullptr, nullptr, nullptr));
                 std::fclose(file);
-                if (key == nullptr || EVP_PKEY_id(key) != EVP_PKEY_EC || EVP_PKEY_bits(key) != 384) {
-                    if (key != nullptr)
-                        EVP_PKEY_free(key);
+                if (key == nullptr || EVP_PKEY_id(key.get()) != EVP_PKEY_EC || EVP_PKEY_bits(key.get()) != 384)
                     return false;
-                }
 
-                if (mPrivateKey != nullptr)
-                    EVP_PKEY_free(mPrivateKey);
-                mPrivateKey = key;
+                mPrivateKey = std::move(key);
                 mDomain = domain;
                 saved = true;
                 return issueToken();
@@ -366,7 +357,7 @@ namespace nethernet {
             // kept for this run only
             if (file == nullptr)
                 return true;
-            if (!writeKeyFile(file, mPrivateKey)) {
+            if (!writeKeyFile(file, mPrivateKey.get())) {
                 std::remove(temporaryPath.c_str());
                 return true;
             }
@@ -390,7 +381,7 @@ namespace nethernet {
             return 0;
 
         unsigned char *der = nullptr;
-        const int length = i2d_PUBKEY(mPrivateKey, &der);
+        const int length = i2d_PUBKEY(mPrivateKey.get(), &der);
         if (length <= 0)
             return 0;
 
@@ -411,7 +402,7 @@ namespace nethernet {
         if (mPrivateKey == nullptr)
             return false;
 
-        const std::string publicKey = encodePublicKey(mPrivateKey);
+        const std::string publicKey = encodePublicKey(mPrivateKey.get());
         if (publicKey.empty())
             return false;
 
@@ -430,7 +421,7 @@ namespace nethernet {
         claims += "\"}";
 
         const std::string signingInput = encodeBase64Url(header) + "." + encodeBase64Url(claims);
-        const std::string der = signWithSha384(mPrivateKey, signingInput);
+        const std::string der = signWithSha384(mPrivateKey.get(), signingInput);
         if (der.empty())
             return false;
 
@@ -456,7 +447,7 @@ namespace nethernet {
         const std::string header = encodeBase64Url("{\"alg\":\"ES384\"}");
         const std::string signingInput = header + "." + encodeBase64Url(payload);
 
-        const std::string der = signWithSha384(mPrivateKey, signingInput);
+        const std::string der = signWithSha384(mPrivateKey.get(), signingInput);
         if (der.empty())
             return std::string();
 
@@ -489,7 +480,7 @@ namespace nethernet {
         return verifyWithSha384(key, signingInput, der);
     }
 
-    EVP_PKEY *Identity::claimPublicKey(const std::string &token, std::string &failure) {
+    crypto::PkeyPtr Identity::claimPublicKey(const std::string &token, std::string &failure) {
         std::string header;
         std::string payload;
         std::string signature;
@@ -534,7 +525,7 @@ namespace nethernet {
         }
 
         const unsigned char *pointer = (const unsigned char *) der.data();
-        EVP_PKEY *key = d2i_PUBKEY(nullptr, &pointer, (long) der.size());
+        crypto::PkeyPtr key(d2i_PUBKEY(nullptr, &pointer, (long) der.size()));
         if (key == nullptr) {
             failure = "cpk claim is not a valid public key";
             return nullptr;

@@ -1,14 +1,12 @@
 #pragma once
 
 #include "Network/Crypto/EncryptionHandshake.h"
+#include "Network/Crypto/OpenSslPtr.h"
 #include "Network/NetworkPeer.h"
 
 #include <cstdint>
 #include <memory>
 #include <string>
-
-struct evp_cipher_ctx_st;
-struct evp_md_ctx_st;
 
 class EncryptedNetworkPeer : public NetworkPeer {
 public:
@@ -45,16 +43,16 @@ public:
     bool usesGamePacketId() const override;
 
 private:
-    bool _checksum(evp_md_ctx_st *digest, uint64_t counter, const char *data, size_t length, uint8_t out[8]);
+    bool _checksum(EVP_MD_CTX *digest, uint64_t counter, const char *data, size_t length, uint8_t out[8]);
 
     DataStatus _receiveFirst(std::string &outData, size_t offset);
 
     std::shared_ptr<NetworkPeer> mPeer;
     EncryptionKey mKey{};
-    evp_cipher_ctx_st *mEncryptCipher = nullptr;
-    evp_cipher_ctx_st *mDecryptCipher = nullptr;
-    evp_md_ctx_st *mSendDigest = nullptr;
-    evp_md_ctx_st *mReceiveDigest = nullptr;
+    crypto::CipherCtxPtr mEncryptCipher;
+    crypto::CipherCtxPtr mDecryptCipher;
+    crypto::MdCtxPtr mSendDigest;
+    crypto::MdCtxPtr mReceiveDigest;
     std::string mSendBuffer;
     uint64_t mSendCounter = 0;
     uint64_t mReceiveCounter = 0;

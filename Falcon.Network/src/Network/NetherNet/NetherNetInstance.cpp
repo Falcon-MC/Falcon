@@ -569,7 +569,7 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
 
     // an assertion, when one is sent, is always checked
     if (asserted) {
-        EVP_PKEY *publicKey = nethernet::Identity::claimPublicKey(identity.mAssertionToken, failure);
+        const crypto::PkeyPtr publicKey = nethernet::Identity::claimPublicKey(identity.mAssertionToken, failure);
         if (publicKey == nullptr) {
             LOG_WARN(LogAreaID::Network, "NetherNet client token rejected: %s", failure.c_str());
             errorCode = nethernet::ErrorCodeIdentityVerificationFailed;
@@ -577,9 +577,8 @@ bool NetherNetInstance::_negotiateOffer(const std::string &networkID, const std:
         }
 
         const std::string remotePayload = nethernet::Description::generateFingerprintsPayload(remoteFingerprints);
-        const bool verified = nethernet::Identity::verifyDetached(publicKey, identity.mAssertionFingerprints,
+        const bool verified = nethernet::Identity::verifyDetached(publicKey.get(), identity.mAssertionFingerprints,
                                                                   remotePayload);
-        EVP_PKEY_free(publicKey);
 
         if (!verified) {
             LOG_WARN(LogAreaID::Network, "NetherNet fingerprints assertion could not be verified");
