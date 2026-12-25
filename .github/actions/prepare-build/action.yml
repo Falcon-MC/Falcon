@@ -5,6 +5,9 @@ inputs:
   platform:
     description: linux-x64, windows-x64 or macos-arm64
     required: true
+  compiled:
+    description: true to add the objects the machines of this run have compiled
+    default: 'false'
 
 outputs:
   dependencies-key:
@@ -73,3 +76,24 @@ runs:
         path: .ccache
         key: ci-ccache-${{ inputs.platform }}-${{ github.sha }}
         restore-keys: ci-ccache-${{ inputs.platform }}-
+
+    - name: Fetch the objects compiled in this run
+      if: inputs.compiled == 'true'
+      uses: actions/download-artifact@v4
+      with:
+        pattern: objects-${{ inputs.platform }}-*
+        path: objects
+        merge-multiple: true
+
+    - name: Add them to the others
+      if: inputs.compiled == 'true'
+      shell: bash
+      run: |
+        total=0
+        for archive in objects/*.tar; do
+          [ -e "$archive" ] || continue
+          total=$(( total + $(tar tf "$archive" | wc -l) ))
+          tar xf "$archive"
+        done
+        echo "$total" > objects-handed-over.txt
+        echo "$total compiled files handed over"
