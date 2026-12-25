@@ -364,7 +364,8 @@ namespace {
         JumpAroundTargetGoal around({});
         LeapAtTargetGoal leap(0.0f, true);
         JumpToBlockGoal toBlock({});
-        require(around.getRequiredControlFlags() == (move | look | jump) && around.canBeInterrupted(),
+        // it leaps out of water too, where the float goal holds the jump control, and nothing cuts a leap short
+        require(around.getRequiredControlFlags() == (move | look) && !around.canBeInterrupted(),
                 "jump-around-target used the wrong default mask or interruption rule");
         require(leap.getRequiredControlFlags() == (move | jump), "leap-at-target used the wrong default mask");
         require(toBlock.getRequiredControlFlags() == 0 && !toBlock.canBeInterrupted(),
