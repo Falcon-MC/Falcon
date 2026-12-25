@@ -134,8 +134,12 @@ jobs:
           bash .github/scripts/prune-caches.sh "ci-deps-${{ matrix.name }}-"
 
   tests:
-    name: Tests linux-x64
+    name: Tests linux-x64 ${{ matrix.shard }}
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@v4
@@ -154,13 +158,18 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFALCON_BUILD_EMBEDDED_TESTS=ON \
+            -DFALCON_TESTS_SHARE_SERVER=OFF \
+            -DFALCON_TEST_SHARD=${{ matrix.shard }}/${{ strategy.job-total }} \
             -DFALCON_SHARED_BUILD_TESTS=ON \
             -DFALCON_PROTOCOL_BUILD_TESTS=ON \
             -DFALCON_NETWORK_BUILD_TESTS=ON
           cmake --build build --parallel
-          ctest --test-dir build/Falcon.Shared --output-on-failure --parallel 2
-          ctest --test-dir build/Falcon.Protocol --output-on-failure --parallel 2
-          ctest --test-dir build/Falcon.Network --output-on-failure --parallel 2
+          ccache --show-stats
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            ctest --test-dir build/Falcon.Shared --output-on-failure --parallel 2
+            ctest --test-dir build/Falcon.Protocol --output-on-failure --parallel 2
+            ctest --test-dir build/Falcon.Network --output-on-failure --parallel 2
+          fi
           # embedded-lifecycle depends on timing and fails now and then on slow runners: it runs in its own step below
           ctest --test-dir build/Falcon.Server --output-on-failure --parallel 2 -E '^embedded-lifecycle$'
 

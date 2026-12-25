@@ -9,8 +9,10 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# the tests share one library of the server, and every static library it takes in must allow that
-if(FALCON_BUILD_EMBEDDED_TESTS)
+# On, the tests share one library of the server, and every static library it takes in must allow that. Off, each test
+# holds a copy of it: 60 MB a test, but the objects are those of the server, which the ci has compiled already
+option(FALCON_TESTS_SHARE_SERVER "Link the embedded tests to one shared library of the server" ON)
+if(FALCON_BUILD_EMBEDDED_TESTS AND FALCON_TESTS_SHARE_SERVER)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
