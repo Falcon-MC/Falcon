@@ -378,8 +378,9 @@ namespace {
         require(!goal.canUse(arena.mOwner, farmer), "a farmer without bone meal fertilized");
 
         arena.give(farmer, 2, "minecraft:bone_meal", 2);
+        // each search draws nine places around the farmer, one every 80 ticks or so: a few searches can all miss the crop
         bool started = false;
-        for (int32_t call = 0; call < 400 && !started; ++call) {
+        for (int32_t call = 0; call < 4000 && !started; ++call) {
             ServerTickProbe::advance(arena.mOwner, 1);
             started = goal.canUse(arena.mOwner, farmer);
         }
