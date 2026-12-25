@@ -1107,6 +1107,8 @@ public:
 
     void _resolvePendingRides();
 
+    void _resumeRide(ServerPlayer &player);
+
     bool _equipHeldArmor(ServerPlayer &player, const Item &itemType);
 
     void _sendEntityData(ServerPlayer &player);

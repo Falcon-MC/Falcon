@@ -1681,8 +1681,16 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
         if (player->isSpawned())
             mScriptEngine.beforePlayerLeave(*player);
         stopSleep(*player);
-        if (player->isRiding())
+        if (player->isRiding()) {
+            const int64_t vehicleId = player->getVehicleId();
             RideSystem::dismount(*this, *player, false);
+            // the vehicle is saved with the riders to come back: the player finds its seat again when it returns
+            ServerActor *vehicle = player->isSpawned() && !player->isSimulated() ? getActor(vehicleId) : nullptr;
+            if (vehicle != nullptr) {
+                vehicle->getPendingPassengers().push_back(player->getUniqueId());
+                mVehiclesWithPendingPassengers.insert(vehicleId);
+            }
+        }
         RideSystem::ejectAll(*this, *player);
         if (player->isSpawned()) {
             // viewer counts, open lids, comparator and close events: nothing else closes them now

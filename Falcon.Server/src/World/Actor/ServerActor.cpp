@@ -605,9 +605,11 @@ Tag ServerActor::saveNbt() const {
     data.putLong("OwnerNew", getOwnerUniqueId());
     saveTags(data);
 
-    if (hasPassengers()) {
+    // the riders still to come back keep their seat: a player who left, a mob whose chunk is not loaded
+    std::vector<int64_t> passengers = getPassengers();
+    passengers.insert(passengers.end(), mPendingPassengers.begin(), mPendingPassengers.end());
+    if (!passengers.empty()) {
         std::vector<Tag> links;
-        const std::vector<int64_t> &passengers = getPassengers();
         for (size_t index = 0; index < passengers.size(); ++index) {
             Tag link = Tag::ofCompound();
             link.putLong("entityID", passengers[index]);

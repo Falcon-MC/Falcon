@@ -142,6 +142,11 @@ public:
         return getSeatOffset();
     }
 
+    // how many it carries at once
+    virtual size_t getSeatCount() const {
+        return 1;
+    }
+
     // what the definition says of that seat, null when it has none
     virtual const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const {
         (void) index;

@@ -379,6 +379,23 @@ public:
         mLastActiveTick = tick;
     }
 
+    // back on the server: the vehicle it left on may take a few seconds to load and to be shown
+    void waitForRide() {
+        mRideWaitTicks = RIDE_WAIT_TICKS;
+    }
+
+    bool isWaitingForRide() const {
+        return mRideWaitTicks > 0;
+    }
+
+    void tickRideWait() {
+        --mRideWaitTicks;
+    }
+
+    void stopRideWait() {
+        mRideWaitTicks = 0;
+    }
+
     // true when the look direction changed since the previous input
     bool updateInputRotation(const Vector3f &rotation) {
         const bool changed = rotation.x != mLastInputRotation.x || rotation.y != mLastInputRotation.y;
@@ -1724,6 +1741,8 @@ private:
     static constexpr int32_t PORTAL_WAIT_TICKS = 80;
     ActorGameTypeComponent *mGameType = nullptr;
     int64_t mLastActiveTick = 0;
+    static constexpr int32_t RIDE_WAIT_TICKS = 100;
+    int32_t mRideWaitTicks = 0;
     int64_t mLoggedInTick = 0;
     bool mSessionInspected = false;
     JoinTraits mJoinTraits;

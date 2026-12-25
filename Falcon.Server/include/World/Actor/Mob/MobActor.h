@@ -789,6 +789,8 @@ public:
         return mCelebrationTicks > 0;
     }
 
+    size_t getSeatCount() const override;
+
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;
 
     const EntityDefinitions::Rideable::Seat *getSeat(size_t index, size_t passengerCount) const override;

@@ -1788,6 +1788,7 @@ void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner
     owner.getChannels().refresh();
     player.markActive(owner.getCurrentTick());
     player.grantSpawnInvulnerability();
+    player.waitForRide();
     BonusChest::placeIfPending(owner, owner.getWorldFor(player).getOverworld());
     LOG_INFO(LogAreaID::Server, "Player %s spawned", player.getName().c_str());
 

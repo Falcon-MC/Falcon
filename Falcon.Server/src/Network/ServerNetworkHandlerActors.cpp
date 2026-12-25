@@ -486,7 +486,12 @@ void ServerNetworkHandler::_resolvePendingRides() {
         for (auto it = pending.begin(); it != pending.end();) {
             ServerActor *passenger = getActor(*it);
             if (passenger == nullptr) {
-                ++it;
+                // a player already back came without this vehicle: it does not jump on it months later
+                const auto *player = dynamic_cast<const ServerPlayer *>(RideSystem::resolve(*this, *it));
+                if (player != nullptr && player->isSpawned() && !player->isWaitingForRide())
+                    it = pending.erase(it);
+                else
+                    ++it;
                 continue;
             }
 
@@ -500,6 +505,51 @@ void ServerNetworkHandler::_resolvePendingRides() {
 
     for (const int64_t vehicleId: resolved)
         mVehiclesWithPendingPassengers.erase(vehicleId);
+}
+
+namespace {
+    // the vehicle stayed on a running server: carried off or walked away, it is not the seat the player left
+    const float RIDE_RESUME_REACH = 8.0f;
+
+    bool canResumeRide(const ServerPlayer &player, const ServerActor &vehicle) {
+        const Vector3f &from = player.getPosition();
+        const Vector3f &to = vehicle.getPosition();
+        const float dx = to.x - from.x;
+        const float dy = to.y - from.y;
+        const float dz = to.z - from.z;
+        return !player.isDead() && !player.isRiding() && !vehicle.isDead() && !vehicle.isExpired()
+               && player.sharesLevelWith(vehicle) && vehicle.getPassengers().size() < vehicle.getSeatCount()
+               && dx * dx + dy * dy + dz * dz <= RIDE_RESUME_REACH * RIDE_RESUME_REACH;
+    }
+}
+
+// a player who left while riding takes its seat again when it returns, or gives it up
+void ServerNetworkHandler::_resumeRide(ServerPlayer &player) {
+    player.tickRideWait();
+    for (const int64_t vehicleId: mVehiclesWithPendingPassengers) {
+        ServerActor *vehicle = getActor(vehicleId);
+        if (vehicle == nullptr)
+            continue;
+
+        std::vector<int64_t> &pending = vehicle->getPendingPassengers();
+        const auto seat = std::find(pending.begin(), pending.end(), player.getUniqueId());
+        if (seat == pending.end())
+            continue;
+
+        const bool rides = canResumeRide(player, *vehicle);
+        // the client ignores a link to an actor it was not sent yet
+        const bool shown = player.getVisibleActors().contains(vehicle->getRuntimeId());
+        if (rides && !shown && player.isWaitingForRide())
+            return;
+
+        player.stopRideWait();
+        pending.erase(seat);
+        if (pending.empty())
+            mVehiclesWithPendingPassengers.erase(vehicleId);
+        if (rides && shown)
+            RideSystem::mount(*this, player, *vehicle, false);
+        return;
+    }
 }
 
 // the client draws a projectile along its rotation, the reverse of the shooter's (yaw = -yaw, pitch = -pitch);

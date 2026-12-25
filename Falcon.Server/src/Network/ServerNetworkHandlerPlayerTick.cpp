@@ -280,6 +280,9 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
 
     ProfiledPlayerScope playerScope(mProfiler, player);
 
+    if (player.isWaitingForRide())
+        _resumeRide(player);
+
     const bool wasOnFire = player.isOnFire();
     player.tickGroundTracking();
 
