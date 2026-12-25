@@ -13,6 +13,12 @@ on:
 permissions:
   contents: write
 
+# the settings of the ci: ccache puts how it checks the compiler in every hash, and a build that checks it another
+# way finds none of the objects the ci saved
+env:
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: "2G"
+
 jobs:
   prepare:
     name: Resolve the nightly
