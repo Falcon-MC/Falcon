@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Text/StringUtil.h"
+#include "Core/Event/EventBus.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"

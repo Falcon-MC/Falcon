@@ -15,6 +15,8 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
+#include "Core/Event/EventBus.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

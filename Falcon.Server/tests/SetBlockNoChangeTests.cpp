@@ -1,11 +1,13 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Commands/Command.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/ServerPaths.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

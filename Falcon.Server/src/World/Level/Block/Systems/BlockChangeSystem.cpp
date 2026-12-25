@@ -1,7 +1,9 @@
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 
 #include "World/Level/Level.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Event/EventBus.h"
 
 namespace {
     EventSignal<BlockChangeBeforeEvent> &signalOf(BeforeEvents &before, BlockChangeCause cause) {

@@ -7,6 +7,7 @@
 #include "World/Item/ExplorationMaps.h"
 #include "World/Item/MapItem.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 
 #include <algorithm>
 #include <cmath>

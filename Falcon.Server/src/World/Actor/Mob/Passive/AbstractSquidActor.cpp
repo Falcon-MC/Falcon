@@ -3,6 +3,7 @@
 #include "World/Actor/Movement/MobTravelSystem.h"
 #include "World/Actor/Movement/PhysicsComponent.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 

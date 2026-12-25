@@ -3,6 +3,7 @@
 #include "Core/Threading/ThreadName.h"
 #include "Core/Debug/ILogEndPoint.h"
 #include "World/Level/WorldManager.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerHost.h"
 #include "Server/ServerPaths.h"

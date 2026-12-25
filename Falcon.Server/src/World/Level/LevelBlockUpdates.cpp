@@ -15,6 +15,7 @@
 #include "World/Level/Block/CommandBlock.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Event/EventBus.h"
 
 #include <unordered_map>
 

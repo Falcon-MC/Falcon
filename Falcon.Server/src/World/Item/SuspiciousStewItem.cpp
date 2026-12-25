@@ -1,6 +1,7 @@
 #include "World/Item/SuspiciousStewItem.h"
 
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/ItemClassRegistry.h"
 #include "Network/ServerNetworkHandler.h"
 

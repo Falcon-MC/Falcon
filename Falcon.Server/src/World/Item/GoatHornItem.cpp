@@ -5,6 +5,7 @@
 FALCON_REGISTER_ITEM(GoatHornItem, 100);
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <algorithm>

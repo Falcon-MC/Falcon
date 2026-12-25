@@ -5,6 +5,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/BlockEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/NoteBlockActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"

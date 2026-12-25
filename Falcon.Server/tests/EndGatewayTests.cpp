@@ -3,6 +3,8 @@
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Actor/EndGatewayBlockActor.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -13,6 +15,7 @@
 #include "World/Level/LevelGen/End/Feature/TheEndDecorationFeature.h"
 #include "World/Level/LevelGen/End/TheEndGenerator.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <cmath>

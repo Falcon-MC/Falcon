@@ -7,6 +7,7 @@
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <cmath>

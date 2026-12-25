@@ -4,10 +4,12 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Actor.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

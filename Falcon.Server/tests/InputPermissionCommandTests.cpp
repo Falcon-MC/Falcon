@@ -5,6 +5,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

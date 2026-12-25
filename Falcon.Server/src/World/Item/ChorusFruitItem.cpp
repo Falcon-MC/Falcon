@@ -10,6 +10,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/ItemStack.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <cmath>

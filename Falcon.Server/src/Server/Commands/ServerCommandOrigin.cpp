@@ -3,6 +3,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Localization.h"
+#include "World/Level/Level.h"
 
 #include <string>
 

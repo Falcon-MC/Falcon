@@ -3,6 +3,7 @@
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/CoralBlock.h"
 #include "World/Level/Level.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 
 FALCON_REGISTER_BLOCK(CoralFan, 185);

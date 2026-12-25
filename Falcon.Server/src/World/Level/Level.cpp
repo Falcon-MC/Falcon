@@ -22,16 +22,20 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Threading/ThreadName.h"
 #include "Server/WorldGenMetrics.h"
+#include "Server/PropertiesSettings.h"
 #include "Core/Threading/LiveSet.h"
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Chunk/ChunkWorkerLimits.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Block/LiquidView.h"
+#include "World/Level/World.h"
 
 #include <entt/entity/registry.hpp>
 

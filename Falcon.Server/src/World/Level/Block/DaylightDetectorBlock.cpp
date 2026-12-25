@@ -7,6 +7,7 @@ FALCON_REGISTER_BLOCK(DaylightDetectorBlock, 70);
 #include "Core/Math/MathConstants.h"
 #include "World/Level/Level.h"
 #include "World/Level/LightSystem.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <algorithm>

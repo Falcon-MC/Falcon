@@ -6,6 +6,7 @@
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/Component/MobShooter.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Level/Level.h"
 
 #include <cmath>
 #include <utility>

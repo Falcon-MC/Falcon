@@ -6,6 +6,7 @@ FALCON_REGISTER_ITEM(FishingRodItem, 90);
 
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/FishingHookActor.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 

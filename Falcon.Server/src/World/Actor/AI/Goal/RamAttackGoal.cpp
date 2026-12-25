@@ -3,6 +3,7 @@
 #include "World/Actor/AI/Goal/MobAttack.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <algorithm>

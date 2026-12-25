@@ -10,10 +10,12 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Player/SimulatedPlayerController.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <chrono>

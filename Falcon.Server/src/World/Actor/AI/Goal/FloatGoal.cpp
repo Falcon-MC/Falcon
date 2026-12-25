@@ -3,6 +3,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <random>

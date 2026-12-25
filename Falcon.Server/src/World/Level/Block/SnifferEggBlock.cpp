@@ -8,6 +8,8 @@
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 
 FALCON_REGISTER_BLOCK(SnifferEggBlock, 185);
 

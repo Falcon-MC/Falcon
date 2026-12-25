@@ -4,6 +4,7 @@
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/Functions/FunctionManager.h"
 #include "Server/ServerPaths.h"
+#include "World/Level/Level.h"
 
 #include <chrono>
 #include <filesystem>

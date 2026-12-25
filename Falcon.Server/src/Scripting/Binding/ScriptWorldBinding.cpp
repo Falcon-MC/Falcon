@@ -17,7 +17,9 @@
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "Protocol/Packets/ScriptMessagePacket.h"
 #include "Scripting/ScriptEngine.h"
+#include "Server/PropertiesSettings.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Event/EventBus.h"
 
 #include <algorithm>
 #include <cctype>

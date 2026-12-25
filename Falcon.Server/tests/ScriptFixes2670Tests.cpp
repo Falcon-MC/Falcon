@@ -8,6 +8,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Actor/HopperBlockActor.h"
 #include "World/Level/Block/Inventory/SimpleContainerInventory.h"
 #include "World/Level/Chunk/LevelChunk.h"

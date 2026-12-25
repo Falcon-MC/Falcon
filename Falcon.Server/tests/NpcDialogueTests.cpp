@@ -2,6 +2,7 @@
 #include "Network/Handler/NpcHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/NpcRequestPacket.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"

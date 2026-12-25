@@ -8,6 +8,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/End/Feature/EndSpikes.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <chrono>

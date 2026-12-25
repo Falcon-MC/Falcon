@@ -9,6 +9,7 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Level/Level.h"
 
 #include <algorithm>
 

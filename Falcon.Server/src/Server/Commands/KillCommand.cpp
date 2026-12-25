@@ -1,6 +1,7 @@
 #include "Server/Commands/KillCommand.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "Network/ServerNetworkHandler.h"
 
 KillCommand::KillCommand(ServerNetworkHandler &handler)

@@ -6,6 +6,7 @@
 #include "Scripting/ScriptEngine.h"
 #include "Scripting/ScriptStructureRegistry.h"
 #include "Server/PropertiesSettings.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Chunk/LevelChunk.h"

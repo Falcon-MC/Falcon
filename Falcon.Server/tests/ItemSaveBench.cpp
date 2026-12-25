@@ -1,4 +1,5 @@
 // FalconItemSaveBench <columns> <items> <ticks>: one autosave per tick, report in the current directory
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerHost.h"

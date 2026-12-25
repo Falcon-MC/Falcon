@@ -3,11 +3,13 @@
 #include "Core/Math/VectorMath.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/PlacementHelpers.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
+#include "World/Level/Level.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 
 #include <algorithm>

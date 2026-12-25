@@ -1,4 +1,5 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Network/ServerNetworkHandlerState.h"
 
 #include "Falcon/Plugin/PluginManager.h"
 #include "Server/Commands/ServerCommandOrigin.h"

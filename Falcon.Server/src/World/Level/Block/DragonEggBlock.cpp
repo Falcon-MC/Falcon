@@ -8,6 +8,7 @@
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Event/EventBus.h"
 
 #include <cmath>
 #include <cstdlib>

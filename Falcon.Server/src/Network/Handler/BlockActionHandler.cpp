@@ -29,6 +29,8 @@
 #include "World/Item/ItemData.h"
 #include "World/Item/VanillaItems.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Scripting/ScriptEngine.h"
+#include "Server/PropertiesSettings.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/BucketItem.h"
 #include "World/Item/StringToItemParser.h"
@@ -52,6 +54,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "Core/Math/VectorMath.h"
+#include "Core/Event/EventBus.h"
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>

@@ -8,6 +8,7 @@
 #include "World/Village/Village.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
+#include "Core/Event/EventBus.h"
 
 #include <cfloat>
 #include <cmath>

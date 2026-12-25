@@ -6,6 +6,7 @@
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/PortalHelpers.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemStack.h"

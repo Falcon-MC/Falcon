@@ -9,12 +9,16 @@
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Spawn/NaturalSpawner.h"
 #include "World/Actor/Spawn/SpawnRules.h"
+#include "World/Actor/ServerActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/Structure/JigsawStructures.h"
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Structure/McStructure.h"
+#include "World/Level/Biome/BiomeRegistry.h"
+#include "Protocol/Packets/CreativeContentPacket.h"
 
 #include <algorithm>
 #include <chrono>

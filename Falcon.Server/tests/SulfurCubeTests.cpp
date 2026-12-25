@@ -19,6 +19,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 #include "Protocol/Types/ItemDefinition.h"
 
 #include <entt/entity/handle.hpp>

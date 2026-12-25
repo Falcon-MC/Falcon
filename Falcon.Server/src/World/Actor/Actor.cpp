@@ -29,6 +29,8 @@
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Threading/LiveSet.h"
+#include "Core/Event/EventBus.h"
+#include "Server/PropertiesSettings.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>

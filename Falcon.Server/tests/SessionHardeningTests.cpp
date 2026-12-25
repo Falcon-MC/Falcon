@@ -9,6 +9,7 @@
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Protocol/Types/SerializedSkin.h"
+#include "World/Level/Chunk/SubChunk.h"
 
 #include <iostream>
 #include <stdexcept>

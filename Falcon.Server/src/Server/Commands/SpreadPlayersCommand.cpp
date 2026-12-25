@@ -1,5 +1,6 @@
 #include "Server/Commands/SpreadPlayersCommand.h"
 
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"

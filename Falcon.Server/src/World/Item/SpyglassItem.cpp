@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/ItemClassRegistry.h"
+#include "World/Level/Level.h"
 
 FALCON_REGISTER_ITEM(SpyglassItem, 100);
 

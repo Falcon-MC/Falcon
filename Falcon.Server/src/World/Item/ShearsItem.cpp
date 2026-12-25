@@ -6,6 +6,7 @@ FALCON_REGISTER_ITEM(ShearsItem, 130);
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Mob/Passive/SheepActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/ItemDurability.h"
 #include "World/Inventory/Container.h"
 #include "World/Level/Block/BeehiveBlock.h"

@@ -8,6 +8,7 @@
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Actor/Actor.h"
 
 namespace {
     bool isTransparentAt(Level &level, const Vector3i &position) {

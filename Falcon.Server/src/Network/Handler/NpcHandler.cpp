@@ -2,11 +2,13 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/NpcRequestPacket.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/Commands/NpcCommandOrigin.h"
 #include "Server/PropertiesSettings.h"
 #include "World/Actor/Misc/NpcActor.h"
 #include "World/Actor/Misc/NpcSceneRegistry.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Level.h"
 
 NpcDialoguePacket NpcHandler::makeDialogue(const NpcActor &npc, const NpcScene *scene) {
     NpcDialoguePacket packet;

@@ -10,6 +10,7 @@
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockNames.h"
+#include "Core/Event/EventBus.h"
 
 #include <random>
 

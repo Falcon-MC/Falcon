@@ -1,91 +1,115 @@
 #pragma once
 
-#include "World/Level/Biome/BiomeRegistry.h"
-#include "World/Level/Level.h"
-#include "World/Level/Storage/PlayerDataProvider.h"
-#include "World/Level/TickingAreaManager.h"
-#include "World/Level/World.h"
-#include "World/Level/WorldManager.h"
-#include "World/Scores/Scoreboard.h"
-#include "Network/ChunkPacketCache.h"
+#include "Core/Math/Vector3f.h"
+#include "Core/Math/Vector3i.h"
+#include "Core/NBT/Tag.h"
 #include "Network/Handler/NetworkHandler.h"
-#include "Network/RakPeerHelper.h"
 #include "Network/PacketRateLimiter.h"
-#include "Network/ClientProbe.h"
+#include "Network/PacketSender.h"
 #include "Network/PingedCompatibleServer.h"
+#include "Network/RakPeerHelper.h"
 #include "Protocol/NetworkPacketHandler.h"
+#include "Protocol/Types/AdventureSettingData.h"
 #include "Protocol/Types/DataStoreTypes.h"
 #include "Protocol/Types/DisconnectReason.h"
-#include "Protocol/PacketCodecContext.h"
-#include "Protocol/Types/BlockDefinitionRegistry.h"
-#include "Protocol/Types/ItemDefinitionRegistry.h"
-#include "Server/Commands/CommandMap.h"
-#include "Network/PacketSender.h"
-#include "Protocol/Types/CommandOriginData.h"
-#include "Server/AllowList.h"
-#include "Server/BanList.h"
-#include "Server/MessageChannels.h"
-#include "Server/OpList.h"
-#include "Core/Event/EventBus.h"
-#include "Scripting/BehaviorPackManager.h"
-#include "Server/Functions/FunctionManager.h"
-#include "Scripting/ScriptEngine.h"
-#include "Server/Profiler.h"
+#include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPerformanceWarning.h"
-#include "Server/PropertiesSettings.h"
-#include "Resources/ResourcePackManager.h"
-#include "World/Actor/ActorDamageSource.h"
-#include "World/Actor/Misc/FallingBlock.h"
-#include "World/Actor/Misc/PrimedTntActor.h"
-#include "World/Actor/Misc/ItemActor.h"
-#include "World/Actor/ServerActor.h"
-#include "World/Actor/Player/ServerPlayer.h"
-#include "World/Actor/Spawn/NaturalSpawner.h"
-#include "Protocol/Types/ContainerSlotType.h"
-#include "Protocol/Types/EntityDataMap.h"
-#include "Protocol/Packets/ActorEventPacket.h"
-#include "Protocol/Packets/CraftingDataPacket.h"
-#include "Protocol/Packets/CreativeContentPacket.h"
-#include "Protocol/Packets/LoginPacket.h"
+#include "World/Level/Dimension/Dimension.h"
 
-#include <array>
+#include <entt/entity/fwd.hpp>
+
 #include <atomic>
-#include <map>
+#include <chrono>
 #include <cmath>
-#include <functional>
-#include <memory>
-#include <optional>
-#include <mutex>
-#include <cstdint>
 #include <cstddef>
-#include <vector>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <queue>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <memory>
-#include <string>
-#include <functional>
-#include <chrono>
-#include <deque>
+#include <utility>
+#include <vector>
 
-class ChunkEncodeAhead;
-class ItemUseTransaction;
-class CommandOrigin;
-class CommandOutputMessage;
+class Actor;
+class ActorDamageSource;
+class AllowList;
+class BanList;
+class BehaviorPackManager;
+class BiomeRegistry;
 class Block;
-class CraftingEventPacket;
+class BlockDefinitionRegistry;
+class BlockState;
+class ChunkEncodeAhead;
+class ChunkPacketCache;
+class ClientProbeTracker;
 class CommandBlockUpdatePacket;
+class CommandMap;
+class CommandOrigin;
+class CommandOriginData;
+class CommandOutputMessage;
+class CraftingDataPacket;
+class CraftingEventPacket;
+class EntityDataMap;
+class EventBus;
+class FallingBlock;
+class FunctionManager;
+class Item;
+class ItemActor;
+class ItemDefinitionRegistry;
+class ItemNetworkIdMap;
+class ItemStack;
+class ItemUseTransaction;
+class Level;
+class LoginPacket;
+class MessageChannels;
+class MobActor;
+class NaturalSpawner;
+class NetherNetInstance;
+class OpList;
+class PacketCodecContext;
+class PlayerDataProvider;
+class PlayerMovementRegistry;
+class PluginManager;
+class PrimedTntActor;
+class Profiler;
+class PropertiesSettings;
+class RecipeUnlockIndex;
+class ResourcePackManager;
+class Scoreboard;
+class ScriptEngine;
+class SerializedSkin;
+class ServerActor;
+class ServerPlayer;
+class SharedPacket;
 class StructureBlockUpdatePacket;
 class StructureTemplateDataRequestPacket;
-class Item;
-class NetherNetInstance;
-class PluginManager;
-class PlayerMovementRegistry;
 class VirtualContainer;
-struct BlockClipHit;
-struct KnockbackPreset;
+class World;
+class WorldManager;
 struct ActorRegistryLifetime;
+struct BehaviorPack;
+struct BlockClipHit;
+struct CreativeItemData;
+struct CreativeItemGroup;
+struct DynamicPropertyValue;
+struct KnockbackPreset;
+struct MobEffectInstance;
+struct PlayerDeathBeforeEvent;
+struct ScoreboardIdentity;
 struct Translatable;
+enum class DamageResult;
+enum class Difficulty : int;
+enum class EntityEventType : int;
+enum class MobEffectId : int32_t;
+
+template <typename Event>
+class EventSignal;
 
 struct QueuedActorCommand {
     uint64_t mExecutor = 0;
@@ -227,9 +251,7 @@ public:
         JigsawStructures
     };
 
-    std::shared_ptr<const SharedPacket> &getSharedLoginPacket(SharedLoginPacket kind, int protocol) {
-        return mSharedLoginPackets[std::make_pair((int) kind, protocol)];
-    }
+    std::shared_ptr<const SharedPacket> &getSharedLoginPacket(SharedLoginPacket kind, int protocol);
 
     // null with chunk-encode-threads at 0
     const ChunkEncodeAhead *getChunkEncodeAhead() const {
@@ -251,9 +273,7 @@ public:
     }
 
     // overworld of the `level-name` world
-    Level &getLevel() {
-        return mWorlds.getDefault().getOverworld();
-    }
+    Level &getLevel();
 
     // default world only: code holding an actor or a level uses getLevelFor or getWorldOf
     Level &getDimension(DimensionType dimension);
@@ -269,9 +289,7 @@ public:
     World &getWorldOf(const Level &level);
 
     // null level (console sender): the default world
-    World &getWorldOf(const Level *level) {
-        return level == nullptr ? mWorlds.getDefault() : getWorldOf(*level);
-    }
+    World &getWorldOf(const Level *level);
 
     std::vector<Level *> getLevels();
 
@@ -345,13 +363,13 @@ public:
         const int32_t maxZ = (int32_t) std::floor(position.z + reach) >> 4;
         for (int32_t chunkX = minX; chunkX <= maxX; chunkX++) {
             for (int32_t chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
-                const auto bucket = mActorIndex.find(_actorIndexKey(chunkX, chunkZ));
-                if (bucket == mActorIndex.end())
+                const std::vector<ServerActor *> *bucket = _indexedActors(chunkX, chunkZ);
+                if (bucket == nullptr)
                     continue;
 
                 // by position, null skipped: a visitor may remove an actor, which empties its slot
-                for (size_t index = 0; index < bucket->second.size(); ++index) {
-                    if (ServerActor *actor = bucket->second[index])
+                for (size_t index = 0; index < bucket->size(); ++index) {
+                    if (ServerActor *actor = (*bucket)[index])
                         visit(*actor);
                 }
             }
@@ -1016,6 +1034,10 @@ public:
 
     void _refreshPlayerIndex();
 
+    // null when the chunk holds none
+    const std::vector<ServerActor *> *_indexedActors(int32_t chunkX, int32_t chunkZ) const;
+    const std::vector<ServerPlayer *> *_indexedPlayers(int32_t chunkX, int32_t chunkZ) const;
+
     template <typename Visitor>
     void _forEachPlayerInChunks(int32_t minX, int32_t maxX, int32_t minZ, int32_t maxZ, Visitor &&visit) {
         // a walk nested in a visitor keeps the index: a refresh clears the outer walk's buckets
@@ -1033,13 +1055,13 @@ public:
         } scope(mPlayerIndexWalks);
         for (int32_t chunkX = minX; chunkX <= maxX; chunkX++) {
             for (int32_t chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
-                const auto bucket = mPlayerIndex.find(_actorIndexKey(chunkX, chunkZ));
-                if (bucket == mPlayerIndex.end())
+                const std::vector<ServerPlayer *> *bucket = _indexedPlayers(chunkX, chunkZ);
+                if (bucket == nullptr)
                     continue;
 
                 // by position: a visitor may make a player leave, which takes it out of its bucket
-                for (size_t index = 0; index < bucket->second.size(); ++index)
-                    visit(*bucket->second[index]);
+                for (size_t index = 0; index < bucket->size(); ++index)
+                    visit(*(*bucket)[index]);
             }
         }
     }
@@ -1168,9 +1190,7 @@ public:
         return mBiomes;
     }
 
-    const std::vector<BehaviorPack> &getBehaviorPacks() const {
-        return mBehaviorPacks.getPacks();
-    }
+    const std::vector<BehaviorPack> &getBehaviorPacks() const;
 
     std::vector<CreativeItemGroup> &getCreativeGroups() {
         return mCreativeGroups;
@@ -1448,12 +1468,7 @@ private:
 
     std::unique_ptr<NetworkHandler> mNetworkHandler;
     NetherNetInstance *mNetherNetInstance = nullptr;
-    BlockDefinitionRegistry mBlockDefinitions;
-    ItemDefinitionRegistry mItemDefinitions;
-    PacketCodecContext mCodecContext;
-    std::unordered_map<int, std::unique_ptr<PacketCodecContext>> mProtocolContexts;
 
-    PropertiesSettings mProperties;
     bool mRedstoneEnabled = true;
     bool mMobAiEnabled = true;
     static const int DEFAULT_VIEW_DISTANCE = 4;
@@ -1488,31 +1503,14 @@ private:
     World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
     void _dispatchWorldOpen(World &world, bool created);
     std::vector<std::pair<uint32_t, bool>> mStartingWorlds;
-    std::unordered_set<std::string> mScriptGameRules;
 
-    WorldManager mWorlds;
-    BiomeRegistry mBiomes;
-    std::vector<CreativeItemGroup> mCreativeGroups;
-    std::vector<CreativeItemData> mCreativeItems;
-    CraftingDataPacket mCachedCraftingData;
-    std::vector<ItemStack> mRecipeOutputs;
     std::vector<uint32_t> mRecipeSourceIndices;
-    std::unordered_map<int32_t, std::string> mVanillaRecipeIds;
-    RecipeUnlockIndex mRecipeUnlockIndex;
-    std::unordered_map<int32_t, uint32_t> mStonecutterRecipeIndices;
     std::vector<int32_t> mCreativeSourceIndices;
-    PlayerDataProvider mPlayerData;
-    OpList mOps;
-    AllowList mAllowList;
-    BanList mBanList;
-    BanList mIpBanList;
     bool mAutoSaveEnabled = true;
     // tick an auto-save fell due on, -1 when none waits
     int64_t mAutoSaveDueTick = -1;
     bool mPluginsEnabled = true;
     bool mStopRequested = false;
-    ResourcePackManager mResourcePacks;
-    CommandMap mCommands;
     PingedCompatibleServer mAnnouncement;
     // copies of the properties the discovery answer needs: mProperties belongs to the main thread
     struct DiscoveryProperties {
@@ -1527,34 +1525,13 @@ private:
     bool mIsListening;
     bool mSimulationPaused = false;
 
-    std::unordered_map<NetworkIdentifier, ServerPlayer, NetworkIdentifier::Hasher> mPlayers;
-    std::unique_ptr<PlayerMovementRegistry> mPlayerMovementRegistry;
-    std::unordered_map<int64_t, std::unique_ptr<ServerActor>> mActors;
     // actors move a few blocks per tick, more than any mob walks: stale entries stay in range
     static constexpr float ACTOR_INDEX_MARGIN = 4.0f;
-    std::unordered_map<int64_t, std::vector<ServerActor *>> mActorIndex;
     bool mActorIndexDirty = true;
     int32_t mActorIndexWalks = 0;
     // half width of the widest indexed actor, for queries that must reach a box and not only its position
     float mActorIndexWidestBox = 0.0f;
     std::vector<ServerActor *> mCollidableActors;
-    std::unordered_map<int64_t, std::vector<ServerPlayer *>> mPlayerIndex;
-    std::unordered_map<uint64_t, ServerPlayer *> mPlayersByRuntimeId;
-    struct PlayerVisibilityState {
-        ServerPlayer *mPlayer = nullptr;
-        uint32_t mWorld = 0;
-        DimensionType mDimension = DimensionType::Overworld;
-        int32_t mChunkX = 0;
-        int32_t mChunkZ = 0;
-        bool mSpawned = false;
-        bool mPopulated = false;
-        bool mRefresh = false;
-        bool mDirty = false;
-        bool mSeen = false;
-        std::string mUuid;
-        size_t mVisibleCount = 0;
-    };
-    std::unordered_map<uint64_t, PlayerVisibilityState> mPlayerVisibility;
     bool mPlayerViewersValid = false;
     bool mPlayerIndexDirty = true;
     int32_t mPlayerIndexWalks = 0;
@@ -1618,19 +1595,10 @@ private:
     // the first mob the last tick had no path search left for, 0 for none
     int64_t mNextPathSearcher = 0;
     bool mActorMapExposed = false;
-    std::unordered_map<uint64_t, int64_t> mActorUniqueIdsByRuntimeId;
-    std::unordered_set<int64_t> mVehiclesWithPendingPassengers;
     uint32_t mActorUniqueIdCounter = 0;
     std::vector<QueuedActorCommand> mQueuedActorCommands;
-    NaturalSpawner mNaturalSpawner;
-    std::unordered_map<NetworkIdentifier, PacketRateLimiter, NetworkIdentifier::Hasher> mRateLimiters;
-    // the message a player was disconnected with, kept until the connection closes
-    std::unordered_map<NetworkIdentifier, std::string, NetworkIdentifier::Hasher> mLeaveReasons;
-    // connections not logged in yet, with the tick they are dropped at
-    std::unordered_map<NetworkIdentifier, int64_t, NetworkIdentifier::Hasher> mLoginDeadlines;
     // written each tick, read by the transport thread when a connection asks in
     std::atomic<int> mAuthenticatedConnections{0};
-    ClientProbeTracker mClientProbes;
 
     // a client the attestation service asked to remove, kept until it has said what platform it is on
     struct PendingRemoval {
@@ -1651,78 +1619,91 @@ private:
     void _applyCloudEffects(ServerPlayer &player, const std::vector<MobEffectInstance> &effects);
     void _applyCloudEffects(ServerActor &actor, const std::vector<MobEffectInstance> &effects);
 
-    struct LingeringCloud {
-        int32_t mPotionId;
-        int32_t mAge;
-        int32_t mWaitTime;
-        int32_t mDuration;
-        int32_t mNextApply;
-        int32_t mReapplicationDelay;
-        float mRadius;
-        float mRadiusPerTick;
-        float mRadiusOnUse;
-        Vector3f mPosition;
-        DimensionType mDimension = DimensionType::Overworld;
-        uint32_t mWorldId = 0;
-        int64_t mOwnerUniqueId = -1;
-        std::optional<std::vector<MobEffectInstance>> mEffects;
-        // the age from which it can reach each one again
-        std::unordered_map<int64_t, int32_t> mNextVictims;
-    };
-
-    std::unordered_map<int64_t, LingeringCloud> mLingeringClouds;
     std::vector<int64_t> mDetachedActors;
-    std::unordered_map<std::string, DynamicPropertyValue> mWorldDynamicProperties;
-    Scoreboard mScoreboard;
     bool mScoreboardUnreadable = false;
     bool mWorldDynamicPropertiesUnreadable = false;
-    std::unordered_map<NetworkIdentifier, std::unordered_map<uint32_t, ModalFormCallback>, NetworkIdentifier::Hasher>
-            mModalFormCallbacks;
 
-    struct DataDrivenScreen {
-        std::string mProperty;
-        DataStoreChangeValue mValue;
-        int32_t mUpdateCount = 0;
-        // the update count last resent to a stale client write: one resend per count
-        int32_t mResentUpdateCount = 0;
-        std::unordered_map<std::string, int32_t> mPathUpdateCounts;
-        std::unordered_set<std::string> mWritable;
-        DataDrivenScreenCallbacks mCallbacks;
-        // a programmatic close reason is only believed once the server sent the close
-        bool mCloseRequested = false;
-    };
-
-    std::unordered_map<NetworkIdentifier, std::unordered_map<int32_t, DataDrivenScreen>, NetworkIdentifier::Hasher>
-            mDataDrivenScreens;
     int32_t mNextDataDrivenScreenId = 1;
-    std::vector<std::unique_ptr<ItemActor>> mItemEntities;
     uint64_t mNextRuntimeId;
     int64_t mCurrentTick = 0;
     int64_t mPlayerIdleTimeoutTicks = 0;
     uint64_t mChunkStreamTick = 0;
     bool mJoinBurst = false;
-    struct ChunkAdmission {
-        uint64_t mNextPlayer = 0;
-        unsigned mRemaining = 0;
-        std::vector<ServerPlayer *> mPlayers;
-    };
-    std::unordered_map<Level *, ChunkAdmission> mChunkAdmissions;
     static const int64_t JOIN_BURST_TICKS = 200;
     static const uint64_t CHUNK_PACKET_EXPIRY_INTERVAL = 20;
     std::chrono::steady_clock::time_point mStartTime = std::chrono::steady_clock::now();
 
-    Profiler mProfiler;
-    EventBus mEventBus;
-    ScriptEngine mScriptEngine;
+    // held in ServerNetworkHandlerState.h: hundreds of files include this header, and these types are long to read.
+    // above the plugins, tasks and encoding threads: those are gone before the state they use
+    struct PlayerVisibilityState;
+    struct LingeringCloud;
+    struct DataDrivenScreen;
+    struct ChunkAdmission;
+    struct LoginAwaitingKeys;
+    struct State;
+    std::unique_ptr<State> mState;
+    BlockDefinitionRegistry &mBlockDefinitions;
+    ItemDefinitionRegistry &mItemDefinitions;
+    PacketCodecContext &mCodecContext;
+    std::unordered_map<int, std::unique_ptr<PacketCodecContext>> &mProtocolContexts;
+    PropertiesSettings &mProperties;
+    std::unordered_set<std::string> &mScriptGameRules;
+    WorldManager &mWorlds;
+    BiomeRegistry &mBiomes;
+    std::vector<CreativeItemGroup> &mCreativeGroups;
+    std::vector<CreativeItemData> &mCreativeItems;
+    CraftingDataPacket &mCachedCraftingData;
+    std::vector<ItemStack> &mRecipeOutputs;
+    std::unordered_map<int32_t, std::string> &mVanillaRecipeIds;
+    RecipeUnlockIndex &mRecipeUnlockIndex;
+    std::unordered_map<int32_t, uint32_t> &mStonecutterRecipeIndices;
+    PlayerDataProvider &mPlayerData;
+    OpList &mOps;
+    AllowList &mAllowList;
+    BanList &mBanList;
+    BanList &mIpBanList;
+    ResourcePackManager &mResourcePacks;
+    CommandMap &mCommands;
+    std::unordered_map<NetworkIdentifier, ServerPlayer, NetworkIdentifier::Hasher> &mPlayers;
+    std::unique_ptr<PlayerMovementRegistry> &mPlayerMovementRegistry;
+    std::unordered_map<int64_t, std::unique_ptr<ServerActor>> &mActors;
+    std::unordered_map<int64_t, std::vector<ServerActor *>> &mActorIndex;
+    std::unordered_map<int64_t, std::vector<ServerPlayer *>> &mPlayerIndex;
+    std::unordered_map<uint64_t, ServerPlayer *> &mPlayersByRuntimeId;
+    std::unordered_map<uint64_t, PlayerVisibilityState> &mPlayerVisibility;
+    std::unordered_map<uint64_t, int64_t> &mActorUniqueIdsByRuntimeId;
+    std::unordered_set<int64_t> &mVehiclesWithPendingPassengers;
+    NaturalSpawner &mNaturalSpawner;
+    std::unordered_map<NetworkIdentifier, PacketRateLimiter, NetworkIdentifier::Hasher> &mRateLimiters;
+    std::unordered_map<NetworkIdentifier, std::string, NetworkIdentifier::Hasher> &mLeaveReasons;
+    std::unordered_map<NetworkIdentifier, int64_t, NetworkIdentifier::Hasher> &mLoginDeadlines;
+    ClientProbeTracker &mClientProbes;
+    std::unordered_map<int64_t, LingeringCloud> &mLingeringClouds;
+    std::unordered_map<std::string, DynamicPropertyValue> &mWorldDynamicProperties;
+    Scoreboard &mScoreboard;
+    std::unordered_map<NetworkIdentifier, std::unordered_map<uint32_t, ModalFormCallback>, NetworkIdentifier::Hasher>
+            &mModalFormCallbacks;
+    std::unordered_map<NetworkIdentifier, std::unordered_map<int32_t, DataDrivenScreen>, NetworkIdentifier::Hasher>
+            &mDataDrivenScreens;
+    std::vector<std::unique_ptr<ItemActor>> &mItemEntities;
+    std::unordered_map<Level *, ChunkAdmission> &mChunkAdmissions;
+    Profiler &mProfiler;
+    EventBus &mEventBus;
+    ScriptEngine &mScriptEngine;
+    BehaviorPackManager &mBehaviorPacks;
+    FunctionManager &mFunctions;
+    std::map<std::pair<int, int>, std::shared_ptr<const SharedPacket>> &mSharedLoginPackets;
+    ChunkPacketCache &mChunkPacketCache;
+    std::vector<LoginAwaitingKeys> &mLoginsAwaitingKeys;
+    std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
+            &mLoginProgress;
+    MessageChannels &mChannels;
+
     // the hit hurt() is dealing while killPlayer runs: the death event reports its cause
     const ActorDamageSource *mFatalSource = nullptr;
     DropCapture *mDropCapture = nullptr;
     const char *mSpawnCause = nullptr;
-    BehaviorPackManager mBehaviorPacks;
-    FunctionManager mFunctions;
 
-    std::map<std::pair<int, int>, std::shared_ptr<const SharedPacket>> mSharedLoginPackets;
-    ChunkPacketCache mChunkPacketCache;
     // null with chunk-encode-threads at 0; made on the first tick
     std::unique_ptr<ChunkEncodeAhead> mChunkEncodeAhead;
     bool mChunkEncodeAheadMade = false;
@@ -1741,18 +1722,7 @@ private:
     std::mutex mMainThreadTaskMutex;
     std::vector<std::function<void()>> mMainThreadTasks;
 
-    struct LoginAwaitingKeys {
-        NetworkIdentifier mId;
-        LoginPacket mPacket;
-        std::chrono::steady_clock::time_point mReceived;
-    };
-    std::vector<LoginAwaitingKeys> mLoginsAwaitingKeys;
-
-    // logged in and not in the world yet: when the last join step went through
-    std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
-            mLoginProgress;
     std::chrono::steady_clock::time_point mNextLoginSweep;
 
-    MessageChannels mChannels{*this};
     std::unique_ptr<PluginManager> mPluginManager;
 };

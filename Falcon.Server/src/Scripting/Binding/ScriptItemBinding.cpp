@@ -30,6 +30,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Json/Json.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <cmath>

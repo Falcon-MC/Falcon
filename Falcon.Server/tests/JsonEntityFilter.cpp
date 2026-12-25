@@ -26,6 +26,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/LightSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/World.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/StartGameTypes.h"

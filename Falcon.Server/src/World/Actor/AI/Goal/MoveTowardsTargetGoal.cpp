@@ -2,6 +2,7 @@
 
 #include "World/Actor/AI/Goal/RandomGroundPosition.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <random>

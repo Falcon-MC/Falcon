@@ -15,7 +15,9 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlaySoundPacket.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/World.h"
 #include "Core/Math/AxisAlignedBB.h"
+#include "Core/Event/EventBus.h"
 
 #include <entt/entity/registry.hpp>
 
