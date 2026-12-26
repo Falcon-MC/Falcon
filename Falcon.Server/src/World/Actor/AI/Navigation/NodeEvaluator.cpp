@@ -4,12 +4,15 @@
 #include "World/Actor/Mob/Neutral/BeeActor.h"
 #include "World/Actor/Mob/Neutral/IronGolemActor.h"
 #include "World/Actor/Mob/Passive/AllayActor.h"
+#include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockPathTraits.h"
 #include "World/Level/Block/BlockPlacementFilter.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 
 #include <algorithm>
@@ -71,6 +74,9 @@ NodeEvaluator::NodeEvaluator() : mBlocks(CACHE_CAPACITY) {}
 void NodeEvaluator::prepare(Level &level, const Actor &actor, const ActorSize &size, const Vector3f &target,
                             const PathOptions &options) {
     mLevel = &level;
+    mChunk = nullptr;
+    mDryLayer = nullptr;
+    mStateShapes.clear();
     mActor = &actor;
     mOptions = &options;
     mPosition = actor.getPosition();
@@ -139,25 +145,41 @@ NodeEvaluator::CachedBlock &NodeEvaluator::_block(int32_t x, int32_t y, int32_t 
     block.mKey = key;
     block.mStamp = mStamp;
     // an unloaded block is air, as in the game
-    block.mState = mLevel->peekBlockPtr(x, y, z);
+    block.mState = _stateAt(x, y, z, 0);
     block.mTraits = block.mState == nullptr ? AIR | PATHABLE : _classify(*block.mState, x, y, z);
     block.mShape = AxisAlignedBB();
     block.mHasShape = (block.mTraits & AIR) != 0;
     block.mHasSpan = false;
+    block.mNearHarm[0] = block.mNearHarm[1] = -1;
     ++mCached;
     return block;
 }
 
-uint32_t NodeEvaluator::_classify(const BlockState &state, int32_t x, int32_t y, int32_t z) const {
+const BlockState *NodeEvaluator::_stateAt(int32_t x, int32_t y, int32_t z, int layer) {
+    if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
+        return nullptr;
+
+    if (mChunk == nullptr || mChunkX != (x >> 4) || mChunkZ != (z >> 4)) {
+        mChunkX = x >> 4;
+        mChunkZ = z >> 4;
+        mChunk = mLevel->peekChunkPtr(mChunkX, mChunkZ);
+    }
+    return mChunk == nullptr ? nullptr : &mChunk->getBlock(x & 15, y, z & 15, layer);
+}
+
+uint32_t NodeEvaluator::_classify(const BlockState &state, int32_t x, int32_t y, int32_t z) {
     uint32_t traits = BlockPathTraits::of(state);
     if ((traits & AIR) != 0)
         return traits;
 
     if ((traits & WATER) != 0) {
         traits |= WATERY;
-    } else if (const BlockState *liquid = mLevel->peekBlockPtr(x, y, z, 1);
-               liquid != nullptr && LiquidView(*liquid).isWater()) {
-        traits |= WATERY;
+    } else if (const BlockState *liquid = _stateAt(x, y, z, 1); liquid != nullptr && liquid != mDryLayer) {
+        // nearly always the same interned air
+        if (LiquidView(*liquid).isWater())
+            traits |= WATERY;
+        else
+            mDryLayer = liquid;
     }
 
     for (const BlockPlacementFilter::Match &avoided: mOptions->mBlocksToAvoid) {
@@ -171,14 +193,23 @@ uint32_t NodeEvaluator::_classify(const BlockState &state, int32_t x, int32_t y,
     return traits;
 }
 
-AxisAlignedBB NodeEvaluator::_shape(int32_t x, int32_t y, int32_t z) {
-    CachedBlock &block = _block(x, y, z);
+const AxisAlignedBB &NodeEvaluator::_shapeOf(CachedBlock &block, int32_t x, int32_t y, int32_t z) {
     if (block.mHasShape)
         return block.mShape;
 
     block.mHasShape = true;
     if ((block.mTraits & DOOR) == 0) {
-        block.mShape = BlockShape::getShapeAt(*block.mState, x, y, z);
+        // as BlockShape::getShapeAt
+        const BlockState &state = *block.mState;
+        const Block *kind = VanillaBlocks::fromState(state);
+        AxisAlignedBB shape(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f);
+        if (kind != nullptr && kind->getCollisionShapeAt(state, Vector3i(x, y, z), nullptr, shape)) {
+            block.mShape = shape.mMaxY <= shape.mMinY ? AxisAlignedBB()
+                                                      : shape.offset((float) x, (float) y, (float) z);
+            return block.mShape;
+        }
+        shape = _relativeShape(state);
+        block.mShape = shape.isEmpty() ? shape : shape.offset((float) x, (float) y, (float) z);
         return block.mShape;
     }
     // where its panel stands takes both halves
@@ -194,14 +225,24 @@ AxisAlignedBB NodeEvaluator::_shape(int32_t x, int32_t y, int32_t z) {
     return block.mShape;
 }
 
+AxisAlignedBB NodeEvaluator::_relativeShape(const BlockState &state) {
+    for (const auto &entry: mStateShapes) {
+        if (entry.first == &state)
+            return entry.second;
+    }
+    return mStateShapes.emplace_back(&state, BlockShape::getRelativeShape(state)).second;
+}
+
 AxisAlignedBB NodeEvaluator::_shapeWithoutDoor(int32_t x, int32_t y, int32_t z) {
-    return (_block(x, y, z).mTraits & DOOR) != 0 ? AxisAlignedBB() : _shape(x, y, z);
+    CachedBlock &block = _block(x, y, z);
+    return (block.mTraits & DOOR) != 0 ? AxisAlignedBB() : _shapeOf(block, x, y, z);
 }
 
 AxisAlignedBB NodeEvaluator::_obstacle(int32_t x, int32_t y, int32_t z) {
-    const uint32_t traits = _block(x, y, z).mTraits;
+    CachedBlock &block = _block(x, y, z);
+    const uint32_t traits = block.mTraits;
     const bool openTrapdoor = (traits & TRAPDOOR) != 0 && (traits & OPEN) != 0;
-    return openTrapdoor || (traits & (DOOR | SHELF)) != 0 ? AxisAlignedBB() : _shape(x, y, z);
+    return openTrapdoor || (traits & (DOOR | SHELF)) != 0 ? AxisAlignedBB() : _shapeOf(block, x, y, z);
 }
 
 bool NodeEvaluator::_isHanging(int32_t x, int32_t y, int32_t z) {
@@ -216,13 +257,15 @@ NodeEvaluator::Span NodeEvaluator::_span(const Vector3i &at) {
 
     const int32_t reach = (int32_t) std::ceil(mHeight);
     Span span{-FLT_MAX, FLT_MAX};
-    const AxisAlignedBB own = _obstacle(at.x, at.y, at.z);
+    const AxisAlignedBB own = (known.mTraits & AIR) != 0 ? AxisAlignedBB() : _obstacle(at.x, at.y, at.z);
     const bool hanging = !own.isEmpty() && _isHanging(at.x, at.y, at.z);
 
     if (hanging) {
         span.mCeiling = own.mMinY;
     } else {
         for (int32_t up = 1; up <= reach; ++up) {
+            if (isAir(at.x, at.y + up, at.z))
+                continue;
             const AxisAlignedBB above = _obstacle(at.x, at.y + up, at.z);
             if (above.isEmpty())
                 continue;
@@ -235,6 +278,8 @@ NodeEvaluator::Span NodeEvaluator::_span(const Vector3i &at) {
         span.mFloor = own.mMaxY;
     } else {
         for (int32_t down = 1; down <= reach; ++down) {
+            if (isAir(at.x, at.y - down, at.z))
+                continue;
             const AxisAlignedBB below = _obstacle(at.x, at.y - down, at.z);
             if (below.isEmpty())
                 continue;
@@ -251,17 +296,17 @@ NodeEvaluator::Span NodeEvaluator::_span(const Vector3i &at) {
 
 // the game asks this of every block without a full height, air included: is there room for the mob between the
 // floors and the ceilings of the two columns. nullopt: nothing against it, the block itself decides
-std::optional<PathNodeType> NodeEvaluator::_roomType(const Vector3i &from, const Vector3i &at) {
+std::optional<PathNodeType> NodeEvaluator::_roomType(const Vector3i &from, const Vector3i &at, CachedBlock &block) {
     if (std::abs(at.x - from.x) > 1 || std::abs(at.z - from.z) > 1)
         return std::nullopt;
 
-    const AxisAlignedBB shape = _shape(at.x, at.y, at.z);
+    const AxisAlignedBB shape = _shapeOf(block, at.x, at.y, at.z);
     if (shape.mMaxY - shape.mMinY >= 1.0f)
         return std::nullopt;
 
     float rise = 0.0f;
     if (at.x != from.x || at.z != from.z) {
-        const Span there = _span(at);
+        const Span there = block.mHasSpan ? block.mSpan : _span(at);
         const Span here = _span(from);
         if (mHeight > std::min(there.mCeiling, here.mCeiling) - std::max(there.mFloor, here.mFloor))
             return PathNodeType::Blocked;
@@ -318,7 +363,12 @@ bool NodeEvaluator::_isNear(const Vector3i &at, uint32_t trait, int32_t radius, 
 }
 
 bool NodeEvaluator::isNearHarm(const Vector3i &at, bool sparesBreakable) {
-    return _isNear(at, HARMFUL, mReach, sparesBreakable);
+    if (const int8_t known = _block(at.x, at.y, at.z).mNearHarm[sparesBreakable]; known >= 0)
+        return known != 0;
+
+    const bool harmful = _isNear(at, HARMFUL, mReach, sparesBreakable);
+    _block(at.x, at.y, at.z).mNearHarm[sparesBreakable] = harmful ? 1 : 0;
+    return harmful;
 }
 
 bool NodeEvaluator::_isClimbable(const Vector3i &at, uint32_t traits) {
@@ -330,6 +380,10 @@ bool NodeEvaluator::_isClimbable(const Vector3i &at, uint32_t traits) {
 }
 
 PathNodeType NodeEvaluator::blockType(const Vector3i &from, const Vector3i &at, bool climbs) {
+    return _blockType(from, at, _block(at.x, at.y, at.z), climbs);
+}
+
+PathNodeType NodeEvaluator::_blockType(const Vector3i &from, const Vector3i &at, CachedBlock &block, bool climbs) {
     if (mHome.has_value()) {
         const float dx = (float) (at.x - mHome->x);
         const float dy = (float) (at.y - mHome->y);
@@ -338,12 +392,12 @@ PathNodeType NodeEvaluator::blockType(const Vector3i &from, const Vector3i &at, 
             return PathNodeType::Blocked;
     }
 
-    const uint32_t traits = _traits(at);
+    const uint32_t traits = block.mTraits;
     if ((traits & AVOIDED) != 0)
         return PathNodeType::Danger;
     if ((traits & HOT) != 0)
         return PathNodeType::Hot;
-    if (const std::optional<PathNodeType> room = _roomType(from, at))
+    if (const std::optional<PathNodeType> room = _roomType(from, at, block))
         return *room;
 
     if ((traits & AIR) != 0) {
@@ -420,8 +474,9 @@ PathNodeType NodeEvaluator::bodyType(const Vector3i &from, const Vector3i &node,
             for (int32_t dy = 0; dy < mUp; ++dy) {
                 const Vector3i offset(dx, dy, dz);
                 const Vector3i at = plus(node, offset);
-                covered |= (_traits(at) & covers) != 0;
-                const PathNodeType type = blockType(plus(from, offset), at, climbs);
+                CachedBlock &block = _block(at.x, at.y, at.z);
+                covered |= (block.mTraits & covers) != 0;
+                const PathNodeType type = _blockType(plus(from, offset), at, block, climbs);
                 if (type <= PathNodeType::Blocked)
                     return type;
                 lowest = std::min(lowest, type);
@@ -532,7 +587,7 @@ std::optional<PathNodeType> NodeEvaluator::swimType(const Vector3i &from, const 
             for (int32_t dy = 0; dy < mUp; ++dy) {
                 const Vector3i offset(dx, dy, dz);
                 const Vector3i at = plus(node, offset);
-                if (_roomType(plus(from, offset), at).has_value())
+                if (_roomType(plus(from, offset), at, _block(at.x, at.y, at.z)).has_value())
                     return std::nullopt;
                 // a breacher's back may be out of the water
                 const bool emerged = mOptions->mCanBreach && dy > 0 && isAir(at.x, at.y, at.z);

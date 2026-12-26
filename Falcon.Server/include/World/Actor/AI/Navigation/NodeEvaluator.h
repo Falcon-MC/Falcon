@@ -9,11 +9,13 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 class Actor;
 class BlockState;
 class Level;
+class LevelChunk;
 
 // what a mob finds at a node: a node is the low corner of the blocks its body fills;
 // lookups cached per search: A* revisits the same blocks
@@ -102,6 +104,8 @@ private:
         Span mSpan;
         bool mHasShape;
         bool mHasSpan;
+        // isNearHarm by sparesBreakable: -1 until asked
+        int8_t mNearHarm[2];
     };
 
     static constexpr uint32_t CACHE_CAPACITY = 16384;
@@ -114,9 +118,19 @@ private:
         return _block(at.x, at.y, at.z).mTraits;
     }
 
-    uint32_t _classify(const BlockState &state, int32_t x, int32_t y, int32_t z) const;
+    uint32_t _classify(const BlockState &state, int32_t x, int32_t y, int32_t z);
 
-    AxisAlignedBB _shape(int32_t x, int32_t y, int32_t z);
+    // as Level::peekBlockPtr, the chunk kept from one block to the next
+    const BlockState *_stateAt(int32_t x, int32_t y, int32_t z, int layer);
+
+    const AxisAlignedBB &_shapeOf(CachedBlock &block, int32_t x, int32_t y, int32_t z);
+
+    AxisAlignedBB _shape(int32_t x, int32_t y, int32_t z) {
+        return _shapeOf(_block(x, y, z), x, y, z);
+    }
+
+    // the shape a state has wherever it stands
+    AxisAlignedBB _relativeShape(const BlockState &state);
 
     // the shape, empty for a door
     AxisAlignedBB _shapeWithoutDoor(int32_t x, int32_t y, int32_t z);
@@ -129,7 +143,10 @@ private:
 
     Span _span(const Vector3i &at);
 
-    std::optional<PathNodeType> _roomType(const Vector3i &from, const Vector3i &at);
+    // block: the one at `at`, not to be read after another lookup
+    std::optional<PathNodeType> _roomType(const Vector3i &from, const Vector3i &at, CachedBlock &block);
+
+    PathNodeType _blockType(const Vector3i &from, const Vector3i &at, CachedBlock &block, bool climbs);
 
     bool _isPathable(const Vector3i &from, const Vector3i &at, uint32_t traits);
 
@@ -141,6 +158,12 @@ private:
     PathNodeType _startType(const Vector3i &at);
 
     Level *mLevel = nullptr;
+    // for one search: the last chunk read, and a state of the second layer known to hold no water
+    const LevelChunk *mChunk = nullptr;
+    int32_t mChunkX = 0;
+    int32_t mChunkZ = 0;
+    const BlockState *mDryLayer = nullptr;
+    std::vector<std::pair<const BlockState *, AxisAlignedBB>> mStateShapes;
     const Actor *mActor = nullptr;
     const PathOptions *mOptions = nullptr;
     Vector3f mPosition;
