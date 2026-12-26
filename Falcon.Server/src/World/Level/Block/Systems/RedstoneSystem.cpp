@@ -817,12 +817,19 @@ namespace {
             if (!subChunk.paletteMatches(SubChunk::PaletteQuery::Circuit, hasCircuitKind))
                 continue;
 
+            // ordinary blocks repeat in the palette, even in a section with a circuit
+            const BlockState *rejected = nullptr;
             for (int x = 0; x < 16; ++x) {
                 for (int z = 0; z < 16; ++z) {
                     for (int y = 0; y < 16; ++y) {
                         const BlockState &state = subChunk.getBlock(x, y, z);
-                        if (!hasCircuitKind(state))
+                        if (&state == rejected)
                             continue;
+                        if (!hasCircuitKind(state)) {
+                            rejected = &state;
+                            continue;
+                        }
+                        rejected = nullptr;
                         const Vector3i position(chunk.getX() * 16 + x,
                                                 (section + LevelChunk::LOWEST_SUB_CHUNK_Y) * 16 + y,
                                                 chunk.getZ() * 16 + z);
