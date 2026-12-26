@@ -2,11 +2,13 @@
 
 #include "World/Level/Block/BlockState.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 class Block;
 
@@ -18,13 +20,28 @@ public:
     static BlockStateSet ofBlocks(const std::function<bool(const Block &)> &matches);
 
     bool contains(const BlockState &state) const {
-        return mHashes.count(state.getHash()) != 0;
+        const int32_t hash = state.getHash();
+        if (hash == 0)
+            return mHasZero;
+        if (mTable.empty())
+            return false;
+
+        const std::size_t mask = mTable.size() - 1;
+        std::size_t slot = (uint32_t) hash & mask;
+        while (mTable[slot] != 0) {
+            if (mTable[slot] == hash)
+                return true;
+            slot = (slot + 1) & mask;
+        }
+        return false;
     }
 
 private:
     BlockStateSet() = default;
 
-    void _add(const std::string &identifier);
+    static void _add(std::unordered_set<int32_t> &hashes, const std::string &identifier);
+    void _build(const std::unordered_set<int32_t> &hashes);
 
-    std::unordered_set<int32_t> mHashes;
+    std::vector<int32_t> mTable;
+    bool mHasZero = false;
 };
