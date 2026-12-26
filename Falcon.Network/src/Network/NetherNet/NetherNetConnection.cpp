@@ -333,7 +333,16 @@ namespace nethernet {
     }
 
     NetworkPeer::NetworkStatus Connection::getNetworkStatus() const {
-        return NetworkStatus();
+        NetworkStatus status;
+        if (mPeerConnection == nullptr)
+            return status;
+
+        // already an average; the client may hold back the answer it is read from: a little longer than the way itself
+        if (const auto roundTrip = mPeerConnection->rtt()) {
+            status.mCurrentPing = (int) roundTrip->count();
+            status.mAveragePing = status.mCurrentPing;
+        }
+        return status;
     }
 
     bool Connection::areChannelsReady() const {
