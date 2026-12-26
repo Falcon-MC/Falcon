@@ -281,7 +281,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerActio
         }
         case PlayerActionType::StopItemUseOn: {
             const Vector3i &position = packet.mBlockPosition;
-            if (getLevelFor(*player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+            if (BlockActionHandler::canInteractWithBlock(*player, position)
+                && getLevelFor(*player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
                 mScriptEngine.onItemStopUseOn(*player, position);
             return;
         }
