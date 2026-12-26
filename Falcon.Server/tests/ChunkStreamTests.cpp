@@ -324,7 +324,6 @@ namespace {
         require(player.getSentChunks().contains(centre), "the chunk was not sent after it loaded again");
     }
 
-    // a player crossing chunks while some wait to be sent: each one goes out once
     // a player joining alone leaves the others their chunks; only a crowd takes them for its spawn
     void onlyACrowdJoiningSlowsTheOthers() {
         ServerNetworkHandler owner("Join burst", "", 100);
@@ -344,6 +343,7 @@ namespace {
         require(!owner.isJoinBurst(), "a player with its spawn chunks still slowed the others");
     }
 
+    // a player crossing chunks while some wait to be sent: each one goes out once
     void flyingSendsEachChunkOnce() {
         ServerNetworkHandler owner("Chunk stream", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
