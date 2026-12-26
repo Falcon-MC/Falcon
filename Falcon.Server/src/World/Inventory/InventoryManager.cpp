@@ -24,6 +24,7 @@
 #include "World/Item/BucketItem.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentHelper.h"
+#include "World/Item/FishingRodItem.h"
 #include "World/Item/FurnaceExperience.h"
 #include "World/Item/ItemData.h"
 #include "World/Inventory/CraftingManager.h"
@@ -484,9 +485,10 @@ namespace {
             return 50;
         if (id == "minecraft:stick")
             return 100;
-        if (id == "minecraft:bowl" || id == "minecraft:bow")
+        if (id == "minecraft:bowl" || id == "minecraft:bow" || FishingRodItem::matches(id))
             return 200;
-        if (id.find("_boat") != std::string::npos)
+        const auto &tags = CraftingRecipeTable::getItemTags(id);
+        if (std::find(tags.begin(), tags.end(), "minecraft:boat") != tags.end())
             return 1200;
         if (id == "minecraft:wooden_sword" || id == "minecraft:wooden_pickaxe" || id == "minecraft:wooden_axe"
             || id == "minecraft:wooden_shovel" || id == "minecraft:wooden_hoe")

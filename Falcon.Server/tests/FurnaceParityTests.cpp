@@ -78,6 +78,15 @@ namespace {
                 "ordinary planks stopped burning");
         require(InventoryManager::getFuelTime(fixture.mOwner.createItemStack("minecraft:coal", 1)) == 1600,
                 "coal's normal duration changed");
+        for (const char *id: {"minecraft:oak_boat", "minecraft:bamboo_raft", "minecraft:bamboo_chest_raft"}) {
+            const ItemStack boat = fixture.mOwner.createItemStack(id, 1);
+            require(InventoryManager::getFuelTime(boat) == 1200 && fixture.mFurnace->getInventory().canHoldInSlot(1, boat),
+                    std::string(id) + " did not count as six items of fuel");
+        }
+        fixture.load("minecraft:raw_iron", "minecraft:fishing_rod", 2);
+        fixture.tick(201);
+        require(fixture.outputCount() == 1 && fixture.mFurnace->mBurnTime == 0,
+                "a fishing rod did not smelt exactly one item");
     }
 
     void drySponge() {
