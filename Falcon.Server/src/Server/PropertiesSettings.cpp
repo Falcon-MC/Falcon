@@ -215,6 +215,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "packets one client may send per second before it is disconnected, 0 for no limit"},
             {"max-commands-per-second", "10", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "commands one player may run per second, 0 for no limit"},
+            {"disabled-commands", "", PropertyKind::String, 0, 0, nullptr,
+             "commands closed to players who are not operators, comma separated; me,tell stops the messages sent "
+             "outside the chat"},
             {"max-chat-messages-per-second", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "chat messages one player may send per second, 0 for no limit"},
             {"max-form-responses-per-second", "20", PropertyKind::Int, 0, UNBOUNDED, nullptr,
@@ -380,6 +383,7 @@ void PropertiesSettings::_resolveTickSettings() {
     mPredictedKnockback = getBool("experimental-predicted-knockback");
     mPlayerTickThrottledInputBatchSize = getInt("player-tick-throttled-input-batch-size");
     mPlayerTickThrottledMaxTickCredits = getInt("player-tick-throttled-max-tick-credits");
+    mDisabledCommands = _getList("disabled-commands");
 }
 
 void PropertiesSettings::_resolveMovementSettings() {
@@ -395,8 +399,12 @@ void PropertiesSettings::_resolveMovementSettings() {
 }
 
 std::vector<std::string> PropertiesSettings::getAutoloadWorlds() const {
+    return _getList("worlds-autoload");
+}
+
+std::vector<std::string> PropertiesSettings::_getList(const std::string &key) const {
     std::vector<std::string> names;
-    std::stringstream list(getString("worlds-autoload"));
+    std::stringstream list(getString(key));
     std::string name;
     while (std::getline(list, name, ',')) {
         const size_t first = name.find_first_not_of(" \t");

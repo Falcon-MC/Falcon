@@ -74,6 +74,11 @@ public:
         return false;
     }
 
+    // whether a text of this origin may go to other players; only one typed by a client has limits, which can cut it
+    virtual bool acceptsMessage(std::string &) {
+        return true;
+    }
+
     // error output; only origins with a client tell it apart
     virtual void sendError(const std::string &message);
 };

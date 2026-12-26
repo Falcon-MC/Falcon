@@ -46,6 +46,13 @@ public:
 
     Level *getLevel() override;
 
+    // the client typed the command: what it sends to other players keeps to the limits of the chat
+    void limitMessages() {
+        mLimitsMessages = true;
+    }
+
+    bool acceptsMessage(std::string &message) override;
+
     const CommandOriginData &getOriginData() const {
         return mOrigin;
     }
@@ -66,6 +73,7 @@ private:
 
     void _collect(std::string text, std::vector<std::string> parameters, bool error);
 
+    bool mLimitsMessages = false;
     bool mCollecting = false;
     std::vector<CollectedMessage> mCollected;
 

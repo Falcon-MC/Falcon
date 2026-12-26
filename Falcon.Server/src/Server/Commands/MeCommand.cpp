@@ -27,15 +27,19 @@ bool MeCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
         return false;
     }
 
-    const std::string action = joinArguments(arguments, 0);
+    std::string action = joinArguments(arguments, 0);
     if (action.empty()) {
         sendUsageError(sender);
         return false;
     }
 
+    if (!sender.acceptsMessage(action))
+        return false;
+
     const std::string senderName = sender.getSenderName();
 
-    mHandler.broadcastTranslation("chat.type.emote", {senderName, action});
+    // the same in every language, and plain text: a client reads the parameters of a translation as more than that
+    mHandler.broadcastSystemMessage("* " + senderName + " " + action);
 
     if (!sender.isPlayer())
         sender.sendTranslation("chat.type.emote", {senderName, action});

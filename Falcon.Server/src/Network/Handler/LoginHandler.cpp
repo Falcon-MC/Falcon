@@ -1705,7 +1705,8 @@ void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlay
         const auto group = permissions.commandPermission(player, *command);
         const CommandPermission effective =
                 std::max(player.getCommandPermission(), permissions.groupLevelGrant(player));
-        if (!group.value_or(effective >= command->getRequiredPermission()))
+        if (!group.value_or(effective >= command->getRequiredPermission()
+                            && !owner.isCommandDisabledFor(player, *command)))
             continue;
 
         CommandData data;

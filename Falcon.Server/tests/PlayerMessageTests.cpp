@@ -1,0 +1,158 @@
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/CommandRequestPacket.h"
+#include "Protocol/Packets/TextPacket.h"
+#include "Server/Commands/CommandMap.h"
+#include "Server/Commands/PlayerCommandOrigin.h"
+#include "Server/PropertiesSettings.h"
+#include "Server/ServerPaths.h"
+#include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+    void require(bool condition, const std::string &message) {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    // Sam types commands, Alex reads
+    struct MessageFixture {
+        ServerNetworkHandler mOwner{"Player messages", "", 1};
+        ServerPlayer *mSam = nullptr;
+        ServerPlayer *mAlex = nullptr;
+        std::vector<TextPacket> mRead;
+
+        explicit MessageFixture(const std::filesystem::path &directory, const std::string &properties = "") {
+            const std::filesystem::path path = directory / "messages.properties";
+            std::ofstream(path) << properties;
+            mOwner.setProperties(PropertiesSettings(path.string()));
+            mOwner.getWorlds().getDefault().getOverworld().insertChunk(LevelChunk(0, 0));
+            mSam = &addPlayer("Sam", 4301);
+            mAlex = &addPlayer("Alex", 4302);
+            mOwner.getNetworkHandler().setOutboundFilter([this](const NetworkIdentifier &id, std::string &data) {
+                ReadOnlyBinaryStream header(data);
+                unsigned char sender = 0, recipient = 0;
+                if (id != mAlex->getNetworkIdentifier()
+                    || Packet::peekId(header, sender, recipient) != MinecraftPacketIds::Text)
+                    return false;
+                ReadOnlyBinaryStream stream(data);
+                TextPacket text;
+                text.readHeader(stream);
+                text.read(stream, mOwner.getCodecContext());
+                mRead.push_back(text);
+                return false;
+            });
+        }
+
+        ~MessageFixture() {
+            mOwner.getNetworkHandler().setOutboundFilter(nullptr);
+        }
+
+        ServerPlayer &addPlayer(const std::string &name, uint64_t runtimeId) {
+            const NetworkIdentifier id("messages", runtimeId);
+            ServerPlayer &player = mOwner.getPlayers().try_emplace(id, id, runtimeId, &mOwner).first->second;
+            player.setName(name);
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(mOwner.getWorlds().getDefault().getOverworld());
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            return player;
+        }
+
+        void type(const std::string &command) {
+            CommandRequestPacket request;
+            request.mCommand = command;
+            request.handle(mSam->getNetworkIdentifier(), mOwner);
+        }
+    };
+
+    // the client shows a message as it was typed: nothing in it is left for the client to look up
+    void sentAsPlainText(const std::filesystem::path &directory) {
+        MessageFixture fixture(directory);
+        fixture.type("/tell Alex hi %1$s %commands.tell.description");
+        require(fixture.mRead.size() == 1, "the whisper did not reach Alex");
+        const TextPacket whisper = fixture.mRead[0];
+        require(whisper.mType == TextPacket::Type::Raw && !whisper.mNeedsTranslation && whisper.mParameters.empty(),
+                "the whisper was left for the client to translate");
+        require(whisper.mMessage.find("Sam") != std::string::npos
+                        && whisper.mMessage.find("hi %1$s %commands.tell.description") != std::string::npos,
+                "the whisper changed on its way: " + whisper.mMessage);
+
+        fixture.mRead.clear();
+        fixture.type("/me waves");
+        require(fixture.mRead.size() == 1, "the action did not reach Alex");
+        require(fixture.mRead[0].mType == TextPacket::Type::Raw && fixture.mRead[0].mMessage == "* Sam waves",
+                "the action changed on its way: " + fixture.mRead[0].mMessage);
+    }
+
+    void limitedLikeTheChat(const std::filesystem::path &directory) {
+        {
+            MessageFixture fixture(directory);
+            fixture.type("/tell Alex " + std::string(600, 'a'));
+            fixture.type("/me " + std::string(600, 'a'));
+            require(fixture.mRead.empty(), "a message past the longest chat message was sent");
+        }
+        {
+            MessageFixture fixture(directory, "max-chat-messages-per-second=1\n");
+            for (int i = 0; i < 4; ++i) {
+                fixture.type("/tell Alex hi");
+                fixture.type("/me waves");
+            }
+            require(!fixture.mRead.empty() && fixture.mRead.size() < 8,
+                    "whispers and actions went past the chat's rate");
+        }
+        {
+            // a plugin or a script that runs the command for the player has no limit
+            MessageFixture fixture(directory, "max-chat-messages-per-second=1\n");
+            PlayerCommandOrigin origin(fixture.mOwner, *fixture.mSam, CommandOriginData());
+            for (int i = 0; i < 8; ++i)
+                fixture.mOwner.getCommands().dispatch(origin, "tell Alex hi");
+            require(fixture.mRead.size() == 8, "a whisper of the server itself was dropped");
+        }
+    }
+
+    void disabledCommands(const std::filesystem::path &directory) {
+        MessageFixture fixture(directory, "disabled-commands=me, w\n");
+        fixture.type("/me waves");
+        fixture.type("/tell Alex hi");
+        fixture.type("/msg Alex hi");
+        require(fixture.mRead.empty(), "a disabled command still ran");
+
+        fixture.mSam->setOp(true);
+        fixture.type("/me waves");
+        require(fixture.mRead.size() == 1, "an operator could not use a disabled command");
+    }
+}
+
+int main() {
+    const std::filesystem::path originalRoot = ServerPaths::getRoot();
+    const std::filesystem::path directory =
+            std::filesystem::temp_directory_path()
+            / ("falcon-messages-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
+    try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
+        sentAsPlainText(directory);
+        limitedLikeTheChat(directory);
+        disabledCommands(directory);
+        std::cout << "player message checks passed\n";
+    } catch (const std::exception &error) {
+        std::cout << error.what() << '\n';
+        result = 1;
+    }
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
+}

@@ -708,17 +708,13 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const TextPacket 
     if (player == nullptr || !player->isSpawned())
         return;
 
-    if (packet.mType != TextPacket::Type::Chat || !_allowPacket(id, RateLimitedPacket::Chat))
+    if (packet.mType != TextPacket::Type::Chat)
         return;
 
     player->markActive(mCurrentTick);
 
-    const std::string message = packet.mMessage.substr(0, packet.mMessage.find('\n'));
-    if (message.find_first_not_of(" \t\r") == std::string::npos)
-        return;
-
-    const int maxLength = mProperties.getMaxChatMessageLength();
-    if (maxLength > 0 && message.size() > (size_t) maxLength)
+    std::string message = packet.mMessage;
+    if (!acceptsPlayerMessage(*player, message))
         return;
 
     ChatHandler::broadcastChat(*this, *player, message);
@@ -979,6 +975,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const CommandRequ
     }
 
     PlayerCommandOrigin sender(*this, *player, packet.mOrigin);
+    sender.limitMessages();
     sender.collectOutput();
     sender.sendCollectedOutput(mCommands.dispatch(sender, commandLine));
 }

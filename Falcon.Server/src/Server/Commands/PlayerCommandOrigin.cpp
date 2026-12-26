@@ -38,6 +38,10 @@ void PlayerCommandOrigin::sendError(const std::string &message) {
     mHandler.sendCommandOutput(mPlayer, mOrigin, message, false);
 }
 
+bool PlayerCommandOrigin::acceptsMessage(std::string &message) {
+    return !mLimitsMessages || mHandler.acceptsPlayerMessage(mPlayer, message);
+}
+
 void PlayerCommandOrigin::_collect(std::string text, std::vector<std::string> parameters, bool error) {
     CollectedMessage collected;
     collected.mMessage.mMessageId = std::move(text);
@@ -76,6 +80,8 @@ bool PlayerCommandOrigin::canExecuteCommand(const Command &command) const {
     auto &permissions = mHandler.getPluginManager().getPermissions();
     if (const auto group = permissions.commandPermission(mPlayer, command))
         return *group;
+    if (mHandler.isCommandDisabledFor(mPlayer, command))
+        return false;
     if (command.managesServer())
         return CommandOrigin::canExecuteCommand(command);
     // a falcon.level.<rank> node raises the rank: each rank is the parent of its commands

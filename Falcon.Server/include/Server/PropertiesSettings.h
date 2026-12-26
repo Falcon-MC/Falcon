@@ -340,6 +340,10 @@ public:
         return getInt("max-movement-packets-per-second");
     }
 
+    const std::vector<std::string> &getDisabledCommands() const {
+        return mDisabledCommands;
+    }
+
     int getMaxChatMessageLength() const {
         return getInt("max-chat-message-length");
     }
@@ -411,6 +415,8 @@ private:
 
     static bool _isValidValue(const PropertyDefinition &definition, const std::string &value);
 
+    std::vector<std::string> _getList(const std::string &key) const;
+
     void _validate();
 
     void _resolveMovementSettings();
@@ -429,6 +435,7 @@ private:
     bool mMovementSimulation = false;
     bool mPredictedKnockback = false;
     bool mServerAuthoritativeMovementStrict = false;
+    std::vector<std::string> mDisabledCommands;
     std::unordered_map<std::string, std::string> mProperties;
     std::vector<std::string> mInvalid;
 };

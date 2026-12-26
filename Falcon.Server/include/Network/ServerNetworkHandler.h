@@ -48,6 +48,7 @@ class BlockState;
 class ChunkEncodeAhead;
 class ChunkPacketCache;
 class ClientProbeTracker;
+class Command;
 class CommandBlockUpdatePacket;
 class CommandMap;
 class CommandOrigin;
@@ -895,6 +896,12 @@ public:
 
     void sendCommandOutput(ServerPlayer &player, const CommandOriginData &origin, const std::string &key,
                            const std::vector<std::string> &parameters);
+
+    // a message a client typed for other players, cut to its first line; false when it goes past the chat's limits
+    bool acceptsPlayerMessage(const ServerPlayer &player, std::string &message);
+
+    // disabled-commands, which operators are free of
+    bool isCommandDisabledFor(const ServerPlayer &player, const Command &command) const;
 
     void broadcastSystemMessage(const std::string &message);
 

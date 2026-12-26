@@ -3,6 +3,7 @@
 #include "Core/Event/EventBus.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/Localization.h"
 
 TellCommand::TellCommand(ServerNetworkHandler &handler)
         : Command("tell", "commands.tell.description", "/tell <target> <message>", {"msg", "w"}), mHandler(handler) {}
@@ -30,7 +31,7 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         return false;
     }
 
-    const std::string message = joinArguments(arguments, 1);
+    std::string message = joinArguments(arguments, 1);
     if (message.empty()) {
         sendUsageError(sender);
         return false;
@@ -41,6 +42,9 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         sender.sendTranslation("commands.generic.noTargetMatch", {});
         return false;
     }
+
+    if (!sender.acceptsMessage(message))
+        return false;
 
     ServerPlayer *self = sender.asPlayer();
     const std::string senderName = sender.getSenderName();
@@ -63,7 +67,9 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
             continue;
         }
 
-        target->sendTranslation("commands.message.display.incoming", {senderName, message});
+        // translated here: a client reads the parameters of a translation as more than plain text
+        target->sendMessage(Localization::getInstance().translate(
+                target->getLocale(), "commands.message.display.incoming", {senderName, message}));
         sender.sendTranslation("commands.message.display.outgoing", {target->getName(), message});
         delivered = true;
     }

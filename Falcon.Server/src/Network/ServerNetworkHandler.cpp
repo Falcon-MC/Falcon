@@ -20,6 +20,7 @@
 #include "World/Actor/RideSystem.h"
 #include "Core/Math/MathConstants.h"
 
+#include "Server/Commands/Command.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/BlockNetworkIdTable.h"
@@ -2873,6 +2874,30 @@ void ServerNetworkHandler::_addToPlayerList(ServerPlayer &player) {
 
 void ServerNetworkHandler::_removeFromPlayerList(ServerPlayer &player) {
     LoginHandler::removeFromPlayerList(*this, player);
+}
+
+bool ServerNetworkHandler::acceptsPlayerMessage(const ServerPlayer &player, std::string &message) {
+    if (!_allowPacket(player.getNetworkIdentifier(), RateLimitedPacket::Chat))
+        return false;
+
+    message = message.substr(0, message.find('\n'));
+    if (message.find_first_not_of(" \t\r") == std::string::npos)
+        return false;
+
+    const int maxLength = mProperties.getMaxChatMessageLength();
+    return maxLength <= 0 || message.size() <= (size_t) maxLength;
+}
+
+bool ServerNetworkHandler::isCommandDisabledFor(const ServerPlayer &player, const Command &command) const {
+    if (player.getCommandPermission() > CommandPermission::Any)
+        return false;
+
+    const std::vector<std::string> &aliases = command.getAliases();
+    for (const std::string &name: mProperties.getDisabledCommands()) {
+        if (name == command.getName() || std::find(aliases.begin(), aliases.end(), name) != aliases.end())
+            return true;
+    }
+    return false;
 }
 
 void ServerNetworkHandler::broadcastSystemMessage(const std::string &message) {
