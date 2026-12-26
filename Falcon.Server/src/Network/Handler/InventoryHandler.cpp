@@ -43,6 +43,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
+#include "Server/PlayerAccess.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/ContainerClosePacket.h"
 #include "Protocol/Packets/CraftingEventPacket.h"
@@ -991,7 +992,7 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
 }
 
 void InventoryHandler::useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer &player) {
-    if (player.isDead() || player.isSpectator())
+    if (player.isDead() || player.isSpectator() || PlayerAccess::isVisitor(owner, player))
         return;
 
     const ItemStack held = player.getInventory().getItemInHand();

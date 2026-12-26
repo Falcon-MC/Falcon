@@ -1,6 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Network/ServerNetworkHandlerState.h"
 
+#include "Server/PlayerAccess.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -403,6 +404,13 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         const Item *itemType = VanillaItems::fromIdentifier(heldItem.mDefinition->getIdentifier());
         if (itemType != nullptr && _equipHeldArmor(player, *itemType))
             return;
+
+        // a visitor eats, drinks and dresses: no bow, no throw, no fishing rod
+        if (PlayerAccess::isVisitor(*this, player) && !isConsumable(heldItem)) {
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
+                                                  player.getInventory().getSelectedSlot());
+            return;
+        }
 
         const CustomItemDefinition *pack = customItemOf(heldItem);
         int32_t drawDuration = 0;
