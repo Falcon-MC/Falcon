@@ -142,17 +142,28 @@ namespace {
     // a vein loses the faces it lays on sculk with; with none left it is gone, and the water it held comes back
     // to its block
     void dischargeVein(SculkWorld &world, const Vector3i &position) {
-        for (int32_t face: SPREAD_ORDER) {
+        const auto readFaces = [&] {
             const BlockState &state = world.getBlock(position);
-            if (state.mName != BlockNames::SCULK_VEIN || !SculkBehaviours::hasFace(state, face))
+            return state.mName == BlockNames::SCULK_VEIN ? state.mStates.getInt(STATE_FACES, 0) : 0;
+        };
+        int32_t bits = 0;
+        bool refresh = true;
+        for (int32_t face: SPREAD_ORDER) {
+            if (refresh) {
+                bits = readFaces();
+                if (bits == 0)
+                    return;
+                refresh = false;
+            }
+            const int32_t bit = SculkBehaviours::faceBit(face);
+            if ((bits & bit) == 0 || world.getBlock(add(position, faceStep(face))).mName != BlockNames::SCULK)
                 continue;
-            if (world.getBlock(add(position, faceStep(face))).mName != BlockNames::SCULK)
-                continue;
-            const int32_t bits = state.mStates.getInt(STATE_FACES, 0) & ~SculkBehaviours::faceBit(face);
+            bits &= ~bit;
             if (bits == 0)
                 world.setBlock(position, BlockState(BlockNames::AIR));
             else
                 world.setBlock(position, veinWith(bits));
+            refresh = true;
         }
     }
 
