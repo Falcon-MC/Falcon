@@ -59,7 +59,7 @@ namespace {
         Fixture fixture;
         for (const char *family: {"crimson", "warped"}) {
             for (const char *part: {"planks", "stem", "hyphae", "slab", "stairs", "door", "trapdoor",
-                                    "button", "pressure_plate", "fence", "fence_gate"}) {
+                                    "button", "pressure_plate", "fence", "fence_gate", "sign", "hanging_sign"}) {
                 const std::string identifier = std::string("minecraft:") + family + "_" + part;
                 ItemStack item = fixture.mOwner.createItemStack(identifier, 1);
                 require(!item.isAir(), "missing test item " + identifier);
@@ -76,6 +76,9 @@ namespace {
                 "a furnace consumed nether wood or cooked with it");
         require(InventoryManager::getFuelTime(fixture.mOwner.createItemStack("minecraft:oak_planks", 1)) == 300,
                 "ordinary planks stopped burning");
+        require(InventoryManager::getFuelTime(fixture.mOwner.createItemStack("minecraft:oak_sign", 1)) == 200
+                        && InventoryManager::getFuelTime(fixture.mOwner.createItemStack("minecraft:oak_hanging_sign", 1)) == 800,
+                "ordinary and hanging oak signs did not burn for one and four items respectively");
         require(InventoryManager::getFuelTime(fixture.mOwner.createItemStack("minecraft:coal", 1)) == 1600,
                 "coal's normal duration changed");
         for (const char *id: {"minecraft:oak_boat", "minecraft:bamboo_raft", "minecraft:bamboo_chest_raft"}) {

@@ -501,6 +501,8 @@ namespace {
                 || id.find("_hyphae") != std::string::npos || id.find("_mosaic") != std::string::npos
                 || id == "minecraft:wood"))
             return 300;
+        if (std::find(tags.begin(), tags.end(), "minecraft:hanging_sign") != tags.end())
+            return isWoodLike(id) ? 800 : 0;
         if (isWoodLike(id) && id.find("_sign") != std::string::npos)
             return 200;
         if (isWoodLike(id) && id.find("_door") != std::string::npos)
@@ -520,7 +522,7 @@ namespace {
             || id == "minecraft:fletching_table" || id == "minecraft:smithing_table" || id == "minecraft:chest"
             || id == "minecraft:trapped_chest" || id == "minecraft:barrel" || id == "minecraft:jukebox"
             || id == "minecraft:noteblock" || id == "minecraft:daylight_detector" || id == "minecraft:banner"
-            || id.find("_banner") != std::string::npos || id.find("_hanging_sign") != std::string::npos)
+            || id.find("_banner") != std::string::npos)
             return 300;
         return 0;
     }
