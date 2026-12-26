@@ -26,6 +26,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
@@ -5131,12 +5132,20 @@ namespace {
         // spheres inside a later, larger one are dropped
         thread_local std::vector<const Sphere *> kept;
         kept.clear();
+        float largest = 0.0f;
+        for (const Sphere &sphere: spheres)
+            largest = std::max(largest, sphere.mRadius);
         float maxRadiusSquared = 0.0f;
         for (size_t i = 0; i < spheres.size(); i++) {
             const Sphere &sphere = spheres[i];
             bool inside = false;
             for (size_t j = i + 1; j < spheres.size() && !inside; j++) {
                 const Sphere &other = spheres[j];
+                // centres are monotone on each axis, even where float coordinates repeat
+                const float distanceX = std::fabs(other.mX - sphere.mX);
+                const float distanceZ = std::fabs(other.mZ - sphere.mZ);
+                if (std::max(distanceX, distanceZ) > largest)
+                    break;
                 if (!(sphere.mRadius <= other.mRadius))
                     continue;
 
@@ -5173,7 +5182,7 @@ namespace {
 
         // built once per thread and block: a vein is tried hundreds of times a chunk. keyed by the block, not the
         // definition: the nether veins build theirs on the stack, one address for every ore
-        thread_local std::unordered_map<Block (*)(), BlockState> placedStates;
+        thread_local std::unordered_map<Block (*)(), const BlockState *> placedStates;
         thread_local std::vector<const BlockState *> states;
         states.clear();
         for (const ReplaceRule &rule: ore.mRules) {
@@ -5183,13 +5192,40 @@ namespace {
             }
             auto found = placedStates.find(rule.mPlaces);
             if (found == placedStates.end())
-                found = placedStates.emplace(rule.mPlaces, rule.mPlaces().toBlockState()).first;
-            states.push_back(&found->second);
+                found = placedStates.emplace(rule.mPlaces, SubChunk::intern(rule.mPlaces().toBlockState())).first;
+            states.push_back(found->second);
         }
 
+        // adding the squared y distance can only put a block farther from the sphere
+        struct Slice {
+            float mX2;
+            float mZ;
+            float mY;
+            float mRadiusSquared;
+        };
+        struct Column {
+            float mX2;
+            float mZ2;
+            float mY;
+            float mRadiusSquared;
+        };
+        thread_local std::vector<Slice> slices;
+        thread_local std::vector<Column> columns;
+        slices.resize(kept.size());
+        columns.resize(kept.size());
+        const BlockState *previous = nullptr;
+        const BlockState *replacement = nullptr;
         bool placed = false;
         float centerX = static_cast<float>(minX) + 0.5f;
         for (int32_t blockX = minX; blockX <= maxX; blockX++, centerX += 1.0f) {
+            size_t sliceCount = 0;
+            for (const Sphere *sphere: kept) {
+                const float dx = centerX - sphere->mX;
+                if (dx * dx < sphere->mRadiusSquared)
+                    slices[sliceCount++] = {dx * dx, sphere->mZ, sphere->mY, sphere->mRadiusSquared};
+            }
+            if (sliceCount == 0)
+                continue;
             const float flatAlongX = flatX * (centerX - startX);
             const float alongFromX = (centerX - startX) * directionX;
             float centerZ = static_cast<float>(minZ) + 0.5f;
@@ -5201,6 +5237,15 @@ namespace {
                 if (!(awayZ * awayZ + awayX * awayX <= maxRadiusSquared))
                     continue;
 
+                size_t columnCount = 0;
+                for (size_t j = 0; j < sliceCount; ++j) {
+                    const Slice &slice = slices[j];
+                    const float dz = centerZ - slice.mZ;
+                    if (dz * dz + slice.mX2 < slice.mRadiusSquared)
+                        columns[columnCount++] = {slice.mX2, dz * dz, slice.mY, slice.mRadiusSquared};
+                }
+                if (columnCount == 0)
+                    continue;
                 const float alongFromZ = offsetZ * directionZ;
                 float centerY = static_cast<float>(minY) + 0.5f;
                 for (int32_t blockY = minY; blockY <= maxY; blockY++, centerY += 1.0f) {
@@ -5212,13 +5257,21 @@ namespace {
                         continue;
 
                     bool inside = false;
-                    for (const Sphere *sphere: kept) {
-                        const float dx = centerX - sphere->mX;
-                        const float dz = centerZ - sphere->mZ;
-                        const float dy = centerY - sphere->mY;
-                        if (sphere->mRadiusSquared > dz * dz + (dy * dy + dx * dx)) {
-                            inside = true;
-                            break;
+                    if (columnCount == 1) {
+                        const Column &column = columns[0];
+                        const float dy = centerY - column.mY;
+                        inside = column.mRadiusSquared > column.mZ2 + (dy * dy + column.mX2);
+                    } else {
+                        // try the last hit first on the next layer
+                        for (size_t j = 0; j < columnCount; ++j) {
+                            const Column &column = columns[j];
+                            const float dy = centerY - column.mY;
+                            if (column.mRadiusSquared > column.mZ2 + (dy * dy + column.mX2)) {
+                                if (j != 0)
+                                    std::swap(columns[0], columns[j]);
+                                inside = true;
+                                break;
+                            }
                         }
                     }
 
@@ -5226,6 +5279,27 @@ namespace {
                         continue;
 
                     const BlockState &current = blocks.getBlockAt(blockX, blockY, blockZ);
+                    if (ore.mDiscardChanceOnAirExposure <= 0.0f) {
+                        if (previous != &current) {
+                            previous = &current;
+                            replacement = nullptr;
+                            for (size_t i = 0; i < ore.mRules.size(); ++i) {
+                                const ReplaceRule &rule = ore.mRules[i];
+                                if (!(rule.mPackState && rule.mMayReplace.empty())
+                                    && !contains(rule.mMayReplace, current))
+                                    continue;
+                                if (current.getHash() == states[i]->getHash() && current == *states[i])
+                                    continue;
+                                replacement = states[i];
+                                break;
+                            }
+                        }
+                        if (replacement != nullptr) {
+                            blocks.setBlockStateAt(blockX, blockY, blockZ, *replacement);
+                            placed = true;
+                        }
+                        continue;
+                    }
                     for (size_t index = 0; index < ore.mRules.size(); index++) {
                         const ReplaceRule &rule = ore.mRules[index];
                         if (!(rule.mPackState && rule.mMayReplace.empty()) && !contains(rule.mMayReplace, current))
