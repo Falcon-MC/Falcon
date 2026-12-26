@@ -493,6 +493,10 @@ int LiquidPhysicsSystem::_slopeDistance(LiquidMaterial self, const Vector3i &pos
 }
 
 int LiquidPhysicsSystem::_searchSlope(LiquidMaterial self, const Vector3i &position, int pass, int from) {
+    // the recursion stays within the slope search radius
+    const int32_t dx = position.x - mSearchOrigin.x + SEARCH_RADIUS;
+    const int32_t dz = position.z - mSearchOrigin.z + SEARCH_RADIUS;
+    auto &edges = mSlopeEdges[(size_t) dx * SEARCH_SIDE + (size_t) dz];
     const int maxPass = self == LiquidMaterial::Lava ? 2 : 4;
     int cost = 1000;
     for (int side = 0; side < 4; ++side) {
@@ -500,17 +504,23 @@ int LiquidPhysicsSystem::_searchSlope(LiquidMaterial self, const Vector3i &posit
             continue;
 
         const Vector3i next = offset(position, SPREAD_SIDES[side].x, 0, SPREAD_SIDES[side].z);
-        if (_isLiquidBlocking(next, position, SPREAD_SIDES[side].face))
-            continue;
+        SlopeEdge &edge = edges[side];
+        if (edge == SlopeEdge::Unknown) {
+            edge = SlopeEdge::Blocked;
+            if (!_isLiquidBlocking(next, position, SPREAD_SIDES[side].face)) {
+                const LiquidProperties liquid = _liquidPropertiesAt(next);
+                if (liquid.material != self || liquid.depth != 0) {
+                    edge = _isLiquidBlocking(offset(next, 0, -1, 0), position, LiquidFace::UP)
+                                   ? SlopeEdge::Flat
+                                   : SlopeEdge::Drop;
+                }
+            }
+        }
 
-        const LiquidProperties liquid = _liquidPropertiesAt(next);
-        if (liquid.material == self && liquid.depth == 0)
-            continue;
-
-        if (!_isLiquidBlocking(offset(next, 0, -1, 0), position, LiquidFace::UP))
+        if (edge == SlopeEdge::Drop)
             return pass;
 
-        if (pass < maxPass)
+        if (edge == SlopeEdge::Flat && pass < maxPass)
             cost = std::min(cost, _slopeDistance(self, next, pass + 1, side));
     }
     return cost;
@@ -624,6 +634,7 @@ void LiquidPhysicsSystem::_tickLiquid(const Vector3i &position, LiquidMaterial s
     mSearching = true;
     mSearchOrigin = position;
     ++mSearchStamp;
+    mSlopeEdges.fill({});
     for (int side = 0; side < 4; ++side) {
         costs[side] = 1000;
         const Vector3i neighbor = offset(position, SPREAD_SIDES[side].x, 0, SPREAD_SIDES[side].z);

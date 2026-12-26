@@ -210,6 +210,8 @@ private:
         int16_t mCost = 0;
     };
 
+    enum class SlopeEdge : uint8_t { Unknown, Blocked, Flat, Drop };
+
     struct SolidifyCheck {
         Vector3i position;
         Vector3i neighbor;
@@ -275,6 +277,7 @@ private:
     uint32_t mSearchStamp = 0;
     std::array<SearchSlot, 2 * SEARCH_SIDE * SEARCH_SIDE * 2> mSearchCache;
     std::array<SlopeSlot, SEARCH_SIDE * SEARCH_SIDE * SLOPE_PASSES * 4> mSlopeCache;
+    std::array<std::array<SlopeEdge, 4>, SEARCH_SIDE * SEARCH_SIDE> mSlopeEdges{};
     BlockTickingQueue mTicks;
     BlockTickingQueue mRandomTicks;
     std::vector<LiquidChange> mChanges;
