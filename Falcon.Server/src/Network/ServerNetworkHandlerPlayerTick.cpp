@@ -321,7 +321,6 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     PostImpulseFallDamageSystem::tick(*this, player);
     GlidingCollisionDamageSystem::tick(*this, player);
     BlockContactSystem::tick(*this, player);
-    player.keepPreviousPosition();
 
     const bool fireTickDamage = !player.isDead() && player.tickFire();
 

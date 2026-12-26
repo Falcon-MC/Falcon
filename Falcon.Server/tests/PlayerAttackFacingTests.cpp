@@ -17,11 +17,22 @@
 #include "World/Level/WorldManager.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+class MovementInputProbe {
+public:
+    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick) {
+        owner.mCurrentTick = tick;
+        player.setLastChunkPosition((int32_t) std::floor(player.getPosition().x) >> 4,
+                                    (int32_t) std::floor(player.getPosition().z) >> 4);
+        owner._tickPlayer(player);
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -148,7 +159,11 @@ namespace {
         player.setPosition(Vector3f(8.5f, 64.0f, z + step));
 
         const float health = pig->getHealth();
-        VanillaItems::fromIdentifier("minecraft:iron_spear")->onUsingTick(owner, player, spear, elapsedTicks);
+        // a whole tick: the speed is lost when something before the charge forgets where the player came from
+        const int64_t tick = 1000;
+        owner.startItemUse(player, spear, 0);
+        player.setItemUseStartTick(tick - elapsedTicks);
+        MovementInputProbe::step(owner, player, tick);
         return pig->getHealth() < health;
     }
 
