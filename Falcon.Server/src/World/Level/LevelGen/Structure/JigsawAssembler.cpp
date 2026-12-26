@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -206,7 +207,7 @@ bool JigsawAssembler::_tryPool(size_t pieceIndex, const Marker &marker, const Ji
     const bool targetInside = target[0] >= parentBox.mMinX && target[0] <= parentBox.mMaxX
                               && target[2] >= parentBox.mMinZ && target[2] <= parentBox.mMaxZ
                               && target[1] >= parentBox.mMinY && target[1] <= parentBox.mMaxY;
-    const int32_t groundBelow = _groundHeight(marker.x, marker.z) - 1;
+    std::optional<int32_t> groundBelow;
 
     std::vector<size_t> slots(pool.mSlots.size());
     std::iota(slots.begin(), slots.end(), (size_t) 0);
@@ -242,7 +243,10 @@ bool JigsawAssembler::_tryPool(size_t pieceIndex, const Marker &marker, const Ji
 
                 const int32_t step = marker.mFacing == 1 ? 1 : marker.mFacing == 0 ? -1 : 0;
                 const bool rigid = !parent.mElement->mTerrainMatching && !element->mTerrainMatching;
-                const int32_t base = rigid ? parentBox.mMinY : groundBelow;
+                // a rigid pair never reads the terrain, nor does a pool with no matching marker
+                if (!rigid && !groundBelow)
+                    groundBelow = _groundHeight(marker.x, marker.z) - 1;
+                const int32_t base = rigid ? parentBox.mMinY : *groundBelow;
                 const int32_t minY = step + base + marker.y - (candidate.y + parentBox.mMinY);
 
                 JigsawBox box = _box(*element, placeX, minY, placeZ, quarterTurns);
