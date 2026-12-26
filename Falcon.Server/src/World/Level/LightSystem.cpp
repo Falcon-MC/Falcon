@@ -348,13 +348,12 @@ void LightSystem::computeSkyLight(Level &level, LevelChunk &chunk) {
         return;
 
     computeHeightmap(chunk);
-    chunk.fillSkyLight(MAX_LIGHT);
+    std::array<int32_t, 256> heights;
     for (int x = 0; x < 16; ++x) {
-        for (int z = 0; z < 16; ++z) {
-            for (int32_t y = chunk.getHeight(x, z) - 1; y >= LevelChunk::MIN_Y; --y)
-                chunk.setSkyLight(x, y, z, 0);
-        }
+        for (int z = 0; z < 16; ++z)
+            heights[(size_t) (z * 16 + x)] = chunk.getHeight(x, z);
     }
+    chunk.fillOpenSky(heights, MAX_LIGHT);
 
     SkyLightAccess access(level);
     std::vector<LightNode> spread;

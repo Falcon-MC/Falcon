@@ -2,6 +2,7 @@
 
 #include "World/Level/Chunk/RawPack.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,32 @@ public:
         mSections.clear();
         mUniform.fill(value);
         mAllocated = true;
+    }
+
+    void fillAbove(const std::array<int32_t, 256> &heights, uint8_t value) {
+        const auto [lowest, highest] = std::minmax_element(heights.begin(), heights.end());
+        fill(value);
+        for (int section = 0; section < SECTION_COUNT; ++section) {
+            const int32_t bottom = MIN_Y + section * 16;
+            if (bottom >= *highest)
+                break;
+            if (bottom + 16 <= *lowest) {
+                mUniform[(size_t) section] = 0;
+                continue;
+            }
+
+            if (mSections.empty())
+                mSections.resize(SECTION_COUNT);
+            std::vector<uint8_t> &data = mSections[(size_t) section];
+            data.resize(SECTION_BYTES);
+            for (int32_t y = 0; y < 16; ++y) {
+                for (size_t pair = 0; pair < 128; ++pair) {
+                    const int low = bottom + y >= heights[pair * 2] ? value : 0;
+                    const int high = bottom + y >= heights[pair * 2 + 1] ? value : 0;
+                    data[(size_t) (y * 128) + pair] = (uint8_t) (low | high << 4);
+                }
+            }
+        }
     }
 
     int get(int x, int32_t y, int z) const {

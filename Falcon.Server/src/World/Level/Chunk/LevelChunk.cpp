@@ -143,9 +143,9 @@ void LevelChunk::setSkyLight(int x, int32_t y, int z, int value) {
     mSkyLight.set(x, y, z, value);
 }
 
-void LevelChunk::fillSkyLight(uint8_t value) {
+void LevelChunk::fillOpenSky(const std::array<int32_t, 256> &heights, uint8_t value) {
     _ensureUnpacked();
-    mSkyLight.fill(value);
+    mSkyLight.fillAbove(heights, value);
 }
 
 int LevelChunk::getBlockLight(int x, int32_t y, int z) const {

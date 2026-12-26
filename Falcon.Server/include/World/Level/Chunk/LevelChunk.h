@@ -220,7 +220,8 @@ public:
 
     void setSkyLight(int x, int32_t y, int z, int value);
 
-    void fillSkyLight(uint8_t value);
+    // value from each column's height up, 0 under it; heights are indexed (z << 4) | x
+    void fillOpenSky(const std::array<int32_t, 256> &heights, uint8_t value);
 
     int getBlockLight(int x, int32_t y, int z) const;
 
