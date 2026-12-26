@@ -10,6 +10,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/FishingHookActor.h"
 #include "World/Item/VanillaItems.h"
@@ -100,12 +101,21 @@ namespace {
 
     // the UsingItem flag of each flags word sent while the action runs
     template<typename Action>
-    std::vector<bool> usingItemSentBy(ServerNetworkHandler &owner, Action &&action) {
+    std::vector<bool> usingItemSentBy(ServerNetworkHandler &owner, Action &&action, int *bites = nullptr) {
         std::vector<bool> usingItemSent;
         owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
             ReadOnlyBinaryStream header(bytes);
             unsigned char sender = 0, recipient = 0;
-            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::SetActorData)
+            const auto type = Packet::peekId(header, sender, recipient);
+            if (bites != nullptr && type == MinecraftPacketIds::ActorEvent) {
+                ReadOnlyBinaryStream body(bytes);
+                ActorEventPacket event;
+                event.readHeader(body);
+                event.read(body, owner.getCodecContext());
+                if (event.mEventId == (uint8_t) EntityEventType::EatingItem)
+                    ++*bites;
+            }
+            if (type != MinecraftPacketIds::SetActorData)
                 return false;
             ReadOnlyBinaryStream body(bytes);
             SetActorDataPacket data;
@@ -213,6 +223,85 @@ namespace {
         require(isEating() && player.getItemUseItem().mDefinition == inventory.getItemInHand().mDefinition,
                 "the food held now did not start being eaten");
         player.getFlags().set(ActorFlag::UsingItem, false);
+    }
+
+    void checkEatingWhenFull(ServerNetworkHandler &owner, ServerPlayer &player) {
+        PlayerInventory &inventory = player.getInventory();
+        inventory.setItemInHand(owner.createItemStack("minecraft:apple", 2));
+        player.setFood(player.getMaxFood());
+        player.setSaturation(0.0f);
+        player.setGameType((int32_t) GameType::Survival);
+        owner.setDifficulty("normal");
+        player.clearAwaitingConsumableRelease();
+        owner._useHeldItem(player);
+        const auto eating = [&] { return player.getFlags().get(ActorFlag::UsingItem); };
+        require(!eating(), "a full survival player started an ordinary apple");
+
+        player.setGameType((int32_t) GameType::Creative);
+        player.rememberSentChunk(0);
+        owner._sendEntityData(player);
+        PlayerAuthInputPacket input;
+        input.mTick = 300;
+        input.mPosition = Vector3f(0.5f, 101.62f, 0.5f);
+        input.mInputData = {(int32_t) PlayerAuthInputData::StartUsingItem};
+        const auto start = [&] {
+            ++input.mTick;
+            MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);
+        };
+        int bites = 0;
+        const auto flags = usingItemSentBy(owner, [&] {
+            start();
+            require(eating(), "a full creative player could not eat");
+            for (int tick = 1; tick <= 64; ++tick) {
+                ServerTickProbe::advance(owner, 1);
+                owner._tickItemUse(player);
+                if (tick == 32)
+                    start();
+            }
+            require(eating() && bites == 14, "holding use did not play both apples' eating events");
+            ServerTickProbe::advance(owner, 5);
+            owner._tickItemUse(player);
+            require(!eating(), "the second apple never finished");
+            start();
+            require(eating(), "a late start did not begin another apple");
+            ServerTickProbe::advance(owner, 32);
+            owner._completeItemUse(player, inventory.getItemInHand().mDefinition->getRuntimeId());
+        }, &bites);
+        require(flags.empty(), "the server echoed a creative meal's flags");
+        require(!eating() && inventory.getItemInHand().mCount == 2 && player.getSaturation() > 0.0f,
+                "creative eating spent an apple or gave no saturation");
+
+        const auto holdsOne = [&](const char *identifier) {
+            const ItemStack &held = inventory.getItemInHand();
+            return held.mCount == 1 && held.mDefinition != nullptr && held.mDefinition->getIdentifier() == identifier;
+        };
+        const auto drinkHoney = [&] {
+            inventory.setItemInHand(owner.createItemStack("minecraft:honey_bottle", 1));
+            player.setFood(10.0f);
+            owner.addEffect(player, MobEffectId::Poison, 0, 100);
+            require(player.hasEffect(MobEffectId::Poison), "the player was not poisoned before drinking honey");
+            start();
+            ServerTickProbe::advance(owner, 40);
+            owner._completeItemUse(player, inventory.getItemInHand().mDefinition->getRuntimeId());
+            require(player.getFood() == 16.0f && !player.hasEffect(MobEffectId::Poison),
+                    "honey did not feed the player and cure poison");
+        };
+        drinkHoney();
+        require(holdsOne("minecraft:honey_bottle"),
+                "creative drinking replaced the honey");
+        player.setGameType((int32_t) GameType::Survival);
+        owner.setDifficulty("peaceful");
+        drinkHoney();
+        require(holdsOne("minecraft:glass_bottle"),
+                "peaceful drinking did not return the bottle");
+        player.setFood(player.getMaxFood());
+        inventory.setItemInHand(owner.createItemStack("minecraft:mushroom_stew", 1));
+        start();
+        require(eating(), "a full player could not eat stew on peaceful");
+        ServerTickProbe::advance(owner, 32);
+        owner._completeItemUse(player, inventory.getItemInHand().mDefinition->getRuntimeId());
+        require(holdsOne("minecraft:bowl"),
+                "peaceful eating did not return the bowl");
     }
 
     // a brush on a block is held like food: without the flag the client drops the brushing
@@ -344,6 +433,7 @@ namespace {
         checkHeldUses(owner, player);
         checkFoodEffects(owner, player, true);
         checkFoodEffects(owner, player, false);
+        checkEatingWhenFull(owner, player);
     }
 }
 

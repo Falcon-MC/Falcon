@@ -19,6 +19,7 @@
 #include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Server/PropertiesSettings.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
 
@@ -83,7 +84,15 @@ namespace {
         return itemType != nullptr && itemType->isConsumable();
     }
 
-    bool canAlwaysConsume(const ItemStack &item) {
+    bool eatsInCreative(const ServerPlayer &player, const PropertiesSettings &properties) {
+        return player.isCreative() || (player.getGameType() == (int32_t) GameType::Default
+                                       && properties.getGameType() == GameType::Creative);
+    }
+
+    bool canConsume(const ServerPlayer &player, const PropertiesSettings &properties, const ItemStack &item) {
+        if (player.canEat() || eatsInCreative(player, properties) || properties.getDifficulty() == Difficulty::Peaceful)
+            return true;
+
         if (const auto *food = customFood(item))
             return food->mCanAlwaysEat;
 
@@ -426,7 +435,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
 
     const bool usingItem = player.getFlags().get(ActorFlag::UsingItem);
 
-    if (!canAlwaysConsume(heldItem) && !player.canEat()) {
+    if (!canConsume(player, getProperties(), heldItem)) {
         if (usingItem) {
             player.getFlags().set(ActorFlag::UsingItem, false);
             _sendEntityData(player);
@@ -465,7 +474,8 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player, bool clientFin
         return;
 
     if (wasUsing) {
-        if (clientFinished) {
+        // even after the grace period the next start may still be on its way
+        if (clientFinished || (consumable && player.isItemUseClientStarted())) {
             _endItemUseFromClient(player);
         } else {
             player.getFlags().set(ActorFlag::UsingItem, false);
@@ -489,7 +499,7 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player, bool clientFin
         return;
     }
 
-    if (!canAlwaysConsume(usedItem) && !player.canEat()) {
+    if (!canConsume(player, getProperties(), usedItem)) {
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
         _sendAttributes(player);
         return;
@@ -525,25 +535,28 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player, bool clientFin
     if (ate && !isSilentFood(usedItem))
         playLevelSound(getLevelFor(player), LevelSoundEvent::BURP, player.getPosition());
 
-    const std::string convertsTo = usingConvertsTo(usedItem);
-    ItemStack container = convertsTo.empty() ? ItemStack::air() : createItemStack(convertsTo, 1);
-    ItemStack remaining = inventory.getItemInHand();
-    remaining.mCount -= 1;
-    if (remaining.mCount <= 0) {
-        remaining = std::move(container);
-        container = ItemStack::air();
-    }
+    if (!ate || !eatsInCreative(player, getProperties())) {
+        const std::string convertsTo = usingConvertsTo(usedItem);
+        ItemStack container = convertsTo.empty() ? ItemStack::air() : createItemStack(convertsTo, 1);
+        ItemStack remaining = inventory.getItemInHand();
+        remaining.mCount -= 1;
+        if (remaining.mCount <= 0) {
+            remaining = std::move(container);
+            container = ItemStack::air();
+        }
 
-    inventory.setItemInHand(std::move(remaining));
-    InventoryManager &manager = player.getInventoryManager();
-    manager.syncSlot(InventoryManager::InventoryId::Inventory, slot);
-    if (!container.isAir()) {
-        std::vector<int> touchedSlots;
-        const int overflow = inventory.addItemPartial(container, touchedSlots);
-        for (const int touched: touchedSlots)
-            manager.syncSlot(InventoryManager::InventoryId::Inventory, touched);
-        if (overflow > 0)
-            dropItem(getLevelFor(player), player.getPosition(), container, Vector3f(), ItemActor::DEFAULT_PICKUP_DELAY);
+        inventory.setItemInHand(std::move(remaining));
+        InventoryManager &manager = player.getInventoryManager();
+        manager.syncSlot(InventoryManager::InventoryId::Inventory, slot);
+        if (!container.isAir()) {
+            std::vector<int> touchedSlots;
+            const int overflow = inventory.addItemPartial(container, touchedSlots);
+            for (const int touched: touchedSlots)
+                manager.syncSlot(InventoryManager::InventoryId::Inventory, touched);
+            if (overflow > 0)
+                dropItem(getLevelFor(player), player.getPosition(), container, Vector3f(),
+                         ItemActor::DEFAULT_PICKUP_DELAY);
+        }
     }
 
     player.startItemCooldown(usedItem, mCurrentTick);
