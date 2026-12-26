@@ -60,6 +60,7 @@
 #include <vector>
 #include <unordered_set>
 #include <unordered_map>
+#include <utility>
 
 class ActorDamageSource;
 class CameraInstructionPacket;
@@ -893,6 +894,23 @@ public:
 
     EntityProperties getNetworkProperties() const;
 
+    // one arm swing a tick for the viewers, however many hits the client sends in it
+    bool claimArmSwing(int64_t tick) {
+        if (mLastArmSwingTick == tick)
+            return false;
+        mLastArmSwingTick = tick;
+        return true;
+    }
+
+    // the viewers are told of the held item once at the end of the tick
+    void markHeldItemChanged() {
+        mHeldItemChanged = true;
+    }
+
+    bool takeHeldItemChanged() {
+        return std::exchange(mHeldItemChanged, false);
+    }
+
     int64_t getLastItemUseTick() const {
         return mLastItemUseTick;
     }
@@ -1693,6 +1711,8 @@ private:
     DynamicPropertiesComponent *mDynamicPropertiesComponent;
     PropertyComponent *mPropertyComponent;
     int64_t mLastItemUseTick = -1000;
+    int64_t mLastArmSwingTick = -1000;
+    bool mHeldItemChanged = false;
     int mBuildPlatform = -1;
     bool mClientSideGenerationCompatible = false;
     bool mProfanityFilterEnabled = true;

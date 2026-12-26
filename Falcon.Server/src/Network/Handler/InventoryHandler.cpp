@@ -350,20 +350,30 @@ void InventoryHandler::sendOffhandContent(ServerNetworkHandler &owner, ServerPla
     owner.sendToPlayerViewers(player, equipment, true);
 }
 
+namespace {
+    void broadcastHeldItem(ServerNetworkHandler &owner, ServerPlayer &player) {
+        const PlayerInventory &inventory = player.getInventory();
+        const int selected = inventory.getSelectedSlot();
+
+        MobEquipmentPacket equipment;
+        equipment.mRuntimeActorId = (int64_t) player.getRuntimeId();
+        equipment.mItem = inventory.getItemInHand();
+        equipment.mInventorySlot = selected;
+        equipment.mHotbarSlot = selected;
+        equipment.mContainerId = PlayerInventory::CONTAINER_ID_INVENTORY;
+
+        owner.sendToPlayerViewers(player, equipment, false);
+    }
+}
+
 void InventoryHandler::sendHeldItem(ServerNetworkHandler &owner, ServerPlayer &player) {
-    const PlayerInventory &inventory = player.getInventory();
-    const int selected = inventory.getSelectedSlot();
-
     player.getInventoryManager().syncSelectedHotbarSlot();
+    broadcastHeldItem(owner, player);
+}
 
-    MobEquipmentPacket equipment;
-    equipment.mRuntimeActorId = (int64_t) player.getRuntimeId();
-    equipment.mItem = inventory.getItemInHand();
-    equipment.mInventorySlot = selected;
-    equipment.mHotbarSlot = selected;
-    equipment.mContainerId = PlayerInventory::CONTAINER_ID_INVENTORY;
-
-    owner.sendToPlayerViewers(player, equipment, false);
+void InventoryHandler::tickHeldItem(ServerNetworkHandler &owner, ServerPlayer &player) {
+    if (player.takeHeldItemChanged())
+        broadcastHeldItem(owner, player);
 }
 
 void InventoryHandler::handleMobEquipment(ServerNetworkHandler &owner, ServerPlayer &player,
@@ -400,14 +410,8 @@ void InventoryHandler::handleMobEquipment(ServerNetworkHandler &owner, ServerPla
         owner.getEventBus().after().mPlayerHotbarSelectedSlotChange.emit(event);
     }
 
-    MobEquipmentPacket equipment;
-    equipment.mRuntimeActorId = (int64_t) player.getRuntimeId();
-    equipment.mItem = inventory.getItemInHand();
-    equipment.mInventorySlot = inventory.getSelectedSlot();
-    equipment.mHotbarSlot = inventory.getSelectedSlot();
-    equipment.mContainerId = PlayerInventory::CONTAINER_ID_INVENTORY;
-
-    owner.sendToPlayerViewers(player, equipment, false);
+    // the client also reports a new item in the same slot
+    player.markHeldItemChanged();
 }
 
 void InventoryHandler::handlePlayerHotbar(ServerNetworkHandler &owner, ServerPlayer &player,
@@ -995,7 +999,8 @@ void InventoryHandler::useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer
     const Item *itemType = held.isAir() || held.mDefinition == nullptr
                                    ? nullptr
                                    : VanillaItems::fromIdentifier(held.mDefinition->getIdentifier());
-    if (itemType == nullptr || !itemType->onUseAsAttack(owner, player, held))
+    if (itemType == nullptr || !itemType->onUseAsAttack(owner, player, held)
+        || !player.claimArmSwing(owner.getCurrentTick()))
         return;
 
     ActorEventPacket swing;

@@ -534,12 +534,14 @@ namespace {
 }
 
 bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRuntimeId, bool checkReach) {
-    ActorEventPacket swing;
-    swing.mRuntimeActorId = getRuntimeId();
-    swing.mEventId = (uint8_t) EntityEventType::ArmSwing;
-    swing.mEventData = 0;
-    swing.mHasFirePosition = false;
-    owner.sendToActorViewers(*this, swing, false);
+    if (claimArmSwing(owner.getCurrentTick())) {
+        ActorEventPacket swing;
+        swing.mRuntimeActorId = getRuntimeId();
+        swing.mEventId = (uint8_t) EntityEventType::ArmSwing;
+        swing.mEventData = 0;
+        swing.mHasFirePosition = false;
+        owner.sendToActorViewers(*this, swing, false);
+    }
 
     if (!isSpawned() || isDead() || isSpectator())
         return false;

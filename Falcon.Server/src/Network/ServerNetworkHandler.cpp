@@ -2020,6 +2020,7 @@ bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimited
         rates[(size_t) RateLimitedPacket::ChunkRadius] = 10;
         rates[(size_t) RateLimitedPacket::PackResponse] = 10;
         rates[(size_t) RateLimitedPacket::Npc] = 20;
+        rates[(size_t) RateLimitedPacket::Toggle] = 20;
         // counted in sub-chunks: one full request a second
         rates[(size_t) RateLimitedPacket::SubChunk] = (int) SubChunkRequestPacket::MAX_SUB_CHUNKS;
         limiter = mRateLimiters.emplace(id, PacketRateLimiter(rates)).first;

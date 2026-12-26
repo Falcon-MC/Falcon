@@ -19,6 +19,7 @@ enum class RateLimitedPacket : uint8_t {
     SubChunk,
     PackResponse,
     Npc,
+    Toggle,
     Count
 };
 

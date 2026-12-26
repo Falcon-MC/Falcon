@@ -443,7 +443,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const BookEditPac
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const LecternUpdatePacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !player->isSpawned())
+    if (player == nullptr || !player->isSpawned() || !_allowPacket(id, RateLimitedPacket::Toggle))
         return;
 
     LecternHandler::handleUpdate(*this, *player, packet);
@@ -459,7 +459,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PositionTra
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerToggleCrafterSlotRequestPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !player->isSpawned())
+    if (player == nullptr || !player->isSpawned() || !_allowPacket(id, RateLimitedPacket::Toggle))
         return;
 
     CrafterHandler::handleToggleSlot(*this, *player, packet);
@@ -479,7 +479,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const UpdateClien
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerToggleArmorVisibilityRequestPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !player->isSpawned())
+    if (player == nullptr || !player->isSpawned() || !_allowPacket(id, RateLimitedPacket::Toggle))
         return;
 
     InventoryHandler::setArmorHidden(*this, *player, packet.mHideArmor);

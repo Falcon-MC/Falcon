@@ -304,6 +304,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     player.tickShield(*this);
     player.tickSpinAttack(*this);
     InventoryHandler::tickHiddenArmor(*this, player);
+    InventoryHandler::tickHeldItem(*this, player);
     ElytraItem::tickGliding(*this, player);
     FurnaceSystem::tick(*this, player);
 
