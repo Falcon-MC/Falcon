@@ -83,6 +83,12 @@ bool ShearsItem::canDestroySpecial(const std::string &blockIdentifier) const {
     return dynamic_cast<const CobwebBlock *>(VanillaBlocks::fromIdentifier(blockIdentifier)) != nullptr;
 }
 
+bool ShearsItem::getChangedBlock(const Vector3i &clicked, int32_t face, Vector3i &changed) const {
+    (void) face;
+    changed = clicked;
+    return true;
+}
+
 bool ShearsItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                               const Vector3i &blockPosition, int32_t face, const Vector3f &clickPosition) const {
     (void) item;

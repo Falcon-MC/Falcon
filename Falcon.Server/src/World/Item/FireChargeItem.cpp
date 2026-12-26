@@ -33,6 +33,11 @@ namespace {
 
 FireChargeItem::FireChargeItem(const Item &base) : Item(base) {}
 
+bool FireChargeItem::getChangedBlock(const Vector3i &clicked, int32_t face, Vector3i &changed) const {
+    changed = relativeToFace(clicked, face);
+    return true;
+}
+
 bool FireChargeItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                                   const Vector3i &blockPosition, int32_t face, const Vector3f &clickPosition) const {
     (void) item;

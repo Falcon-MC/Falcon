@@ -518,6 +518,16 @@ namespace {
         return level.isChunkResident(chunkX, chunkZ) && level.isChunkPopulated(chunkX, chunkZ);
     }
 
+    bool mayUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Item &type, const ItemStack &item,
+                       const Vector3i &clicked, const BlockState &clickedState, int32_t face) {
+        if (player.isAdventure() && type.needsCanPlaceOn() && !ItemProperties::canPlaceOn(item, clickedState.mName))
+            return false;
+
+        Vector3i changed;
+        return !type.getChangedBlock(clicked, face, changed)
+               || BlockActionHandler::mayChangeBlock(owner, player, changed);
+    }
+
     void broadcastArmSwing(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &position) {
         ActorEventPacket swing;
         swing.mRuntimeActorId = player.getRuntimeId();
@@ -1533,7 +1543,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     const Item *itemType = !onCooldown && !interactItem.isAir() && interactItem.mDefinition != nullptr
                                    ? VanillaItems::fromIdentifier(interactItem.mDefinition->getIdentifier())
                                    : nullptr;
-    const bool itemFirst = itemType != nullptr && itemType->takesPriorityOverBlockInteraction();
+    const bool useItem = itemType != nullptr
+                         && mayUseOnBlock(owner, player, *itemType, interactItem, transaction.mBlockPosition,
+                                          clickedState, face);
+    const bool itemFirst = useItem && itemType->takesPriorityOverBlockInteraction();
 
     if (itemFirst
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
@@ -1554,7 +1567,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         && openDataDrivenContainer(owner, player, level, transaction.mBlockPosition, clickedState))
         return true;
 
-    if (!itemFirst && itemType != nullptr
+    if (!itemFirst && useItem
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
                                   transaction.mClickPosition))
         return true;

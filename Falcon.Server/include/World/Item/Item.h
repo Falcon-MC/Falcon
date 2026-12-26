@@ -56,6 +56,19 @@ public:
         return false;
     }
 
+    // the block onUseOnBlock changes, for the areas closed to building; false when it changes none
+    virtual bool getChangedBlock(const Vector3i &clicked, int32_t face, Vector3i &changed) const {
+        (void) clicked;
+        (void) face;
+        (void) changed;
+        return false;
+    }
+
+    // adventure mode only lets an item act on the blocks its can_place_on names
+    virtual bool needsCanPlaceOn() const {
+        return true;
+    }
+
     virtual bool onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                               const Vector3i &blockPosition, int32_t face, const Vector3f &clickPosition) const {
         (void) owner;

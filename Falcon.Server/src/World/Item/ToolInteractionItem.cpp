@@ -118,6 +118,12 @@ bool ToolInteractionItem::matches(const std::string &identifier) {
     return data->mToolType == ToolType::Hoe || data->mToolType == ToolType::Axe || data->mToolType == ToolType::Shovel;
 }
 
+bool ToolInteractionItem::getChangedBlock(const Vector3i &clicked, int32_t face, Vector3i &changed) const {
+    (void) face;
+    changed = clicked;
+    return true;
+}
+
 bool ToolInteractionItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                                        const Vector3i &blockPosition, int32_t face,
                                        const Vector3f &clickPosition) const {
