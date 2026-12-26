@@ -8,6 +8,7 @@
 #include "World/Inventory/InventoryManager.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Item/ItemProperties.h"
+#include "World/Item/SpearItem.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Inventory/CraftingManager.h"
 #include "World/Level/Block/Inventory/CraftingTableInventory.h"
@@ -957,8 +958,17 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
     if (target == nullptr)
         return false;
     const ItemStack before = player.getInventory().getItemInHand();
-    if (!target->onInteractAt(owner, player, clickPosition))
+    if (!target->onInteractAt(owner, player, clickPosition)) {
+        // a spear can start charging even when the actor under the crosshair ignores the click
+        if (!player.isSimulated() && !before.isAir() && before.mDefinition != nullptr
+            && !player.getFlags().get(ActorFlag::UsingItem)
+            && player.getInventory().getItemInHand().mDefinition == before.mDefinition
+            && dynamic_cast<const SpearItem *>(VanillaItems::fromIdentifier(before.mDefinition->getIdentifier()))) {
+            owner._useHeldItem(player);
+            return player.getFlags().get(ActorFlag::UsingItem);
+        }
         return false;
+    }
     target = owner.getActorByRuntimeId(runtimeId);
     if (target != nullptr)
         owner.getScriptEngine().onPlayerInteractWithEntity(player, *target, before);

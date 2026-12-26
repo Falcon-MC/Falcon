@@ -6,6 +6,8 @@ FALCON_REGISTER_ITEM(SpearItem, 80);
 
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Actor/Component/HasTeleportedFlagComponent.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Math/AxisAlignedBB.h"
@@ -21,8 +23,12 @@ FALCON_REGISTER_ITEM(SpearItem, 80);
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
+#include <entt/entity/handle.hpp>
+#include <entt/entity/registry.hpp>
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -33,6 +39,46 @@ namespace {
     // the farthest reach of the item data, creative included
     const float SEARCH_RADIUS = 7.5f;
     const float SIGHT_STEP = 0.25f;
+
+    constexpr int32_t HIT_INTERVAL = 11;
+
+    struct DealKineticDamageComponent {
+        std::vector<std::pair<int64_t, int32_t>> mHits;
+    };
+
+    float projectedSpeed(ServerNetworkHandler &owner, Actor &actor, const Vector3f &look) {
+        Actor *moving = &actor;
+        for (int depth = 0; moving->isRiding() && depth < 1024; ++depth) {
+            Actor *vehicle = RideSystem::resolve(owner, moving->getVehicleId());
+            if (vehicle == nullptr)
+                break;
+            moving = vehicle;
+        }
+
+        const Vector3f &position = moving->getPosition();
+        const Vector3f &previous = moving->getPreviousPosition();
+        Vector3f delta(position.x - previous.x, position.y - previous.y, position.z - previous.z);
+        const auto entity = moving->getLevelEntity();
+        if (entity && moving->isPlayer()) {
+            const auto *sample = entity.try_get<PostTickPositionDeltaComponent>();
+            if (sample != nullptr && sample->mTick >= owner.getCurrentTick() - 1 && sample->mPosition == position)
+                delta = sample->mDelta;
+        } else if (entity) {
+            // mobs advance their previous position at the end of their tick, before the next player sweep
+            auto &sample = entity.get_or_emplace<PostTickPositionDeltaComponent>();
+            const int64_t tick = owner.getCurrentTick();
+            if (sample.mTick != tick) {
+                if (position == previous && sample.mTick == tick - 1 && moving->getFlags().get(ActorFlag::Moving)
+                    && !entity.all_of<HasTeleportedFlagComponent>())
+                    delta = Vector3f(position.x - sample.mPosition.x, position.y - sample.mPosition.y,
+                                     position.z - sample.mPosition.z);
+                sample = {tick, position, delta};
+            }
+            delta = sample.mDelta;
+        }
+        return delta.x * TICKS_PER_SECOND * look.x + delta.y * TICKS_PER_SECOND * look.y
+               + delta.z * TICKS_PER_SECOND * look.z;
+    }
 
     const Tag *itemComponent(const std::string &identifier, const char *name) {
         const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(identifier);
@@ -56,6 +102,13 @@ namespace {
         return reach;
     }
 
+    SpearItem::Conditions readConditions(const Tag *conditions) {
+        if (conditions == nullptr)
+            return {};
+        return {conditions->getShort("max_duration"), conditions->getFloat("min_speed"),
+                conditions->getFloat("min_relative_speed")};
+    }
+
     SpearItem::Charge readCharge(const std::string &identifier) {
         const char *const name = "minecraft:kinetic_weapon";
         SpearItem::Charge charge;
@@ -69,10 +122,9 @@ namespace {
         charge.mDelayTicks = component->getShort("delay", 0);
         charge.mDamageMultiplier = component->getFloat("damage_multiplier", charge.mDamageMultiplier);
         charge.mDamageModifier = component->getFloat("damage_modifier", charge.mDamageModifier);
-        if (const Tag *conditions = component->get("damage_conditions"); conditions != nullptr) {
-            charge.mDamageTicks = conditions->getShort("max_duration", 0);
-            charge.mMinRelativeSpeed = conditions->getFloat("min_relative_speed", charge.mMinRelativeSpeed);
-        }
+        charge.mDamage = readConditions(component->get("damage_conditions"));
+        charge.mKnockback = readConditions(component->get("knockback_conditions"));
+        charge.mDismount = readConditions(component->get("dismount_conditions"));
         return charge;
     }
 
@@ -122,7 +174,7 @@ float SpearItem::getKineticDamage(float speed) const {
 }
 
 float SpearItem::getChargeDamage(float speed) const {
-    return (float) getAttackDamage() + speed * mCharge.mDamageMultiplier + mCharge.mDamageModifier;
+    return std::max(0.0f, std::floor(speed * mCharge.mDamageMultiplier + mCharge.mDamageModifier));
 }
 
 std::vector<uint64_t> SpearItem::findTargets(ServerNetworkHandler &owner, ServerPlayer &player,
@@ -134,10 +186,10 @@ std::vector<uint64_t> SpearItem::findTargets(ServerNetworkHandler &owner, Server
     // the reach starts away from the eye: what stands closer is not hit
     const Vector3f from(eye.x + look.x * nearest, eye.y + look.y * nearest, eye.z + look.z * nearest);
 
+    const float side = reach.mMargin * 0.5f;
     std::vector<std::pair<float, uint64_t>> found;
     const auto consider = [&](const Actor &candidate) {
-        const AxisAlignedBB box =
-                ActorPushSystem::shownBoxOf(candidate).expand(reach.mMargin, reach.mMargin, reach.mMargin);
+        const AxisAlignedBB box = ActorPushSystem::shownBoxOf(candidate).expand(side, side, side);
         const float entry = rayEntry(box, from, look, farthest - nearest);
         if (entry < 0.0f)
             return;
@@ -174,20 +226,14 @@ std::vector<uint64_t> SpearItem::findTargets(ServerNetworkHandler &owner, Server
     return targets;
 }
 
-float SpearItem::closingSpeedOf(ServerNetworkHandler &owner, const ServerPlayer &player, const Actor &target) const {
-    // a rider charges at its mount's speed; a player at the way made this tick, their velocity already slowed by the
-    // ground
-    const ServerActor *vehicle = player.isRiding() ? owner.getActor(player.getVehicleId()) : nullptr;
-    const Vector3f &position = player.getPosition();
-    const Vector3f &previous = player.getPreviousPosition();
-    const Vector3f holder = vehicle != nullptr ? vehicle->getMotion()
-                                               : Vector3f(position.x - previous.x, position.y - previous.y,
-                                                          position.z - previous.z);
-    const Vector3f other = target.getMotion();
-    const Vector3f direction = player.getLookDirection();
-    return ((holder.x - other.x) * direction.x + (holder.y - other.y) * direction.y
-            + (holder.z - other.z) * direction.z)
-           * TICKS_PER_SECOND;
+bool SpearItem::Conditions::active(int32_t ticks) const {
+    return ticks >= 0 && (mDuration < 0 || ticks < mDuration);
+}
+
+bool SpearItem::Conditions::matches(int32_t ticks, float speed, float relativeSpeed) const {
+    constexpr float epsilon = std::numeric_limits<float>::epsilon();
+    return active(ticks) && (std::fabs(mMinSpeed) <= epsilon || speed >= mMinSpeed)
+           && (std::fabs(mMinRelativeSpeed) <= epsilon || relativeSpeed >= mMinRelativeSpeed);
 }
 
 // what the ids still name: a hit can remove an actor or add one
@@ -202,18 +248,17 @@ Actor *SpearItem::resolveTarget(ServerNetworkHandler &owner, uint64_t runtimeId)
 }
 
 bool SpearItem::applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &target,
-                                 float damage) const {
+                                 float damage, bool knockback) const {
+    ActorDamageSource source = ActorDamageSource::attack("death.attack.player", target.getName(), attacker,
+                                                         attacker.getName(), attacker.getPosition());
+    if (!knockback)
+        source.withoutKnockback();
     bool hurt = false;
     if (ServerPlayer *victim = dynamic_cast<ServerPlayer *>(&target)) {
-        const DamageResult result =
-                owner.hurt(*victim, damage,
-                           ActorDamageSource::attack("death.attack.player", victim->getName(), attacker,
-                                                     attacker.getName(), attacker.getPosition()));
+        const DamageResult result = owner.hurt(*victim, damage, source);
         hurt = result == DamageResult::Dealt || result == DamageResult::Absorbed;
     } else if (ServerActor *actor = dynamic_cast<ServerActor *>(&target)) {
-        hurt = owner.damageActor(*actor, damage,
-                                 ActorDamageSource::attack("death.attack.player", actor->getName(), attacker,
-                                                           attacker.getName(), attacker.getPosition()));
+        hurt = owner.damageActor(*actor, damage, source);
     }
     if (hurt)
         attacker.exhaust(attacker.getExhaustionCosts().mAttack);
@@ -265,6 +310,8 @@ void SpearItem::applyLunge(ServerNetworkHandler &owner, ServerPlayer &player, co
 
 bool SpearItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
     (void) item;
+    if (const auto entity = player.getLevelEntity())
+        entity.remove<DealKineticDamageComponent>();
     owner.playLevelSound(owner.getLevelFor(player), "item." + mTierName + ".use", player.getPosition(),
                          "minecraft:player");
 
@@ -298,19 +345,55 @@ bool SpearItem::onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player,
 
 void SpearItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                             int32_t elapsedTicks) const {
-    (void) item;
-    if (elapsedTicks < mCharge.mDelayTicks || elapsedTicks > mCharge.mDelayTicks + mCharge.mDamageTicks)
+    const int32_t ticks = elapsedTicks - mCharge.mDelayTicks;
+    // sample movement on the tick before the first possible hit
+    if (ticks != -1 && !mCharge.mDamage.active(ticks) && !mCharge.mKnockback.active(ticks)
+        && !mCharge.mDismount.active(ticks))
         return;
 
+    const auto entity = player.getLevelEntity();
+    if (!entity)
+        return;
+    const Vector3f look = player.getLookDirection();
+    const float speed = projectedSpeed(owner, player, look);
     bool struck = false;
     for (const uint64_t id: findTargets(owner, player, mCharge.mReach)) {
         Actor *target = resolveTarget(owner, id);
-        // the one just hit is left alone for its half second
-        if (target == nullptr || target->getNoDamageTicks() > 0)
+        if (target == nullptr)
             continue;
-        const float speed = closingSpeedOf(owner, player, *target);
-        if (speed >= mCharge.mMinRelativeSpeed)
-            struck = applySpearDamage(owner, player, *target, getChargeDamage(speed)) || struck;
+        const float relative = speed - projectedSpeed(owner, *target, look);
+        const bool damage = mCharge.mDamage.matches(ticks, speed, relative);
+        const bool push = mCharge.mKnockback.matches(ticks, speed, relative);
+        const bool dismount = target->isRiding() && mCharge.mDismount.matches(ticks, speed, relative);
+        if (!damage && !push && !dismount)
+            continue;
+
+        const int64_t uniqueId = target->getUniqueId();
+        auto &hits = entity.get_or_emplace<DealKineticDamageComponent>().mHits;
+        std::erase_if(hits, [ticks](const auto &hit) { return ticks - hit.second >= HIT_INTERVAL; });
+        if (std::any_of(hits.begin(), hits.end(), [uniqueId](const auto &hit) { return hit.first == uniqueId; }))
+            continue;
+
+        if (dismount) {
+            RideSystem::dismount(owner, *target, false);
+            target = resolveTarget(owner, id);
+        }
+        bool landed = dismount;
+        if (target != nullptr && damage) {
+            const float amount = player.getDefinition().getUnarmedDamage() + getChargeDamage(relative)
+                                 + target->getMeleeEnchantmentBonus(item);
+            landed = applySpearDamage(owner, player, *target, player.applyAttackEffects(amount), push) || landed;
+        } else if (target != nullptr && push) {
+            owner.knockBackFrom(*target, ActorDamageSource::attack("death.attack.player", target->getName(), player,
+                                                                  player.getName(), player.getPosition()), 0.0f);
+            landed = true;
+        }
+        if (entity != player.getLevelEntity())
+            break;
+        if (landed) {
+            entity.get_or_emplace<DealKineticDamageComponent>().mHits.emplace_back(uniqueId, ticks);
+            struck = true;
+        }
     }
     if (struck)
         owner.playLevelSound(owner.getLevelFor(player), "item." + mTierName + ".attack_hit", player.getPosition(),
@@ -320,9 +403,10 @@ void SpearItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, c
 bool SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                             int32_t elapsedTicks) const {
     (void) owner;
-    (void) player;
     (void) item;
     (void) elapsedTicks;
+    if (const auto entity = player.getLevelEntity())
+        entity.remove<DealKineticDamageComponent>();
 
     // releasing only ends the sweep
     return true;

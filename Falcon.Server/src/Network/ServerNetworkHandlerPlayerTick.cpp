@@ -20,6 +20,7 @@
 #include "World/Level/Block/Systems/FurnaceSystem.h"
 #include "World/Item/ChemistryStickItem.h"
 #include "World/Item/ElytraItem.h"
+#include "World/Item/SpearItem.h"
 #include "World/Level/Block/BlockView.h"
 #include "World/Level/Level.h"
 #include "World/Actor/FreezingSystem.h"
@@ -334,6 +335,13 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     if (wasOnFire != player.isOnFire())
         _sendEntityData(player);
 
+    // keep the displacement for charges from players ticking after this one
+    if (const auto entity = player.getLevelEntity()) {
+        const Vector3f &at = player.getPosition();
+        const Vector3f &from = player.getPreviousPosition();
+        entity.get_or_emplace<PostTickPositionDeltaComponent>() =
+                {mCurrentTick, at, Vector3f(at.x - from.x, at.y - from.y, at.z - from.z)};
+    }
     _tickItemUse(player);
     // the move of this tick has been read: the next one counts from here
     player.keepPreviousPosition();

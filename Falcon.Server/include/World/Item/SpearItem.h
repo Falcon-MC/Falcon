@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Math/Vector3f.h"
 #include "World/Item/Item.h"
 
 #include <cstdint>
@@ -9,6 +10,12 @@
 class Actor;
 class ServerActor;
 
+struct PostTickPositionDeltaComponent {
+    int64_t mTick = -2;
+    Vector3f mPosition;
+    Vector3f mDelta;
+};
+
 class SpearItem : public Item {
 public:
     // along the look from the eye, in blocks; what stands closer than the minimum is not hit
@@ -17,17 +24,25 @@ public:
         float mMax = 4.5f;
         float mCreativeMin = 2.0f;
         float mCreativeMax = 7.5f;
-        // added around the box of each entity
+        // split between the two sides of each axis
         float mMargin = 0.25f;
     };
 
-    // the held use button: hurts only after its delay, for a limited time, an entity the holder closes in on fast
-    // enough, in blocks a second
+    struct Conditions {
+        int32_t mDuration = 0;
+        float mMinSpeed = 0.0f;
+        float mMinRelativeSpeed = 0.0f;
+
+        bool active(int32_t ticks) const;
+        bool matches(int32_t ticks, float speed, float relativeSpeed) const;
+    };
+
     struct Charge {
         Reach mReach;
         int32_t mDelayTicks = 0;
-        int32_t mDamageTicks = 0;
-        float mMinRelativeSpeed = 4.6f;
+        Conditions mDamage;
+        Conditions mKnockback;
+        Conditions mDismount;
         float mDamageMultiplier = 1.0f;
         float mDamageModifier = 0.0f;
     };
@@ -72,10 +87,8 @@ private:
 
     Actor *resolveTarget(ServerNetworkHandler &owner, uint64_t runtimeId) const;
 
-    // how fast the holder closes in on the target along its look, in blocks a second
-    float closingSpeedOf(ServerNetworkHandler &owner, const ServerPlayer &player, const Actor &target) const;
-
-    bool applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &target, float damage) const;
+    bool applySpearDamage(ServerNetworkHandler &owner, ServerPlayer &attacker, Actor &target, float damage,
+                          bool knockback = true) const;
 
     std::string mTierName;
     Reach mJabReach;
