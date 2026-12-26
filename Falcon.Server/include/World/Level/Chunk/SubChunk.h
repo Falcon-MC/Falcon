@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // layer 1 (waterlogging) allocated lazily
@@ -111,6 +112,20 @@ public:
     bool readPersistent(ReadOnlyBinaryStream &stream);
 
 private:
+    friend class LevelStorage;
+
+    // one load with the same storage settings, never shared between workers
+    struct PaletteCache {
+        struct Entry {
+            std::string bytes;
+            const BlockState *state = nullptr;
+        };
+        std::array<Entry, 16> entries;
+        size_t size = 0;
+    };
+
+    bool _readPersistent(ReadOnlyBinaryStream &stream, PaletteCache *cache);
+
     static int _index(int x, int y, int z) {
         return (x << 8) | (z << 4) | y;
     }
@@ -122,7 +137,8 @@ private:
 
     void _writeEmptyStorage(BinaryStream &stream, bool persistent, const BlockNetworkIdMap *blockIds) const;
 
-    bool _readStorage(ReadOnlyBinaryStream &stream, std::vector<const BlockState *> &palette, PaletteIndices &blocks);
+    bool _readStorage(ReadOnlyBinaryStream &stream, std::vector<const BlockState *> &palette, PaletteIndices &blocks,
+                      PaletteCache *cache);
 
     void _ensureLayer1();
 

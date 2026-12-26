@@ -732,7 +732,7 @@ void SubChunk::writePersistent(BinaryStream &stream) const {
 }
 
 bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const BlockState *> &palette,
-                            PaletteIndices &blocks) {
+                            PaletteIndices &blocks, PaletteCache *cache) {
     const unsigned char header = stream.getByte();
     const int bitsPerBlock = header >> 1;
     if (bitsPerBlock < 0 || bitsPerBlock > 16)
@@ -755,15 +755,33 @@ bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const Bloc
     palette.reserve(paletteSize);
 
     for (uint32_t i = 0; i < paletteSize; i++) {
+        const size_t start = stream.getOffset();
+        if (cache != nullptr) {
+            // a complete NBT root is self-delimiting: only reuse an exact, previously validated encoding
+            for (size_t j = 0; j < cache->size; ++j) {
+                const auto &entry = cache->entries[j];
+                if (entry.bytes.size() <= stream.getRemainingLength()
+                    && stream.getBuffer().compare(start, entry.bytes.size(), entry.bytes) == 0) {
+                    stream.setOffset(start + entry.bytes.size());
+                    palette.push_back(entry.state);
+                    break;
+                }
+            }
+            if (stream.getOffset() != start)
+                continue;
+        }
+
         const Tag tag = NbtIo::readTag(stream, NbtVariant::LittleEndian);
         const Tag *storedStates = tag.get("states");
         BlockStateData stored(tag.getString("name", "minecraft:air"),
                               storedStates != nullptr && storedStates->isCompound() ? *storedStates : Tag::ofCompound(),
                               tag.getInt("version"));
 
+        bool upgraded = true;
         try {
             stored = BlockStateUpgrades::upgrade(stored);
         } catch (const BlockStateUpgradeException &exception) {
+            upgraded = false;
             LOG_WARN(LogAreaID::Level, "Could not upgrade block %s: %s", stored.getName().c_str(), exception.what());
         }
 
@@ -780,6 +798,10 @@ bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const Bloc
         }
 
         palette.push_back(internState(states == nullptr ? BlockState(name) : BlockState(name, *states)));
+        const size_t length = stream.getOffset() - start;
+        if (cache != nullptr && upgraded && stored.getVersion() > 0 && cache->size < cache->entries.size()
+            && length <= 256)
+            cache->entries[cache->size++] = {stream.getBuffer().substr(start, length), palette.back()};
     }
 
     if (largest >= palette.size()) {
@@ -793,6 +815,10 @@ bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const Bloc
 }
 
 bool SubChunk::readPersistent(ReadOnlyBinaryStream &stream) {
+    return _readPersistent(stream, nullptr);
+}
+
+bool SubChunk::_readPersistent(ReadOnlyBinaryStream &stream, PaletteCache *cache) {
     const unsigned char version = stream.getByte();
     const unsigned char layers = stream.getByte();
 
@@ -803,7 +829,7 @@ bool SubChunk::readPersistent(ReadOnlyBinaryStream &stream) {
         return false;
 
     _forgetPaletteQueries();
-    if (!_readStorage(stream, mPalette, mBlocks))
+    if (!_readStorage(stream, mPalette, mBlocks, cache))
         return false;
 
     if (mPalette.size() == 1)
@@ -815,7 +841,7 @@ bool SubChunk::readPersistent(ReadOnlyBinaryStream &stream) {
     if (layers >= 2) {
         std::vector<const BlockState *> palette;
         PaletteIndices blocks;
-        if (!_readStorage(stream, palette, blocks))
+        if (!_readStorage(stream, palette, blocks, cache))
             return false;
 
         bool hasContent = false;
