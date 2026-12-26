@@ -12,11 +12,13 @@
 #include "World/Actor/Component/SitComponent.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Neutral/WolfActor.h"
+#include "World/Actor/Movement/RideControlSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Item/MobBucket.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/Storage/Loot/LegacyItemMapper.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
@@ -248,6 +250,23 @@ namespace {
         require(wolf.getHealth() == max - 1.0f && arena.held(player) == 1, "a bone healed the wolf");
     }
 
+    void wolfEatsMutton() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7202);
+        MobActor &wolf = arena.spawn("minecraft:wolf", "minecraft:spawn_wild_adult");
+        arena.tame(player, wolf, "minecraft:bone");
+        const float max = wolf.getMaxHealth();
+        wolf.setHealth(max - 16.0f);
+        arena.hold(player, "minecraft:mutton", 1);
+        arena.interact(player, wolf);
+        require(wolf.getHealth() == max - 12.0f && arena.held(player) == 0, "raw mutton did not heal 4");
+        arena.hold(player, "minecraft:cooked_mutton", 2);
+        arena.interact(player, wolf);
+        require(wolf.getHealth() == max && arena.held(player) == 1, "cooked mutton did not heal 12");
+        arena.interact(player, wolf);
+        require(wolf.isInLove() && arena.held(player) == 0, "cooked mutton did not put the wolf in love");
+    }
+
     void wolfBreeding() {
         Arena arena;
         ServerPlayer &player = arena.player(7301);
@@ -370,7 +389,27 @@ namespace {
                 "the bucket did not give the same axolotl back");
     }
 
-    void horseAndDonkeyHaveMule() {
+    void pigFollowsCarrotOnAStick() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7372);
+        MobActor &pig = arena.spawn("minecraft:pig", "minecraft:spawn_adult");
+        arena.hold(player, "minecraft:saddle", 1);
+        arena.interact(player, pig);
+        require(RideSystem::mount(arena.mOwner, player, pig, true), "could not mount the pig");
+        arena.hold(player, "minecraft:carrot", 1);
+        require(!RideControlSystem::tick(arena.mOwner, pig), "a plain carrot steered the pig");
+        arena.hold(player, "minecraft:carrot_on_a_stick", 1);
+        require(RideControlSystem::tick(arena.mOwner, pig), "the carrot on a stick did not steer the pig");
+        require(RideControlSystem::tryBoost(arena.mOwner, player) && player.getInventory().getItemInHand().mDamage == 2,
+                "boosting the pig did not wear the carrot on a stick");
+
+        const auto &mapper = LegacyItemMapper::getInstance();
+        require(mapper.resolveWithData("pack:carrotOnAStick") == "pack:carrotOnAStick"
+                        && mapper.resolveWithData("minecraft:unknownItem") == "minecraft:unknownItem",
+                "a name without a legacy mapping changed case");
+    }
+
+    void horseAndDonkeyHaveMule(const char *food) {
         Arena arena;
         ServerPlayer &player = arena.player(7371);
         MobActor &mother = arena.spawn("minecraft:horse", "minecraft:spawn_adult");
@@ -378,10 +417,11 @@ namespace {
         mother.tameTo(arena.mOwner, player, "minecraft:tamemount", false);
         father.tameTo(arena.mOwner, player, "minecraft:tamemount", false);
         for (MobActor *parent: {&mother, &father}) {
-            arena.hold(player, "minecraft:golden_carrot", 1);
+            arena.hold(player, food, 1);
             parent->setHealth(parent->getMaxHealth());
             arena.interact(player, *parent);
-            require(parent->isInLove(), "a golden carrot did not put a tame mount in love");
+            require(parent->isInLove() && arena.held(player) == 0,
+                    std::string(food) + " did not put a tame mount in love");
         }
 
         BreedGoal goal(1.0f);
@@ -616,11 +656,14 @@ int main() {
         wolfTaming();
         wolfCollar();
         wolfHealing();
+        wolfEatsMutton();
         wolfBreeding();
         horseFeeding();
         horseTaming();
         shearsCutLeads();
-        horseAndDonkeyHaveMule();
+        pigFollowsCarrotOnAStick();
+        horseAndDonkeyHaveMule("minecraft:golden_carrot");
+        horseAndDonkeyHaveMule("minecraft:enchanted_golden_apple");
         foalGrowth();
         axolotlInABucket();
         horseFoalStaysWild();

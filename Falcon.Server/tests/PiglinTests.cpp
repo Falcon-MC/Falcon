@@ -3,6 +3,7 @@
 #include "World/Actor/AI/Goal/ChargeHeldItemGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
+#include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -166,6 +167,16 @@ namespace {
         require(piglin.getTarget(arena.mOwner) == nullptr, "the calmed piglin kept its target");
     }
 
+    void admiresEnchantedApple() {
+        Arena arena(DimensionType::Nether);
+        MobActor &piglin = arena.spawn("minecraft:piglin", Vector3f(0.5f, 64.0f, 0.5f), "spawn_adult_melee");
+        const ItemStack apple = arena.mOwner.createItemStack("minecraft:enchanted_golden_apple", 1);
+        require(MobShareables::wants(arena.mOwner, piglin, apple) && MobShareables::take(arena.mOwner, piglin, apple),
+                "the piglin ignored an enchanted golden apple");
+        require(piglin.getFlags().get(ActorFlag::Admiring) && !MobShareables::isBarterCurrency(piglin, apple),
+                "the piglin did not admire the apple without bartering");
+    }
+
     void barter() {
         Arena arena(DimensionType::Nether);
         ServerPlayer &player = arena.player(1, Vector3f(0.5f, 64.0f, 4.5f));
@@ -257,6 +268,7 @@ int main() {
         EntityDefinitions::initialize();
         goldArmorNeutrality();
         angerFollowsTheCooldown();
+        admiresEnchantedApple();
         barter();
         barterAfterReload();
         zombification();

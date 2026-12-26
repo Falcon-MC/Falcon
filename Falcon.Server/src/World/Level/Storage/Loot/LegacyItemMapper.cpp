@@ -1,8 +1,10 @@
 #include "World/Level/Storage/Loot/LegacyItemMapper.h"
 
 #include "Core/Json/Json.h"
+#include "Core/Text/StringUtil.h"
 #include "LegacyItemMapJson.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 
@@ -94,7 +96,11 @@ bool LegacyItemMapper::upgrade(std::string &identifier, int32_t &data) const {
         }
     }
 
-    const auto simple = mSimple.find(name);
+    // entity definitions still use mixed case for some old vanilla names
+    auto simple = mSimple.find(name);
+    if (simple == mSimple.end() && name.starts_with("minecraft:")
+        && std::any_of(name.begin(), name.end(), [](char c) { return c >= 'A' && c <= 'Z'; }))
+        simple = mSimple.find(StringUtil::toLowerCase(name));
     if (simple != mSimple.end()) {
         identifier = simple->second;
         return true;
