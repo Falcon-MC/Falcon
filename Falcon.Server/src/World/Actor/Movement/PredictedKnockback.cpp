@@ -19,6 +19,7 @@
 using namespace MovementPhysics;
 
 namespace {
+    constexpr int TICK_MILLISECONDS = 50;
     // of a wrong guess, what is left after each tick: the shown player slides to its real path, never jumps to it
     const float ERROR_KEPT = 0.7f;
     const float SETTLED_DISTANCE_SQUARED = 0.02f * 0.02f;
@@ -52,6 +53,12 @@ namespace {
         const bool slow = velocityY < 0.0f && player.hasEffect(MobEffectId::SlowFalling);
         return (velocityY - (slow ? SLOW_FALLING_GRAVITY : GRAVITY)) * GRAVITY_MULTIPLIER;
     }
+}
+
+bool PredictedKnockback::helpsAtPing(int ping) const {
+    if (ping > (int) MAX_LEAD_TICKS * TICK_MILLISECONDS)
+        return false;
+    return ping < 0 || ping >= TICK_MILLISECONDS || mActive;
 }
 
 uint32_t PredictedKnockback::push(const ServerPlayer &player, const Vector3f &motion) {

@@ -22,6 +22,10 @@ public:
     static constexpr int64_t MAX_LEAD_TICKS = 10;
     static constexpr size_t HISTORY_TICKS = 16;
 
+    // in milliseconds. under a tick there is nothing to show earlier, unless a push is already shown; past the
+    // longest lead the inputs come too unevenly to guess from. a negative one is not measured yet and may be long
+    bool helpsAtPing(int ping) const;
+
     // the velocity its client was just sent; returns the number to acknowledge it by
     uint32_t push(const ServerPlayer &player, const Vector3f &motion);
 

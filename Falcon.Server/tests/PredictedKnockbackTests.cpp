@@ -260,6 +260,20 @@ namespace {
                 "a teleported player is still shown on the way of a push");
     }
 
+    void onlyWhereItHelps() {
+        PredictedKnockback still;
+        for (const int ping: {-1, 50, 200, 500})
+            require(still.helpsAtPing(ping), "no prediction at a ping of " + std::to_string(ping));
+        for (const int ping: {0, 49, 501, 2000})
+            require(!still.helpsAtPing(ping), "a prediction at a ping of " + std::to_string(ping));
+
+        Arena arena(true);
+        arena.tick();
+        arena.push(1.0f, 0.0f);
+        const PredictedKnockback &pushed = arena.mVictim->getPredictedKnockback();
+        require(pushed.helpsAtPing(49) && !pushed.helpsAtPing(501), "a second hit is judged as the first one");
+    }
+
     void offByDefault() {
         PropertiesSettings defaults;
         require(!defaults.getPredictedKnockback(), "the experiment is on by default");
@@ -288,6 +302,7 @@ int main() {
         wrongGuessesSlideBack();
         hitsFollowWhatTheAttackerSees();
         teleportsEndIt();
+        onlyWhereItHelps();
         offByDefault();
         std::cout << "predicted knockback checks passed\n";
     } catch (const std::exception &error) {

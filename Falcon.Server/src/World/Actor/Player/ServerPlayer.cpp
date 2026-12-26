@@ -451,9 +451,8 @@ bool ServerPlayer::_canReach(ServerNetworkHandler &owner, const ServerPlayer &vi
 }
 
 void ServerPlayer::predictKnockback(ServerNetworkHandler &owner) {
-    // under a tick of ping there is nothing to show earlier; one not measured yet may be long
     const int ping = owner.getNetworkHandler().getAveragePing(getNetworkIdentifier());
-    if (isSimulated() || (!mPredictedKnockback.isActive() && ping >= 0 && ping < TICK_MILLISECONDS))
+    if (isSimulated() || !mPredictedKnockback.helpsAtPing(ping))
         return;
 
     const uint32_t push = mPredictedKnockback.push(*this, getMotion());
