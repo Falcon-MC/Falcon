@@ -64,7 +64,8 @@ public:
         return false;
     }
 
-    // adventure mode only lets an item act on the blocks its can_place_on names
+    // adventure mode only lets an item act on the blocks its can_place_on names; the game leaves out glass bottles,
+    // boats, minecarts and end crystals
     virtual bool needsCanPlaceOn() const {
         return true;
     }

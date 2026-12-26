@@ -101,8 +101,7 @@ bool ArmorStandItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &pla
     if (face == 0)
         return false;
 
-    const int32_t gameType = player.getGameType();
-    if (gameType == (int32_t) GameType::Spectator || gameType == (int32_t) GameType::Adventure)
+    if (player.isSpectator())
         return false;
 
     Level &level = owner.getLevelFor(player);

@@ -12,7 +12,6 @@ public:
 
     static bool matches(const std::string &identifier);
 
-    // filling a bottle changes no block
     bool needsCanPlaceOn() const override {
         return false;
     }

@@ -43,9 +43,6 @@ bool FireChargeItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &pla
     (void) item;
     (void) clickPosition;
 
-    if (player.isAdventure())
-        return false;
-
     Level &level = owner.getLevelFor(player);
     const Vector3i placement = relativeToFace(blockPosition, face);
     // a candle or a candle cake facing open air is lit instead of setting a fire, and nothing else happens if it can't

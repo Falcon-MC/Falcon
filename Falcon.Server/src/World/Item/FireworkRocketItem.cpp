@@ -115,9 +115,6 @@ bool FireworkRocketItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer 
     (void) item;
     (void) clickPosition;
 
-    if (player.isAdventure())
-        return false;
-
     Vector3f spawnPosition((float) blockPosition.x + 0.5f, (float) blockPosition.y + 0.5f,
                            (float) blockPosition.z + 0.5f);
     switch (face) {

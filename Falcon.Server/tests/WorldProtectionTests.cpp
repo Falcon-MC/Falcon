@@ -130,6 +130,12 @@ namespace {
         fixture.hold(hoe);
         fixture.click(GROUND, UP);
         require(fixture.at(GROUND) == "minecraft:farmland", "a hoe did not till a block its can_place_on names");
+
+        fixture.mLevel.setBlockState(GROUND.x, GROUND.y, GROUND.z, BlockState("minecraft:obsidian"));
+        fixture.hold(fixture.mOwner.createItemStack("minecraft:end_crystal", 1));
+        fixture.click(GROUND, UP);
+        require(fixture.mPlayer->getInventory().getItemInHand().isAir(),
+                "an end crystal was refused in adventure mode");
     }
 
     void lockedItemsStayInTheirSlot() {
@@ -163,7 +169,8 @@ namespace {
         require(fixture.at(ABOVE) == BlockNames::AIR, "a visitor changed the world");
 
         fixture.mPlayer->setOp(true);
-        require(BlockActionHandler::canBreakBlock(fixture.mOwner, *fixture.mPlayer, GROUND), "an operator may not mine");
+        require(BlockActionHandler::canBreakBlock(fixture.mOwner, *fixture.mPlayer, GROUND),
+                "an operator may not mine");
         fixture.click(GROUND, UP);
         require(fixture.at(ABOVE) == "minecraft:water", "an operator was held to the rank of the visitors");
     }

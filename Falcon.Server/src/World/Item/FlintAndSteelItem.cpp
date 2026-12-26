@@ -31,9 +31,6 @@ bool FlintAndSteelItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &
     (void) item;
     (void) clickPosition;
 
-    if (player.isAdventure())
-        return false;
-
     Level &level = owner.getLevelFor(player);
 
     // reached by a sneaking player only: the candle takes a lighter itself otherwise
