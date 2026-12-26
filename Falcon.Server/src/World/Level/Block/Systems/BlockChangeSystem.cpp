@@ -2,8 +2,11 @@
 
 #include "World/Level/Level.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Event/EventBus.h"
+
+#include <algorithm>
 
 namespace {
     EventSignal<BlockChangeBeforeEvent> &signalOf(BeforeEvents &before, BlockChangeCause cause) {
@@ -28,6 +31,9 @@ bool BlockChangeSystem::allows(Level &level, const Vector3i &position, const Blo
     ServerNetworkHandler *owner = level.getOwner();
     if (owner == nullptr)
         return true;
+    // bone meal grows blocks around the one it was used on
+    if (player != nullptr && !BlockActionHandler::mayChangeBlock(*owner, *player, position))
+        return false;
     EventSignal<BlockChangeBeforeEvent> &signal = signalOf(owner->getEventBus().before(), cause);
     if (!signal.hasSubscribers())
         return true;
@@ -52,6 +58,11 @@ bool BlockChangeSystem::prepareStructure(Level &level, const Vector3i &origin, S
     ServerNetworkHandler *owner = level.getOwner();
     if (owner == nullptr)
         return true;
+    // a whole tree or none
+    if (player != nullptr && !std::all_of(blocks.begin(), blocks.end(), [&](const auto &block) {
+            return BlockActionHandler::mayChangeBlock(*owner, *player, block.first);
+        }))
+        return false;
     EventSignal<StructureGrowBeforeEvent> &structureGrow = owner->getEventBus().before().mStructureGrow;
     if (!structureGrow.hasSubscribers())
         return true;

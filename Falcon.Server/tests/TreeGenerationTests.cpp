@@ -493,6 +493,8 @@ namespace {
         ServerPlayer player(id, 45);
         player.moveToLevel(level);
         player.setGameType(1);
+        // the world's spawn is random: no protection for an operator
+        player.setOp(true);
         int plot = 0;
         const auto plant = [&](const std::string &wood, int width, int offset = 8) {
             const Vector3i origin(32 * ++plot + offset, 265, 8);
