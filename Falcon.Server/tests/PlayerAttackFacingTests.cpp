@@ -125,13 +125,48 @@ namespace {
         const float health = pig->getHealth();
         InventoryHandler::handleTransaction(owner, player, attack);
         require(pig->getHealth() < health, "the jab did not hurt");
-        // 0.5 and 0.4 a level, ahead
-        require(player.getMotion().z > 1.6f && player.getMotion().z < 1.8f, "lunge did not push the player");
+        // 0.458 a level, less for a look 34 degrees down
+        require(std::fabs(player.getMotion().z - 1.374f * std::cos(34.0f * 3.14159265f / 180.0f)) < 0.01f,
+                "lunge did not push the player");
 
         // the spear is still cooling down
         player.setMotion(Vector3f());
         InventoryHandler::handleTransaction(owner, player, attack);
         require(player.getMotion().z == 0.0f, "lunge pushed again during the cooldown");
+    }
+
+    // the speed a jab in the air gives with that level of Lunge
+    float lungeSpeed(int32_t lungeLevel, float pitch, float food) {
+        ServerNetworkHandler owner("Lunge", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        const NetworkIdentifier id("lunge", 100);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setFood(food);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(8.5f, 64.0f, 6.5f));
+        player.setRotation(Vector3f(pitch, 0.0f, 0.0f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        ItemStack spear = owner.createItemStack("minecraft:iron_spear", 1);
+        ItemEnchantments::write(spear, {{EnchantmentIds::LUNGE, lungeLevel}});
+        player.getInventory().setItemInHand(spear);
+
+        VanillaItems::fromIdentifier("minecraft:iron_spear")->onUseAsAttack(owner, player, spear);
+        require(player.getMotion().y == 0.0f, "lunge lifted the player");
+        return std::hypot(player.getMotion().x, player.getMotion().z);
+    }
+
+    void lungeFollowsTheLook() {
+        require(std::fabs(lungeSpeed(1, 0.0f, 20.0f) - 0.458f) < 0.01f, "wrong push of Lunge I");
+        require(std::fabs(lungeSpeed(3, 0.0f, 20.0f) - 1.374f) < 0.01f, "wrong push of Lunge III");
+        require(std::fabs(lungeSpeed(3, 60.0f, 20.0f) - 0.687f) < 0.01f, "a steep look did not weaken the push");
+        require(lungeSpeed(3, 90.0f, 20.0f) < 0.01f, "lunge pushed a player looking straight down");
+        require(lungeSpeed(3, -90.0f, 20.0f) < 0.01f, "lunge pushed a player looking straight up");
+        require(lungeSpeed(3, 0.0f, 6.0f) == 0.0f, "a hungry player lunged");
+        require(lungeSpeed(3, 0.0f, 7.0f) > 1.0f, "a player with enough food did not lunge");
     }
 
     // whether a sprinting player holding the charge hurts a pig that far ahead, after that many ticks of use
@@ -191,6 +226,7 @@ int main() {
         EntityDefinitions::initialize();
         attackFromInsideBox();
         jabWithSpear();
+        lungeFollowsTheLook();
         chargeWithSpear();
         std::cout << "player attack facing checks passed\n";
     } catch (const std::exception &error) {

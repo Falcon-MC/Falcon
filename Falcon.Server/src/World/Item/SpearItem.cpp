@@ -26,7 +26,9 @@ FALCON_REGISTER_ITEM(SpearItem, 80);
 #include <utility>
 
 namespace {
-    const float MINIMUM_LUNGE_FOOD = 6.0f;
+    // a player in survival needs more than this
+    const float LUNGE_FOOD = 6.0f;
+    const float LUNGE_PUSH_PER_LEVEL = 0.458f;
     const float TICKS_PER_SECOND = 20.0f;
     // the farthest reach of the item data, creative included
     const float SEARCH_RADIUS = 7.5f;
@@ -121,11 +123,6 @@ float SpearItem::getKineticDamage(float speed) const {
 
 float SpearItem::getChargeDamage(float speed) const {
     return (float) getAttackDamage() + speed * mCharge.mDamageMultiplier + mCharge.mDamageModifier;
-}
-
-float SpearItem::getJabDamage(const ItemStack &item) const {
-    const int32_t lungeLevel = ItemEnchantments::getLevel(item, EnchantmentIds::LUNGE);
-    return (float) getAttackDamage() + (float) lungeLevel * 1.5f;
 }
 
 std::vector<uint64_t> SpearItem::findTargets(ServerNetworkHandler &owner, ServerPlayer &player,
@@ -229,7 +226,7 @@ bool SpearItem::getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &playe
     if (lungeLevel <= 0)
         return false;
 
-    if (player.getFlags().get(ActorFlag::Swimming) || player.getFlags().get(ActorFlag::Gliding))
+    if (player.isRiding() || player.getFlags().get(ActorFlag::Swimming) || player.getFlags().get(ActorFlag::Gliding))
         return false;
 
     if (LiquidBlocksFetch::at(owner.getLevelFor(player), player.getPosition()).water)
@@ -237,16 +234,13 @@ bool SpearItem::getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &playe
 
     const int32_t gameType = player.getGameType();
     const bool finiteResources = gameType == (int32_t) GameType::Survival || gameType == (int32_t) GameType::Adventure;
-    if (finiteResources && player.getFood() < MINIMUM_LUNGE_FOOD)
+    if (finiteResources && player.getFood() <= LUNGE_FOOD)
         return false;
 
+    // never made longer: the steeper the look the weaker the push, none straight up or down
     const Vector3f direction = player.getLookDirection();
-    const float length = std::sqrt(direction.x * direction.x + direction.z * direction.z);
-    if (length <= 0.0f)
-        return false;
-
-    const float push = 0.5f + (float) lungeLevel * 0.4f;
-    impulse = Vector3f((direction.x / length) * push, 0.0f, (direction.z / length) * push);
+    const float push = LUNGE_PUSH_PER_LEVEL * (float) lungeLevel;
+    impulse = Vector3f(direction.x * push, 0.0f, direction.z * push);
     return true;
 }
 
@@ -291,7 +285,7 @@ bool SpearItem::onUseAsAttack(ServerNetworkHandler &owner, ServerPlayer &player,
     if (!targets.empty()) {
         for (const uint64_t id: targets) {
             if (Actor *target = resolveTarget(owner, id))
-                applySpearDamage(owner, player, *target, getJabDamage(item));
+                applySpearDamage(owner, player, *target, (float) getAttackDamage());
         }
         owner.playLevelSound(level, "item." + mTierName + ".attack_hit", player.getPosition(), "minecraft:player");
     } else {

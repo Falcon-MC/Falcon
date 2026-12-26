@@ -62,8 +62,6 @@ public:
 private:
     float getChargeDamage(float speed) const;
 
-    float getJabDamage(const ItemStack &item) const;
-
     bool getLungeImpulse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                          Vector3f &impulse) const;
 
