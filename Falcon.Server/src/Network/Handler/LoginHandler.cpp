@@ -250,8 +250,9 @@ namespace {
 
 void LoginHandler::registerVanillaDefinitions(ServerNetworkHandler &owner) {
     for (const std::unique_ptr<Block> &block: VanillaBlocks::getAll()) {
-        owner.getBlockDefinitions().registerDefinition(
-                std::make_shared<BlockDefinition>(block->getIdentifier(), block->getNetworkHash(), block->getStates()));
+        const BlockState item = block->getItemState();
+        owner.getBlockDefinitions().registerDefinition(std::make_shared<BlockDefinition>(
+                item.mName, BlockStateHasher::hash(item.mName, item.mStates), item.mStates));
     }
 
     for (size_t index = 0; index < ItemNetworkIdTable::getCount(); ++index) {

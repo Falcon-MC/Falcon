@@ -680,6 +680,11 @@ public:
         return BlockState(mIdentifier, mStates);
     }
 
+    // the block of its item, which is also what is placed
+    virtual BlockState getItemState() const {
+        return toBlockState();
+    }
+
     int32_t getNetworkHash() const {
         return BlockStateHasher::hash(mIdentifier, mStates);
     }

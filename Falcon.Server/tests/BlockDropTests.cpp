@@ -23,6 +23,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 namespace {
     const Vector3i AT(8, 64, 8);
@@ -105,6 +106,38 @@ namespace {
                 }
                 require(primary >= crop.minimum && primary <= crop.maximum, state.mName + " harvest count");
             }
+        }
+    }
+
+    // mushrooms now and then, the block itself for silk touch alone, and an item covered on every face
+    void hugeMushrooms() {
+        Fixture fixture;
+        ItemStack silk = fixture.mOwner.createItemStack("minecraft:diamond_axe", 1);
+        ItemEnchantments::write(silk, {{EnchantmentIds::SILK_TOUCH, 1}});
+
+        for (const auto &[block, mushroom, bits]: std::initializer_list<std::tuple<const char *, const char *, int>>{
+                     {"minecraft:red_mushroom_block", "minecraft:red_mushroom", 14},
+                     {"minecraft:brown_mushroom_block", "minecraft:brown_mushroom", 14},
+                     {"minecraft:mushroom_stem", nullptr, 15}}) {
+            Tag states = Tag::ofCompound();
+            states.putInt("huge_mushroom_bits", 5);
+            const BlockState state(block, states);
+            int total = 0;
+            for (int trial = 0; trial < 200; ++trial) {
+                for (const ItemStack &drop: fixture.drops(state)) {
+                    require(mushroom != nullptr && Fixture::name(drop) == mushroom && drop.mCount <= 2,
+                            state.mName + " dropped " + Fixture::name(drop));
+                    total += drop.mCount;
+                }
+            }
+            require(mushroom == nullptr || (total > 0 && total < 200), state.mName + " mushroom yield");
+
+            const auto drops = BlockActionHandler::blockDrops(fixture.mOwner, &fixture.mLevel, AT, state, silk);
+            require(drops.size() == 1 && Fixture::name(drops[0]) == state.mName && drops[0].mCount == 1,
+                    "Silk Touch lost " + state.mName);
+            require(drops[0].mBlockDefinition != nullptr
+                            && drops[0].mBlockDefinition->getState().getInt("huge_mushroom_bits") == bits,
+                    state.mName + " is not covered on every face as an item");
         }
     }
 
@@ -305,6 +338,7 @@ int main() {
         cropDrops();
         plantCrops();
         cropToolsAndFlowers();
+        hugeMushrooms();
         undyedShulkerBox();
         wallSign();
         bedColor();
