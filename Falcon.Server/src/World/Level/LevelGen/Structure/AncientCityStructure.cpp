@@ -309,6 +309,7 @@ namespace {
         }
 
         std::mt19937 random(seed);
+        StructureBlockTable::Palette translated(*shape, piece.mQuarterTurns);
         for (const StructureTemplate::BlockEntry &entry: shape->getBlocks()) {
             int32_t dx = entry.x;
             int32_t dz = entry.z;
@@ -327,9 +328,13 @@ namespace {
                 if (finalState == "minecraft:structure_void"
                     || !StructureBlockTable::translateFinalState(finalState, piece.mQuarterTurns, block))
                     continue;
-            } else if (palette.mName == "minecraft:structure_block" || palette.mName == "minecraft:structure_void"
-                       || !StructureBlockTable::translate(palette, piece.mQuarterTurns, block)) {
-                continue;
+            } else {
+                if (palette.mName == "minecraft:structure_block" || palette.mName == "minecraft:structure_void")
+                    continue;
+                const BlockState *state = translated.get((size_t) entry.mPaletteIndex);
+                if (state == nullptr)
+                    continue;
+                block = *state;
             }
 
             const int32_t localX = x - clip.minX;

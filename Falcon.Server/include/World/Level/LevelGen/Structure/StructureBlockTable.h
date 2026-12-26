@@ -3,8 +3,10 @@
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/LevelGen/Structure/StructureTemplate.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // every state checked against instances saved by the game: only the blocks of the structures generated so far
 class StructureBlockTable {
@@ -33,6 +35,32 @@ public:
 
     // the banner Type the template loader gives a banner without one, from its file block name: 1 is the ominous one
     static int32_t bannerType(const std::string &name);
+
+    class Palette {
+    public:
+        Palette(const StructureTemplate &shape, int32_t turns)
+                : mShape(shape), mTurns(turns), mEntries(shape.getPalette().size()) {}
+
+        const BlockState *get(std::size_t index) {
+            Entry &entry = mEntries[index];
+            if (!entry.mChecked) {
+                entry.mPlaced = StructureBlockTable::translate(mShape.getPalette()[index], mTurns, entry.mBlock);
+                entry.mChecked = true;
+            }
+            return entry.mPlaced ? &entry.mBlock : nullptr;
+        }
+
+    private:
+        struct Entry {
+            BlockState mBlock;
+            bool mChecked = false;
+            bool mPlaced = false;
+        };
+
+        const StructureTemplate &mShape;
+        int32_t mTurns;
+        std::vector<Entry> mEntries;
+    };
 
 private:
     static bool _translate(const StructureTemplate::PaletteEntry &entry, int32_t quarterTurns, int32_t mirror,

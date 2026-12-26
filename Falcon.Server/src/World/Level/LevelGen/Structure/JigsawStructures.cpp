@@ -318,6 +318,7 @@ namespace {
                     _placeJigsaw(entry);
             }
 
+            StructureBlockTable::Palette translated(shape, mPiece.mQuarterTurns);
             std::vector<std::vector<Position>> candidates(mList == nullptr ? 0 : mList->mCapped.size());
             for (const StructureTemplate::BlockEntry &entry: shape.getBlocks()) {
                 const StructureTemplate::PaletteEntry &palette = shape.getPalette()[(size_t) entry.mPaletteIndex];
@@ -325,10 +326,13 @@ namespace {
                     continue;
 
                 Position position;
-                BlockState block;
-                if (!_position(entry, position) || !StructureBlockTable::translate(palette, mPiece.mQuarterTurns, block))
+                if (!_position(entry, position))
+                    continue;
+                const BlockState *state = translated.get((size_t) entry.mPaletteIndex);
+                if (state == nullptr)
                     continue;
 
+                BlockState block = *state;
                 _placeBlock(position, block, candidates);
                 _loot(entry, position, block);
             }
