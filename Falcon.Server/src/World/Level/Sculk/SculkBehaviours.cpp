@@ -29,8 +29,6 @@ namespace {
     // the order faces are tried in when spreading veins over a block
     const std::array<int32_t, 6> SPREAD_ORDER = {1, 0, 2, 3, 4, 5};
 
-    enum class SpreadType { SamePosition, SamePlane, WrapAround };
-
     int32_t nextInt(std::mt19937 &random, int32_t bound) {
         return bound <= 0 ? 0 : (int32_t) (random() % (uint32_t) bound);
     }
@@ -84,90 +82,49 @@ namespace {
                && state.mName != BlockNames::FLOWING_LAVA && state.mName.find("fire") == std::string::npos;
     }
 
-    // the vein config of the multiface spreader
-    bool canSpreadFrom(const BlockState &state, int32_t face) {
-        return state.mName != BlockNames::SCULK_VEIN || SculkBehaviours::hasFace(state, face);
-    }
-
-    bool isOtherBlockValidAsSource(const BlockState &state) {
-        return state.mName != BlockNames::SCULK_VEIN;
-    }
-
-    bool canSpreadInto(SculkWorld &world, const Vector3i &position, int32_t face) {
+    bool trySpread(SculkWorld &world, const Vector3i &position, int32_t face) {
         const BlockState &support = world.getBlock(add(position, faceStep(face)));
         if (support.mName == BlockNames::SCULK_CATALYST || support.mName == BlockNames::MOVING_BLOCK
             || support.mName == BlockNames::SCULK)
             return false;
+
         const BlockState &state = world.getBlock(position);
-        if (veinCanReplace(world, position, state))
-            return true;
-        return state.mName == BlockNames::SCULK_VEIN || isAir(state) || world.isWaterSource(position);
-    }
-
-    // the state with face added, or the same state when the face is there already or has nothing to hold
-    BlockState placementWith(SculkWorld &world, const BlockState &existing, const Vector3i &position, int32_t face) {
-        const bool vein = existing.mName == BlockNames::SCULK_VEIN;
-        if (vein && SculkBehaviours::hasFace(existing, face))
-            return existing;
-        if (!PlacementHelpers::hasSolidFace(world.getBlock(add(position, faceStep(face))), opposite(face)))
-            return existing;
-        const int32_t bits = vein ? existing.mStates.getInt(STATE_FACES, 0) : 0;
-        return veinWith(bits | SculkBehaviours::faceBit(face));
-    }
-
-    bool differs(const BlockState &a, const BlockState &b) {
-        return a.mName != b.mName || !(a.mStates == b.mStates);
-    }
-
-    // where a vein on face from of position spreads toward to: the same block, the next one on that plane, or
-    // around the edge
-    bool spreadTarget(SculkWorld &world, const BlockState &state, const Vector3i &position, int32_t from, int32_t to,
-                      bool samePositionOnly, Vector3i &target, int32_t &targetFace) {
-        if (!canSpreadFrom(state, from) || to == from || to == opposite(from))
+        const bool vein = state.mName == BlockNames::SCULK_VEIN;
+        if (!vein && !isAir(state) && !veinCanReplace(world, position, state) && !world.isWaterSource(position))
             return false;
-        if (!isOtherBlockValidAsSource(state)
-            && (!SculkBehaviours::hasFace(state, from) || SculkBehaviours::hasFace(state, to)))
+        const int32_t bits = vein ? state.mStates.getInt(STATE_FACES, 0) : 0;
+        const int32_t bit = SculkBehaviours::faceBit(face);
+        if ((bits & bit) != 0 || !PlacementHelpers::hasSolidFace(support, opposite(face)))
             return false;
 
-        const std::array<SpreadType, 3> types = {SpreadType::SamePosition, SpreadType::SamePlane,
-                                                 SpreadType::WrapAround};
-        const size_t count = samePositionOnly ? 1 : types.size();
-        for (size_t index = 0; index < count; ++index) {
-            Vector3i candidate = position;
-            int32_t face = to;
-            if (types[index] == SpreadType::SamePlane) {
-                candidate = add(position, faceStep(to));
-                face = from;
-            } else if (types[index] == SpreadType::WrapAround) {
-                candidate = add(add(position, faceStep(to)), faceStep(from));
-                face = opposite(to);
-            }
-            if (!canSpreadInto(world, candidate, face))
-                continue;
-            const BlockState &current = world.getBlock(candidate);
-            if (!differs(placementWith(world, current, candidate, face), current))
-                continue;
-            target = candidate;
-            targetFace = face;
-            return true;
-        }
-        return false;
+        world.setBlock(position, veinWith(bits | bit));
+        return true;
     }
 
     int32_t spreadFromFace(SculkWorld &world, const Vector3i &position, int32_t from, bool samePositionOnly) {
         int32_t placed = 0;
+        const BlockState *source = &world.getBlock(position);
         for (int32_t to: SPREAD_ORDER) {
-            const BlockState &state = world.getBlock(position);
-            Vector3i target;
-            int32_t face = 0;
-            if (!spreadTarget(world, state, position, from, to, samePositionOnly, target, face))
+            if (to == from || to == opposite(from))
                 continue;
-            const BlockState &current = world.getBlock(target);
-            const BlockState placedState = placementWith(world, current, target, face);
-            if (differs(placedState, current)) {
-                world.setBlock(target, placedState);
-                ++placed;
+            if (source->mName == BlockNames::SCULK_VEIN) {
+                const int32_t bits = source->mStates.getInt(STATE_FACES, 0);
+                if ((bits & SculkBehaviours::faceBit(from)) == 0)
+                    break;
+                if ((bits & SculkBehaviours::faceBit(to)) != 0)
+                    continue;
             }
+
+            if (!trySpread(world, position, to)) {
+                if (samePositionOnly)
+                    continue;
+                const Vector3i next = add(position, faceStep(to));
+                if (!trySpread(world, next, from) && !trySpread(world, add(next, faceStep(from)), opposite(to)))
+                    continue;
+            }
+            ++placed;
+            // even a neighbouring placement can update the source in a ticking level
+            source = &world.getBlock(position);
         }
         return placed;
     }
