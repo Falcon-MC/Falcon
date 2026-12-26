@@ -91,6 +91,7 @@ namespace {
     enum TickSystemBits : uint32_t {
         TICK_TRANSFORMATION = 1u << 0,
         TICK_SHAKING = 1u << 1,
+        TICK_BRIBE_COOLDOWN = 1u << 2,
     };
 
     const float FALL_BLOCK_PROBE_DEPTH = 0.2f;
@@ -550,10 +551,13 @@ void MobActor::_tickLifecycle(ServerNetworkHandler &owner) {
     if (mInteract->mCooldownCounter > 0)
         --mInteract->mCooldownCounter;
 
-    if (getFlags().get(ActorFlag::Bribed)) {
+    // a dolphin can finish guiding before its feeding cooldown expires
+    if ((mTickSystemsMask & TICK_BRIBE_COOLDOWN) != 0) {
         auto *bribe = _entity().try_get<BribeableComponent>();
-        if (bribe != nullptr && --bribe->mBribeTicks <= 0)
+        if (bribe != nullptr && --bribe->mBribeTicks <= 0) {
             _entity().remove<BribeableComponent>();
+            mTickSystemsMask &= ~TICK_BRIBE_COOLDOWN;
+        }
     }
 
     if (isTamed() && owner.getCurrentTick() % OWNER_SYNC_INTERVAL == 0)
@@ -2600,6 +2604,8 @@ void MobActor::_refreshTickSystemsMask() {
         mask |= TICK_TRANSFORMATION;
     if (getComponent(ComponentId::IsShaking) != nullptr || getFlags().get(ActorFlag::Shaking))
         mask |= TICK_SHAKING;
+    if (_entity().all_of<BribeableComponent>())
+        mask |= TICK_BRIBE_COOLDOWN;
     mTickSystemsMask = mask;
 }
 
@@ -2785,6 +2791,7 @@ void MobActor::loadNbt(const Tag &data) {
     const int32_t bribeTicks = data.getInt(TAG_BRIBE_TIME, 0);
     if (bribeTicks > 0) {
         entity.emplace_or_replace<BribeableComponent>().mBribeTicks = bribeTicks;
+        mTickSystemsDirty = true;
         getFlags().set(ActorFlag::Bribed, true);
     }
     const int32_t trustedCount = std::clamp(data.getInt(TAG_TRUSTED_COUNT, 0), 0, MAX_TRUSTED_PLAYERS);

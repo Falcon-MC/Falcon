@@ -987,6 +987,7 @@ bool MobActor::_tryBribe(ServerNetworkHandler &owner, ServerPlayer &player, cons
     _eatFromHand(owner, player, held, nullptr);
     if (!getFlags().get(ActorFlag::Bribed)) {
         _entity().emplace<BribeableComponent>().mBribeTicks = BRIBE_TICKS;
+        mTickSystemsDirty = true;
         _setFlag(owner, ActorFlag::Bribed, true);
         PlayerAchievements::award(owner, player, AchievementId::Echolocation);
     }

@@ -386,6 +386,17 @@ namespace {
         for (int index = 0; index < 10; ++index)
             goal.tick(arena.mOwner, *adult);
         require(!goal.canContinueToUse(arena.mOwner, *adult), "the dolphin kept guiding after reaching the chest");
+        const int32_t cooldown = adult->saveNbt().getInt("BribeTime", 0);
+        require(cooldown > 0 && !adult->onInteract(arena.mOwner, player),
+                "reaching the chest cancelled the feeding cooldown");
+        for (int32_t tick = 1; tick < cooldown; ++tick)
+            adult->tick(arena.mOwner);
+        require(!adult->onInteract(arena.mOwner, player) && player.getInventory().getItemInHand().mCount == 1,
+                "the dolphin took another fish before the cooldown expired");
+        adult->tick(arena.mOwner);
+        require(adult->onInteract(arena.mOwner, player) && player.getInventory().getItemInHand().isAir()
+                        && adult->getFlags().get(ActorFlag::Bribed),
+                "the dolphin refused a new search after the cooldown expired");
     }
 
     void foxCarriesItemsAndEatsFood(const std::filesystem::path &directory) {
