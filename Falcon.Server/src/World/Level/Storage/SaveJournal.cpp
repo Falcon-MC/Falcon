@@ -4,6 +4,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
+#include "World/Level/Storage/WorldChangeRecords.h"
 #include "World/Level/WorldManager.h"
 
 #include <chrono>
@@ -94,26 +95,6 @@ namespace {
 #endif
     }
 
-    struct RedoWriter : leveldb::WriteBatch::Handler {
-        RedoWriter(const std::string &world, leveldb::WriteBatch &records, leveldb::WriteBatch &cleanup)
-                : mPrefix("w" + world + '\0'), mRecords(records), mCleanup(cleanup) {}
-
-        void Put(const leveldb::Slice &key, const leveldb::Slice &value) override {
-            const std::string record = mPrefix + key.ToString();
-            mRecords.Put(record, "+" + value.ToString());
-            mCleanup.Delete(record);
-        }
-
-        void Delete(const leveldb::Slice &key) override {
-            const std::string record = mPrefix + key.ToString();
-            mRecords.Put(record, "-");
-            mCleanup.Delete(record);
-        }
-
-        std::string mPrefix;
-        leveldb::WriteBatch &mRecords;
-        leveldb::WriteBatch &mCleanup;
-    };
 }
 
 bool SaveTransaction::addPlayer(const std::string &path, std::string data) {
@@ -142,10 +123,8 @@ void SaveTransaction::write(leveldb::DB &journal) {
         leveldb::WriteBatch records;
         records.Put("version", "1");
         cleanup.Delete("version");
-        for (const auto &[name, world]: mWorlds) {
-            RedoWriter writer(name, records, cleanup);
-            check(world.mBatch->Iterate(&writer));
-        }
+        for (const auto &[name, world]: mWorlds)
+            check(recordWorldChanges(name, *world.mBatch, records, cleanup));
         for (const auto &[key, data]: mPlayers) {
             records.Put("p" + key, data);
             cleanup.Delete("p" + key);
