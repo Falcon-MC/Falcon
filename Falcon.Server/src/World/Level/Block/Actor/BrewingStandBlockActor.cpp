@@ -46,6 +46,16 @@ namespace {
     using VectorMath::centerOf;
 }
 
+bool BrewingStandBlockActor::acceptsHopperItem(int slot, const ItemStack &item, const ItemStack &existing) {
+    const std::string id = identifierOf(item);
+    if (slot == SLOT_INGREDIENT)
+        return CraftingRecipeTable::isBrewingReagent(id, item.mDamage);
+    if (slot == SLOT_FUEL)
+        return id == BLAZE_POWDER;
+    return slot >= FIRST_POTION_SLOT && slot < FIRST_POTION_SLOT + POTION_SLOTS && existing.isAir()
+           && (isPotion(id) || id == "minecraft:glass_bottle");
+}
+
 Tag BrewingStandBlockActor::saveNbt() const {
     Tag data = ContainerBlockActor::saveNbt();
     data.putShort(TAG_COOK_TIME, (int16_t) mBrewTime);

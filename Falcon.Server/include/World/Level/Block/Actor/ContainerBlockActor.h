@@ -133,6 +133,8 @@ public:
 
     BrewingStandBlockActor() : ContainerBlockActor(SIZE) {}
 
+    static bool acceptsHopperItem(int slot, const ItemStack &item, const ItemStack &existing);
+
     const char *getBlockActorId() const override {
         return BLOCK_ACTOR_ID;
     }

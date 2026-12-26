@@ -57,7 +57,42 @@ namespace {
         }
     };
 
+    void brewingStand() {
+        Fixture side(5);
+        side.mLevel.setBlock(side.mTarget, VanillaBlocks::BREWING_STAND().toBlockState(), false);
+        auto &stand = side.mLevel.getBlockActors().getOrCreate<BrewingStandBlockActor>(side.mTarget);
+        auto &inventory = stand.getInventory();
+        side.load("minecraft:dirt");
+        side.tick();
+        require(side.remaining() == 2 && inventory.isEmpty(), "a brewing stand took dirt from the side");
+        side.mSource->getInventory().setContainerItem(1, side.mOwner.createItemStack("minecraft:blaze_powder", 2));
+        side.tick();
+        side.tick();
+        require(inventory.getContainerItem(BrewingStandBlockActor::SLOT_FUEL).mCount == 2
+                        && inventory.getContainerItem(1).isAir(),
+                "a side hopper did not fuel the stand");
+        side.load("minecraft:glass_bottle", 2);
+        side.tick();
+        side.tick();
+        side.load("minecraft:potion", 1);
+        side.tick();
+        for (int slot = 1; slot <= 3; ++slot)
+            require(inventory.getContainerItem(slot).mCount == 1, "bottles did not fill separate brewing slots");
+
+        Fixture top(0);
+        top.mLevel.setBlock(top.mTarget, VanillaBlocks::BREWING_STAND().toBlockState(), false);
+        auto &other = top.mLevel.getBlockActors().getOrCreate<BrewingStandBlockActor>(top.mTarget);
+        top.load("minecraft:potion", 1);
+        top.tick();
+        require(top.remaining() == 1, "a bottle entered the ingredient slot");
+        top.load("minecraft:blaze_powder", 1);
+        top.tick();
+        require(other.getInventory().getContainerItem(BrewingStandBlockActor::SLOT_INGREDIENT).mCount == 1,
+                "a top hopper did not deliver blaze powder as an ingredient");
+    }
+
     void horizontal() {
+        brewingStand();
         for (int facing = 2; facing < 6; ++facing) {
             Fixture fixture(facing);
             fixture.mLevel.setBlock(fixture.mTarget, VanillaBlocks::HOPPER().toBlockState(), false);

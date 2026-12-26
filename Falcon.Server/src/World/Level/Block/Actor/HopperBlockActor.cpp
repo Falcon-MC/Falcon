@@ -31,6 +31,11 @@ namespace {
     struct SlotRange {
         int mFirst = 0;
         int mLast = 0;
+        bool (*mFilter)(int, const ItemStack &, const ItemStack &) = nullptr;
+
+        bool accepts(const Container &container, int slot, const ItemStack &item, const ItemStack &existing) const {
+            return container.canHoldInSlot(slot, item) && (mFilter == nullptr || mFilter(slot, item, existing));
+        }
     };
 
     int facingOf(const BlockState &state) {
@@ -72,8 +77,10 @@ namespace {
         }
 
         if (dynamic_cast<BrewingStandBlockActor *>(&target) != nullptr) {
-            range.mFirst = fromAbove ? BrewingStandBlockActor::SLOT_INGREDIENT : 1;
-            range.mLast = fromAbove ? 1 : BrewingStandBlockActor::SLOT_FUEL;
+            range.mFirst = fromAbove ? BrewingStandBlockActor::SLOT_INGREDIENT
+                                     : BrewingStandBlockActor::FIRST_POTION_SLOT;
+            range.mLast = fromAbove ? BrewingStandBlockActor::FIRST_POTION_SLOT : BrewingStandBlockActor::SIZE;
+            range.mFilter = BrewingStandBlockActor::acceptsHopperItem;
             return range;
         }
 
@@ -109,7 +116,7 @@ namespace {
             if (existing.isAir() || existing.mCount <= 0 || container.isSlotDisabled(slot))
                 continue;
 
-            if (!container.canHoldInSlot(slot, item))
+            if (!range.accepts(container, slot, item, existing))
                 continue;
 
             if (!PlayerInventory::canStack(existing, item) || existing.mCount >= maxStackSize)
@@ -126,7 +133,7 @@ namespace {
             if ((!existing.isAir() && existing.mCount > 0) || container.isSlotDisabled(slot))
                 continue;
 
-            if (!container.canHoldInSlot(slot, item))
+            if (!range.accepts(container, slot, item, existing))
                 continue;
 
             ItemStack single = item;
