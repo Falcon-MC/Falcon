@@ -45,7 +45,7 @@ namespace {
         void setBlock(const Vector3i &position, const BlockState &state) override {
             const BlockState &replaced = mBlocks.getBlockAt(position.x, position.y, position.z);
             const BlockState &extra = mBlocks.getExtraBlockAt(position.x, position.y, position.z);
-            const BlockState water = isWater(replaced) ? replaced : extra;
+            const BlockState &water = isWater(replaced) ? replaced : extra;
             if (!isWater(water)) {
                 mBlocks.setBlockStateAt(position.x, position.y, position.z, state);
                 return;
