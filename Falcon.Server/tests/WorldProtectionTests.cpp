@@ -37,11 +37,22 @@ namespace {
     // a stone floor in a cleared area, a survival operator on it: no spawn protection unless a case drops the rank
     struct Fixture {
         ServerNetworkHandler mOwner{"World protection", "", 1};
-        Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
+        Level &mLevel;
         ServerPlayer *mPlayer = nullptr;
         int mClicks = 0;
 
-        Fixture() {
+        // properties close the world and open another: they come before anything is built in it
+        static Level &openWorld(ServerNetworkHandler &owner, const std::string &properties) {
+            if (!properties.empty()) {
+                const std::filesystem::path path = std::filesystem::temp_directory_path() / "falcon-visitor.properties";
+                std::ofstream(path) << properties;
+                owner.setProperties(PropertiesSettings(path.string()));
+                std::filesystem::remove(path);
+            }
+            return owner.getWorlds().getDefault().getOverworld();
+        }
+
+        explicit Fixture(const std::string &properties = std::string()) : mLevel(openWorld(mOwner, properties)) {
             mLevel.setOwner(&mOwner);
             mLevel.getChunk(0, 0);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());
@@ -181,19 +192,13 @@ namespace {
     }
 
     void visitorsOnlyLook() {
-        const std::filesystem::path path = std::filesystem::temp_directory_path() / "falcon-visitor.properties";
-        std::ofstream(path) << "default-player-permission-level=visitor\nspawn-protection=0\n";
-
-        Fixture fixture;
-        fixture.mOwner.setProperties(PropertiesSettings(path.string()));
-        std::filesystem::remove(path);
+        Fixture fixture("default-player-permission-level=visitor\nspawn-protection=0\n");
         fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
         fixture.hold(fixture.mOwner.createItemStack("minecraft:water_bucket", 1));
 
         fixture.mPlayer->setOp(false);
         require(PlayerAccess::isVisitor(fixture.mOwner, *fixture.mPlayer), "a player without a rank is no visitor");
         require(!BlockActionHandler::canBreakBlock(fixture.mOwner, *fixture.mPlayer, GROUND), "a visitor may mine");
-        require(fixture.at(ABOVE) == BlockNames::AIR, "the test's ground is covered by " + fixture.at(ABOVE));
         fixture.click(GROUND, UP);
         require(fixture.at(ABOVE) == BlockNames::AIR, "a visitor changed the world: " + fixture.at(ABOVE));
 
