@@ -5,6 +5,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Overworld/Biome/BiomeZoom.h"
 #include "World/Level/LevelGen/Overworld/Biome/OverworldBiomeParameters.h"
+#include "World/Level/LevelGen/Overworld/Biome/OverworldSpawnSearch.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldFeatureBuilder.h"
 #include "World/Level/LevelGen/Structure/AncientCityStructure.h"
 #include "World/Level/LevelGen/Structure/BuriedTreasureStructure.h"
@@ -74,6 +75,10 @@ OverworldGenerator::OverworldGenerator(int64_t seed) : mSeed(seed), mAirHash(Blo
 }
 
 OverworldGenerator::~OverworldGenerator() = default;
+
+Vector2i OverworldGenerator::findSpawnColumn() const {
+    return OverworldSpawnSearch::find(*mClimate);
+}
 
 // climate only, without the zoom: the game's biome search samples the same way
 int32_t OverworldGenerator::pickBiome(int32_t x, int32_t y, int32_t z) const {

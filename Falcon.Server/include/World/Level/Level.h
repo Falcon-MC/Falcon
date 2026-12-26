@@ -9,6 +9,7 @@
 #include "World/Level/BlockUpdateScheduler.h"
 #include "World/Level/BlockUpdateType.h"
 #include "World/Level/ClientSideGeneration.h"
+#include "World/Level/DrySpawn.h"
 #include "World/Level/Map/MapDataManager.h"
 #include "World/Level/Chunk/GeneratedBlockChange.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -768,7 +769,7 @@ private:
 
     void _generate(LevelChunk &chunk);
 
-    Vector3i _findLandSpawn();
+    Vector3i _findWorldSpawn();
 
     int32_t _topSolidOrLiquidY(int32_t x, int32_t z);
 
@@ -805,6 +806,7 @@ private:
     Vector3i mSpawnPosition;
     Vector3i mDefaultSpawnPosition;
     bool mHasDefaultSpawnPosition = false;
+    DrySpawn mDrySpawn;
     bool mBonusChestEnabled = false;
     bool mBonusChestSpawned = false;
     // stays set once the world ran in creative; the client then hides its achievements

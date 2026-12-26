@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Math/Vector3i.h"
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Chunk/GeneratedBlockChange.h"
 
@@ -38,6 +39,11 @@ public:
     virtual int64_t getSeed() const = 0;
 
     virtual int getSpawnY() const = 0;
+
+    // the column a new world starts at, z as y
+    virtual Vector2i findSpawnColumn() const {
+        return Vector2i(0, 0);
+    }
 
     virtual int32_t getAirHash() const = 0;
 

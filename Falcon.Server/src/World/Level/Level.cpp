@@ -4,7 +4,6 @@
 #include "World/Actor/Component/ActorRegistryLifetime.h"
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Level/Biome/BiomeRegistry.h"
-#include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
@@ -369,7 +368,7 @@ bool Level::openStorage(const std::string &worldsDirectory) {
         }
 
         if (!mHasSpawnPosition) {
-            mDefaultSpawnPosition = _findLandSpawn();
+            mDefaultSpawnPosition = _findWorldSpawn();
             mHasDefaultSpawnPosition = true;
         }
 
@@ -658,7 +657,7 @@ void Level::setSpawnPosition(const Vector3i &position) {
 }
 
 Vector3f Level::getSpawnPositionForPlayer() {
-    const Vector3i spawn = findSafeSpawn(getSpawnPosition());
+    const Vector3i spawn = mDrySpawn.settle(*this, findSafeSpawn(getSpawnPosition()));
     return Vector3f((float) spawn.x + 0.5f, (float) spawn.y, (float) spawn.z + 0.5f);
 }
 
@@ -724,41 +723,12 @@ int32_t Level::_topSolidOrLiquidY(int32_t x, int32_t z) {
     return LevelChunk::MIN_Y;
 }
 
-Vector3i Level::_findLandSpawn() {
-    static const int32_t WATER_BIOMES[] = {BiomeIds::OCEAN,
-                                           BiomeIds::DEEP_OCEAN,
-                                           BiomeIds::WARM_OCEAN,
-                                           BiomeIds::LUKEWARM_OCEAN,
-                                           BiomeIds::DEEP_LUKEWARM_OCEAN,
-                                           BiomeIds::COLD_OCEAN,
-                                           BiomeIds::DEEP_COLD_OCEAN,
-                                           BiomeIds::FROZEN_OCEAN,
-                                           BiomeIds::DEEP_FROZEN_OCEAN,
-                                           BiomeIds::LEGACY_FROZEN_OCEAN,
-                                           BiomeIds::RIVER,
-                                           BiomeIds::FROZEN_RIVER};
-    const int32_t SEARCH_STEP = 16;
-    const int32_t SEARCH_RADIUS = 1024;
-    const int32_t SAMPLE_Y = 64;
+Vector3i Level::_findWorldSpawn() {
+    const Vector2i column = mGenerator->findSpawnColumn();
+    if (const std::optional<Vector3i> ground = DrySpawn::findAround(*this, column.x, column.y))
+        return *ground;
 
-    const auto isLand = [&](int32_t x, int32_t z) {
-        const int32_t biome = pickBiome(x, SAMPLE_Y, z);
-        return std::find(std::begin(WATER_BIOMES), std::end(WATER_BIOMES), biome) == std::end(WATER_BIOMES);
-    };
-
-    for (int32_t radius = 0; radius <= SEARCH_RADIUS; radius += SEARCH_STEP) {
-        for (int32_t x = -radius; x <= radius; x += SEARCH_STEP) {
-            for (int32_t z = -radius; z <= radius; z += SEARCH_STEP) {
-                if (std::abs(x) != radius && std::abs(z) != radius)
-                    continue;
-
-                if (isLand(x, z))
-                    return Vector3i(x, _topSolidOrLiquidY(x, z) + 1, z);
-            }
-        }
-    }
-
-    return Vector3i(0, mGenerator->getSpawnY(), 0);
+    return Vector3i(column.x, _topSolidOrLiquidY(column.x, column.y) + 1, column.y);
 }
 
 int64_t Level::_packChunk(int32_t x, int32_t z) {

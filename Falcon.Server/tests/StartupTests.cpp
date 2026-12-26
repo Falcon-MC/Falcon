@@ -6,6 +6,7 @@
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/Level.h"
@@ -16,6 +17,7 @@
 #include "World/Level/World.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -284,6 +286,31 @@ namespace {
                 "Unloading a chunk kept its block actors");
     }
 
+    bool isOverWater(Level &level, const Vector3i &place) {
+        return LiquidView(level.getBlockState(place.x, place.y - 1, place.z)).isWater()
+               || LiquidView(level.getBlockState(place.x, place.y, place.z)).isWater();
+    }
+
+    // these seeds started on the water when the biome alone chose the place
+    void checkDrySpawn(const std::filesystem::path &directory, int64_t seed, const Vector3i &onWater) {
+        Level level("Spawn " + std::to_string(seed), 4, seed);
+        require(level.openStorage(directory.string()), "Could not create a world to start in");
+
+        const Vector3i spawn = level.getSpawnPosition();
+        require(level.isStandable(spawn.x, spawn.y, spawn.z), "The spawn of a new world has no room");
+        require(!isOverWater(level, spawn), "A new world starts on the water");
+
+        require(isOverWater(level, onWater), "The test's place is not on the water any more");
+        level.setSpawnPosition(onWater);
+        const Vector3f settled = level.getSpawnPositionForPlayer();
+        const Vector3i ground((int32_t) std::floor(settled.x), (int32_t) std::floor(settled.y),
+                              (int32_t) std::floor(settled.z));
+        require(level.isStandable(ground.x, ground.y, ground.z), "A player starts where there is no room");
+        require(!isOverWater(level, ground), "A player starts on the water next to dry ground");
+        require(samePosition(level.getSpawnPosition(), onWater), "Looking for dry ground moved the spawn");
+        level.closeStorage();
+    }
+
     void checkDimensions(const std::filesystem::path &directory, int64_t seed) {
         World world(7, "World", 4, seed);
         require(world.open(directory.string(), 1, Level::PacketBroadcaster(), nullptr), "Could not open world");
@@ -339,6 +366,8 @@ int main() {
             require(reopened.getLoadedChunkCount() == 0, "Custom spawn caused an unused land search");
             reopened.closeStorage();
         }
+        checkDrySpawn(directory, 1, Vector3i(64, 63, 144));
+        checkDrySpawn(directory, 11, Vector3i(16, 63, -16));
         checkDimensions(directory, 12345);
         checkDimensions(directory, 67890);
         checkPreopenedStorage(directory);

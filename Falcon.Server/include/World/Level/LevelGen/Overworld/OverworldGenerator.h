@@ -50,6 +50,8 @@ public:
         return OverworldGeneratorConstants::SEA_LEVEL + 1;
     }
 
+    Vector2i findSpawnColumn() const override;
+
     int32_t getAirHash() const override {
         return mAirHash;
     }
