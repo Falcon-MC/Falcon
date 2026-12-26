@@ -200,6 +200,9 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
         for (int32_t indexZ = 0; indexZ < BIOME_SAMPLE_COUNT_XZ; indexZ++) {
             const int32_t z = originZ + 8 * indexZ;
             const OverworldClimate::Column column = mClimate->sampleColumn(x >> 2, z >> 2);
+            const auto choices = mBiomeParameters->column(OverworldBiomeParameters::target(
+                    column.mTemperature, column.mVegetation, column.mContinentalness, column.mErosion, 0.0f,
+                    column.mRidges));
             const OverworldBiomeParameters::Node *last = nullptr;
             int32_t original = -1;
             int32_t replacement = -1;
@@ -208,7 +211,7 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
                 const OverworldBiomeParameters::Target target = OverworldBiomeParameters::target(
                         column.mTemperature, column.mVegetation, column.mContinentalness, column.mErosion,
                         biomeDepth(y, column.mOffset), column.mRidges);
-                last = mBiomeParameters->search(target, last);
+                last = mBiomeParameters->searchColumn(choices, target, last);
                 if (hasReplacements) {
                     if (original != last->mBiome) {
                         original = last->mBiome;

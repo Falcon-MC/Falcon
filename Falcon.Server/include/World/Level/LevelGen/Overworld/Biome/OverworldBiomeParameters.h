@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -24,12 +25,27 @@ public:
     struct Node {
         Space mSpace;
         int32_t mBiome = -1;
+        uint64_t mDepthMask = 0;
         std::vector<std::unique_ptr<Node>> mChildren;
 
         bool isLeaf() const {
             return mChildren.empty();
         }
     };
+
+    struct Column {
+        struct Choice {
+            const Node *mLeaf = nullptr;
+            int64_t mScore = 0;
+            size_t mOrder = 0;
+        };
+        std::array<Choice, 8> mChoices{};
+        size_t mOrder = 0;
+    };
+
+    // reuse only while the target changes in depth alone
+    Column column(const Target &target) const;
+    const Node *searchColumn(const Column &column, const Target &target, const Node *lastResult) const;
 
     OverworldBiomeParameters();
 
@@ -49,4 +65,5 @@ private:
 
     std::vector<std::unique_ptr<Node>> mLeaves;
     std::unique_ptr<Node> mRoot;
+    size_t mDepthCount = 0;
 };

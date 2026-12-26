@@ -3,6 +3,7 @@
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -630,6 +631,25 @@ OverworldBiomeParameters::OverworldBiomeParameters() {
     Builder builder([this](const Space &space, int32_t biome) { _addEntry(space, biome); });
     builder.addBiomes();
     mRoot = build(std::move(mLeaves));
+    std::vector<Parameter> depths;
+    const auto classify = [&](auto &&self, Node &node) -> uint64_t {
+        if (node.isLeaf()) {
+            const Parameter depth = node.mSpace[4];
+            size_t index = 0;
+            while (index < depths.size() && (depths[index].mMin != depth.mMin || depths[index].mMax != depth.mMax))
+                ++index;
+            if (index == depths.size())
+                depths.push_back(depth);
+            if (index < 64)
+                node.mDepthMask = uint64_t{1} << index;
+        } else {
+            for (const auto &child: node.mChildren)
+                node.mDepthMask |= self(self, *child);
+        }
+        return node.mDepthMask;
+    };
+    classify(classify, *mRoot);
+    mDepthCount = depths.size();
 }
 
 const OverworldBiomeParameters &OverworldBiomeParameters::shared() {
@@ -653,5 +673,64 @@ const OverworldBiomeParameters::Node *OverworldBiomeParameters::search(const Tar
     int64_t bestDistance = lastResult == nullptr ? std::numeric_limits<int64_t>::max()
                                                  : distance(lastResult->mSpace, target);
     searchChildren(*mRoot, target, best, bestDistance);
+    return best;
+}
+
+OverworldBiomeParameters::Column OverworldBiomeParameters::column(const Target &target) const {
+    Column column;
+    if (mDepthCount > column.mChoices.size())
+        return column;
+
+    // only depth changes up a column: within one depth range the same closest leaf wins at every y
+    const auto visit = [&](auto &&self, const Node &node) -> void {
+        int64_t score = 0;
+        for (size_t i = 0; i < node.mSpace.size(); ++i) {
+            if (i == 4)
+                continue;
+            const Parameter &range = node.mSpace[i];
+            const int64_t delta = std::max<int64_t>(0, std::max(target[i] - range.mMax, range.mMin - target[i]));
+            score += delta * delta;
+        }
+
+        uint64_t mask = node.mDepthMask;
+        while (mask != 0) {
+            Column::Choice &choice = column.mChoices[(size_t) std::countr_zero(mask)];
+            if (choice.mLeaf == nullptr || score < choice.mScore) {
+                if (node.isLeaf())
+                    choice = {&node, score, ++column.mOrder};
+                else {
+                    for (const auto &child: node.mChildren)
+                        self(self, *child);
+                }
+                return;
+            }
+            mask &= mask - 1;
+        }
+    };
+    visit(visit, *mRoot);
+    return column;
+}
+
+const OverworldBiomeParameters::Node *OverworldBiomeParameters::searchColumn(const Column &column, const Target &target,
+                                                                             const Node *lastResult) const {
+    if (mDepthCount > column.mChoices.size())
+        return search(target, lastResult);
+
+    // ties keep the previous height's winner, then the first leaf in the original traversal
+    const Node *best = nullptr;
+    int64_t bestScore = std::numeric_limits<int64_t>::max();
+    size_t bestOrder = std::numeric_limits<size_t>::max();
+    for (size_t i = 0; i < mDepthCount; ++i) {
+        const Column::Choice &choice = column.mChoices[i];
+        const Parameter &depth = choice.mLeaf->mSpace[4];
+        const int64_t delta = std::max<int64_t>(0, std::max(target[4] - depth.mMax, depth.mMin - target[4]));
+        const int64_t score = choice.mScore + delta * delta;
+        const size_t order = choice.mLeaf == lastResult ? 0 : choice.mOrder;
+        if (score < bestScore || (score == bestScore && order < bestOrder)) {
+            best = choice.mLeaf;
+            bestScore = score;
+            bestOrder = order;
+        }
+    }
     return best;
 }
