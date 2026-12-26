@@ -68,6 +68,11 @@ namespace {
     }
 
     void transferBetweenWorlds(ServerNetworkHandler &owner) {
+        // whole chunks: the blocks in the packet tell the two worlds apart
+        PropertiesSettings settings = owner.getProperties();
+        settings.setProperty("sub-chunk-requests-enabled", "false");
+        owner.setProperties(settings);
+
         World *world = owner.loadWorld("Second", true, 2);
         require(world != nullptr, "could not load the destination world");
         Level &source = owner.getLevel();
