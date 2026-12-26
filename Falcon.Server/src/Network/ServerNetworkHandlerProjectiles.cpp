@@ -348,7 +348,12 @@ std::vector<int64_t> ServerNetworkHandler::_actorsOnWay(const ServerActor &proje
     const Actor *shooter = getEntity(ownerId);
     const Actor *ownRoot = shooter == nullptr || data.mLeftOwner ? nullptr : &rootOf(*this, *shooter);
 
+    const bool sparesPlayers = shooter != nullptr && shooter->isPlayer()
+                               && !getWorldOf(getLevelFor(projectile)).getOverworld().getGameRules().getBool("pvp");
+
     const auto isPassedThrough = [&](const Actor &actor, const std::string &identifier) {
+        if (sparesPlayers && actor.isPlayer() && actor.getUniqueId() != ownerId)
+            return true;
         if (actor.getUniqueId() == ownerId && !data.mHitsOwner)
             return true;
         if (actor.getUniqueId() == data.mReflectedBy || (ownRoot != nullptr && &rootOf(*this, actor) == ownRoot))
