@@ -256,13 +256,14 @@ namespace {
         MobActor &wolf = arena.spawn("minecraft:wolf", "minecraft:spawn_wild_adult");
         arena.tame(player, wolf, "minecraft:bone");
         const float max = wolf.getMaxHealth();
-        wolf.setHealth(max - 16.0f);
+        // 8 until the sensor raises it to 40, on the tick after the taming
+        wolf.setHealth(max - 6.0f);
         arena.hold(player, "minecraft:mutton", 1);
         arena.interact(player, wolf);
-        require(wolf.getHealth() == max - 12.0f && arena.held(player) == 0, "raw mutton did not heal 4");
+        require(wolf.getHealth() == max - 2.0f && arena.held(player) == 0, "raw mutton did not heal 4");
         arena.hold(player, "minecraft:cooked_mutton", 2);
         arena.interact(player, wolf);
-        require(wolf.getHealth() == max && arena.held(player) == 1, "cooked mutton did not heal 12");
+        require(wolf.getHealth() == max && arena.held(player) == 1, "cooked mutton did not heal up to the maximum");
         arena.interact(player, wolf);
         require(wolf.isInLove() && arena.held(player) == 0, "cooked mutton did not put the wolf in love");
     }
