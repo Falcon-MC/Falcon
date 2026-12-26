@@ -4950,6 +4950,8 @@ void OverworldRulePlacer::_placeRule(BlockManager &blocks, const LevelChunk &chu
                                      const Feature &feature, uint32_t decorationSeed, int32_t biomeFilter) {
     const uint32_t seed = ruleSeed(decorationSeed, entry.mIdentifier);
     std::mt19937 scatter(seed);
+    // both streams start at the same seed, before the scatter draws its chance and positions
+    std::mt19937 placement = scatter;
 
     const int32_t origin[3] = {chunk.getX() << 4, 0, chunk.getZ() << 4};
     ScatterVariables variables = ScatterVariables::forRule(blocks, origin);
@@ -4967,8 +4969,6 @@ void OverworldRulePlacer::_placeRule(BlockManager &blocks, const LevelChunk &chu
         parseAxis(coordinate.mDistribution, coordinate.mMin, coordinate.mMax, axes[axis]);
     }
 
-    // the feature draws from a second twister on the same seed, shared by every iteration
-    std::mt19937 placement(seed);
     placementContext.mGaussianOwner = nullptr;
     int32_t remaining = MAX_PACK_PLACEMENTS;
     while (iterations-- > 0 && remaining > 0) {
