@@ -13,11 +13,6 @@ namespace {
                                     {0.0f, 1.0f, 1.0f}, {0.0f, -1.0f, 1.0f}, {0.0f, 1.0f, -1.0f}, {0.0f, -1.0f, -1.0f},
                                     {1.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 1.0f}, {-1.0f, 1.0f, 0.0f}, {0.0f, -1.0f, -1.0f}};
 
-    float gradient(int32_t hash, float x, float y, float z) {
-        const float *g = GRADIENTS[hash & 15];
-        return g[2] * z + (g[1] * y + g[0] * x);
-    }
-
     float fadePolynomial(float t) {
         return (t * 6.0f + -15.0f) * t + 10.0f;
     }
@@ -49,6 +44,17 @@ LatticeNoise::LatticeNoise(XoroshiroRandom &random) : mPermutation() {
         mPermutation[static_cast<size_t>(j)] = swapped;
         mPermutation[static_cast<size_t>(i + 256)] = mPermutation[static_cast<size_t>(i)];
     }
+
+    // adjacent z corners share a lookup, with the permutation wrapping after entry 255
+    for (int32_t i = 0; i < 256; ++i) {
+        for (int32_t j = 0; j < 2; ++j) {
+            const float *gradient = GRADIENTS[_permutation(i + j) & 15];
+            GradientPair &pair = mGradients[(size_t) i];
+            pair.mX[j] = gradient[0];
+            pair.mY[j] = gradient[1];
+            pair.mZ[j] = gradient[2];
+        }
+    }
 }
 
 void LatticeNoise::addLattice(float *output, const float *start, int32_t countX, int32_t countY, int32_t countZ,
@@ -79,7 +85,8 @@ void LatticeNoise::addLattice(float *output, const float *start, int32_t countX,
 
     // set once per call like the game: a column can reuse the previous column's corners
     int32_t cachedSection = -1;
-    float corners[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    using Four = float __attribute__((vector_size(16)));
+    Four corners{};
     size_t index = 0;
 
     for (int32_t ix = 0; ix < countX; ix++) {
@@ -113,23 +120,25 @@ void LatticeNoise::addLattice(float *output, const float *start, int32_t countX,
                     const int32_t bb = _permutation(b + 1) + sectionZ;
                     const float gradientY1 = gradientY + -1.0f;
 
-                    const float low[4] = {gradient(_permutation(ab), localX, gradientY1, localZ),
-                                          gradient(_permutation(aa + 1), localX, gradientY, localZ1),
-                                          gradient(_permutation(aa), localX, gradientY, localZ),
-                                          gradient(_permutation(ab + 1), localX, gradientY1, localZ1)};
-                    const float high[4] = {gradient(_permutation(bb), localX1, gradientY1, localZ),
-                                           gradient(_permutation(ba + 1), localX1, gradientY, localZ1),
-                                           gradient(_permutation(ba), localX1, gradientY, localZ),
-                                           gradient(_permutation(bb + 1), localX1, gradientY1, localZ1)};
-                    for (int32_t lane = 0; lane < 4; lane++)
-                        corners[lane] = (high[lane] - low[lane]) * fadeX + low[lane];
-
+                    const Four ys = {gradientY, gradientY, gradientY1, gradientY1};
+                    const Four zs = {localZ, localZ1, localZ, localZ1};
+                    const auto plane = [&](int32_t bottom, int32_t top, float x) {
+                        const GradientPair &low = mGradients[(size_t) (bottom & 255)];
+                        const GradientPair &high = mGradients[(size_t) (top & 255)];
+                        const Four gx = {low.mX[0], low.mX[1], high.mX[0], high.mX[1]};
+                        const Four gy = {low.mY[0], low.mY[1], high.mY[0], high.mY[1]};
+                        const Four gz = {low.mZ[0], low.mZ[1], high.mZ[0], high.mZ[1]};
+                        return gz * zs + (gy * ys + gx * x);
+                    };
+                    const Four low = plane(aa, ab, localX);
+                    const Four high = plane(ba, bb, localX1);
+                    corners = (high - low) * fadeX + low;
                     cachedSection = sectionY;
                 }
 
                 const float fadeY = point.mFade;
                 const float farZ = (corners[3] - corners[1]) * fadeY + corners[1];
-                const float nearZ = (corners[0] - corners[2]) * fadeY + corners[2];
+                const float nearZ = (corners[2] - corners[0]) * fadeY + corners[0];
                 const float value = (farZ - nearZ) * fadeZ + nearZ;
                 output[index] = value * amplitude + output[index];
                 index++;

@@ -19,6 +19,13 @@ private:
         return mPermutation[static_cast<size_t>(index)];
     }
 
+    struct GradientPair {
+        float mX[2];
+        float mY[2];
+        float mZ[2];
+    };
+
+    std::array<GradientPair, 256> mGradients;
     float mOriginX;
     float mOriginY;
     float mOriginZ;
