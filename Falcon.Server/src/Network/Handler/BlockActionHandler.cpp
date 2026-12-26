@@ -1736,6 +1736,9 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
             if (entry.mPosition.y < level.getMinY() || entry.mPosition.y > level.getMaxY())
                 return false;
 
+            if (!isChunkReady(level, entry.mPosition) || !mayChangeBlock(owner, player, entry.mPosition))
+                return false;
+
             const BlockState existing = level.getBlockState(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z);
             if (!BlockSupport::isReplaceable(existing))
                 return false;
