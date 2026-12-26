@@ -3,6 +3,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LecternUpdatePacket.h"
+#include "Server/PlayerAccess.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
@@ -18,6 +19,9 @@ namespace {
 }
 
 void LecternHandler::handleUpdate(ServerNetworkHandler &owner, ServerPlayer &player, const LecternUpdatePacket &packet) {
+    if (PlayerAccess::isVisitor(owner, player))
+        return;
+
     Level &level = owner.getLevelFor(player);
     const Vector3i &position = packet.mBlockPosition;
     LecternBlockActor *lectern = level.getBlockActors().find<LecternBlockActor>(position);

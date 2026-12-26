@@ -34,6 +34,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Protocol/BlockStateHasher.h"
+#include "Server/PlayerAccess.h"
 #include "Protocol/Packets/BlockActorDataPacket.h"
 #include "Protocol/Packets/ContainerClosePacket.h"
 #include "Protocol/Packets/BlockEventPacket.h"
@@ -1552,7 +1553,7 @@ bool InventoryManager::onClientOpenBlockContainer(const Vector3i &position, Cont
 }
 
 bool InventoryManager::openEntityContainer(ServerActor &actor, ContainerType type) {
-    if (mPlayer == nullptr || mSender == nullptr || mOwner == nullptr)
+    if (mPlayer == nullptr || mSender == nullptr || mOwner == nullptr || PlayerAccess::isVisitor(*mOwner, *mPlayer))
         return false;
     // the command block screen of a command block minecart has no slots
     Container *container = actor.getEntityContainer();

@@ -30,6 +30,7 @@
 #include "World/Item/VanillaItems.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
+#include "Server/PlayerAccess.h"
 #include "Server/PropertiesSettings.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/BucketItem.h"
@@ -713,7 +714,7 @@ bool BlockActionHandler::_canInteractWithBlock(ServerPlayer &player, const Vecto
 }
 
 bool BlockActionHandler::canBreakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
-    if (player.isDead() || player.isSpectator())
+    if (player.isDead() || player.isSpectator() || PlayerAccess::isVisitor(owner, player))
         return false;
 
     // reach first: nothing is read at a position the client only named
@@ -1429,7 +1430,8 @@ bool BlockActionHandler::placeBlock(ServerNetworkHandler &owner, ServerPlayer &p
     bool handled = false;
 
     // the game checks no reach for a simulated player
-    if (player.isSimulated() || canInteractWithBlock(player, transaction.mBlockPosition)) {
+    if (player.isSimulated()
+        || (canInteractWithBlock(player, transaction.mBlockPosition) && !PlayerAccess::isVisitor(owner, player))) {
         if (player.isCreative())
             handled = interactBlock(owner, player, transaction, selectedSlotChanged);
         else if (matchesTransactionItem(owner.getCodecContext(player.getNetworkIdentifier()), inventory.getItemInHand(),

@@ -75,6 +75,7 @@
 #include "World/Level/World.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Server/Localization.h"
+#include "Server/PlayerAccess.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/AllowList.h"
 #include "Server/BanList.h"
@@ -910,18 +911,22 @@ PlayerAbilityData LoginHandler::buildAbilities(ServerNetworkHandler &owner, cons
     uint32_t abilityValues = 1u << (int) PlayerAbility::WalkSpeed;
     abilityValues |= 1u << (int) PlayerAbility::FlySpeed;
     abilityValues |= 1u << (int) PlayerAbility::VerticalFlySpeed;
-    abilityValues |= 1u << (int) PlayerAbility::WorldBuilder;
+    const bool isVisitor = PlayerAccess::isVisitor(owner, player);
+    if (!isVisitor)
+        abilityValues |= 1u << (int) PlayerAbility::WorldBuilder;
 
     if (isSpectator) {
         abilityValues |= 1u << (int) PlayerAbility::Invulnerable;
         abilityValues |= 1u << (int) PlayerAbility::NoClip;
     } else {
-        abilityValues |= 1u << (int) PlayerAbility::Build;
-        abilityValues |= 1u << (int) PlayerAbility::Mine;
-        abilityValues |= 1u << (int) PlayerAbility::DoorsAndSwitches;
-        abilityValues |= 1u << (int) PlayerAbility::OpenContainers;
-        abilityValues |= 1u << (int) PlayerAbility::AttackMobs;
-        abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
+        if (!isVisitor) {
+            abilityValues |= 1u << (int) PlayerAbility::Build;
+            abilityValues |= 1u << (int) PlayerAbility::Mine;
+            abilityValues |= 1u << (int) PlayerAbility::DoorsAndSwitches;
+            abilityValues |= 1u << (int) PlayerAbility::OpenContainers;
+            abilityValues |= 1u << (int) PlayerAbility::AttackMobs;
+            abilityValues |= 1u << (int) PlayerAbility::AttackPlayers;
+        }
 
         if (isCreative) {
             abilityValues |= 1u << (int) PlayerAbility::Instabuild;

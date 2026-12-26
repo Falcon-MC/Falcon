@@ -63,6 +63,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/Localization.h"
+#include "Server/PlayerAccess.h"
 #include "Server/Translatable.h"
 #include "World/Item/ItemProperties.h"
 
@@ -543,7 +544,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
         owner.sendToActorViewers(*this, swing, false);
     }
 
-    if (!isSpawned() || isDead() || isSpectator())
+    if (!isSpawned() || isDead() || isSpectator() || PlayerAccess::isVisitor(owner, *this))
         return false;
 
     lowerShieldForSwing();
