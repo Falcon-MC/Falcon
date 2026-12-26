@@ -204,8 +204,26 @@ const NoiseGradientSurfaceBuilder *OverworldSurfaceBuilder::_noiseGradientFor(in
     return biome == BiomeIds::SULFUR_CAVES ? &mSulfurCaves : nullptr;
 }
 
+// the biomes _noiseGradientFor answers for, under the surface
+bool OverworldSurfaceBuilder::_mayHaveSubsurface(const LevelChunk &chunk) const {
+    for (int index = 0; index < LevelChunk::SUB_CHUNK_COUNT; index++) {
+        const SubChunk &section = chunk.getSubChunk(index);
+        if (section.mayHoldBiome((uint32_t) BiomeIds::SULFUR_CAVES))
+            return true;
+
+        for (const auto &builder: mPackSubsurface) {
+            if (section.mayHoldBiome((uint32_t) builder.first))
+                return true;
+        }
+    }
+    return false;
+}
+
 // runs of one biome up to the lowest surface block; a run's top block and a last lone block are left
 void OverworldSurfaceBuilder::_buildSubsurface(LevelChunk &chunk) const {
+    if (!_mayHaveSubsurface(chunk))
+        return;
+
     for (int32_t x = 0; x < 16; x++) {
         for (int32_t z = 0; z < 16; z++) {
             const int32_t highest = _lowestSurfaceY((chunk.getX() << 4) + x, (chunk.getZ() << 4) + z);

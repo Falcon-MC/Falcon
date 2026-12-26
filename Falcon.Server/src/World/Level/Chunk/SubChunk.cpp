@@ -177,6 +177,10 @@ uint32_t SubChunk::getBiome(int x, int y, int z) const {
     return mBiomePalette[mBiomes[_index(x, y, z)]];
 }
 
+bool SubChunk::mayHoldBiome(uint32_t biomeId) const {
+    return std::find(mBiomePalette.begin(), mBiomePalette.end(), biomeId) != mBiomePalette.end();
+}
+
 void SubChunk::setBiome(int x, int y, int z, uint32_t biomeId) {
     const uint16_t index = _biomePaletteIndexFor(biomeId);
 

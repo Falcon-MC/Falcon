@@ -39,6 +39,8 @@ private:
 
     const NoiseGradientSurfaceBuilder *_noiseGradientFor(int32_t biome, bool subsurface) const;
 
+    bool _mayHaveSubsurface(const LevelChunk &chunk) const;
+
     // after every column has its surface
     void _buildSubsurface(LevelChunk &chunk) const;
 

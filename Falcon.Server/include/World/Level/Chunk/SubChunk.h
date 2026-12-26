@@ -78,6 +78,9 @@ public:
 
     uint32_t getBiome(int x, int y, int z) const;
 
+    // a palette may keep unused biomes: true only means worth scanning
+    bool mayHoldBiome(uint32_t biomeId) const;
+
     void setBiome(int x, int y, int z, uint32_t biomeId);
 
     void fillBiome(uint32_t biomeId);
