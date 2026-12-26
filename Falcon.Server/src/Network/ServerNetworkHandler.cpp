@@ -2430,7 +2430,9 @@ void ServerNetworkHandler::_sendStartGame(ServerPlayer &player) {
 void ServerNetworkHandler::_sendEntityData(ServerPlayer &player, OwnFlags ownFlags) {
     SetActorDataPacket entityData;
     entityData.mRuntimeActorId = (int64_t) player.getRuntimeId();
-    entityData.mTick = 0;
+    // the client puts this state back at that input and replays what it did since: at 0 it overwrites the current one,
+    // and undoes the swim or the sprint begun while it was on its way
+    entityData.mTick = std::max<int64_t>(0, player.getMovementInputs().lastProcessedTick());
     entityData.mMetadata = _buildPlayerData(player);
     entityData.mProperties = player.getNetworkProperties();
 

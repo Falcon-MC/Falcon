@@ -21,6 +21,7 @@
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/MovementHandler.h"
+#include "Network/Handler/NetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -34,9 +35,12 @@
 #include "World/Item/ElytraItem.h"
 #include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/EventBus.h"
+#include "Core/Utility/BinaryStream.h"
+#include "Core/Utility/ReadOnlyBinaryStream.h"
 
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
@@ -976,6 +980,43 @@ namespace {
         require(!player.hasSimulatedPosition() && !player.hasSimulatedVelocity() && !player.hasPendingMove()
                         && player.getPosition().y == 63.0f,
                 "Loading-screen input started falling or changed the authoritative spawn position");
+    }
+
+    // the state a player is sent says which of its inputs it follows
+    void checkOwnStateTick() {
+        ServerNetworkHandler owner("Own state regression", "", 1);
+        const NetworkIdentifier id("own-state", 7400);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 7400).first->second;
+        Level &level = owner.getLevelFor(player);
+        loadChunksAround(level, 0, 0);
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(0.5f, 250.0f, 0.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+
+        std::vector<int64_t> ticks;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::SetActorData)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            SetActorDataPacket packet;
+            packet.readHeader(body);
+            packet.read(body, owner.getCodecContext());
+            ticks.push_back(packet.mTick);
+            return false;
+        });
+
+        MovementHandler::tickBreathing(owner, player, true);
+        require(!ticks.empty() && ticks.back() == 0, "A state sent before any input followed one");
+        require(player.getMovementInputs().enqueue(input(57)), "An input was refused");
+        MovementInputProbe::step(owner, player, 1000);
+        ticks.clear();
+        MovementHandler::tickBreathing(owner, player, true);
+        require(!ticks.empty() && ticks.back() == 57,
+                "The state sent to a player does not follow its last input processed");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
     void checkQueuedFlightRequests() {
@@ -2103,6 +2144,7 @@ int main() {
         checkClientAcceptance();
         checkMovementTrace();
         checkLoadingScreenMovement();
+        checkOwnStateTick();
         checkQueuedFlightRequests();
         checkFlightInputTransitions();
         checkShallowWaterExit();
