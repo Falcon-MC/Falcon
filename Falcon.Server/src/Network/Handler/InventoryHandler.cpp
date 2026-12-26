@@ -7,6 +7,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/SpearItem.h"
 #include "World/Item/VanillaItems.h"
@@ -38,6 +39,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "Network/Handler/BadPacketHandler.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/InteractionSight.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -933,6 +935,11 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
     if (!target->sharesLevelWith(player)
         || !(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
              <= ENTITY_INTERACT_REACH * ENTITY_INTERACT_REACH))
+        return false;
+
+    // a chest or a hopper on wheels answers only a player who can point at it, as a chest does
+    if (!player.isSimulated() && target->getEntityContainer() != nullptr
+        && !InteractionSight::seesBox(owner.getLevelFor(player), player, ActorPushSystem::shownBoxOf(*target)))
         return false;
 
     if (owner.getScriptEngine().beforePlayerInteractWithEntity(player, *target))

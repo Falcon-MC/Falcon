@@ -37,6 +37,7 @@
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
+#include "Network/Handler/InteractionSight.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/Handler/NetworkHandler.h"
@@ -1494,6 +1495,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (isInSpawnProtection(owner, player, level, transaction.mBlockPosition))
         return false;
 
+    // a block that holds something, a pack's own among them, answers only a player who can point at it
+    const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
+    if (!player.isSimulated() && (clickedBlock == nullptr || clickedBlock->getBlockActorId() != nullptr)
+        && !InteractionSight::seesBlock(level, player, transaction.mBlockPosition, clickedState,
+                                        transaction.mClickPosition))
+        return false;
+
     ScriptEngine &scripts = owner.getScriptEngine();
     if (scripts.beforePlayerInteractWithBlock(player, transaction))
         return false;
@@ -1509,7 +1517,6 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction);
     scripts.onItemUseOnBlock(player, transaction.mBlockPosition, face, transaction.mClickPosition);
 
-    const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
     if (clickedBlock != nullptr)
         clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState);
 

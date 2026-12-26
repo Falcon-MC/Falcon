@@ -2,6 +2,7 @@
 
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 
 #include <algorithm>
@@ -49,7 +50,7 @@ namespace {
 }
 
 bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, const Actor *actor, BlockClipHit &hit,
-                     bool water) {
+                     bool water, bool crosshair) {
     const float origin[3] = {from.x, from.y, from.z};
     const float delta[3] = {to.x - from.x, to.y - from.y, to.z - from.z};
 
@@ -87,6 +88,12 @@ bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, con
                                                   (float) cell[2] + 1.0f));
                 else
                     BlockShape::appendShapesAt(*state, cell[0], cell[1], cell[2], actor, neighbours, boxes);
+                if (crosshair && !wet) {
+                    if (VanillaBlocks::fromIdentifier(state->mName) == nullptr)
+                        boxes.clear();
+                    for (AxisAlignedBB &box: boxes)
+                        box.mMaxY = std::min(box.mMaxY, (float) cell[1] + 1.0f);
+                }
                 float best = -1.0f;
                 int bestAxis = -1;
                 const AxisAlignedBB *bestBox = nullptr;
