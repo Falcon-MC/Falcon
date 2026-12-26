@@ -1733,7 +1733,7 @@ void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlay
 void LoginHandler::sendAttributes(ServerNetworkHandler &owner, ServerPlayer &player, bool movementChange) {
     UpdateAttributesPacket attributes;
     attributes.mRuntimeActorId = (int64_t) player.getRuntimeId();
-    attributes.mTick = 0;
+    attributes.mTick = std::max<int64_t>(0, player.getMovementInputs().lastProcessedTick());
     attributes.mAttributes = player.getAttributes().getPlayerUpdate(player.getFlags().get(ActorFlag::Sprinting));
 
     owner.getNetworkHandler().send(player.getNetworkIdentifier(), attributes, owner.getCodecContext());

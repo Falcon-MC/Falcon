@@ -13,6 +13,7 @@
 #include "World/Actor/Component/ActorKindComponents.h"
 #include "Protocol/Packets/MobEffectPacket.h"
 
+#include <algorithm>
 #include <entt/entity/handle.hpp>
 #include <entt/entity/registry.hpp>
 
@@ -124,7 +125,11 @@ ServerPlayer::ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, Pack
         packet.mAmplifier = event == MobEffectEvent::Remove ? 0 : effect.mAmplifier;
         packet.mParticles = event == MobEffectEvent::Remove ? false : effect.mParticles;
         packet.mDuration = event == MobEffectEvent::Remove ? 0 : effect.mDuration;
-        packet.mTick = 0;
+        // only effects used by movement prediction go back into the input history
+        if (effect.mId == MobEffectId::Speed || effect.mId == MobEffectId::Slowness
+            || effect.mId == MobEffectId::JumpBoost || effect.mId == MobEffectId::Levitation
+            || effect.mId == MobEffectId::SlowFalling || effect.mId == MobEffectId::Weaving)
+            packet.mTick = std::max<int64_t>(0, getMovementInputs().lastProcessedTick());
         packet.mAmbient = event == MobEffectEvent::Remove ? false : effect.mAmbient;
         mSender->sendPacketTo(mId, packet);
         awaitMovementChange();

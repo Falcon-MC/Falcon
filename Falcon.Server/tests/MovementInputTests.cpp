@@ -20,6 +20,7 @@
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Network/Handler/LoginHandler.h"
 #include "Network/Handler/MovementHandler.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Server/PropertiesSettings.h"
@@ -33,9 +34,11 @@
 #include "World/Level/Level.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ElytraItem.h"
+#include "Protocol/Packets/MobEffectPacket.h"
 #include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Packets/SetActorDataPacket.h"
+#include "Protocol/Packets/UpdateAttributesPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/EventBus.h"
@@ -1016,6 +1019,60 @@ namespace {
         MovementHandler::tickBreathing(owner, player, true);
         require(!ticks.empty() && ticks.back() == 57,
                 "The state sent to a player does not follow its last input processed");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
+    void checkOwnAttributeAndEffectTicks() {
+        ServerNetworkHandler owner("Own attributes regression", "", 1);
+        const NetworkIdentifier id("own-attributes", 7401);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 7401, &owner).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(owner.getLevelFor(player));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setEffectsNetworkReady(true);
+
+        std::vector<int64_t> attributes;
+        std::vector<uint64_t> effects;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            const auto type = Packet::peekId(header, sender, recipient);
+            ReadOnlyBinaryStream body(bytes);
+            if (type == MinecraftPacketIds::UpdateAttributes) {
+                UpdateAttributesPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                attributes.push_back(packet.mTick);
+            } else if (type == MinecraftPacketIds::MobEffect) {
+                MobEffectPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                effects.push_back(packet.mTick);
+            }
+            return false;
+        });
+
+        auto &inputs = player.getMovementInputs();
+        require(inputs.enqueue(input(57)), "The first input was refused");
+        LoginHandler::sendAttributes(owner, player, false);
+        require(!player.hasPendingMovementChange(), "A sprint update suspended movement validation");
+        owner.addEffect(player, MobEffectId::Speed, 0, 100);
+        require(player.hasPendingMovementChange(), "A speed change did not wait for acknowledgement");
+        inputs.beginTick(1000, 1, 1);
+        require(inputs.takeNext() != nullptr && inputs.enqueue(input(58)), "Could not leave a newer input queued");
+        player.getFlags().set(ActorFlag::Sprinting, true);
+        LoginHandler::sendAttributes(owner, player, false);
+        owner.addEffect(player, MobEffectId::Speed, 1, 200);
+        player.removeEffect(MobEffectId::Speed);
+        owner.addEffect(player, MobEffectId::NightVision, 0, 100);
+        require(attributes == std::vector<int64_t>{0, 57}, "Attributes did not follow the last processed input");
+        require(effects == std::vector<uint64_t>{0, 57, 57, 0}, "Effects used the wrong prediction tick");
+        for (const auto effect: {MobEffectId::Slowness, MobEffectId::JumpBoost, MobEffectId::Levitation,
+                                 MobEffectId::SlowFalling, MobEffectId::Weaving}) {
+            effects.clear();
+            owner.addEffect(player, effect, 0, 100);
+            require(effects == std::vector<uint64_t>{57}, "A predicted effect did not follow the processed input");
+        }
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
@@ -2145,6 +2202,7 @@ int main() {
         checkMovementTrace();
         checkLoadingScreenMovement();
         checkOwnStateTick();
+        checkOwnAttributeAndEffectTicks();
         checkQueuedFlightRequests();
         checkFlightInputTransitions();
         checkShallowWaterExit();
