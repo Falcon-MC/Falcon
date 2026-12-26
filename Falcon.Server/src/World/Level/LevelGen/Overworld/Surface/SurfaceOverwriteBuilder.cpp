@@ -19,6 +19,11 @@ namespace {
 }
 
 void SurfaceOverwriteBuilder::apply(LevelChunk &chunk) const {
+    // Column biomes come from y = 63. A missing palette entry rules out snow for all 256 columns.
+    const LevelChunk &terrain = chunk;
+    if (!terrain.getSubChunk(LevelChunk::subChunkIndexFor(63)).mayHoldBiome(BiomeIds::ICE_PLAINS))
+        return;
+
     for (int32_t x = 0; x < 16; x++) {
         for (int32_t z = 0; z < 16; z++) {
             const int32_t y = chunk.getHeight(x, z);
