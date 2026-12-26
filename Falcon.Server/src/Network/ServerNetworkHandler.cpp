@@ -1604,10 +1604,14 @@ void ServerNetworkHandler::pumpLoginEvents() {
     if (!mIsListening || mNetworkHandler == nullptr)
         return;
 
+    // a client asks for its chunks, then says it is ready: each would wait for the next tick. Corked like a tick,
+    // the spawn sends every actor around
+    mNetworkHandler->cork();
     mNetworkHandler->runEventsFor([this](const NetworkIdentifier &id) {
         const ServerPlayer *player = _getPlayer(id);
-        return player == nullptr || player->getLoginState() < ServerPlayer::LoginState::StartGameSent;
+        return player == nullptr || player->getLoginState() < ServerPlayer::LoginState::Spawned;
     });
+    mNetworkHandler->uncork();
 }
 
 void ServerNetworkHandler::_updatePlayerCounts() {

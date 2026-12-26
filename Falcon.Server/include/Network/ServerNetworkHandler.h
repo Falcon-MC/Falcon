@@ -170,7 +170,7 @@ public:
 
     void tick(bool paused = false);
 
-    // between ticks: packets of players still logging in, before their StartGame
+    // between ticks: packets of players still joining, until they spawn
     void pumpLoginEvents();
 
     void pumpMovementCatchup();
