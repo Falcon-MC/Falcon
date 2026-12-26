@@ -378,19 +378,19 @@ void InventoryHandler::tickHeldItem(ServerNetworkHandler &owner, ServerPlayer &p
 
 void InventoryHandler::handleMobEquipment(ServerNetworkHandler &owner, ServerPlayer &player,
                                           const MobEquipmentPacket &packet) {
-    if (packet.mContainerId != PlayerInventory::CONTAINER_ID_INVENTORY)
-        return;
+    if (packet.mContainerId == PlayerInventory::CONTAINER_ID_INVENTORY)
+        _selectHotbarSlot(owner, player, packet.mHotbarSlot);
+}
 
+void InventoryHandler::_selectHotbarSlot(ServerNetworkHandler &owner, ServerPlayer &player, int32_t slot) {
     PlayerInventory &inventory = player.getInventory();
 
     const int previousSlot = inventory.getSelectedSlot();
 
-    if (packet.mHotbarSlot != previousSlot && packet.mHotbarSlot >= 0
-        && packet.mHotbarSlot < PlayerInventory::HOTBAR_SIZE) {
+    if (slot != previousSlot && slot >= 0 && slot < PlayerInventory::HOTBAR_SIZE) {
         EventSignal<PlayerItemHeldBeforeEvent> &held = owner.getEventBus().before().mPlayerItemHeld;
         if (held.hasSubscribers()) {
-            PlayerItemHeldBeforeEvent heldEvent(player, previousSlot, packet.mHotbarSlot,
-                                                inventory.getItem(packet.mHotbarSlot));
+            PlayerItemHeldBeforeEvent heldEvent(player, previousSlot, slot, inventory.getItem(slot));
             held.emit(heldEvent);
             if (heldEvent.isCancelled()) {
                 sendHeldItem(owner, player);
@@ -399,8 +399,8 @@ void InventoryHandler::handleMobEquipment(ServerNetworkHandler &owner, ServerPla
         }
     }
 
-    player.getInventoryManager().onClientSelectHotbarSlot(packet.mHotbarSlot);
-    inventory.setSelectedSlot(packet.mHotbarSlot);
+    player.getInventoryManager().onClientSelectHotbarSlot(slot);
+    inventory.setSelectedSlot(slot);
 
     if (previousSlot != inventory.getSelectedSlot()) {
         const ItemStack &held = inventory.getItemInHand();
@@ -424,8 +424,7 @@ void InventoryHandler::handlePlayerHotbar(ServerNetworkHandler &owner, ServerPla
         return;
     }
 
-    player.getInventoryManager().onClientSelectHotbarSlot(packet.mSelectedHotbarSlot);
-    player.getInventory().setSelectedSlot(packet.mSelectedHotbarSlot);
+    _selectHotbarSlot(owner, player, packet.mSelectedHotbarSlot);
 }
 
 void InventoryHandler::handleOpenInventory(ServerNetworkHandler &owner, ServerPlayer &player) {

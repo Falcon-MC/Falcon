@@ -90,4 +90,7 @@ public:
                                     const CraftingEventPacket &packet);
 
     static void _updateEnchantOptions(ServerNetworkHandler &owner, ServerPlayer &player);
+
+private:
+    static void _selectHotbarSlot(ServerNetworkHandler &owner, ServerPlayer &player, int32_t slot);
 };
