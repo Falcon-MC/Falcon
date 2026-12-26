@@ -180,7 +180,7 @@ void NaturalSpawner::tick(ServerNetworkHandler &owner, Level &level) {
     const int32_t difficulty = (int32_t) owner.getProperties().getDifficulty();
     // a ticking chunk goes on only when nextInt(2000) <= 10: the gap to the next one that does is drawn
     // at once, the same odds without a roll a chunk
-    const std::vector<int64_t> columns = level.getActiveColumnOrder();
+    const std::vector<int64_t> &columns = level.getActiveColumnOrder();
     std::geometric_distribution<size_t> gap((double) (CHUNK_SPAWN_THRESHOLD + 1) / (double) CHUNK_SPAWN_ROLL);
     for (size_t index = gap(mRandom); index < columns.size(); index += 1 + gap(mRandom)) {
         const int64_t column = columns[index];
