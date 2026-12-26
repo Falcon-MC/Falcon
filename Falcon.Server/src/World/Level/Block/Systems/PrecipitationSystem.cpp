@@ -16,7 +16,6 @@
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
-#include <optional>
 #include <random>
 
 namespace {
@@ -54,12 +53,8 @@ namespace {
     }
 
     // the biome's temperature, lower high up
-    std::optional<float> temperatureAt(Level &level, const Vector3i &position) {
-        const ClimateAttributes *climate = climateAt(level, position);
-        if (climate == nullptr)
-            return std::nullopt;
-
-        float temperature = climate->mTemperature;
+    float temperatureAt(const ClimateAttributes &climate, const Vector3i &position) {
+        float temperature = climate.mTemperature;
         if (position.y > TEMPERATURE_FALLOFF_START)
             temperature -= (float) (position.y - TEMPERATURE_FALLOFF_START) * TEMPERATURE_FALLOFF_PER_BLOCK;
         return temperature;
@@ -92,7 +87,7 @@ bool PrecipitationSystem::isRainingOn(Level &level, const Vector3i &position) {
         return false;
 
     const ClimateAttributes *climate = climateAt(level, position);
-    return climate != nullptr && climate->mRain && !isCold(level, position);
+    return climate != nullptr && climate->mRain && !(temperatureAt(*climate, position) < COLD_TEMPERATURE);
 }
 
 bool PrecipitationSystem::isSnowingOn(Level &level, const Vector3i &position) {
@@ -100,17 +95,17 @@ bool PrecipitationSystem::isSnowingOn(Level &level, const Vector3i &position) {
         return false;
 
     const ClimateAttributes *climate = climateAt(level, position);
-    return climate != nullptr && climate->mRain && isCold(level, position);
+    return climate != nullptr && climate->mRain && temperatureAt(*climate, position) < COLD_TEMPERATURE;
 }
 
 bool PrecipitationSystem::isCold(Level &level, const Vector3i &position) {
-    const std::optional<float> temperature = temperatureAt(level, position);
-    return temperature.has_value() && *temperature < COLD_TEMPERATURE;
+    const ClimateAttributes *climate = climateAt(level, position);
+    return climate != nullptr && temperatureAt(*climate, position) < COLD_TEMPERATURE;
 }
 
 bool PrecipitationSystem::isWarm(Level &level, const Vector3i &position) {
-    const std::optional<float> temperature = temperatureAt(level, position);
-    return temperature.has_value() && *temperature > COLD_TEMPERATURE;
+    const ClimateAttributes *climate = climateAt(level, position);
+    return climate != nullptr && temperatureAt(*climate, position) > COLD_TEMPERATURE;
 }
 
 int PrecipitationSystem::getSnowAccumulationMinimum(Level &level, const Vector3i &position) {
