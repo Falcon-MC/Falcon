@@ -59,9 +59,23 @@ bool MoveToWaterGoal::_findTarget(ServerNetworkHandler &owner, const MobActor &m
     float nearest = -1.0f;
     for (int32_t x = originX - mSearchRange; x <= originX + mSearchRange; ++x) {
         for (int32_t y = originY - mSearchHeight; y <= originY + mSearchHeight; ++y) {
+            bool mayHoldWater = false;
             for (int32_t z = originZ - mSearchRange; z <= originZ + mSearchRange; ++z) {
                 // the water test reads the block and the one above, as a body 1.8 blocks tall standing there
-                if (!sectionMayHoldWater(level, x, y, z) && !sectionMayHoldWater(level, x, y + 1, z))
+                if (z == originZ - mSearchRange || (z & 15) == 0)
+                    mayHoldWater = sectionMayHoldWater(level, x, y, z) || sectionMayHoldWater(level, x, y + 1, z);
+                if (!mayHoldWater) {
+                    // to the last block of the section
+                    z |= 15;
+                    continue;
+                }
+
+                const Vector3f candidate((float) x + 0.5f, (float) y, (float) z + 0.5f);
+                const float dx = candidate.x - position.x;
+                const float dy = candidate.y - position.y;
+                const float dz = candidate.z - position.z;
+                const float distance = dx * dx + dy * dy + dz * dz;
+                if (nearest >= 0.0f && !(distance < nearest))
                     continue;
 
                 // LiquidBlocksFetch::at(candidate).water, for a body 1.8 blocks tall centred on the block:
@@ -69,15 +83,8 @@ bool MoveToWaterGoal::_findTarget(ServerNetworkHandler &owner, const MobActor &m
                 if (!holdsWaterAt(level, x, y, z) && !holdsWaterAt(level, x, y + 1, z))
                     continue;
 
-                const Vector3f candidate((float) x + 0.5f, (float) y, (float) z + 0.5f);
-                const float dx = candidate.x - position.x;
-                const float dy = candidate.y - position.y;
-                const float dz = candidate.z - position.z;
-                const float distance = dx * dx + dy * dy + dz * dz;
-                if (nearest < 0.0f || distance < nearest) {
-                    nearest = distance;
-                    target = candidate;
-                }
+                nearest = distance;
+                target = candidate;
             }
         }
     }
