@@ -235,8 +235,9 @@ namespace {
         require(sheep.getColor() == BLUE && arena.held(player).mCount == 1, "a sheared sheep took a dye");
     }
 
-    void regrowing() {
+    void regrowing(bool mobGriefing) {
         Arena arena;
+        arena.mLevel.getGameRules().setFromString("mobgriefing", mobGriefing ? "true" : "false");
         MobActor &sheep = arena.spawn("spawn_adult");
         sheep.fireEvent(arena.mOwner, "minecraft:on_sheared");
         const int32_t color = sheep.getColor();
@@ -254,8 +255,9 @@ namespace {
             goal.tick(arena.mOwner, sheep);
         require(!sheared(sheep) && sheep.getComponent("minecraft:is_dyeable") != nullptr,
                 "eating grass did not grow the wool back");
-        require(arena.mLevel.getBlockState(below.x, below.y, below.z).mName == "minecraft:dirt",
-                "the eaten grass did not turn to dirt");
+        const char *expected = mobGriefing ? "minecraft:dirt" : "minecraft:grass_block";
+        require(arena.mLevel.getBlockState(below.x, below.y, below.z).mName == expected,
+                "grazing did not respect mobGriefing");
         require(sheep.getColor() == color, "the wool grew back in another color");
     }
 
@@ -463,7 +465,8 @@ int main() {
         EntityDefinitions::initialize();
         shearing();
         dyeing();
-        regrowing();
+        regrowing(true);
+        regrowing(false);
         breeding();
         persistence();
         breedingRegistry();

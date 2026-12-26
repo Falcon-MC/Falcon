@@ -116,9 +116,11 @@ void EatBlockGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
     if (pair == nullptr)
         return;
 
-    const BlockState replacement = defaultState(pair->second);
-    level.setBlock(position, replacement, true);
-    BlockActionHandler::broadcastBlockUpdate(owner, level, position, replacement);
+    if (level.getGameRules().getBool("mobgriefing")) {
+        const BlockState replacement = defaultState(pair->second);
+        level.setBlock(position, replacement, true);
+        BlockActionHandler::broadcastBlockUpdate(owner, level, position, replacement);
+    }
 
     if (!mEvent.empty())
         mob.fireEvent(owner, mEvent);
