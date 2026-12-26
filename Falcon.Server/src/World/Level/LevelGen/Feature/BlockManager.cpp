@@ -16,7 +16,26 @@ namespace {
 
 BlockManager::BlockManager(Level &level) : mLevel(&level) {}
 
-BlockManager::BlockManager(Level &level, std::pmr::memory_resource &storage) : mLevel(&level), mPlaces(&storage) {}
+BlockManager::BlockManager(Level &level, std::pmr::memory_resource &storage, RuleReads &reads, int32_t x, int32_t z)
+        : mReads(&reads), mLevel(&level), mPlaces(&storage) {
+    reads.mX = x;
+    reads.mZ = z;
+    for (int32_t dx = -1; dx <= 1; ++dx) {
+        for (int32_t dz = -1; dz <= 1; ++dz)
+            reads.mChunks[(size_t) ((dx + 1) * 3 + dz + 1)] = level.peekChunkPtr(x + dx, z + dz);
+    }
+}
+
+void BlockManager::_markWritten(int64_t key) {
+    if (mReads == nullptr)
+        return;
+
+    // hashXYZ offsets x and z by a multiple of 32 and y by 400, with a minimum height of -64
+    const uint32_t y = (uint32_t) ((key >> 1) & 1023) - 336u;
+    const uint32_t index = (y << 10) | (uint32_t) (((key >> 37) & 31) << 5) | (uint32_t) ((key >> 11) & 31);
+    if ((index >> 6) < mReads->mWritten.size())
+        mReads->mWritten[index >> 6] |= uint64_t{1} << (index & 63);
+}
 
 int64_t BlockManager::hashXYZ(int32_t x, int32_t y, int32_t z) {
     return (((int64_t) (x + 30000000) & 0x3FFFFFFLL) << 37) | (((int64_t) (z + 30000000) & 0x3FFFFFFLL) << 11)
@@ -34,14 +53,28 @@ const BlockState &BlockManager::getExtraBlockAt(int32_t x, int32_t y, int32_t z)
 const BlockState &BlockManager::_getBlockAt(int32_t x, int32_t y, int32_t z, int32_t layer) {
     const int64_t key = hashXYZ(x, y, z) | layer;
 
-    const auto cached = mPlaces.find(key);
-    if (cached != mPlaces.end())
-        return *cached->second;
+    const uint32_t index = ((((uint32_t) y + 64u) & 1023u) << 10) | ((x & 31) << 5) | (z & 31);
+    if (mReads == nullptr || ((index >> 6) < mReads->mWritten.size()
+                              && (mReads->mWritten[index >> 6] & (uint64_t{1} << (index & 63))) != 0)) {
+        const auto cached = mPlaces.find(key);
+        if (cached != mPlaces.end())
+            return *cached->second;
+    }
 
     for (const BlockManager *pending = mPending; pending != nullptr; pending = pending->mPending) {
         const auto found = pending->mPlaces.find(key);
         if (found != pending->mPlaces.end())
             return *found->second;
+    }
+
+    if (mReads != nullptr && y >= LevelChunk::MIN_Y && y <= LevelChunk::MAX_Y) {
+        const int32_t dx = (x >> 4) - mReads->mX;
+        const int32_t dz = (z >> 4) - mReads->mZ;
+        if (dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1) {
+            const LevelChunk *chunk = mReads->mChunks[(size_t) ((dx + 1) * 3 + dz + 1)];
+            if (chunk != nullptr)
+                return chunk->getBlock(x & 15, y, z & 15, layer);
+        }
     }
 
     const BlockState *state = mLevel->peekBlockPtr(x, y, z, layer);
@@ -62,6 +95,7 @@ void BlockManager::setBlockStateAt(int32_t x, int32_t y, int32_t z, const BlockS
 
     const int64_t key = hashXYZ(x, y, z);
     const BlockState *interned = SubChunk::intern(state);
+    _markWritten(key);
     mPlaces[key] = interned;
 }
 
@@ -85,6 +119,7 @@ void BlockManager::setExtraBlockAt(int32_t x, int32_t y, int32_t z, const BlockS
 
     const int64_t key = hashXYZ(x, y, z) | 1;
     const BlockState *interned = SubChunk::intern(state);
+    _markWritten(key);
     mPlaces[key] = interned;
 }
 
@@ -93,8 +128,10 @@ bool BlockManager::isCached(int32_t x, int32_t y, int32_t z) const {
 }
 
 void BlockManager::merge(const BlockManager &other) {
-    for (const auto &entry: other.mPlaces)
+    for (const auto &entry: other.mPlaces) {
+        _markWritten(entry.first);
         mPlaces[entry.first] = entry.second;
+    }
 }
 
 void BlockManager::setOverflowSink(int32_t centerChunkX, int32_t centerChunkZ,

@@ -135,7 +135,8 @@ void OverworldFeatureBuilder::apply(Level &level, LevelChunk &chunk, const Overw
     // applied at once: the features placed after them see the rules' blocks
     // all writes of this pass are discarded together after the chunk takes them
     std::pmr::monotonic_buffer_resource storage;
-    BlockManager rules(level, storage);
+    BlockManager::RuleReads reads;
+    BlockManager rules(level, storage, reads, chunk.getX(), chunk.getZ());
     rules.setOverflowSink(chunk.getX(), chunk.getZ(), overflow);
     OverworldRulePlacer::apply(rules, chunk, climate, (uint32_t) level.getSeed(), biomesInSectionOrder(chunk));
     rules.applySubChunkUpdate();

@@ -3,18 +3,29 @@
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Chunk/GeneratedBlockChange.h"
 
+#include <array>
 #include <cstdint>
 #include <memory_resource>
 #include <unordered_map>
 #include <vector>
 
 class Level;
+class LevelChunk;
 
 class BlockManager {
 public:
     explicit BlockManager(Level &level);
 
-    BlockManager(Level &level, std::pmr::memory_resource &storage);
+    // the nine chunks stay in the scratch level until this rule pass has finished
+    struct RuleReads {
+        std::array<const LevelChunk *, 9> mChunks{};
+        // fold horizontal positions every 32 blocks. A collision only adds a map lookup.
+        std::array<uint64_t, 6144> mWritten{};
+        int32_t mX = 0;
+        int32_t mZ = 0;
+    };
+
+    BlockManager(Level &level, std::pmr::memory_resource &storage, RuleReads &reads, int32_t x, int32_t z);
 
     virtual ~BlockManager() = default;
 
@@ -56,6 +67,9 @@ public:
 protected:
     const BlockState &_getBlockAt(int32_t x, int32_t y, int32_t z, int32_t layer);
 
+    void _markWritten(int64_t key);
+
+    RuleReads *mReads = nullptr;
     Level *mLevel;
     // keyed by hashXYZ, layer in the lowest bit; states interned (SubChunk::intern): recording copies no state,
     // placing finds the palette entry by address
