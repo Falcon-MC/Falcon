@@ -41,6 +41,11 @@ public:
 
     virtual int32_t getAirHash() const = 0;
 
+    // A nonzero id identifies stable biome and preliminary height results for this generator.
+    virtual uint64_t getBiomeCacheId() const {
+        return 0;
+    }
+
     virtual int32_t pickBiome(int32_t x, int32_t y, int32_t z) const = 0;
 
     // y above the top solid or liquid block from terrain generation alone: what the game reads for an unloaded

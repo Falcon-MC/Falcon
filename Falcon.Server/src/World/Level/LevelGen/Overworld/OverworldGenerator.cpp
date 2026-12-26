@@ -113,6 +113,10 @@ int32_t OverworldGenerator::getPreliminarySurfaceLevel(int32_t quartX, int32_t q
     return mClimate->preliminarySurfaceLevel(quartX, quartZ);
 }
 
+uint64_t OverworldGenerator::getBiomeCacheId() const {
+    return BiomeChunkGenDataRegistry::hasReplacements(DimensionType::Overworld) ? 0 : mClimate->getId();
+}
+
 bool OverworldGenerator::canDeferStructureNeighbours() const {
     // a pack surface may contain blocks whose shapes need all neighbours during insertion
     return !BiomeChunkGenDataRegistry::hasPackBiomes();

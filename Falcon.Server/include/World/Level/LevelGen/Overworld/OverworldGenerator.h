@@ -36,6 +36,8 @@ public:
 
     void placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
+    uint64_t getBiomeCacheId() const override;
+
     bool canDeferStructureNeighbours() const override;
 
     void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;

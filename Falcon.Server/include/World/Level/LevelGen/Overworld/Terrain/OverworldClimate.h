@@ -26,6 +26,10 @@ public:
 
     explicit OverworldClimate(const XoroshiroPositionalFactory &noiseFactory);
 
+    uint64_t getId() const {
+        return mId;
+    }
+
     Column sampleColumn(int32_t quartX, int32_t quartZ) const;
 
     // highest cell bottom whose initial density is solid, NO_SURFACE when none
