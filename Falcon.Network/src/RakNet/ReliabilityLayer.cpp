@@ -6,6 +6,8 @@
 namespace RakNet {
 
     static const unsigned int MAX_RECEIVED_HISTORY = 8192;
+    // datagrams asked again after one jump in the numbers, the latest ones
+    static const uint32_t MAX_SKIPPED_DATAGRAMS = 1000;
     // a peer sends its large messages one after the other: nothing honest comes near these
     static const size_t MAX_PENDING_SPLIT_MESSAGES = 16;
     static const size_t MAX_PENDING_SPLIT_BYTES = 16 * 1024 * 1024;
@@ -568,29 +570,24 @@ namespace RakNet {
 
     void ReliabilityLayer::HandleAcknowledgement(const RangeList &ranges, TimeMS time) {
         for (const RangeList::Range &range: ranges.GetRanges()) {
-            for (uint32_t datagramNumber = range.minIndex.val; datagramNumber <= range.maxIndex.val; datagramNumber++) {
-                auto it = datagramHistory.find(datagramNumber);
-                if (it == datagramHistory.end())
-                    continue;
-
+            // over what was sent, not over the numbers the peer names
+            auto it = datagramHistory.lower_bound(range.minIndex.val);
+            while (it != datagramHistory.end() && it->first <= range.maxIndex.val) {
                 if (time >= it->second.timeSent)
                     UpdateRTT(time - it->second.timeSent);
 
                 for (uint32_t messageNumber: it->second.messageNumbers)
                     resendBuffer.erase(messageNumber);
 
-                datagramHistory.erase(it);
+                it = datagramHistory.erase(it);
             }
         }
     }
 
     void ReliabilityLayer::HandleNegativeAcknowledgement(const RangeList &ranges) {
         for (const RangeList::Range &range: ranges.GetRanges()) {
-            for (uint32_t datagramNumber = range.minIndex.val; datagramNumber <= range.maxIndex.val; datagramNumber++) {
-                auto it = datagramHistory.find(datagramNumber);
-                if (it == datagramHistory.end())
-                    continue;
-
+            auto it = datagramHistory.lower_bound(range.minIndex.val);
+            while (it != datagramHistory.end() && it->first <= range.maxIndex.val) {
                 for (uint32_t messageNumber: it->second.messageNumbers) {
                     auto resendIt = resendBuffer.find(messageNumber);
                     if (resendIt == resendBuffer.end() || resendIt->second->queuedForSend)
@@ -600,7 +597,7 @@ namespace RakNet {
                     sendPacketSet[resendIt->second->priority].push_front(resendIt->second);
                 }
 
-                datagramHistory.erase(it);
+                it = datagramHistory.erase(it);
             }
         }
     }
@@ -614,7 +611,9 @@ namespace RakNet {
         }
 
         if (datagramNumber.val > expectedDatagramNumber.val) {
-            for (uint32_t missing = expectedDatagramNumber.val; missing < datagramNumber.val; missing++)
+            const uint32_t skipped =
+                    std::min<uint32_t>(datagramNumber.val - expectedDatagramNumber.val, MAX_SKIPPED_DATAGRAMS);
+            for (uint32_t missing = datagramNumber.val - skipped; missing < datagramNumber.val; missing++)
                 naks.Insert(uint24_t(missing));
             expectedDatagramNumber = uint24_t(datagramNumber.val + 1);
         }
