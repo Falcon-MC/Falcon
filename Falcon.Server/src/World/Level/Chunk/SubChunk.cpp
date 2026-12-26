@@ -819,7 +819,8 @@ bool SubChunk::readPersistent(ReadOnlyBinaryStream &stream) {
             return false;
 
         bool hasContent = false;
-        for (int i = 0; i < BLOCK_COUNT; i++) {
+        const int checks = palette.size() == 1 ? 1 : BLOCK_COUNT;
+        for (int i = 0; i < checks; i++) {
             if (palette[blocks[i]]->mName != BlockNames::AIR) {
                 hasContent = true;
                 break;
