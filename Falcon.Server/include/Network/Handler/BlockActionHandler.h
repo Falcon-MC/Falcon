@@ -113,6 +113,9 @@ public:
     // true when the click interacted or placed
     static bool placeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemUseTransaction &transaction);
 
+    // spawn protection and the allow and deny blocks let the player change this block
+    static bool mayChangeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
+
     // a solid block meets a player or an actor other than the placer
     static bool isBlockedByActor(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                  const BlockState &state, const Actor &placer);

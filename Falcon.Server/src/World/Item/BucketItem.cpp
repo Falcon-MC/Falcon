@@ -35,13 +35,19 @@ namespace {
     // false when a plugin cancels it
     bool allowBucket(ServerNetworkHandler &owner, ServerPlayer &player, Level &level, const Vector3i &position,
                      bool fill, const ItemStack &bucket) {
+        // the block the liquid goes to, not the one clicked: they differ at the edge of a protected area
+        bool allowed = BlockActionHandler::mayChangeBlock(owner, player, position);
         EventSignal<PlayerBucketUseBeforeEvent> &bucketUse = owner.getEventBus().before().mPlayerBucketUse;
-        if (!bucketUse.hasSubscribers())
-            return true;
-
-        PlayerBucketUseBeforeEvent event(player, level, position, fill, bucket);
-        bucketUse.emit(event);
-        return !event.isCancelled();
+        if (allowed && bucketUse.hasSubscribers()) {
+            PlayerBucketUseBeforeEvent event(player, level, position, fill, bucket);
+            bucketUse.emit(event);
+            allowed = !event.isCancelled();
+        }
+        // the client already shows the bucket filled or emptied
+        if (!allowed)
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
+                                                  player.getInventory().getSelectedSlot());
+        return allowed;
     }
 }
 

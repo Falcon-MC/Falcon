@@ -1346,6 +1346,11 @@ bool BlockActionHandler::isBlockChangeAllowed(Level &level, const Vector3i &posi
     return true;
 }
 
+bool BlockActionHandler::mayChangeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
+    Level &level = owner.getLevelFor(player);
+    return !isInSpawnProtection(owner, player, level, position) && isBlockChangeAllowed(level, position, player);
+}
+
 bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                           const BlockState &state, const Actor &placer) {
     const BlockData *data = BlockDataTable::find(state.mName.c_str());
@@ -1622,15 +1627,12 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return false;
     }
 
+    if (player.isAdventure() && !ItemProperties::canPlaceOn(heldItem, clickedState.mName))
+        return false;
+
     if (bucket) {
         BucketItem::use(owner, player, transaction);
         return true;
-    }
-
-    if (player.isAdventure()
-        && std::find(heldItem.mCanPlace.begin(), heldItem.mCanPlace.end(), clickedState.mName)
-                   == heldItem.mCanPlace.end()) {
-        return false;
     }
 
     broadcastArmSwing(owner, player,
@@ -1640,10 +1642,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (!isChunkReady(level, target))
         return false;
 
-    if (isInSpawnProtection(owner, player, level, target))
-        return false;
-
-    if (!isBlockChangeAllowed(level, target, player) || PistonSystem::isMovingInto(level, target))
+    if (!mayChangeBlock(owner, player, target) || PistonSystem::isMovingInto(level, target))
         return false;
 
     const BlockDefinition &definition = placerDefinition != nullptr ? *placerDefinition : *heldItem.mBlockDefinition;

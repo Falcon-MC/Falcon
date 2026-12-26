@@ -29,6 +29,10 @@ bool ItemProperties::canDestroy(const ItemStack &item, const std::string &blockN
     return std::find(item.mCanBreak.begin(), item.mCanBreak.end(), blockName) != item.mCanBreak.end();
 }
 
+bool ItemProperties::canPlaceOn(const ItemStack &item, const std::string &blockName) {
+    return std::find(item.mCanPlace.begin(), item.mCanPlace.end(), blockName) != item.mCanPlace.end();
+}
+
 bool ItemProperties::isUnbreakable(const ItemStack &item) {
     return item.mTag.isCompound() && item.mTag.getByte("Unbreakable") != 0;
 }
