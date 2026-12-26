@@ -5,6 +5,7 @@
 #include "World/Level/LevelGen/Overworld/Terrain/OverworldAquifer.h"
 #include "World/Level/LevelGen/Random/XoroshiroPositionalFactory.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -33,6 +34,7 @@ private:
     static constexpr int32_t CORNERS_XZ = 5;
     static constexpr int32_t CORNERS_Y = 41;
     static constexpr int32_t CORNER_COUNT = CORNERS_XZ * CORNERS_XZ * CORNERS_Y;
+    static constexpr int32_t CELL_COUNT = 4 * 4 * 40;
 
     struct Corners {
         std::vector<float> mDensity;
@@ -43,6 +45,8 @@ private:
         std::vector<float> mVeinToggle;
         std::vector<float> mVeinRidgeA;
         std::vector<float> mVeinRidgeB;
+        // CellFlag bits: the noodle and vein corners of a cell without theirs are not sampled
+        std::array<uint8_t, CELL_COUNT> mCells;
     };
 
     void _sampleCorners(int32_t chunkX, int32_t chunkZ, Corners &corners, bool sampleVeins) const;
@@ -50,6 +54,8 @@ private:
     template <bool HeightsOnly>
     void _fill(int32_t chunkX, int32_t chunkZ, LevelChunk *chunk, int32_t *heightMap, OverworldAquifer &aquifer,
                const TerrainBeard *beard) const;
+
+    void _sampleRidges(int32_t chunkX, int32_t chunkZ, Corners &corners, bool sampleVeins) const;
 
     float _caves(float density, float x, float y, float z) const;
 

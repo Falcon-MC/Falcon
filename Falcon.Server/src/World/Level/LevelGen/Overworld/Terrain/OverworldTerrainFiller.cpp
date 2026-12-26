@@ -25,6 +25,16 @@ namespace {
     constexpr float MAIN_NOISE_Y_SCALE = 4.277575f;
     constexpr float LIMIT_NOISE_SCALE = 684.412f;
 
+    // what a cell can hold, from its eight corners: between them a value only leaves their range by rounding
+    enum CellFlag : uint8_t { CELL_SOLID = 1, CELL_NOODLES = 2, CELL_VEINS = 4 };
+    constexpr float SOLID_DENSITY = 0.001f;
+    // the blocks ask for 0 and 0.4
+    constexpr float LOWEST_NOODLE_TOGGLE = -0.01f;
+    constexpr float LOWEST_VEIN_TOGGLE = 0.39f;
+    // widest reach of the ridges, 0.1 / 1.5 and 0.08
+    constexpr float NOODLE_RIDGE_WIDTH = 0.067f;
+    constexpr float VEIN_RIDGE_WIDTH = 0.081f;
+
     struct VeinType {
         const BlockState *mOre;
         const BlockState *mRawOre;
@@ -94,6 +104,27 @@ namespace {
 
     int32_t cornerIndex(int32_t x, int32_t z, int32_t y) {
         return (x * 5 + z) * 41 + y;
+    }
+
+    int32_t cellIndex(int32_t x, int32_t z, int32_t y) {
+        return (x * 4 + z) * CELL_COUNT_Y + y;
+    }
+
+    // both ridges must come close to 0 at the same block to cut it
+    bool staysAway(const std::vector<float> &ridge, const std::array<size_t, 4> &edges, float width) {
+        float lowest = std::numeric_limits<float>::max();
+        float highest = -std::numeric_limits<float>::max();
+        for (const size_t edge: edges) {
+            lowest = std::min({lowest, ridge[edge], ridge[edge + 1]});
+            highest = std::max({highest, ridge[edge], ridge[edge + 1]});
+        }
+        return lowest > width || highest < -width;
+    }
+
+    // the lowest corner of each edge along y
+    std::array<size_t, 4> cellEdges(int32_t cellX, int32_t cellZ, int32_t cellY) {
+        return {(size_t) cornerIndex(cellX, cellZ, cellY), (size_t) cornerIndex(cellX + 1, cellZ, cellY),
+                (size_t) cornerIndex(cellX, cellZ + 1, cellY), (size_t) cornerIndex(cellX + 1, cellZ + 1, cellY)};
     }
 
     // along z, then x, then y, like the game
@@ -350,21 +381,80 @@ void OverworldTerrainFiller::_sampleCorners(int32_t chunkX, int32_t chunkZ, Corn
 
                 if (result >= SKIP_DENSITY) {
                     // a vein reads both ends of its eight-block cell, up to the last copper layer
-                    if (sampleVeins && y < copperVein().mMaxY + 8) {
+                    if (sampleVeins && y < copperVein().mMaxY + 8)
                         corners.mVeinToggle[index] = clampUnit(mVeininess->getValue(x * 1.5f, y * 1.5f, z * 1.5f));
-                        corners.mVeinRidgeA[index] = clampUnit(mVeinA->getValue(x * 4.0f, y * 4.0f, z * 4.0f));
-                        corners.mVeinRidgeB[index] = clampUnit(mVeinB->getValue(x * 4.0f, y * 4.0f, z * 4.0f));
-                    }
                     corners.mNoodleToggle[index] = clampUnit(mNoodle->getValue(x, y, z));
-                    corners.mNoodleThickness[index] = clampUnit(mNoodleThickness->getValue(x, y, z));
-                    const float ridgeX = x * 2.6666667f;
-                    const float ridgeY = y * 2.6666667f;
-                    const float ridgeZ = z * 2.6666667f;
-                    corners.mNoodleRidgeA[index] = clampUnit(mNoodleRidgeA->getValue(ridgeX, ridgeY, ridgeZ));
-                    corners.mNoodleRidgeB[index] = clampUnit(mNoodleRidgeB->getValue(ridgeX, ridgeY, ridgeZ));
                 }
 
                 corners.mDensity[index] = result;
+            }
+        }
+    }
+
+    _sampleRidges(chunkX, chunkZ, corners, sampleVeins);
+}
+
+void OverworldTerrainFiller::_sampleRidges(int32_t chunkX, int32_t chunkZ, Corners &corners, bool sampleVeins) const {
+    std::array<uint8_t, CORNER_COUNT> needed{};
+    for (int32_t cellX = 0; cellX < 4; cellX++) {
+        for (int32_t cellZ = 0; cellZ < 4; cellZ++) {
+            for (int32_t cellY = 0; cellY < CELL_COUNT_Y; cellY++) {
+                float lowestDensity = std::numeric_limits<float>::max();
+                float highestDensity = -std::numeric_limits<float>::max();
+                float noodles = -1.0f;
+                float veins = 0.0f;
+                const std::array<size_t, 4> edges = cellEdges(cellX, cellZ, cellY);
+                for (const size_t edge: edges) {
+                    for (const size_t index: {edge, edge + 1}) {
+                        lowestDensity = std::min(lowestDensity, corners.mDensity[index]);
+                        highestDensity = std::max(highestDensity, corners.mDensity[index]);
+                        noodles = std::max(noodles, corners.mNoodleToggle[index]);
+                        if (sampleVeins)
+                            veins = std::max(veins, std::fabs(corners.mVeinToggle[index]));
+                    }
+                }
+
+                const int32_t bottom = MIN_Y + cellY * 8;
+                uint8_t flags = 0;
+                if (lowestDensity >= SOLID_DENSITY)
+                    flags = CELL_SOLID;
+                if (highestDensity > 0.0f && noodles >= LOWEST_NOODLE_TOGGLE)
+                    flags |= CELL_NOODLES;
+                if (veins >= LOWEST_VEIN_TOGGLE && bottom <= copperVein().mMaxY)
+                    flags |= CELL_VEINS;
+
+                corners.mCells[(size_t) cellIndex(cellX, cellZ, cellY)] = flags;
+                for (const size_t edge: edges) {
+                    needed[edge] |= flags;
+                    needed[edge + 1] |= flags;
+                }
+            }
+        }
+    }
+
+    for (int32_t cornerX = 0; cornerX < CORNERS_XZ; cornerX++) {
+        const float x = (static_cast<float>(cornerX) + static_cast<float>(chunkX * 4)) * 4.0f;
+        for (int32_t cornerZ = 0; cornerZ < CORNERS_XZ; cornerZ++) {
+            const float z = (static_cast<float>(cornerZ) + static_cast<float>(chunkZ * 4)) * 4.0f;
+            for (int32_t cornerY = 0; cornerY < CORNERS_Y; cornerY++) {
+                const size_t index = (size_t) cornerIndex(cornerX, cornerZ, cornerY);
+                if (corners.mDensity[index] < SKIP_DENSITY)
+                    continue;
+
+                const float y = (static_cast<float>(MIN_CELL_Y) + static_cast<float>(cornerY)) * 8.0f;
+                if ((needed[index] & CELL_VEINS) != 0 && y < copperVein().mMaxY + 8) {
+                    corners.mVeinRidgeA[index] = clampUnit(mVeinA->getValue(x * 4.0f, y * 4.0f, z * 4.0f));
+                    corners.mVeinRidgeB[index] = clampUnit(mVeinB->getValue(x * 4.0f, y * 4.0f, z * 4.0f));
+                }
+                if ((needed[index] & CELL_NOODLES) == 0)
+                    continue;
+
+                corners.mNoodleThickness[index] = clampUnit(mNoodleThickness->getValue(x, y, z));
+                const float ridgeX = x * 2.6666667f;
+                const float ridgeY = y * 2.6666667f;
+                const float ridgeZ = z * 2.6666667f;
+                corners.mNoodleRidgeA[index] = clampUnit(mNoodleRidgeA->getValue(ridgeX, ridgeY, ridgeZ));
+                corners.mNoodleRidgeB[index] = clampUnit(mNoodleRidgeB->getValue(ridgeX, ridgeY, ridgeZ));
             }
         }
     }
@@ -403,12 +493,7 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
     CellInterpolator veinToggle;
     CellInterpolator veinRidgeA;
     CellInterpolator veinRidgeB;
-    CellInterpolator *const interpolators[] = {&density,      &noodleToggle, &noodleThickness, &noodleRidgeA,
-                                               &noodleRidgeB, &veinToggle,   &veinRidgeA,      &veinRidgeB};
-    const std::vector<float> *const sources[] = {
-            &corners.mDensity,      &corners.mNoodleToggle, &corners.mNoodleThickness, &corners.mNoodleRidgeA,
-            &corners.mNoodleRidgeB, &corners.mVeinToggle,   &corners.mVeinRidgeA,      &corners.mVeinRidgeB};
-    constexpr size_t interpolatorCount = HeightsOnly ? 5 : 8;
+    std::array<CellInterpolator *, 8> interpolators = {&density};
 
     // cells above the preliminary surface and sea level stop at the first one with a solid bottom corner
     const int32_t seaLevelCell = (uint8_t) (SEA_LEVEL - MIN_Y) >> 3;
@@ -453,8 +538,40 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                 const int32_t cellY = HeightsOnly ? topCell - 1 - cell : cell;
                 const int32_t cellBottom = MIN_Y + cellY * 8;
                 const bool beardCellY = bearded && cellBottom + 7 >= beard->getMinY() && cellBottom <= beard->getMaxY();
-                for (size_t i = 0; i < interpolatorCount; i++)
-                    interpolators[i]->load(*sources[i], cellX, cellZ, cellY);
+                const uint8_t flags = corners.mCells[(size_t) cellIndex(cellX, cellZ, cellY)];
+                const std::array<size_t, 4> edges = cellEdges(cellX, cellZ, cellY);
+                // a beard adds to the density the noodles leave, even where they keep the stone
+                const bool noodles = (flags & CELL_NOODLES) != 0
+                                     && (beardCellY
+                                         || (!staysAway(corners.mNoodleRidgeA, edges, NOODLE_RIDGE_WIDTH)
+                                             && !staysAway(corners.mNoodleRidgeB, edges, NOODLE_RIDGE_WIDTH)));
+                const bool veins = !HeightsOnly && (flags & CELL_VEINS) != 0
+                                   && !staysAway(corners.mVeinRidgeA, edges, VEIN_RIDGE_WIDTH)
+                                   && !staysAway(corners.mVeinRidgeB, edges, VEIN_RIDGE_WIDTH);
+                // deepslate fades out between 0 and 8
+                const bool uniform = !beardCellY && !noodles && !veins && (flags & CELL_SOLID) != 0
+                                     && (HeightsOnly || cellBottom != 0);
+                std::array<const BlockState *, 8> solid{};
+                if (uniform)
+                    solid.fill(cellBottom < 0 ? &deepslateState() : &stoneState());
+
+                density.load(corners.mDensity, cellX, cellZ, cellY);
+                size_t interpolatorCount = 1;
+                const auto interpolate = [&](CellInterpolator &interpolator, const std::vector<float> &values) {
+                    interpolator.load(values, cellX, cellZ, cellY);
+                    interpolators[interpolatorCount++] = &interpolator;
+                };
+                if (noodles) {
+                    interpolate(noodleToggle, corners.mNoodleToggle);
+                    interpolate(noodleThickness, corners.mNoodleThickness);
+                    interpolate(noodleRidgeA, corners.mNoodleRidgeA);
+                    interpolate(noodleRidgeB, corners.mNoodleRidgeB);
+                }
+                if (veins) {
+                    interpolate(veinToggle, corners.mVeinToggle);
+                    interpolate(veinRidgeA, corners.mVeinRidgeA);
+                    interpolate(veinRidgeB, corners.mVeinRidgeB);
+                }
 
                 for (int32_t localZ = 0; localZ < 4; localZ++) {
                     const float tz = 0.25f * static_cast<float>(localZ);
@@ -467,6 +584,15 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                         int32_t &height = heightMap[(x << 4) | z];
                         if (HeightsOnly && height >= MIN_Y)
                             continue;
+
+                        if (uniform) {
+                            height = std::max(height, cellBottom + 7);
+                            if constexpr (HeightsOnly)
+                                remainingColumns--;
+                            else
+                                chunk->setBlockColumn(x, cellBottom, z, solid);
+                            continue;
+                        }
 
                         const float tx = 0.25f * static_cast<float>(localX);
                         for (size_t i = 0; i < interpolatorCount; i++)
@@ -483,7 +609,7 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
 
                             const float scaled = clampUnit(density.valueAt(ty) * 0.005f);
                             float value = scaled * scaled * scaled / -24.0f + scaled * 0.5f;
-                            if (y >= MIN_Y + 4 && value > 0.0f && noodleToggle.valueAt(ty) >= 0.0f) {
+                            if (noodles && y >= MIN_Y + 4 && value > 0.0f && noodleToggle.valueAt(ty) >= 0.0f) {
                                 const float thickness = halfMapped(noodleThickness.valueAt(ty));
                                 float width = 0.05f;
                                 if (thickness >= 0.0f)
@@ -529,7 +655,7 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                                 const VeinType &vein = toggle > 0.0f ? copperVein() : ironVein();
                                 const float aboveMin = static_cast<float>(y) - static_cast<float>(vein.mMinY);
                                 const float belowMax = static_cast<float>(vein.mMaxY) - static_cast<float>(y);
-                                if (aboveMin >= 0.0f && belowMax >= 0.0f) {
+                                if (veins && aboveMin >= 0.0f && belowMax >= 0.0f) {
                                     const float edgeDistance = std::fmin(belowMax, aboveMin) / 20.0f;
                                     const float edge = edgeDistance > 1.0f ? 0.0f : edgeDistance * 0.2f + -0.2f;
                                     const float strength = std::fabs(toggle);
