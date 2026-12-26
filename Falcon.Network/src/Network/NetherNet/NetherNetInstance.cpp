@@ -224,7 +224,7 @@ bool NetherNetInstance::host(const ConnectionDefinition &definition) {
                                   localSender && mAnonymousLanClientsAllowed, answerBudget, localSender);
             };
 
-    if (!mOnlineOnly)
+    if (!mOnlineOnly && mLanVisible)
         mDiscovery.start(mNetworkId, dataProvider, lanHandler);
 
     mIsHosting = true;

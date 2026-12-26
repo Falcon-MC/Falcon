@@ -92,7 +92,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"enable-end", "true", PropertyKind::Bool, 0, 0, nullptr,
              "off, end portals still open but take nobody to the End"},
             {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "accepted for the files of the official server, no effect yet"},
+             "NetherNet only: off, the server is not listed on the local network, and the other worlds hosted on this "
+             "machine can take players from it; the address of the server still works"},
             {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr,
              "chunks sent around each player"},
             {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr,

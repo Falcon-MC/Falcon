@@ -107,6 +107,16 @@ public:
         mOnlineOnly = enabled;
     }
 
+    // before host(). Off, the port of the LAN discovery is left alone: only one program of a machine receives what is
+    // sent to it, and the worlds the game hosts there need it to take a LAN player
+    void setLanVisible(bool visible) {
+        mLanVisible = visible;
+    }
+
+    bool isListeningForLan() const {
+        return mDiscovery.isRunning();
+    }
+
     void setServerDataProvider(const std::function<nethernet::ServerData()> &provider) {
         mServerDataProvider = provider;
     }
@@ -164,6 +174,7 @@ private:
     std::shared_ptr<acme::ChallengeStore> mAcmeChallenges;
     std::unique_ptr<acme::Manager> mAcme;
     nethernet::DiscoveryListener mDiscovery;
+    bool mLanVisible = true;
     nethernet::Identity mIdentity;
     nethernet::Credentials mCredentials;
     std::chrono::steady_clock::time_point mCredentialsDue = std::chrono::steady_clock::time_point::max();
