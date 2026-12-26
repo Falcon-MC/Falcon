@@ -617,6 +617,7 @@ void LoginHandler::_finishLogin(ServerNetworkHandler &owner, const NetworkIdenti
     player.setLoginState(ServerPlayer::LoginState::LoggedIn);
     player.setLoggedInTick(owner.getCurrentTick());
     owner._noteLoginProgress(id);
+    owner._queueJoinWarmup(player);
 
     LOG_INFO(LogAreaID::Server, "Player %s logged in, uuid %s, xuid %s", player.getName().c_str(),
              player.getUuid().c_str(), player.getXuid().c_str());

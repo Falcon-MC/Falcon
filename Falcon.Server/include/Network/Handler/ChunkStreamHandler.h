@@ -78,6 +78,9 @@ public:
     // chunks one player is sent per tick, between MAX_SENDS_PER_TICK and more when few players are online
     static unsigned getSendsPerTick(ServerNetworkHandler &owner);
 
+    // the chunks a player starting at this place is sent before it can spawn, in the same order
+    static std::vector<int64_t> spawnChunks(int32_t chunkX, int32_t chunkZ, float yaw, int32_t radius);
+
     // the chunks this player's next send would pick, in its order; changes nothing
     static void peekNextSends(ServerNetworkHandler &owner, ServerPlayer &player, std::vector<int64_t> &out);
 

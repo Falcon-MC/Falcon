@@ -1169,6 +1169,9 @@ public:
     // a join step went through after the login: the connection is not stalled
     void _noteLoginProgress(const NetworkIdentifier &id);
 
+    // the client still answers about the packs for a second or more: its first chunks are built meanwhile
+    void _queueJoinWarmup(const ServerPlayer &player);
+
     enum class LoginGate { Accept, Ignore, Reject };
 
     // a login packet out of step is rejected: no skipping auth, bans or the allowlist;
@@ -1491,6 +1494,8 @@ private:
 
     void _tickSpawnWarmup();
 
+    void _tickJoinWarmups();
+
     std::unique_ptr<NetworkHandler> mNetworkHandler;
     NetherNetInstance *mNetherNetInstance = nullptr;
 
@@ -1733,6 +1738,17 @@ private:
     std::unique_ptr<ChunkEncodeAhead> mChunkEncodeAhead;
     bool mChunkEncodeAheadMade = false;
     std::vector<int64_t> mSpawnWarmup;
+
+    struct JoinWarmup {
+        NetworkIdentifier mPlayer;
+        uint32_t mWorldId = 0;
+        DimensionType mDimension = DimensionType::Overworld;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
+        // not built yet, in the order they will be sent
+        std::vector<int64_t> mChunks;
+    };
+    std::vector<JoinWarmup> mJoinWarmups;
     // the chunks a PlayerSpawn status waits for, plus the neighbours their decoration needs
     static const int32_t SPAWN_WARMUP_RADIUS = 6;
 

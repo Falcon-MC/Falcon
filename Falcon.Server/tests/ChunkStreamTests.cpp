@@ -39,6 +39,15 @@ public:
         owner._updateJoinBurst();
     }
 
+    static void queueJoinWarmup(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        owner._queueJoinWarmup(player);
+    }
+
+    static size_t tickJoinWarmups(ServerNetworkHandler &owner) {
+        owner._tickJoinWarmups();
+        return owner.mJoinWarmups.size();
+    }
+
     static uint64_t nextAdmissionPlayer(const ServerNetworkHandler &owner, Level &level) {
         return owner.mChunkAdmissions.at(&level).mNextPlayer;
     }
@@ -269,6 +278,49 @@ namespace {
         level.closeStorage();
     }
 
+    void loginBuildsTheChunksOfTheSavedPlace() {
+        ServerNetworkHandler owner("Join warm-up", "", 2);
+        World &world = owner.getWorlds().add("Far view", 10, 1);
+        Level &level = world.getOverworld();
+        level.startWorkers(1);
+
+        Tag data = Tag::ofCompound();
+        data.putString(ServerPlayer::TAG_LEVEL, world.getName());
+        data.put("Pos", Tag::ofList(Tag::Type::Float, {Tag::ofFloat(-4000.5f), Tag::ofFloat(80.0f),
+                                                       Tag::ofFloat(6400.5f)}));
+        // yaw 0 looks at the chunks of a higher z
+        data.put("Rotation", Tag::ofList(Tag::Type::Float, {Tag::ofFloat(0.0f), Tag::ofFloat(0.0f)}));
+        require(owner.getPlayerDataProvider().savePlayerData("Returning", "", data), "could not save the player");
+
+        const NetworkIdentifier id("join-warmup", 1);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9300, nullptr).first->second;
+        player.setName("Returning");
+        player.setLoginState(ServerPlayer::LoginState::LoggedIn);
+        ServerTickProbe::queueJoinWarmup(owner, player);
+
+        const int32_t chunkX = -251, chunkZ = 400;
+        const std::vector<int64_t> chunks =
+                ChunkStreamHandler::spawnChunks(chunkX, chunkZ, 0.0f, level.getViewDistance());
+        require(chunks.size() == ChunkStreamHandler::SPAWN_CHUNK_COUNT
+                        && chunks.front() == ChunkStreamHandler::packChunk(chunkX, chunkZ),
+                "the first chunk sent is not the player's own");
+        require(ChunkStreamHandler::unpackChunkZ(chunks.back()) > chunkZ, "the chunks in front do not come first");
+        // completed tasks keep their credits until drained, even if the worker already finished some
+        const size_t half = ChunkWorker::MAX_OUTSTANDING_GENERATION / 2;
+        require(level.getChunkWorker()->getOutstandingGenerationCount() == half,
+                "a login did not leave half the workers' queue to the players already in");
+        for (size_t index = 0; index < chunks.size(); ++index)
+            require(level.isChunkRequested(ChunkStreamHandler::unpackChunkX(chunks[index]),
+                                           ChunkStreamHandler::unpackChunkZ(chunks[index]))
+                            == (index < half),
+                    "the chunks asked at the login are not the first ones sent");
+
+        require(ServerTickProbe::tickJoinWarmups(owner) == 1, "the other chunks were forgotten");
+        player.setLoginState(ServerPlayer::LoginState::StartGameSent);
+        require(ServerTickProbe::tickJoinWarmups(owner) == 0, "the warm-up went on beside the player's own stream");
+        level.closeStorage();
+    }
+
     void completedChunkPassesUnrequestedCentre() {
         ServerNetworkHandler owner("Chunk completion", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -429,6 +481,7 @@ int main() {
         saturatedGenerationGivesPlayersATurn(false);
         saturatedGenerationGivesPlayersATurn(true);
         completedChunkPassesUnrequestedCentre();
+        loginBuildsTheChunksOfTheSavedPlace();
         anEvictedReadyChunkWaitsToLoadAgain();
         std::cout << "chunk stream checks passed\n";
         host.stop();

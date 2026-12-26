@@ -90,6 +90,15 @@ namespace {
                        [&state](int64_t left, int64_t right) { return comesBefore(state, right, left); });
     }
 
+    void aimComparator(ChunkStreamState &state, int32_t chunkX, int32_t chunkZ, float yaw) {
+        state.mComparatorChunkX = chunkX;
+        state.mComparatorChunkZ = chunkZ;
+        state.mComparatorYaw = yaw;
+        const double yawRadians = (double) yaw * MathConstants::DEGREES_TO_RADIANS;
+        state.mComparatorDirX = -std::sin(yawRadians);
+        state.mComparatorDirZ = std::cos(yawRadians);
+    }
+
     void refreshComparatorContext(ChunkStreamState &state, const ServerPlayer &player) {
         const Vector3f position = player.getPosition();
         const int32_t x = (int32_t) std::floor(position.x) >> 4;
@@ -101,12 +110,7 @@ namespace {
         if (!moved && !turned && (state.mComparatorDirX != 0.0 || state.mComparatorDirZ != 0.0))
             return;
 
-        state.mComparatorChunkX = x;
-        state.mComparatorChunkZ = z;
-        state.mComparatorYaw = yaw;
-        const double yawRadians = (double) yaw * MathConstants::DEGREES_TO_RADIANS;
-        state.mComparatorDirX = -std::sin(yawRadians);
-        state.mComparatorDirZ = std::cos(yawRadians);
+        aimComparator(state, x, z, yaw);
 
         // both heaps must keep the comparator they were built with
         makeQueue(state, state.mSendQueue);
@@ -558,6 +562,17 @@ std::string ChunkStreamHandler::writeChunkPacket(int32_t chunkX, int32_t chunkZ,
     BinaryStream stream;
     chunk.writeWithHeader(stream, context);
     return stream.getBuffer();
+}
+
+std::vector<int64_t> ChunkStreamHandler::spawnChunks(int32_t chunkX, int32_t chunkZ, float yaw, int32_t radius) {
+    ChunkStreamState state;
+    aimComparator(state, chunkX, chunkZ, yaw);
+    updateInRadiusChunks(state, radius, chunkX, chunkZ);
+    std::vector<int64_t> chunks(state.mInRadius.begin(), state.mInRadius.end());
+    std::sort(chunks.begin(), chunks.end(),
+              [&state](int64_t left, int64_t right) { return comesBefore(state, left, right); });
+    chunks.resize(std::min(chunks.size(), SPAWN_CHUNK_COUNT));
+    return chunks;
 }
 
 void ChunkStreamHandler::peekNextSends(ServerNetworkHandler &owner, ServerPlayer &player, std::vector<int64_t> &out) {

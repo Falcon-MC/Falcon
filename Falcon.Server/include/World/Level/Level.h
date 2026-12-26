@@ -492,7 +492,11 @@ public:
 
     void updateSkyLightSubtracted();
 
-    bool requestChunkAsync(int32_t chunkX, int32_t chunkZ);
+    // priority: squared chunk distance to a player on its way, those already here are counted anyway
+    bool requestChunkAsync(int32_t chunkX, int32_t chunkZ, int32_t priority = INT32_MAX);
+
+    // half the generation credits at most: the players already here keep the others
+    bool canRequestAhead() const;
 
     // /pregen: walks a spiral out of the centre, a few chunks a tick and only while no player waits for one; a
     // chunk lands in the map and is saved by the unload pass

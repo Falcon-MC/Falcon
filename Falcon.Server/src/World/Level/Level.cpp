@@ -1842,7 +1842,12 @@ bool Level::canRequestChunk() const {
            && mChunkWorker->getOutstandingGenerationCount() < ChunkWorkerLimits::outstandingGeneration(*mGenerator);
 }
 
-bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
+bool Level::canRequestAhead() const {
+    return canRequestChunk()
+           && mChunkWorker->getOutstandingGenerationCount() < ChunkWorkerLimits::outstandingGeneration(*mGenerator) / 2;
+}
+
+bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ, int32_t priority) {
     const int64_t key = _packChunk(chunkX, chunkZ);
 
     auto resident = mChunks.find(key);
@@ -1876,7 +1881,6 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ) {
     const size_t parkedCount = parked.size();
 
     // squared chunk distance to the closest waiting player: the pop picks it before the view-distance edge
-    int32_t priority = LOAD_PRIORITY_ANY;
     if (mOwner != nullptr) {
         for (const auto &entry: mOwner->getPlayers()) {
             const ServerPlayer &player = entry.second;

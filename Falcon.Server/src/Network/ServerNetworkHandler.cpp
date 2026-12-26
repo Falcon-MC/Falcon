@@ -1124,6 +1124,7 @@ void ServerNetworkHandler::tick(bool paused) {
     for (World *world: mWorlds.getWorlds())
         _tickOverworld(*world);
     _tickSpawnWarmup();
+    _tickJoinWarmups();
     mProfiler.endSection(ProfilerSection::OverworldMaintenance);
 
     if (!mChunkEncodeAheadMade) {
@@ -1516,6 +1517,87 @@ void ServerNetworkHandler::_tickSpawnWarmup() {
         pending.push_back(hash);
     }
     mSpawnWarmup.swap(pending);
+}
+
+void ServerNetworkHandler::_queueJoinWarmup(const ServerPlayer &player) {
+    // a client generating its own chunks is sent almost none
+    if (mProperties.getClientSideChunkGenerationEnabled())
+        return;
+
+    // where _loadPlayerData will put the player
+    World *world = &mWorlds.getDefault();
+    DimensionType dimension = DimensionType::Overworld;
+    const Vector3i spawn = world->getOverworld().getSpawnPosition();
+    Vector3f position((float) spawn.x, (float) spawn.y, (float) spawn.z);
+    float yaw = 0.0f;
+    Tag data;
+    if (mPlayerData.loadPlayerData(player.getName(), player.getXuid(), data)) {
+        // a dead player goes back to its bed or anchor, found when it respawns
+        if (data.getFloat("Health", 1.0f) <= 0.0f)
+            return;
+
+        World *saved = mWorlds.find(data.getString(ServerPlayer::TAG_LEVEL, std::string()));
+        const DimensionType savedDimension = Dimension::fromId(data.getInt("DimensionId", 0));
+        const Tag *place = data.get("Pos");
+        const Tag *rotation = data.get("Rotation");
+        if (saved != nullptr) {
+            world = saved;
+            const Vector3i savedSpawn = world->getOverworld().getSpawnPosition();
+            position = Vector3f((float) savedSpawn.x, (float) savedSpawn.y, (float) savedSpawn.z);
+            if (saved->hasLevel(savedDimension) && place != nullptr && place->isList()
+                && place->getList().size() == 3) {
+                dimension = savedDimension;
+                position = Vector3f(place->getList()[0].asFloat(), 0.0f, place->getList()[2].asFloat());
+            }
+        }
+        if (rotation != nullptr && rotation->isList() && rotation->getList().size() > 1)
+            yaw = rotation->getList()[1].asFloat();
+    }
+    // the world border; a number that is not one fails too
+    constexpr float FARTHEST = 30000000.0f;
+    if (!(std::abs(position.x) <= FARTHEST) || !(std::abs(position.z) <= FARTHEST) || !std::isfinite(yaw))
+        return;
+
+    const Level &level = world->getLevel(dimension);
+    JoinWarmup warmup;
+    warmup.mPlayer = player.getNetworkIdentifier();
+    warmup.mWorldId = world->getId();
+    warmup.mDimension = dimension;
+    warmup.mChunkX = (int32_t) std::floor(position.x) >> 4;
+    warmup.mChunkZ = (int32_t) std::floor(position.z) >> 4;
+    warmup.mChunks = ChunkStreamHandler::spawnChunks(warmup.mChunkX, warmup.mChunkZ, yaw, level.getViewDistance());
+    mJoinWarmups.push_back(std::move(warmup));
+    _tickJoinWarmups();
+}
+
+void ServerNetworkHandler::_tickJoinWarmups() {
+    for (auto it = mJoinWarmups.begin(); it != mJoinWarmups.end();) {
+        // from StartGame on, the player's own stream asks for them
+        const ServerPlayer *player = _getPlayer(it->mPlayer);
+        World *world = mWorlds.find(it->mWorldId);
+        if (player == nullptr || player->getLoginState() >= ServerPlayer::LoginState::StartGameSent || world == nullptr
+            || !world->hasLevel(it->mDimension)) {
+            it = mJoinWarmups.erase(it);
+            continue;
+        }
+
+        Level &level = world->getLevel(it->mDimension);
+        std::vector<int64_t> pending;
+        for (const int64_t hash: it->mChunks) {
+            const int32_t chunkX = ChunkStreamHandler::unpackChunkX(hash);
+            const int32_t chunkZ = ChunkStreamHandler::unpackChunkZ(hash);
+            if (level.isChunkPopulated(chunkX, chunkZ))
+                continue;
+
+            const int32_t distanceX = chunkX - it->mChunkX;
+            const int32_t distanceZ = chunkZ - it->mChunkZ;
+            if (!level.isChunkRequested(chunkX, chunkZ) && level.canRequestAhead())
+                level.requestChunkAsync(chunkX, chunkZ, distanceX * distanceX + distanceZ * distanceZ);
+            pending.push_back(hash);
+        }
+        it->mChunks.swap(pending);
+        it = it->mChunks.empty() ? mJoinWarmups.erase(it) : it + 1;
+    }
 }
 
 void ServerNetworkHandler::pumpLoginEvents() {
