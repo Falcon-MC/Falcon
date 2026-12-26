@@ -138,6 +138,34 @@ namespace {
                 "an end crystal was refused in adventure mode");
     }
 
+    void allowAndDenyBlocksDecide() {
+        Fixture fixture;
+        // out of the protected spawn
+        fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
+        const auto mayMine = [&] {
+            return BlockActionHandler::canBreakBlock(fixture.mOwner, *fixture.mPlayer, GROUND);
+        };
+
+        fixture.mLevel.setBlockState(GROUND.x, 61, GROUND.z, BlockState("minecraft:deny"));
+        fixture.mPlayer->setGameType((int32_t) GameType::Creative);
+        fixture.mPlayer->setOp(false);
+        require(!mayMine(), "creative alone got past a deny block");
+        fixture.mPlayer->setOp(true);
+        require(mayMine(), "an operator in creative was stopped by a deny block");
+        fixture.mPlayer->setGameType((int32_t) GameType::Survival);
+        require(!mayMine(), "an operator in survival got past a deny block");
+
+        fixture.mPlayer->setGameType((int32_t) GameType::Adventure);
+        fixture.mPlayer->setOp(false);
+        fixture.mLevel.setBlockState(GROUND.x, 61, GROUND.z, BlockState(BlockNames::AIR));
+        require(!mayMine(), "adventure mode mined a block no item names");
+        fixture.mLevel.setBlockState(GROUND.x, 61, GROUND.z, BlockState("minecraft:allow"));
+        require(mayMine(), "an allow block did not let adventure mode mine");
+        fixture.hold(fixture.mOwner.createItemStack("minecraft:water_bucket", 1));
+        fixture.click(GROUND, UP);
+        require(fixture.at(ABOVE) == "minecraft:water", "an allow block did not let adventure mode build");
+    }
+
     void lockedItemsStayInTheirSlot() {
         Fixture fixture;
         ItemStack shield = fixture.mOwner.createItemStack("minecraft:shield", 1);
@@ -181,6 +209,7 @@ int main() {
         EntityDefinitions::initialize();
         bucketsFollowTheProtections();
         toolsFollowAdventureMode();
+        allowAndDenyBlocksDecide();
         lockedItemsStayInTheirSlot();
         visitorsOnlyLook();
         std::cout << "world protection checks passed\n";

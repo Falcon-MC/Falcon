@@ -501,6 +501,24 @@ namespace {
         player.awaitMovementChange();
     }
 
+    enum class BuildGround { Plain, Allow, Deny };
+
+    // the nearest allow or deny block of the column decides, from the changed block down
+    BuildGround buildGroundAt(Level &level, const Vector3i &position) {
+        for (int32_t y = position.y; y >= level.getMinY(); --y) {
+            const BlockState *state = level.peekBlockPtr(position.x, y, position.z);
+            if (state == nullptr)
+                continue;
+
+            if (state->mName == "minecraft:allow")
+                return BuildGround::Allow;
+
+            if (state->mName == "minecraft:deny")
+                return BuildGround::Deny;
+        }
+        return BuildGround::Plain;
+    }
+
     bool isInSpawnProtection(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
                              const Vector3i &position) {
         const int radius = owner.getProperties().getSpawnProtection();
@@ -519,9 +537,17 @@ namespace {
         return level.isChunkResident(chunkX, chunkZ) && level.isChunkPopulated(chunkX, chunkZ);
     }
 
+    // in adventure mode the item names the clicked block, or an allow block lies under the block it goes to
+    bool adventureAllows(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                         const BlockState &clickedState, const Vector3i &target) {
+        return !player.isAdventure() || ItemProperties::canPlaceOn(item, clickedState.mName)
+               || buildGroundAt(owner.getLevelFor(player), target) == BuildGround::Allow;
+    }
+
     bool mayUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Item &type, const ItemStack &item,
-                       const Vector3i &clicked, const BlockState &clickedState, int32_t face) {
-        if (player.isAdventure() && type.needsCanPlaceOn() && !ItemProperties::canPlaceOn(item, clickedState.mName))
+                       const Vector3i &clicked, const BlockState &clickedState, int32_t face,
+                       const Vector3i &target) {
+        if (type.needsCanPlaceOn() && !adventureAllows(owner, player, item, clickedState, target))
             return false;
 
         Vector3i changed;
@@ -732,7 +758,9 @@ bool BlockActionHandler::canBreakBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (player.isAdventure()) {
         const BlockState *block = level.peekBlockPtr(position.x, position.y, position.z);
-        if (block == nullptr || !ItemProperties::canDestroy(player.getInventory().getItemInHand(), block->mName))
+        if (block == nullptr
+            || (!ItemProperties::canDestroy(player.getInventory().getItemInHand(), block->mName)
+                && buildGroundAt(level, position) != BuildGround::Allow))
             return false;
     }
 
@@ -1337,24 +1365,12 @@ bool BlockActionHandler::matchesTransactionItem(const PacketCodecContext &contex
            && held.mDamage == sent.mDamage;
 }
 
-// the nearest allow/deny below in the same column decides; deny still lets creative build
+// a deny block stops everyone but an operator in creative
 bool BlockActionHandler::isBlockChangeAllowed(Level &level, const Vector3i &position, const ServerPlayer &player) {
     if (!level.isChunkResident(position.x >> 4, position.z >> 4))
         return false;
 
-    for (int32_t y = position.y - 1; y >= level.getMinY(); --y) {
-        const BlockState *state = level.peekBlockPtr(position.x, y, position.z);
-        if (state == nullptr)
-            continue;
-
-        if (state->mName == "minecraft:allow")
-            return true;
-
-        if (state->mName == "minecraft:deny")
-            return player.isCreative();
-    }
-
-    return true;
+    return (player.isCreative() && player.isOp()) || buildGroundAt(level, position) != BuildGround::Deny;
 }
 
 bool BlockActionHandler::mayChangeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
@@ -1547,7 +1563,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                    : nullptr;
     const bool useItem = itemType != nullptr
                          && mayUseOnBlock(owner, player, *itemType, interactItem, transaction.mBlockPosition,
-                                          clickedState, face);
+                                          clickedState, face, target);
     const bool itemFirst = useItem && itemType->takesPriorityOverBlockInteraction();
 
     if (itemFirst
@@ -1642,7 +1658,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return false;
     }
 
-    if (player.isAdventure() && !ItemProperties::canPlaceOn(heldItem, clickedState.mName))
+    if (!adventureAllows(owner, player, heldItem, clickedState, target))
         return false;
 
     if (bucket) {
