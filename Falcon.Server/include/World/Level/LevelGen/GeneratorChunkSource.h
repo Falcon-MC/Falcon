@@ -282,6 +282,9 @@ private:
 
     void _finish(LevelChunk &chunk, std::vector<Tag> &blockActors, std::vector<Tag> &entities, uint16_t skipped);
 
+    LevelChunk _copyTerrain(int32_t x, int32_t z);
+
     Level mScratch;
+    std::vector<LevelChunk> mSpareChunks;
     TerrainCache &mCache;
 };

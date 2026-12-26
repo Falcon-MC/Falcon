@@ -302,6 +302,7 @@ int32_t TerrainCache::storeStartValue(const std::string &structure, int32_t star
 GeneratorChunkSource::GeneratorChunkSource(int64_t seed, DimensionType dimension, TerrainCache &cache)
         : mScratch("generator", 1, seed, dimension), mCache(cache) {
     mScratch.setTerrainCache(&cache);
+    mSpareChunks.reserve(9);
 }
 
 void GeneratorChunkSource::apply(LevelChunk &chunk, const ChunkDecoration &decoration, size_t slot) {
@@ -472,6 +473,17 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_placeStructures(in
     return placed;
 }
 
+// copy assignment reuses the section palettes and packed words of the previous decoration
+LevelChunk GeneratorChunkSource::_copyTerrain(int32_t x, int32_t z) {
+    if (mSpareChunks.empty())
+        return mCache.terrain(x, z);
+
+    mSpareChunks.back() = *mCache.sharedTerrain(x, z);
+    LevelChunk chunk = std::move(mSpareChunks.back());
+    mSpareChunks.pop_back();
+    return chunk;
+}
+
 std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t chunkX, int32_t chunkZ,
                                                                        const std::vector<Earlier> &earlier) {
     // placed before the scratch level holds the 3x3: placing stages its own
@@ -482,7 +494,7 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t c
     }
 
     const std::unique_ptr<Staged> staged = _stage(chunkX, chunkZ, [&](int32_t x, int32_t z) {
-        LevelChunk chunk = mCache.terrain(x, z);
+        LevelChunk chunk = _copyTerrain(x, z);
         apply(chunk, *placed[(size_t) slotOf(x - chunkX, z - chunkZ)], (size_t) slotOf(0, 0));
         for (const Earlier &other: earlier) {
             if (std::abs(other.mX - x) <= 1 && std::abs(other.mZ - z) <= 1)
@@ -496,7 +508,10 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t c
     else
         mCache.getGenerator().decorate(mScratch, centre, nullptr);
 
-    return _collect(*staged, false);
+    const std::shared_ptr<ChunkDecoration> result = _collect(*staged, false);
+    for (LevelChunk *chunk: staged->mChunks)
+        mSpareChunks.push_back(std::move(*chunk));
+    return result;
 }
 
 LevelChunk GeneratorChunkSource::generate(int32_t chunkX, int32_t chunkZ, std::vector<Tag> &blockActors,
