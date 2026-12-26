@@ -301,17 +301,16 @@ namespace {
                   mRules(rulesOf(*piece.mElement)) {}
 
         void place(const StructureTemplate &shape) {
-            for (const StructureTemplate::BlockEntry &entry: shape.getBlocks()) {
-                if (shape.getPalette()[(size_t) entry.mPaletteIndex].mName == "minecraft:jigsaw")
-                    _placeJigsaw(entry);
-            }
+            for (const size_t index: shape.getJigsaws())
+                _placeJigsaw(shape.getBlocks()[index]);
 
             const std::shared_ptr<const TranslatedPalette> translated = translatedPalette(shape, mPiece.mQuarterTurns);
             std::mt19937 random(mSeed);
-            for (const StructureTemplate::BlockEntry &entry: shape.getBlocks()) {
+            const auto placeEntry = [&](const StructureTemplate::BlockEntry &entry) {
                 const size_t index = (size_t) entry.mPaletteIndex;
                 _placeBlock(shape.getPalette()[index], (*translated)[index], entry, random);
-            }
+            };
+            shape.forEachInChunk(mPiece.x, mPiece.z, mPiece.mQuarterTurns, mChunkX, mChunkZ, placeEntry);
             if (!mPiece.mElement->mTerrainMatching)
                 _foundation();
         }

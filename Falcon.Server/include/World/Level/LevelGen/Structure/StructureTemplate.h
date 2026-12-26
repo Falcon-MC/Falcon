@@ -2,6 +2,8 @@
 
 #include "Core/NBT/Tag.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -44,7 +46,36 @@ public:
 
     const std::vector<BlockEntry> &getBlocks() const;
 
+    const std::vector<std::size_t> &getJigsaws() const {
+        return mJigsaws;
+    }
+
+    // turn the chunk back into template space, retaining file order for processors and loot
+    template<typename Visit>
+    void forEachInChunk(int32_t originX, int32_t originZ, int32_t turns, int32_t chunkX, int32_t chunkZ,
+                        const Visit &visit) const {
+        int32_t ax = chunkX * 16 - originX;
+        int32_t az = chunkZ * 16 - originZ;
+        int32_t bx = ax + 15;
+        int32_t bz = az + 15;
+        const int32_t inverse = turns > 0 ? (4 - turns) & 3 : 0;
+        rotate(inverse, ax, az);
+        rotate(inverse, bx, bz);
+        const int32_t minX = std::min(ax, bx);
+        const int32_t minZ = std::min(az, bz);
+        for (std::size_t i = 0; i < mLocations.size(); ++i) {
+            const auto &location = mLocations[i];
+            if ((uint32_t) (location.x - minX) < 16 && (uint32_t) (location.z - minZ) < 16)
+                visit(mBlocks[i]);
+        }
+    }
+
 private:
+    struct Location {
+        int32_t x;
+        int32_t z;
+    };
+
     bool _read(const Tag &root);
     bool _readBedrockMobPiece(const Tag &root);
 
@@ -53,4 +84,6 @@ private:
     int32_t mSizeZ = 0;
     std::vector<PaletteEntry> mPalette;
     std::vector<BlockEntry> mBlocks;
+    std::vector<Location> mLocations;
+    std::vector<std::size_t> mJigsaws;
 };

@@ -313,29 +313,28 @@ namespace {
         }
 
         void place(const StructureTemplate &shape) {
-            for (const StructureTemplate::BlockEntry &entry: shape.getBlocks()) {
-                if (shape.getPalette()[(size_t) entry.mPaletteIndex].mName == JIGSAW)
-                    _placeJigsaw(entry);
-            }
+            for (const size_t index: shape.getJigsaws())
+                _placeJigsaw(shape.getBlocks()[index]);
 
             StructureBlockTable::Palette translated(shape, mPiece.mQuarterTurns);
             std::vector<std::vector<Position>> candidates(mList == nullptr ? 0 : mList->mCapped.size());
-            for (const StructureTemplate::BlockEntry &entry: shape.getBlocks()) {
+            const auto placeEntry = [&](const StructureTemplate::BlockEntry &entry) {
                 const StructureTemplate::PaletteEntry &palette = shape.getPalette()[(size_t) entry.mPaletteIndex];
                 if (palette.mName == JIGSAW || palette.mName == STRUCTURE_BLOCK || palette.mName == STRUCTURE_VOID)
-                    continue;
+                    return;
 
                 Position position;
                 if (!_position(entry, position))
-                    continue;
+                    return;
                 const BlockState *state = translated.get((size_t) entry.mPaletteIndex);
                 if (state == nullptr)
-                    continue;
+                    return;
 
                 BlockState block = *state;
                 _placeBlock(position, block, candidates);
                 _loot(entry, position, block);
-            }
+            };
+            shape.forEachInChunk(mPiece.x, mPiece.z, mPiece.mQuarterTurns, mChunkX, mChunkZ, placeEntry);
 
             _replaceCapped(candidates);
         }

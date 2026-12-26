@@ -106,6 +106,12 @@ std::shared_ptr<const StructureTemplate> StructureTemplate::load(const std::stri
         return nullptr;
     }
 
+    result->mLocations.reserve(result->mBlocks.size());
+    for (const BlockEntry &block: result->mBlocks) {
+        if (result->mPalette[(size_t) block.mPaletteIndex].mName == "minecraft:jigsaw")
+            result->mJigsaws.push_back(result->mLocations.size());
+        result->mLocations.push_back({block.x, block.z});
+    }
     cache.emplace(path, result);
     return result;
 }
