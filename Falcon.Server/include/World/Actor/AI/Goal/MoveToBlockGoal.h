@@ -49,6 +49,8 @@ private:
     bool _isTargetBlock(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position,
                         const BlockState &state) const;
 
+    bool _passesFilters(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const;
+
     Vector3f _targetPoint() const;
 
     bool _isReached(const MobActor &mob) const;

@@ -6,12 +6,14 @@
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Chunk/SubChunk.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <algorithm>
 #include <cmath>
 #include <random>
 #include <utility>
+#include <vector>
 
 namespace {
     const int32_t SEARCH_COOLDOWN_TICKS = 20;
@@ -104,16 +106,28 @@ bool MoveToBlockGoal::_findTarget(ServerNetworkHandler &owner, MobActor &mob) {
     float bestDistance = 0.0f;
     int32_t candidates = 0;
 
+    // the same few states come back all over the box: each name is looked up once
+    std::vector<std::pair<const BlockState *, bool>> known;
+    const auto isListed = [&](const BlockState &state) {
+        for (const auto &entry: known) {
+            if (entry.first == &state)
+                return entry.second;
+        }
+        return known.emplace_back(&state, mSettings.mTargetBlocks.count(state.mName) != 0).second;
+    };
+
     for (int32_t x = originX - mSettings.mSearchRange; x <= originX + mSettings.mSearchRange; ++x) {
         for (int32_t z = originZ - mSettings.mSearchRange; z <= originZ + mSettings.mSearchRange; ++z) {
-            LevelChunk *chunk = level.peekChunkPtr(x >> 4, z >> 4);
+            const LevelChunk *chunk = level.peekChunkPtr(x >> 4, z >> 4);
             if (chunk == nullptr)
                 continue;
 
+            const SubChunk *section = nullptr;
             for (int32_t y = minY; y <= maxY; ++y) {
-                const BlockState &state = chunk->getBlock(x & 15, y, z & 15);
+                if (section == nullptr || (y & 15) == 0)
+                    section = &chunk->getSubChunk(LevelChunk::subChunkIndexFor(y));
                 const Vector3i candidate(x, y, z);
-                if (!_isTargetBlock(owner, mob, candidate, state))
+                if (!isListed(section->getBlock(x & 15, y & 15, z & 15)) || !_passesFilters(owner, mob, candidate))
                     continue;
 
                 if (mSettings.mRandomTarget) {
@@ -143,9 +157,10 @@ bool MoveToBlockGoal::_findTarget(ServerNetworkHandler &owner, MobActor &mob) {
 
 bool MoveToBlockGoal::_isTargetBlock(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position,
                                      const BlockState &state) const {
-    if (mSettings.mTargetBlocks.count(state.mName) == 0)
-        return false;
+    return mSettings.mTargetBlocks.count(state.mName) != 0 && _passesFilters(owner, mob, position);
+}
 
+bool MoveToBlockGoal::_passesFilters(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) const {
     if (mSettings.mTargetFilters == nullptr)
         return true;
 
