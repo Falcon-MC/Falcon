@@ -36,6 +36,11 @@ public:
 
     bool takeFlightRequest(int64_t inputTick, bool inclusive, bool &flying);
 
+    // received, not applied yet: where the client is ahead of the server
+    const std::deque<std::shared_ptr<const PlayerAuthInputPacket>> &getPending() const {
+        return mInputs;
+    }
+
     size_t pendingCount() const {
         return mInputs.size();
     }

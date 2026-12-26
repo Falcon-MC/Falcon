@@ -1495,11 +1495,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (isInSpawnProtection(owner, player, level, transaction.mBlockPosition))
         return false;
 
-    // a block that holds something, a pack's own among them, answers only a player who can point at it
-    const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
-    if (!player.isSimulated() && (clickedBlock == nullptr || clickedBlock->getBlockActorId() != nullptr)
-        && !InteractionSight::seesBlock(level, player, transaction.mBlockPosition, clickedState,
-                                        transaction.mClickPosition))
+    if (!player.isSimulated() && InteractionSight::isContainer(clickedState)
+        && (!player.mayLookForContainer(owner.getCurrentTick())
+            || !InteractionSight::seesBlock(level, player, transaction.mBlockPosition, clickedState,
+                                            transaction.mPlayerPosition, transaction.mClickPosition)))
         return false;
 
     ScriptEngine &scripts = owner.getScriptEngine();
@@ -1517,6 +1516,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction);
     scripts.onItemUseOnBlock(player, transaction.mBlockPosition, face, transaction.mClickPosition);
 
+    const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
     if (clickedBlock != nullptr)
         clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState);
 

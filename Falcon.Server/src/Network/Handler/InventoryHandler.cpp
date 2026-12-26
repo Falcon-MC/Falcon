@@ -7,7 +7,6 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Actor/Mob/MobActor.h"
-#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/SpearItem.h"
 #include "World/Item/VanillaItems.h"
@@ -919,7 +918,7 @@ void InventoryHandler::_updateEnchantOptions(ServerNetworkHandler &owner, Server
 }
 
 bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPlayer &player, uint64_t runtimeId,
-                                          const Vector3f &clickPosition) {
+                                          const Vector3f &clickPosition, const Vector3f &clientPosition) {
     ServerActor *target = owner.getActorByRuntimeId(runtimeId);
     // the click was predicted: the actor may be gone since
     if (target == nullptr) {
@@ -937,9 +936,13 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
              <= ENTITY_INTERACT_REACH * ENTITY_INTERACT_REACH))
         return false;
 
-    // a chest or a hopper on wheels answers only a player who can point at it, as a chest does
-    if (!player.isSimulated() && target->getEntityContainer() != nullptr
-        && !InteractionSight::seesBox(owner.getLevelFor(player), player, ActorPushSystem::shownBoxOf(*target)))
+    // a minecart, a boat or a mount that opens a container answers only a player who can point at it, as a block does
+    const bool opens = target->getEntityContainer() != nullptr
+                       && (dynamic_cast<MobActor *>(target) == nullptr || player.getFlags().get(ActorFlag::Sneaking));
+    if (!player.isSimulated() && opens
+        && (!player.mayLookForContainer(owner.getCurrentTick())
+            || !InteractionSight::seesActor(owner.getLevelFor(player), player, *target, clientPosition,
+                                            clickPosition)))
         return false;
 
     if (owner.getScriptEngine().beforePlayerInteractWithEntity(player, *target))
@@ -1024,7 +1027,8 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
         }
 
         if (packet.mActionType == 0)
-            interactWithEntity(owner, player, (uint64_t) packet.mRuntimeActorId, packet.mClickPosition);
+            interactWithEntity(owner, player, (uint64_t) packet.mRuntimeActorId, packet.mClickPosition,
+                               packet.mPlayerPosition);
         return;
     }
 

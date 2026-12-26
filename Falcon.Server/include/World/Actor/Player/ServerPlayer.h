@@ -1128,6 +1128,16 @@ public:
         mBedEnterPosition = position;
     }
 
+    // whether another container the player clicked is worth looking for: a refusal costs hundreds of rays, and no one
+    // clicks this many in a tick, even after a burst
+    bool mayLookForContainer(int64_t tick) {
+        if (mContainerLookTick != tick) {
+            mContainerLookTick = tick;
+            mContainerLooks = 0;
+        }
+        return ++mContainerLooks <= MAX_CONTAINER_LOOKS_PER_TICK;
+    }
+
     // no lying down before this tick of the server
     int64_t getNextSleepTick() const {
         return mNextSleepTick;
@@ -1466,6 +1476,10 @@ public:
         return mMovementInputs;
     }
 
+    const ServerPlayerMovementComponent &getMovementInputs() const {
+        return mMovementInputs;
+    }
+
     bool hasSeenNonZeroClientTick() const {
         return mSawNonZeroClientTick;
     }
@@ -1694,12 +1708,15 @@ private:
     bool mAwaitingDimensionAck = false;
     bool mSeenEndCredits = false;
     static constexpr int16_t DEEP_SLEEP_TICKS = 100;
+    static constexpr int MAX_CONTAINER_LOOKS_PER_TICK = 20;
 
     InsomniaComponent *mInsomnia = nullptr;
     SleepCounterComponent *mSleepCounter = nullptr;
     Vector3i mSleepingPosition;
     Vector3f mBedEnterPosition;
     int64_t mNextSleepTick = 0;
+    int64_t mContainerLookTick = -1;
+    int mContainerLooks = 0;
     bool mHasSpawnPoint = false;
     bool mHasSpawnBlock = false;
     Vector3i mSpawnPoint;

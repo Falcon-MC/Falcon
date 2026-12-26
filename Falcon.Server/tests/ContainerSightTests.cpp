@@ -4,6 +4,8 @@
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -74,14 +76,14 @@ namespace {
             ItemUseTransaction use;
             use.mBlockFace = 2;
             use.mBlockPosition = CHEST;
-            use.mPlayerPosition = mPlayer->getPosition();
+            use.mPlayerPosition = mPlayer->getEyePosition();
             // never the same click twice: the server drops the second one
             use.mClickPosition = Vector3f(0.5f, 0.3f + 0.01f * (float) ++mClicks, 0.0625f);
             return BlockActionHandler::placeBlock(mOwner, *mPlayer, use);
         }
     };
 
-    void chestsAreNotOpenedThroughWalls() {
+    void containersStayShutBehindWalls() {
         Fixture fixture;
         require(fixture.opens(), "a chest in plain sight did not open");
         fixture.wall("minecraft:stone", 8);
@@ -92,28 +94,74 @@ namespace {
     }
 
     // a fence stops a body at a block and a half, not a look over it
-    void chestsOpenOverAFence() {
+    void containersOpenOverAFence() {
         Fixture fixture;
         fixture.wall("minecraft:oak_fence", 1);
         require(fixture.opens(), "a chest behind a fence did not open");
     }
 
+    // a player crawls under a slab: its head is not where a standing one would be, inside the ceiling
+    void containersOpenFromUnderACeiling() {
+        Fixture fixture;
+        for (int x = 7; x <= 9; ++x) {
+            for (int z = 4; z <= 7; ++z)
+                fixture.mLevel.setBlockState(x, 65, z, VanillaBlocks::STONE().toBlockState());
+        }
+        require(fixture.opens(), "a container did not open for a player under a low ceiling");
+    }
+
+    // a click is answered before the moves that led to it: the server still sees the player behind the corner
+    void containersOpenForAPlayerWhoJustMoved() {
+        Fixture fixture;
+        fixture.wall("minecraft:stone", 8);
+        for (int y = 64; y < 72; ++y)
+            fixture.mLevel.setBlockState(9, y, 7, BlockState(BlockNames::AIR));
+        fixture.mPlayer->setPosition(Vector3f(7.0f, 64.0f, 6.5f));
+        const Vector3f face(0.9f, 0.4f, 0.0625f);
+        const auto seesFrom = [&](const Vector3f &client) {
+            return InteractionSight::seesBlock(fixture.mLevel, *fixture.mPlayer, CHEST,
+                                               fixture.mLevel.getBlockState(CHEST.x, CHEST.y, CHEST.z), client, face);
+        };
+        require(!seesFrom(Vector3f(7.0f, 65.62f, 6.5f)), "the test's corner hides nothing");
+        require(seesFrom(Vector3f(9.5f, 65.62f, 6.5f)), "a player who had just passed the corner was refused");
+        // a client cannot claim to stand past the wall
+        fixture.mLevel.setBlockState(9, 64, 7, VanillaBlocks::STONE().toBlockState());
+        fixture.wall("minecraft:stone", 8);
+        require(!seesFrom(Vector3f(8.5f, 65.62f, 8.5f)), "a client past the wall by its word opened a container");
+    }
+
+    void everyContainerIsCovered() {
+        for (const char *name: {"minecraft:chest", "minecraft:barrel", "minecraft:furnace", "minecraft:hopper",
+                                "minecraft:ender_chest", "minecraft:undyed_shulker_box", "minecraft:crafting_table",
+                                "minecraft:anvil", "minecraft:enchanting_table", "minecraft:smithing_table"})
+            require(InteractionSight::isContainer(VanillaBlocks::fromIdentifier(name)->toBlockState()),
+                    std::string(name) + " opens through walls");
+        require(!InteractionSight::isContainer(VanillaBlocks::STONE().toBlockState()), "stone is no container");
+    }
+
     void vehiclesHideBehindWalls() {
         Fixture fixture;
-        const AxisAlignedBB minecart(8.0f, 64.0f, 9.0f, 9.0f, 64.7f, 10.0f);
         fixture.mLevel.setBlockState(CHEST.x, CHEST.y, CHEST.z, BlockState(BlockNames::AIR));
-        require(InteractionSight::seesBox(fixture.mLevel, *fixture.mPlayer, minecart),
-                "a chest minecart in plain sight was hidden");
+        const ServerActor *minecart = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:chest_minecart",
+                                                                Vector3f(8.5f, 64.0f, 9.5f));
+        require(minecart != nullptr, "the chest minecart did not spawn");
+        const auto sees = [&] {
+            return InteractionSight::seesActor(fixture.mLevel, *fixture.mPlayer, *minecart, Vector3f(), Vector3f());
+        };
+        require(sees(), "a chest minecart in plain sight was hidden");
         fixture.wall("minecraft:stone", 8);
-        require(!InteractionSight::seesBox(fixture.mLevel, *fixture.mPlayer, minecart),
-                "a chest minecart was seen through a wall");
+        require(!sees(), "a chest minecart was seen through a wall");
     }
 }
 
 int main() {
     try {
-        chestsAreNotOpenedThroughWalls();
-        chestsOpenOverAFence();
+        EntityDefinitions::initialize();
+        containersStayShutBehindWalls();
+        containersOpenOverAFence();
+        containersOpenFromUnderACeiling();
+        containersOpenForAPlayerWhoJustMoved();
+        everyContainerIsCovered();
         vehiclesHideBehindWalls();
         std::cout << "container sight checks passed\n";
         return 0;

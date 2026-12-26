@@ -23,7 +23,7 @@ namespace BlockClip {
     // the first collision box the segment enters, liquids ignored unless `water`: then a water cell stops it as a
     // full block; actor: whose per actor shapes count, may be null. An unloaded chunk ends the walk without a hit.
     // crosshair: as a player points at blocks, over the half block a fence adds against bodies, and through the
-    // blocks of packs, which may not be selectable
+    // invisible blocks and those of packs, which may not be selectable
     bool clip(Level &level, const Vector3f &from, const Vector3f &to, const Actor *actor, BlockClipHit &hit,
               bool water = false, bool crosshair = false);
 }

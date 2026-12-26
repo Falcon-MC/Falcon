@@ -89,7 +89,8 @@ bool BlockClip::clip(Level &level, const Vector3f &from, const Vector3f &to, con
                 else
                     BlockShape::appendShapesAt(*state, cell[0], cell[1], cell[2], actor, neighbours, boxes);
                 if (crosshair && !wet) {
-                    if (VanillaBlocks::fromIdentifier(state->mName) == nullptr)
+                    if (state->mName == BlockNames::BARRIER || state->mName == BlockNames::INVISIBLE_BEDROCK
+                        || VanillaBlocks::fromIdentifier(state->mName) == nullptr)
                         boxes.clear();
                     for (AxisAlignedBB &box: boxes)
                         box.mMaxY = std::min(box.mMaxY, (float) cell[1] + 1.0f);

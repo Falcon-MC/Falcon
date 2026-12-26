@@ -75,9 +75,10 @@ public:
     static void handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,
                                   const InventoryTransactionPacket &packet);
 
-    // a click on an entity: false when it is gone, cancelled or ignores the click
+    // a click on an entity: false when it is gone, cancelled or ignores the click; clientPosition: the client's own
+    // at that time
     static bool interactWithEntity(ServerNetworkHandler &owner, ServerPlayer &player, uint64_t runtimeId,
-                                   const Vector3f &clickPosition);
+                                   const Vector3f &clickPosition, const Vector3f &clientPosition = Vector3f());
 
     static void handleContainerClose(ServerPlayer &player, const ContainerClosePacket &packet);
 
