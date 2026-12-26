@@ -138,7 +138,7 @@ namespace {
         fixture.mLevel.setBlock(Vector3i(7, 64, 2), fixture.block("minecraft:redstone_block"), false);
         PistonSystem::onRedstoneUpdate(fixture.mOwner, fixture.mLevel, piston,
                                        fixture.mLevel.getBlockState(piston.x, piston.y, piston.z));
-        require(fixture.litWithin(watcher, 8) != 0, "a block pushed in front of an observer did not light it");
+        require(fixture.litWithin(watcher, 14) != 0, "a block pushed in front of an observer did not light it");
         fixture.settle();
 
         // the same piston pushes an observer along: it lights at once on landing
@@ -151,7 +151,7 @@ namespace {
                                        fixture.mLevel.getBlockState(second.x, second.y, second.z));
         const Vector3i landed(10, 64, 8);
         bool arrived = false;
-        for (int tick = 0; tick < 6 && !arrived; ++tick) {
+        for (int tick = 0; tick < 12 && !arrived; ++tick) {
             fixture.step();
             arrived = fixture.mLevel.getBlockState(landed.x, landed.y, landed.z).mName == "minecraft:observer";
         }

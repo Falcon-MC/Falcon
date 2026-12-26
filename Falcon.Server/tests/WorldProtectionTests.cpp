@@ -193,8 +193,9 @@ namespace {
         fixture.mPlayer->setOp(false);
         require(PlayerAccess::isVisitor(fixture.mOwner, *fixture.mPlayer), "a player without a rank is no visitor");
         require(!BlockActionHandler::canBreakBlock(fixture.mOwner, *fixture.mPlayer, GROUND), "a visitor may mine");
+        require(fixture.at(ABOVE) == BlockNames::AIR, "the test's ground is covered by " + fixture.at(ABOVE));
         fixture.click(GROUND, UP);
-        require(fixture.at(ABOVE) == BlockNames::AIR, "a visitor changed the world");
+        require(fixture.at(ABOVE) == BlockNames::AIR, "a visitor changed the world: " + fixture.at(ABOVE));
 
         fixture.mPlayer->setOp(true);
         require(BlockActionHandler::canBreakBlock(fixture.mOwner, *fixture.mPlayer, GROUND),

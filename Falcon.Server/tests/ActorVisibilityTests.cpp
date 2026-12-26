@@ -34,6 +34,10 @@ public:
     static bool refreshedVisibility(const ServerNetworkHandler &owner, const ServerPlayer &player) {
         return owner.mPlayerVisibility.at(player.getRuntimeId()).mRefresh;
     }
+
+    static void advance(ServerNetworkHandler &owner) {
+        ++owner.mCurrentTick;
+    }
 };
 
 namespace {
@@ -138,7 +142,13 @@ namespace {
             owner.getNetworkHandler().setOutboundFilter(nullptr);
             owner.getNetworkHandler().setSendHook(nullptr);
         };
-        checkBroadcast([&]() { mover.attackActor(owner, 0, false); }, 2);
+        // the viewers are told of one swing a tick
+        checkBroadcast(
+                [&]() {
+                    ServerTickProbe::advance(owner);
+                    mover.attackActor(owner, 0, false);
+                },
+                2);
         checkBroadcast([&]() { ChatHandler::broadcastChat(owner, mover, "visibility test"); }, 4);
         SetActorMotionPacket motion;
         motion.mRuntimeActorId = mover.getRuntimeId();
