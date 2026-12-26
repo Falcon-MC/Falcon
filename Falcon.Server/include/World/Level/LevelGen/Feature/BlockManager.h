@@ -23,6 +23,7 @@ public:
         std::array<uint64_t, 6144> mWritten{};
         int32_t mX = 0;
         int32_t mZ = 0;
+        int32_t mTop = -65;
     };
 
     BlockManager(Level &level, std::pmr::memory_resource &storage, RuleReads &reads, int32_t x, int32_t z);
@@ -37,6 +38,11 @@ public:
     const BlockState *getCachedBlock(int32_t x, int32_t y, int32_t z, int32_t layer = 0) const;
 
     virtual void setBlockStateAt(int32_t x, int32_t y, int32_t z, const BlockState &state);
+
+    bool onlyAirAbove(int32_t x, int32_t y, int32_t z, int32_t radius) const;
+
+    // state must come from SubChunk::intern
+    void setInternedOre(int32_t x, int32_t y, int32_t z, const BlockState &state);
 
     virtual void populateBeeNest(int32_t x, int32_t y, int32_t z, int32_t beeCount);
 

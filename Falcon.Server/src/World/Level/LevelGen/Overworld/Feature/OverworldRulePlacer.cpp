@@ -5090,6 +5090,23 @@ bool OverworldRulePlacer::_placeFossil(BlockManager &blocks, const FossilDefinit
 namespace {
     bool placeOre(BlockManager &blocks, const OreDefinition &ore, int32_t x, int32_t y, int32_t z,
                   std::mt19937 &random) {
+        // centres range from y - 2 to y, within count / 8 of (x + 8, z + 8). The radius is at most
+        // count / 16 + 0.5. Leave room for float rounding and use the full path at large coordinates.
+        if (ore.mCount > 0 && ore.mCount <= 128 && y >= -256 && y <= 512
+            && x >= -8000000 && x <= 8000000 && z >= -8000000 && z <= 8000000) {
+            const int32_t height = (ore.mCount + 15) / 16 + 1;
+            const int32_t radius = (ore.mCount * 3 + 15) / 16 + 3;
+            if ((y + height < LevelChunk::MIN_Y || blocks.onlyAirAbove(x + 8, y - 2 - height, z + 8, radius))
+                && std::none_of(ore.mRules.begin(), ore.mRules.end(), [](const ReplaceRule &rule) {
+                    const auto &names = rule.mMayReplace;
+                    return (rule.mPackState && names.empty())
+                           || std::find(names.begin(), names.end(), BlockNames::AIR) != names.end();
+                })) {
+                // angle, two end heights and one radius per sphere. No matching block can roll exposure.
+                random.discard(3 + ore.mCount);
+                return false;
+            }
+        }
         const float size = static_cast<float>(ore.mCount);
         const float inverse = 1.0f / size;
 
@@ -5227,6 +5244,7 @@ namespace {
         columns.resize(kept.size());
         const BlockState *previous = nullptr;
         const BlockState *replacement = nullptr;
+        bool interned = false;
         bool placed = false;
         float centerX = static_cast<float>(minX) + 0.5f;
         for (int32_t blockX = minX; blockX <= maxX; blockX++, centerX += 1.0f) {
@@ -5303,11 +5321,15 @@ namespace {
                                 if (current.getHash() == states[i]->getHash() && current == *states[i])
                                     continue;
                                 replacement = states[i];
+                                interned = !rule.mPackState;
                                 break;
                             }
                         }
                         if (replacement != nullptr) {
-                            blocks.setBlockStateAt(blockX, blockY, blockZ, *replacement);
+                            if (interned)
+                                blocks.setInternedOre(blockX, blockY, blockZ, *replacement);
+                            else
+                                blocks.setBlockStateAt(blockX, blockY, blockZ, *replacement);
                             placed = true;
                         }
                         continue;
@@ -5326,7 +5348,10 @@ namespace {
                             && exposedToAir(blocks, blockX, blockY, blockZ))
                             continue;
 
-                        blocks.setBlockStateAt(blockX, blockY, blockZ, state);
+                        if (rule.mPackState)
+                            blocks.setBlockStateAt(blockX, blockY, blockZ, state);
+                        else
+                            blocks.setInternedOre(blockX, blockY, blockZ, state);
                         placed = true;
                         break;
                     }

@@ -7,6 +7,8 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"
 
+#include <algorithm>
+
 namespace {
     const BlockState &airState() {
         static const BlockState state = VanillaBlocks::AIR().toBlockState();
@@ -21,8 +23,23 @@ BlockManager::BlockManager(Level &level, std::pmr::memory_resource &storage, Rul
     reads.mX = x;
     reads.mZ = z;
     for (int32_t dx = -1; dx <= 1; ++dx) {
-        for (int32_t dz = -1; dz <= 1; ++dz)
-            reads.mChunks[(size_t) ((dx + 1) * 3 + dz + 1)] = level.peekChunkPtr(x + dx, z + dz);
+        for (int32_t dz = -1; dz <= 1; ++dz) {
+            const LevelChunk *chunk = level.peekChunkPtr(x + dx, z + dz);
+            reads.mChunks[(size_t) ((dx + 1) * 3 + dz + 1)] = chunk;
+            if (chunk == nullptr) {
+                reads.mTop = LevelChunk::MAX_Y;
+                continue;
+            }
+            for (int i = LevelChunk::SUB_CHUNK_COUNT - 1; i >= 0; --i) {
+                const int32_t top = LevelChunk::MIN_Y + (i + 1) * 16 - 1;
+                if (top <= reads.mTop)
+                    break;
+                if (!chunk->getSubChunk(i).isLayerEmpty(0)) {
+                    reads.mTop = top;
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -32,6 +49,7 @@ void BlockManager::_markWritten(int64_t key) {
 
     // hashXYZ offsets x and z by a multiple of 32 and y by 400, with a minimum height of -64
     const uint32_t y = (uint32_t) ((key >> 1) & 1023) - 336u;
+    mReads->mTop = std::max(mReads->mTop, (int32_t) y + LevelChunk::MIN_Y);
     const uint32_t index = (y << 10) | (uint32_t) (((key >> 37) & 31) << 5) | (uint32_t) ((key >> 11) & 31);
     if ((index >> 6) < mReads->mWritten.size())
         mReads->mWritten[index >> 6] |= uint64_t{1} << (index & 63);
@@ -97,6 +115,26 @@ void BlockManager::setBlockStateAt(int32_t x, int32_t y, int32_t z, const BlockS
     const BlockState *interned = SubChunk::intern(state);
     _markWritten(key);
     mPlaces[key] = interned;
+}
+
+bool BlockManager::onlyAirAbove(int32_t x, int32_t y, int32_t z, int32_t radius) const {
+    if (mReads == nullptr || mPending != nullptr || y <= mReads->mTop)
+        return false;
+    const int32_t dx = x - mReads->mX * 16;
+    const int32_t dz = z - mReads->mZ * 16;
+    return dx >= -16 + radius && dx <= 31 - radius && dz >= -16 + radius && dz <= 31 - radius;
+}
+
+void BlockManager::setInternedOre(int32_t x, int32_t y, int32_t z, const BlockState &state) {
+    if (mReads == nullptr) {
+        setBlockStateAt(x, y, z, state);
+        return;
+    }
+    if (y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
+        return;
+    const int64_t key = hashXYZ(x, y, z);
+    _markWritten(key);
+    mPlaces[key] = &state;
 }
 
 void BlockManager::populateBeeNest(int32_t x, int32_t y, int32_t z, int32_t beeCount) {
