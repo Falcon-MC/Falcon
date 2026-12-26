@@ -1,5 +1,6 @@
 #include "World/Item/FurnaceExperience.h"
 
+#include "World/Item/CraftingRecipeTable.h"
 #include "World/Level/Storage/Loot/LegacyItemMapper.h"
 
 #include <cstdint>
@@ -82,6 +83,7 @@ namespace {
         {"minecraft:raw_copper", 0, 0.7f},
         {"minecraft:raw_gold", 0, 1.0f},
         {"minecraft:raw_iron", 0, 0.7f},
+        {"minecraft:red_sand", 0, 0.1f},
         {"minecraft:red_sandstone", 0, 0.1f},
         {"minecraft:redstone_ore", 0, 0.7f},
         {"minecraft:salmon", 0, 0.35f},
@@ -114,6 +116,7 @@ namespace {
         {"minecraft:stripped_mangrove_wood", 0, 0.15f},
         {"minecraft:stripped_oak_log", 0, 0.15f},
         {"minecraft:stripped_spruce_log", 0, 0.15f},
+        {"minecraft:wet_sponge", 0, 0.15f},
         {"minecraft:wood", 0, 0.15f},
         {"minecraft:wood", 1, 0.15f},
         {"minecraft:wood", 2, 0.15f},
@@ -143,5 +146,13 @@ namespace {
 float FurnaceExperience::get(const std::string &inputIdentifier) {
     const std::unordered_map<std::string, float> &table = experienceByIdentifier();
     const auto found = table.find(inputIdentifier);
-    return found == table.end() ? 0.0f : found->second;
+    if (found != table.end())
+        return found->second;
+
+    // newer woods share a charcoal recipe without a legacy log variant
+    for (const std::string &tag: CraftingRecipeTable::getItemTags(inputIdentifier)) {
+        if (tag == "minecraft:logs_that_burn")
+            return 0.15f;
+    }
+    return 0.0f;
 }

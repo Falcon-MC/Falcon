@@ -126,6 +126,18 @@ namespace {
         require(restored.mStoredExperience == 3.0f, "An older furnace retains its stored XP");
     }
 
+    void recipeExperience() {
+        for (const char *input: {"minecraft:sand", "minecraft:red_sand", "minecraft:oak_log", "minecraft:cherry_log",
+                                 "minecraft:stripped_pale_oak_wood", "minecraft:wet_sponge"}) {
+            Fixture fixture;
+            fixture.load(input);
+            fixture.tick(200);
+            const float expected = std::string(input).ends_with("sand") ? 0.1f : 0.15f;
+            require(fixture.outputCount() == 1 && fixture.mFurnace->mStoredExperience == expected,
+                    std::string(input) + " stored the wrong smelting XP");
+        }
+    }
+
     void plantFuels() {
         Fixture fixture;
         struct Fuel { const char *mIdentifier; int mTicks; };
@@ -191,6 +203,7 @@ int main(int argc, char **argv) {
             fuels();
             drySponge();
             storedExperience();
+            recipeExperience();
             litFurnacesKeepTheirActor();
         } else if (scenario == "plants")
             plantFuels();
