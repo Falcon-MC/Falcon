@@ -39,6 +39,21 @@ public:
         word = (word & ~(_mask(mWidthLog2) << shift)) | ((uint32_t) value << shift);
     }
 
+    // Eight aligned indices fit in a single word at widths of one, two or four bits.
+    void setEight(size_t index, uint16_t value) {
+        if ((index & 7) != 0 || mWords.empty() || mWidthLog2 > 2 || value > _mask(mWidthLog2)) {
+            for (size_t i = 0; i < 8; ++i)
+                set(index + i, value);
+            return;
+        }
+
+        const uint32_t pattern = mWidthLog2 == 0 ? 0xffu : mWidthLog2 == 1 ? 0x5555u : 0x11111111u;
+        const size_t bit = index << mWidthLog2;
+        const uint32_t shift = (uint32_t) (bit & 31);
+        uint32_t &word = mWords[bit >> 5];
+        word = (word & ~((pattern * _mask(mWidthLog2)) << shift)) | ((pattern * value) << shift);
+    }
+
     void assign(size_t count, uint16_t value) {
         clear();
         mCount = count;
