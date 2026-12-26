@@ -402,11 +402,9 @@ namespace {
         const ChunkPacketCache::Key key{&level, hash, &context};
         owner.getNetworkHandler().sendShared(
                 id, owner.getChunkPacketCache().get(key, stamp, owner.getChunkStreamTick(), [&]() {
-                    const LevelChunk *anchor =
-                            owner.getProperties().getSubChunkRequestsEnabled() ? level.peekChunkPtr(chunkX, chunkZ)
-                                                                               : nullptr;
-                    if (anchor != nullptr)
-                        return ChunkStreamHandler::writeChunkAnchorPacket(*anchor, level.getDimensionId(), context);
+                    if (stamp.mAnchor)
+                        return ChunkStreamHandler::writeChunkAnchorPacket(level.getChunk(chunkX, chunkZ),
+                                                                           level.getDimensionId(), context);
 
                     const uint32_t subChunks = (uint32_t) level.getChunkSubChunkCount(chunkX, chunkZ);
                     return ChunkStreamHandler::writeChunkPacket(
@@ -514,6 +512,11 @@ ChunkPacketCache::Stamp ChunkStreamHandler::chunkStamp(ServerNetworkHandler &own
     const LevelChunk &levelChunk = level.getChunk(chunkX, chunkZ);
     stamp.mInstance = levelChunk.getNetworkInstance();
     stamp.mRevision = levelChunk.getNetworkRevision();
+
+    // anchors carry biomes only, the section request reads the current block actors
+    stamp.mAnchor = owner.getProperties().getSubChunkRequestsEnabled();
+    if (stamp.mAnchor)
+        return stamp;
 
     BlockActorStore &blockActors = level.getBlockActors();
     if (blockActors.isChunkLoaded(chunkX, chunkZ)) {

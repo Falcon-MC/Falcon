@@ -66,6 +66,10 @@ struct LevelChunkSkyHeights {
     std::vector<int32_t> mLight;
     // the same through water
     std::vector<int32_t> mRender;
+    int32_t mLightMin = 0;
+    int32_t mLightMax = 0;
+    int32_t mRenderMin = 0;
+    int32_t mRenderMax = 0;
 };
 
 // main thread once resident; workers only see copies; network encodings cached per sub-chunk

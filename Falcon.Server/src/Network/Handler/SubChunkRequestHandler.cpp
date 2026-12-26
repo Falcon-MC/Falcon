@@ -6,94 +6,19 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Codec/ProtocolCodec.h"
 #include "Protocol/Packets/SubChunkPacket.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <utility>
 #include <vector>
-
-namespace {
-
-    const int8_t HEIGHT_TOO_LOW = -1;
-    const int8_t HEIGHT_TOO_HIGH = 16;
-
-    // each column's height relative to this sub-chunk; -1/16 mean below/above;
-    // all columns on one side: the protocol sends just the type, no 256-byte map
-    std::string buildHeightMap(const std::vector<int32_t> &heights, int32_t baseY, HeightMapDataType &type) {
-        bool allTooLow = true;
-        bool allTooHigh = true;
-        std::string values;
-        values.resize(SubChunkData::HEIGHT_MAP_LENGTH, (char) (unsigned char) HEIGHT_TOO_LOW);
-
-        for (size_t i = 0; i < heights.size(); i++) {
-            const int32_t relative = heights[i] - baseY;
-            int8_t stored;
-
-            if (relative < 0) {
-                stored = HEIGHT_TOO_LOW;
-            } else if (relative > 15) {
-                stored = HEIGHT_TOO_HIGH;
-            } else {
-                stored = (int8_t) relative;
-            }
-
-            if (stored != HEIGHT_TOO_LOW)
-                allTooLow = false;
-            if (stored != HEIGHT_TOO_HIGH)
-                allTooHigh = false;
-
-            values[i] = (char) (unsigned char) stored;
-        }
-
-        if (allTooLow) {
-            type = HeightMapDataType::TooLow;
-            return std::string();
-        }
-
-        if (allTooHigh) {
-            type = HeightMapDataType::TooHigh;
-            return std::string();
-        }
-
-        type = HeightMapDataType::HasData;
-        return values;
-    }
-
-    // consecutive sections of a column share the heights, usually entirely above or below them
-    struct ColumnHeights {
-        const std::vector<int32_t> *mHeights = nullptr;
-        int32_t mLowest = 0;
-        int32_t mHighest = 0;
-
-        void set(const std::vector<int32_t> &heights) {
-            const auto bounds = std::minmax_element(heights.begin(), heights.end());
-            mHeights = &heights;
-            mLowest = *bounds.first;
-            mHighest = *bounds.second;
-        }
-
-        std::string build(int32_t baseY, HeightMapDataType &type) const {
-            if (mHighest < baseY) {
-                type = HeightMapDataType::TooLow;
-                return std::string();
-            }
-            if (mLowest >= baseY + 16) {
-                type = HeightMapDataType::TooHigh;
-                return std::string();
-            }
-            return buildHeightMap(*mHeights, baseY, type);
-        }
-    };
-
-}
 
 void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPlayer &player,
                                            const SubChunkRequestPacket &packet) {
@@ -102,30 +27,24 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
     const ChunkStreamState &state = player.getChunkStreamState();
     const bool wrongDimension = packet.mDimension != level.getDimensionId();
 
-    // the game batches every pending sub-chunk of a frame into one request, uncapped: only repeats are dropped,
-    // the view radius bounds the rest
-    std::vector<SubChunkData> entries;
+    const PacketCodecContext &context = owner.getCodecContext(id);
+    ChunkPacketCache &cache = owner.getChunkPacketCache();
+    const uint64_t tick = owner.getChunkStreamTick();
+    std::vector<ChunkPacketCache::RequestedSection> entries;
     entries.reserve(packet.mPositionOffsets.size());
     std::set<std::tuple<int32_t, int32_t, int32_t>> seen;
     // a column asked section by section reads its stored block actors once
     std::unordered_map<int64_t, std::vector<Tag>> storedBlockActors;
 
-    const auto *blockIds = owner.getCodecContext(id).getBlockNetworkIds();
-    const LevelChunk *previous = nullptr;
-    ColumnHeights light;
-    ColumnHeights render;
     for (const Vector3i &offset: packet.mPositionOffsets) {
         if (!seen.emplace(offset.x, offset.y, offset.z).second)
             continue;
 
-        SubChunkData entry;
-        entry.mPosition = offset;
+        auto &entry = entries.emplace_back();
+        entry.mOffset = offset;
 
         if (wrongDimension) {
-            entry.mResult = SubChunkRequestResult::InvalidDimension;
-            entry.mHeightMapType = HeightMapDataType::NoData;
-            entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(std::move(entry));
+            entry.mError = SubChunkRequestResult::InvalidDimension;
             continue;
         }
 
@@ -137,10 +56,7 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
 
         if (chunkX64 < INT32_MIN || chunkX64 > INT32_MAX || chunkZ64 < INT32_MIN || chunkZ64 > INT32_MAX || index64 < 0
             || index64 >= LevelChunk::SUB_CHUNK_COUNT) {
-            entry.mResult = SubChunkRequestResult::IndexOutOfBounds;
-            entry.mHeightMapType = HeightMapDataType::NoData;
-            entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(std::move(entry));
+            entry.mError = SubChunkRequestResult::IndexOutOfBounds;
             continue;
         }
 
@@ -150,71 +66,44 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
         const int index = (int) index64;
 
         // only chunks already in view: bounds the work per packet, no pulling unstreamed chunks (base finding, x-ray)
-        if (state.mInRadius.find(ChunkStreamHandler::packChunk(chunkX, chunkZ)) == state.mInRadius.end()) {
-            entry.mResult = SubChunkRequestResult::ChunkNotFound;
-            entry.mHeightMapType = HeightMapDataType::NoData;
-            entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(std::move(entry));
+        const int64_t hash = ChunkStreamHandler::packChunk(chunkX, chunkZ);
+        if (state.mInRadius.find(hash) == state.mInRadius.end()) {
+            entry.mError = SubChunkRequestResult::ChunkNotFound;
             continue;
         }
 
         const LevelChunk *chunk = level.isChunkPopulated(chunkX, chunkZ) ? level.peekChunkPtr(chunkX, chunkZ) : nullptr;
         if (chunk == nullptr) {
-            entry.mResult = SubChunkRequestResult::ChunkNotFound;
-            entry.mHeightMapType = HeightMapDataType::NoData;
-            entry.mRenderHeightMapType = entry.mHeightMapType;
-            entries.push_back(std::move(entry));
+            entry.mError = SubChunkRequestResult::ChunkNotFound;
             continue;
         }
 
         // the answer shows the client the real blocks again
-        player.getShownBlocks().forgetSubChunk(ChunkStreamHandler::packChunk(chunkX, chunkZ), subChunkY);
-        const int32_t baseY = LevelChunk::MIN_Y + index * 16;
-        if (previous != chunk) {
-            previous = chunk;
-            const LevelChunkSkyHeights &heights = chunk->getSkyHeights();
-            light.set(heights.mLight);
-            render.set(heights.mRender);
-        }
-        entry.mHeightMapData = light.build(baseY, entry.mHeightMapType);
-        entry.mRenderHeightMapData = render.build(baseY, entry.mRenderHeightMapType);
-
-        if (chunk->getSubChunk(index).isEmpty()) {
-            entry.mResult = SubChunkRequestResult::SuccessAllAir;
-            entries.push_back(std::move(entry));
-            continue;
-        }
-
-        BlockActorStore &blockActors = level.getBlockActors();
+        player.getShownBlocks().forgetSubChunk(hash, subChunkY);
         std::string blockEntities;
-        if (blockActors.isChunkLoaded(chunkX, chunkZ)) {
-            blockEntities = blockActors.encodeSubChunkNetwork(chunkX, subChunkY, chunkZ);
-        } else {
-            const auto stored = storedBlockActors.try_emplace(ChunkStreamHandler::packChunk(chunkX, chunkZ));
-            if (stored.second)
-                stored.first->second = level.loadBlockEntities(chunkX, chunkZ);
-            blockEntities = BlockActorStore::encodeNetworkForSection(stored.first->second, subChunkY);
+        if (!chunk->getSubChunk(index).isEmpty()) {
+            BlockActorStore &blockActors = level.getBlockActors();
+            if (blockActors.isChunkLoaded(chunkX, chunkZ)) {
+                blockEntities = blockActors.encodeSubChunkNetwork(chunkX, subChunkY, chunkZ);
+            } else {
+                const auto stored = storedBlockActors.try_emplace(hash);
+                if (stored.second)
+                    stored.first->second = level.loadBlockEntities(chunkX, chunkZ);
+                blockEntities = BlockActorStore::encodeNetworkForSection(stored.first->second, subChunkY);
+            }
         }
-
-        entry.mResult = SubChunkRequestResult::Success;
-        entry.mHasData = true;
-        entry.mData = (blockIds == nullptr ? chunk->encodeSubChunkNetwork(index)
-                                           : chunk->encodeSubChunkNetwork(index, *blockIds))
-                      + blockEntities;
-        entries.push_back(std::move(entry));
+        entry.mSection = cache.getSection(*chunk, index, context, blockEntities, tick);
     }
 
-    // large requests split over several packets to bound each one
-    for (size_t sent = 0; sent < entries.size(); sent += MAX_ENTRIES_PER_RESPONSE) {
-        const size_t end = std::min(entries.size(), sent + (size_t) MAX_ENTRIES_PER_RESPONSE);
+    if (!context.getCodec().supports(SubChunkPacket::ID))
+        return;
 
-        SubChunkPacket response;
-        response.mCacheEnabled = false;
-        response.mDimension = packet.mDimension;
-        response.mCenterPosition = packet.mSubChunkPosition;
-        response.mSubChunks.assign(std::make_move_iterator(entries.begin() + (std::ptrdiff_t) sent),
-                                   std::make_move_iterator(entries.begin() + (std::ptrdiff_t) end));
-
-        owner.getNetworkHandler().send(id, response, owner.getCodecContext());
+    std::span<const ChunkPacketCache::RequestedSection> remaining(entries);
+    while (!remaining.empty()) {
+        const size_t count = std::min(remaining.size(), (size_t) MAX_ENTRIES_PER_RESPONSE);
+        const auto response =
+                cache.getResponse(context, packet.mDimension, packet.mSubChunkPosition, remaining.first(count), tick);
+        owner.getNetworkHandler().sendShared(id, response);
+        remaining = remaining.subspan(count);
     }
 }

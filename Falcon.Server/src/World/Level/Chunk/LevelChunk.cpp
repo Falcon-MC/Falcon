@@ -297,6 +297,7 @@ void LevelChunk::setBlock(int x, int32_t y, int z, int layer, const BlockState &
         mSubChunks[index].setBlock(x, y & 15, z, layer, state);
     }
     mSkyHeightsValid = false;
+    mNetworkAnchorValid = false;
     if (!mSubChunkNetworkValid.empty())
         mSubChunkNetworkValid[(size_t) index] = 0;
     for (auto &translated: mTranslatedSubChunkCache)
@@ -631,6 +632,12 @@ const LevelChunkSkyHeights &LevelChunk::getSkyHeights() const {
         }
     }
 
+    const auto light = std::minmax_element(heights.mLight.begin(), heights.mLight.end());
+    const auto render = std::minmax_element(heights.mRender.begin(), heights.mRender.end());
+    heights.mLightMin = *light.first;
+    heights.mLightMax = *light.second;
+    heights.mRenderMin = *render.first;
+    heights.mRenderMax = *render.second;
     mSkyHeightsCache = std::move(heights);
     mSkyHeightsValid = true;
 

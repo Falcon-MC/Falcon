@@ -3,7 +3,9 @@
 #include "Network/ChunkEncodeAhead.h"
 #include "Network/ChunkPacketCache.h"
 #include "Network/Handler/ChunkStreamHandler.h"
+#include "Protocol/Codec/ProtocolCodecRegistry.h"
 #include "Protocol/PacketCodecContext.h"
+#include "Protocol/Packets/SubChunkPacket.h"
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/BlockNetworkIdMap.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
@@ -308,6 +310,121 @@ namespace {
         }
     }
 
+    void sharedSections() {
+        BlockDefinitionRegistry blocks;
+        ItemDefinitionRegistry items;
+        PacketCodecContext context(blocks, items);
+        ChunkPacketCache cache;
+        LevelChunk chunk(3, -2);
+        const int index = 4 - LevelChunk::LOWEST_SUB_CHUNK_Y;
+        const BlockState stone("minecraft:stone");
+        chunk.fillBlockLayer(64, stone);
+        chunk.setBlock(0, 65, 0, BlockState("minecraft:water"));
+        const std::string actors("a\0b", 3);
+        const auto first = cache.getSection(chunk, index, context, actors, 1);
+        require(cache.getSection(chunk, index, context, actors, 2) == first, "another viewer rebuilt the section");
+
+        SubChunkPacket expected;
+        expected.mCenterPosition = Vector3i(2, 4, -2);
+        SubChunkData &ground = expected.mSubChunks.emplace_back();
+        ground.mPosition = Vector3i(1, 0, 0);
+        ground.mResult = SubChunkRequestResult::Success;
+        ground.mHasData = true;
+        ground.mData = chunk.encodeSubChunkNetwork(index) + actors;
+        ground.mHeightMapType = ground.mRenderHeightMapType = HeightMapDataType::HasData;
+        ground.mHeightMapData.assign(256, 1);
+        ground.mHeightMapData[0] = 2;
+        ground.mRenderHeightMapData.assign(256, 1);
+        SubChunkData &air = expected.mSubChunks.emplace_back();
+        air.mPosition = Vector3i(1, 1, 0);
+        air.mResult = SubChunkRequestResult::SuccessAllAir;
+        air.mHeightMapType = air.mRenderHeightMapType = HeightMapDataType::TooLow;
+        BinaryStream bytes;
+        expected.writeWithHeader(bytes, context);
+
+        std::vector<ChunkPacketCache::RequestedSection> entries{
+                {Vector3i(1, 0, 0), first}, {air.mPosition, cache.getSection(chunk, index + 1, context, {}, 2)}};
+        const auto packet = cache.getResponse(context, 0, expected.mCenterPosition, entries, 2);
+        require(packet->getPacket() == bytes.getBuffer(), "shared section bytes differ from an uncached packet");
+        require(cache.getResponse(context, 0, expected.mCenterPosition, entries, 3) == packet,
+                "identical requests did not share compression");
+        require(cache.getResponse(context, 0, Vector3i(), entries, 3) != packet, "another center reused a response");
+        std::reverse(entries.begin(), entries.end());
+        require(cache.getResponse(context, 0, expected.mCenterPosition, entries, 3) != packet,
+                "reordered offsets reused a response");
+        std::reverse(entries.begin(), entries.end());
+
+        PacketCodecContext older(blocks, items, ProtocolCodecRegistry::instance().find(2169));
+        BinaryStream flat;
+        expected.writeWithHeader(flat, older);
+        const std::vector<ChunkPacketCache::RequestedSection> oldEntries{
+                {Vector3i(1, 0, 0), cache.getSection(chunk, index, older, actors, 3)},
+                {air.mPosition, cache.getSection(chunk, index + 1, older, {}, 3)}};
+        const auto oldPacket = cache.getResponse(older, 0, expected.mCenterPosition, oldEntries, 3);
+        require(oldPacket->getPacket() == flat.getBuffer() && flat.getBuffer() != bytes.getBuffer(),
+                "older protocol received counted height rows");
+
+        entries[0].mSection = cache.getSection(chunk, index, context, "xyz", 3);
+        const std::string changed = chunk.encodeSubChunkNetwork(index) + "xyz";
+        require(entries[0].mSection != first && entries[0].mSection->mData.mData == changed,
+                "a same-length actor edit was lost");
+        require(cache.getResponse(context, 0, expected.mCenterPosition, entries, 3) != packet,
+                "a response survived an actor edit");
+
+        ChunkStreamHandler::writeChunkAnchorPacket(chunk, 0, context);
+        chunk.setBlock(1, 70, 0, stone);
+        const auto edited = cache.getSection(chunk, index, context, "xyz", 4);
+        require(edited != entries[0].mSection && edited->mData.mHeightMapData.size() == 256
+                        && edited->mData.mHeightMapData[1] == 7
+                        && edited->mData.mData == chunk.encodeSubChunkNetwork(index) + "xyz",
+                "an edit after the anchor did not reach the section");
+        const LevelChunk reloaded(chunk);
+        require(cache.getSection(reloaded, index, context, "xyz", 4) != edited, "reloaded chunk reused a section");
+        PacketCodecContext other(blocks, items);
+        require(cache.getSection(chunk, index, other, "xyz", 4) != edited, "codec contexts shared sections");
+        auto ids = std::make_shared<BlockNetworkIdMap>();
+        ids->add(stone.getHash(), BlockState("minecraft:dirt").getHash());
+        context.setBlockNetworkIds(ids);
+        const auto translated = cache.getSection(chunk, index, context, "xyz", 5);
+        require(translated != edited && translated->mData.mData == chunk.encodeSubChunkNetwork(index, *ids) + "xyz"
+                        && translated->mData.mData != edited->mData.mData,
+                "a replacement block ID map reused a section");
+
+        const std::string anchor = chunk.encodeNetworkAnchor();
+        chunk.setBlock(0, 80, 0, 1, BlockState("minecraft:water"));
+        require(chunk.encodeNetworkAnchor() != anchor, "a new highest layer kept the old anchor biomes");
+        const auto water = cache.getSection(chunk, index + 1, context, {}, 6);
+        require(water->mData.mResult == SubChunkRequestResult::Success, "a new layer was still sent as air");
+    }
+
+    void sectionCacheLimits() {
+        BlockDefinitionRegistry blocks;
+        ItemDefinitionRegistry items;
+        PacketCodecContext context(blocks, items);
+        ChunkPacketCache cache;
+        const std::string actors(1024 * 1024, 'x');
+        const int index = 4 - LevelChunk::LOWEST_SUB_CHUNK_Y;
+        bool skippedSection = false;
+        bool skippedResponse = false;
+        for (int x = 0; x < 34; ++x) {
+            LevelChunk chunk(x, 0);
+            chunk.setBlock(0, 64, 0, BlockState("minecraft:stone"));
+            const auto section = cache.getSection(chunk, index, context, actors, 1);
+            const std::vector<ChunkPacketCache::RequestedSection> entries{{Vector3i(), section}};
+            const auto packet = cache.getResponse(context, 0, Vector3i(x, 4, 0), entries, 1);
+            require(packet->getPacketSize() > actors.size(), "a cache limit truncated the response");
+            skippedSection |= section->mSerial == 0;
+            skippedResponse |= section->mSerial != 0
+                               && cache.getResponse(context, 0, Vector3i(x, 4, 0), entries, 1) != packet;
+            require(cache.sectionBytes() <= ChunkPacketCache::MAX_SECTION_BYTES
+                            && cache.responseBytes() <= ChunkPacketCache::MAX_RESPONSE_BYTES,
+                    "section cache exceeded its budget");
+        }
+        require(skippedSection && skippedResponse, "the test never reached both cache limits");
+        cache.expire(ChunkPacketCache::EXPIRY_TICKS + 2);
+        require(cache.sectionBytes() == 0 && cache.responseBytes() == 0, "expired section data stayed resident");
+    }
+
     void packetsMatch() {
         BlockDefinitionRegistry blocks;
         ItemDefinitionRegistry items;
@@ -403,6 +520,8 @@ int main() {
     check("copy size is known before the copy", copySizeKnownBeforeCopy);
     check("the batch cap counts block actors before keeping them", retainedBytesCountBlockActors);
     check("chunk copy encodes like the chunk, every palette width", sectionsMatch);
+    check("section packets share only matching data", sharedSections);
+    check("section and response storage is bounded", sectionCacheLimits);
     check("worker packet equals the main thread packet", packetsMatch);
     check("copies stay the same while the chunks change", copiesAreImmutable);
     check("cached chunks without block actors stop at the chunk cap", cachedChunksWithoutBlockActorsAreBounded);

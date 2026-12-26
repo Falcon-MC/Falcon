@@ -148,8 +148,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"block-network-ids-are-hashes", "true", PropertyKind::Bool, 0, 0, nullptr,
              "on, clients are told that block network ids are hashes of the block states"},
             {"sub-chunk-requests-enabled", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only: on, clients ask for a chunk section by section, as from the game's own server; off, they get "
-             "it whole and show it before its light is worked out: dark patches in the distance"},
+             "Falcon only: on, clients ask for a chunk section by section, as from the game's own server; off, they "
+             "get it whole and show it before its light is worked out: dark patches in the distance"},
             {"disable-custom-skins", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, clients are told not to show custom skins"},
             {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr,
