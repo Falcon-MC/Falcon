@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <deque>
+#include <vector>
 
 namespace {
     const float SKY_LIGHT_SCALE = 11.0f;
@@ -86,28 +86,41 @@ namespace {
     public:
         explicit LevelLightAccess(Level &level) : mLevel(level) {}
 
-        bool contains(int32_t x, int32_t y, int32_t z) const {
-            return y >= LevelChunk::MIN_Y && y <= LevelChunk::MAX_Y && mLevel.peekChunkPtr(x >> 4, z >> 4) != nullptr;
+        bool contains(int32_t x, int32_t y, int32_t z) {
+            return y >= LevelChunk::MIN_Y && y <= LevelChunk::MAX_Y && _chunkAt(x, z) != nullptr;
         }
 
-        const BlockState &stateAt(int32_t x, int32_t y, int32_t z) const {
-            return mLevel.peekChunkPtr(x >> 4, z >> 4)->getBlock(x & 15, y, z & 15);
+        const BlockState &stateAt(int32_t x, int32_t y, int32_t z) {
+            const LevelChunk &chunk = *_chunkAt(x, z);
+            return chunk.getBlock(x & 15, y, z & 15);
         }
 
-        int lightAt(int32_t x, int32_t y, int32_t z) const {
-            return mLevel.peekChunkPtr(x >> 4, z >> 4)->getBlockLight(x & 15, y, z & 15);
+        int lightAt(int32_t x, int32_t y, int32_t z) {
+            return _chunkAt(x, z)->getBlockLight(x & 15, y, z & 15);
         }
 
         void setLight(int32_t x, int32_t y, int32_t z, int value) {
-            mLevel.peekChunkPtr(x >> 4, z >> 4)->setBlockLight(x & 15, y, z & 15, value);
+            _chunkAt(x, z)->setBlockLight(x & 15, y, z & 15, value);
         }
 
-        int sourceAt(int32_t x, int32_t y, int32_t z) const {
+        int sourceAt(int32_t x, int32_t y, int32_t z) {
             return emission(stateAt(x, y, z));
         }
 
     private:
+        LevelChunk *_chunkAt(int32_t x, int32_t z) {
+            if (mChunk == nullptr || mChunkX != x >> 4 || mChunkZ != z >> 4) {
+                mChunkX = x >> 4;
+                mChunkZ = z >> 4;
+                mChunk = mLevel.peekChunkPtr(mChunkX, mChunkZ);
+            }
+            return mChunk;
+        }
+
         Level &mLevel;
+        LevelChunk *mChunk = nullptr;
+        int32_t mChunkX = 0;
+        int32_t mChunkZ = 0;
     };
 
     // a chunk whose sky light nobody read holds none: it gives its open sky and takes nothing
@@ -174,10 +187,9 @@ namespace {
     // dimmer neighbours were lit by the removed level: cleared too (emitters re-seeded); brighter or equal
     // ones have another source and spread back in
     template <typename Access>
-    void removeLight(Access &access, std::deque<LightNode> &removal, std::deque<LightNode> &spread) {
-        while (!removal.empty()) {
-            const LightNode node = removal.front();
-            removal.pop_front();
+    void removeLight(Access &access, std::vector<LightNode> &removal, std::vector<LightNode> &spread) {
+        for (size_t index = 0; index < removal.size(); ++index) {
+            const LightNode node = removal[index];
 
             for (const auto &offset: NEIGHBOUR_OFFSETS) {
                 const int32_t x = node.mX + offset[0];
@@ -207,10 +219,9 @@ namespace {
     }
 
     template <typename Access>
-    void spreadLight(Access &access, std::deque<LightNode> &spread) {
-        while (!spread.empty()) {
-            const LightNode node = spread.front();
-            spread.pop_front();
+    void spreadLight(Access &access, std::vector<LightNode> &spread) {
+        for (size_t index = 0; index < spread.size(); ++index) {
+            const LightNode node = spread[index];
 
             const int light = access.lightAt(node.mX, node.mY, node.mZ);
             if (light <= 1)
@@ -223,8 +234,13 @@ namespace {
                 if (!access.contains(x, y, z))
                     continue;
 
+                // most neighbours are lit already: every block takes at least 1
+                const int current = access.lightAt(x, y, z);
+                if (light - 1 <= current)
+                    continue;
+
                 const int next = light - attenuation(access.stateAt(x, y, z));
-                if (next <= access.lightAt(x, y, z))
+                if (next <= current)
                     continue;
 
                 access.setLight(x, y, z, next);
@@ -341,7 +357,7 @@ void LightSystem::computeSkyLight(Level &level, LevelChunk &chunk) {
     }
 
     SkyLightAccess access(level);
-    std::deque<LightNode> spread;
+    std::vector<LightNode> spread;
     const int32_t baseX = chunk.getX() * 16;
     const int32_t baseZ = chunk.getZ() * 16;
     for (int32_t x = baseX; x < baseX + 16; ++x) {
@@ -377,7 +393,7 @@ void LightSystem::computeSkyLight(Level &level, LevelChunk &chunk) {
 
 void LightSystem::computeBlockLight(LevelChunk &chunk) {
     ChunkLightAccess access(chunk);
-    std::deque<LightNode> spread;
+    std::vector<LightNode> spread;
 
     for (int index = 0; index < LevelChunk::SUB_CHUNK_COUNT; ++index) {
         if (!static_cast<const LevelChunk &>(chunk).getSubChunk(index).hasLightEmitter())
@@ -419,8 +435,8 @@ void LightSystem::updateSkyLight(Level &level, SkyLightQueue &pending) {
         return;
 
     SkyLightAccess access(level);
-    std::deque<LightNode> removal;
-    std::deque<LightNode> spread;
+    std::vector<LightNode> removal;
+    std::vector<LightNode> spread;
 
     for (const auto &[column, previous]: pending.mHeights) {
         const int32_t x = (int32_t) (column >> 32);
@@ -469,8 +485,8 @@ void LightSystem::updateBlockLight(Level &level, std::unordered_set<int64_t> &pe
         return;
 
     LevelLightAccess access(level);
-    std::deque<LightNode> removal;
-    std::deque<LightNode> spread;
+    std::vector<LightNode> removal;
+    std::vector<LightNode> spread;
 
     for (const int64_t key: pending) {
         const Vector3i position = unpackPosition(key);
