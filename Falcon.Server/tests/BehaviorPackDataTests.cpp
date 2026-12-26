@@ -162,7 +162,7 @@ namespace {
             "minecraft:crafting_items_catalog": {
                 "categories": [{"category_name": "construction", "groups": [{
                     "group_identifier": {"name": "example:building", "icon": "minecraft:stone"},
-                    "items": ["example:catalog_item"]
+                    "items": ["example:catalog_item", "example:listed_spawn_egg"]
                 }]}]
             }
         })";
@@ -528,6 +528,21 @@ namespace {
         })json";
     }
 
+    void writeSpawnEggPack(const std::filesystem::path &pack) {
+        const auto writeEntity = [&](const std::string &name, const char *spawnable) {
+            std::ofstream(pack / "entities" / (name + ".json")) << R"({
+            "format_version":"1.21.20",
+            "minecraft:entity":{
+                "description":{"identifier":"example:)" << name << R"(","is_spawnable":)" << spawnable << R"(},
+                "components":{}
+            }
+        })";
+        };
+        writeEntity("listed", "true");
+        writeEntity("unlisted", "true");
+        writeEntity("eggless", "false");
+    }
+
     void writeNaturalSpawnPack(const std::filesystem::path &pack) {
         std::ofstream(pack / "entities" / "natural.json") << R"({
             "format_version":"1.21.20",
@@ -642,6 +657,7 @@ namespace {
         writeWorldgenPack(pack);
         writeAnimationPack(pack);
         writeNaturalSpawnPack(pack);
+        writeSpawnEggPack(pack);
         ServerPaths::setRoot(directory);
         ServerHostOptions options;
         options.bindAddress = "127.0.0.1";
@@ -667,6 +683,14 @@ namespace {
         require(group.mName == "example:building" && group.mCategory == 1 && group.mIcon.mDefinition != nullptr
                         && group.mIcon.mDefinition->getIdentifier() == "minecraft:stone",
                 "the catalog did not override the item's group, category and icon");
+        const auto countOf = [&items](const std::string &identifier) {
+            return std::count_if(items.begin(), items.end(), [&identifier](const CreativeItemData &entry) {
+                return entry.mItem.mDefinition != nullptr && entry.mItem.mDefinition->getIdentifier() == identifier;
+            });
+        };
+        require(countOf("example:unlisted_spawn_egg") == 1, "the egg of a spawnable entity was missing or duplicated");
+        require(countOf("example:listed_spawn_egg") == 1, "an egg listed in the catalog was missing or duplicated");
+        require(countOf("example:eggless_spawn_egg") == 0, "an entity that is not spawnable got an egg");
         const CustomItemDefinition *newDart = CustomContentRegistry::getInstance().findItem("example:new_dart");
         const CustomItemDefinition *oldDart = CustomContentRegistry::getInstance().findItem("example:old_dart");
         require(newDart != nullptr && newDart->mMinimumCriticalPower == -1.0f,
