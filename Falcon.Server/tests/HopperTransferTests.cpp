@@ -85,7 +85,33 @@ namespace {
         }
     }
 
+    void pullSpentBucket() {
+        Fixture fixture(0);
+        const Vector3i top(SOURCE.x, SOURCE.y + 1, SOURCE.z);
+        fixture.mLevel.setBlock(top, VanillaBlocks::FURNACE().toBlockState(), false);
+        auto &furnace = fixture.mLevel.getBlockActors().getOrCreate<FurnaceBlockActor>(top);
+        auto &inventory = furnace.getInventory();
+        inventory.setContainerItem(FurnaceInventory::SLOT_INPUT, fixture.mOwner.createItemStack("minecraft:raw_iron", 1));
+        inventory.setContainerItem(FurnaceInventory::SLOT_FUEL, fixture.mOwner.createItemStack("minecraft:lava_bucket", 1));
+        fixture.tick();
+        require(fixture.remaining() == 0, "the hopper pulled the input or the unspent lava bucket");
+        furnace.tick(fixture.mOwner);
+        fixture.tick();
+        const ItemStack &bucket = fixture.mSource->getInventory().getContainerItem(0);
+        require(!bucket.isAir() && bucket.mDefinition->getIdentifier() == "minecraft:bucket"
+                        && inventory.getContainerItem(FurnaceInventory::SLOT_FUEL).isAir(),
+                "the hopper did not extract the spent bucket");
+        inventory.setContainerItem(FurnaceInventory::SLOT_FUEL, fixture.mOwner.createItemStack("minecraft:coal", 1));
+        for (int tick = 1; tick < 200; ++tick)
+            furnace.tick(fixture.mOwner);
+        fixture.tick();
+        require(!inventory.getContainerItem(FurnaceInventory::SLOT_FUEL).isAir()
+                        && fixture.mSource->getInventory().getContainerItem(1).mCount == 1,
+                "fuel prevented the hopper from taking the finished ingot");
+    }
+
     void fuel() {
+        pullSpentBucket();
         for (const char *identifier: {"minecraft:furnace", "minecraft:blast_furnace", "minecraft:smoker"}) {
             Fixture fixture(5);
             fixture.mLevel.setBlock(fixture.mTarget, VanillaBlocks::fromIdentifier(identifier)->toBlockState(), false);

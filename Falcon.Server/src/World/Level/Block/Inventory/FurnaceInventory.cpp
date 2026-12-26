@@ -2,6 +2,7 @@
 
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Item/BucketItem.h"
 
 #include <utility>
 #include <vector>
@@ -37,6 +38,11 @@ bool FurnaceInventory::canHoldInSlot(int slot, const ItemStack &item) const {
     if (slot == SLOT_INPUT)
         return true;
     return slot == SLOT_FUEL && InventoryManager::getFuelTime(item) > 0;
+}
+
+bool FurnaceInventory::canTakeFromSlot(int slot) const {
+    return slot == SLOT_OUTPUT
+           || (slot == SLOT_FUEL && BucketItem::getContent(mItems[SLOT_FUEL]) == BucketItem::Content::Empty);
 }
 
 void FurnaceInventory::clear() {

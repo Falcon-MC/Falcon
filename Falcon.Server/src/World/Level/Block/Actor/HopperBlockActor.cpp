@@ -84,8 +84,8 @@ namespace {
         SlotRange range;
 
         if (dynamic_cast<FurnaceBlockActor *>(&source) != nullptr) {
-            range.mFirst = FurnaceInventory::SLOT_OUTPUT;
-            range.mLast = range.mFirst + 1;
+            range.mFirst = FurnaceInventory::SLOT_FUEL;
+            range.mLast = FurnaceInventory::SLOT_OUTPUT + 1;
             return range;
         }
 

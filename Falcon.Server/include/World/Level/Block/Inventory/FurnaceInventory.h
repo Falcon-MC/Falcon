@@ -34,6 +34,8 @@ public:
 
     bool canHoldInSlot(int slot, const ItemStack &item) const override;
 
+    bool canTakeFromSlot(int slot) const override;
+
     void clear();
 
     Tag saveNbt() const;
