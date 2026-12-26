@@ -326,7 +326,7 @@ std::mt19937 &ActorMovementSystem::_random() {
 const Block *ActorMovementSystem::_blockAt(Level &level, const Vector3f &position) {
     const BlockState *state = level.peekBlockPtr((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                                                  (int32_t) std::floor(position.z));
-    return state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
+    return state == nullptr ? nullptr : VanillaBlocks::fromState(*state);
 }
 
 float ActorMovementSystem::_speedFactorBelow(Level &level, const ServerActor &actor) {

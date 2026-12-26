@@ -31,7 +31,7 @@ namespace {
         for (int32_t x = (int32_t) std::floor(box.mMinX); x <= (int32_t) std::floor(box.mMaxX); ++x) {
             for (int32_t z = (int32_t) std::floor(box.mMinZ); z <= (int32_t) std::floor(box.mMaxZ); ++z) {
                 const BlockState *state = level.peekBlockPtr(x, y, z);
-                const Block *block = state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
+                const Block *block = state == nullptr ? nullptr : VanillaBlocks::fromState(*state);
                 if (block == nullptr)
                     continue;
 

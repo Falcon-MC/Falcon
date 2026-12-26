@@ -315,7 +315,7 @@ namespace {
                         if (state == nullptr)
                             continue;
                         cell.clear();
-                        const Block *block = VanillaBlocks::fromIdentifier(state->mName);
+                        const Block *block = VanillaBlocks::fromState(*state);
                         if (block == nullptr
                             || !block->getMoverCollisionShapes(*state, Vector3i(x, y, z), mover, descending, cell))
                             BlockShape::appendShapesAt(*state, x, y, z, actor, neighbours, cell);

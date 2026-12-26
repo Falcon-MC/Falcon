@@ -126,7 +126,7 @@ namespace MovementPhysics {
     const Block *blockAt(const BlockView &blocks, float x, float y, float z) {
         const BlockState *state = blocks.peekBlockPtr((int32_t) std::floor(x), (int32_t) std::floor(y),
                                                       (int32_t) std::floor(z));
-        return state == nullptr ? nullptr : VanillaBlocks::fromIdentifier(state->mName);
+        return state == nullptr ? nullptr : VanillaBlocks::fromState(*state);
     }
 
     float soulSpeedBonus(const ItemStack &boots, const Block &under) {

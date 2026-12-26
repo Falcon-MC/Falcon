@@ -267,7 +267,7 @@ bool MobTravelSystem::isClimbing(Level &level, const ServerActor &actor, const P
     // a pack block climbs only with minecraft:climbable can_climb
     if (const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state->mName))
         return custom->mCanClimb;
-    const Block *block = VanillaBlocks::fromIdentifier(state->mName);
+    const Block *block = VanillaBlocks::fromState(*state);
     return block != nullptr && block->isClimbable();
 }
 
