@@ -218,6 +218,7 @@ ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &i
     } else if (!spawnEvent.empty()) {
         EntityEvents::fire(*this, *result, spawnEvent);
     }
+    result->onSpawn(*this);
     mScriptEngine.onEntitySpawn(*result, cause);
     return result;
 }

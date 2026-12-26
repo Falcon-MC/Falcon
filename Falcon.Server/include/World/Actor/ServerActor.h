@@ -48,6 +48,10 @@ public:
 
     ~ServerActor() override = default;
 
+    virtual void onSpawn(ServerNetworkHandler &owner) {
+        (void) owner;
+    }
+
     virtual void tick(ServerNetworkHandler &owner);
 
     // an actor steering its own flight overrides this
