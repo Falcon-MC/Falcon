@@ -11,6 +11,9 @@ namespace {
 
     constexpr int32_t LAVA_FLOOR_Y = -55;
     constexpr int32_t NO_FLUID_LEVEL = -4096;
+    constexpr size_t REMEMBERED_CELLS = 128;
+    // blocks a cell answers before all its sources are looked at: some are never needed and cost a climate sample
+    constexpr int32_t UNIFORM_CHECK = 24;
 
     // chunk offsets of the surface samples, in the game's order
     const int32_t SURFACE_SAMPLE_OFFSETS[13][2] = {{-2, -1}, {-1, -1}, {0, -1}, {1, -1}, {-3, 0}, {-2, 0}, {-1, 0},
@@ -36,7 +39,7 @@ OverworldAquiferNoises::OverworldAquiferNoises(const XoroshiroPositionalFactory 
 
 OverworldAquifer::OverworldAquifer(const OverworldAquiferNoises &noises, const OverworldClimate &climate,
                                    int32_t seaLevel)
-        : mNoises(noises), mClimate(climate), mSeaLevel(seaLevel) {}
+        : mNoises(noises), mClimate(climate), mSeaLevel(seaLevel), mCells(REMEMBERED_CELLS) {}
 
 int64_t OverworldAquifer::_cellKey(int32_t x, int32_t y, int32_t z) {
     return (static_cast<int64_t>(x & 0x1FFFFF) << 42) | (static_cast<int64_t>(y & 0x1FFFFF) << 21)
@@ -177,18 +180,42 @@ float OverworldAquifer::_pressure(int32_t x, int32_t y, int32_t z, const FluidSt
     return pressure;
 }
 
-void OverworldAquifer::_selectCell(int32_t cellX, int32_t cellY, int32_t cellZ) {
+OverworldAquifer::Cell &OverworldAquifer::_cell(int32_t cellX, int32_t cellY, int32_t cellZ) {
+    const int64_t key = _cellKey(cellX, cellY, cellZ);
+    Cell &cell = mCells[static_cast<size_t>((cellY & 31) << 2 | (cellX & 1) << 1 | (cellZ & 1))];
+    if (cell.mKey == key)
+        return cell;
+
     // every block in the cell compares the same sources, with ties going to the last one
     size_t index = 0;
     for (int32_t offsetX = 0; offsetX <= 1; offsetX++) {
         for (int32_t offsetY = -1; offsetY <= 1; offsetY++) {
             for (int32_t offsetZ = 0; offsetZ <= 1; offsetZ++) {
                 const Location location = _location(cellX + offsetX, cellY + offsetY, cellZ + offsetZ);
-                mCandidates[index++] = {location, std::nullopt};
+                cell.mCandidates[index++] = {location, std::nullopt};
             }
         }
     }
-    mSelectedCell = _cellKey(cellX, cellY, cellZ);
+    cell.mKey = key;
+    cell.mAsked = 0;
+    cell.mUniform = false;
+    return cell;
+}
+
+const OverworldAquifer::FluidStatus &OverworldAquifer::_statusOf(Candidate &candidate) {
+    if (!candidate.mStatus)
+        candidate.mStatus = _fluidStatus(candidate.mLocation);
+    return *candidate.mStatus;
+}
+
+bool OverworldAquifer::_isUniform(Cell &cell) {
+    const FluidStatus &first = _statusOf(cell.mCandidates[0]);
+    for (Candidate &candidate: cell.mCandidates) {
+        const FluidStatus &status = _statusOf(candidate);
+        if (status.mLevel != first.mLevel || status.mLava != first.mLava)
+            return false;
+    }
+    return true;
 }
 
 OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int32_t z) {
@@ -199,13 +226,20 @@ OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int3
     const int32_t cellY = NoiseMath::floorDiv(y + 1, 12);
     const int32_t cellZ = NoiseMath::floorDiv(z - 5, 16);
 
+    Cell &cell = _cell(cellX, cellY, cellZ);
+    if (!cell.mUniform && ++cell.mAsked == UNIFORM_CHECK)
+        cell.mUniform = _isUniform(cell);
+    // equal levels keep no barrier between them
+    if (cell.mUniform) {
+        const FluidStatus &status = *cell.mCandidates[0].mStatus;
+        return Substance{status.mLevel, 0.0f, status.mLava};
+    }
+
     int64_t distances[3] = {std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::max(),
                             std::numeric_limits<int64_t>::max()};
-    if (mSelectedCell != _cellKey(cellX, cellY, cellZ))
-        _selectCell(cellX, cellY, cellZ);
 
     Candidate *closest[3] = {};
-    for (Candidate &candidate: mCandidates) {
+    for (Candidate &candidate: cell.mCandidates) {
         const Location &location = candidate.mLocation;
         const int64_t dx = static_cast<int64_t>(location.mX) - x;
         const int64_t dy = static_cast<int64_t>(location.mY) - y;
@@ -229,12 +263,7 @@ OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int3
         }
     }
 
-    const auto status = [this](Candidate *candidate) {
-        if (!candidate->mStatus)
-            candidate->mStatus = _fluidStatus(candidate->mLocation);
-        return *candidate->mStatus;
-    };
-    const FluidStatus first = status(closest[0]);
+    const FluidStatus first = _statusOf(*closest[0]);
     const float closeness = similarity(distances[0], distances[1]);
 
     Substance substance;
@@ -244,7 +273,7 @@ OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int3
     if (closeness <= 0.0f)
         return substance;
 
-    const FluidStatus second = status(closest[1]);
+    const FluidStatus second = _statusOf(*closest[1]);
     const float firstThird = similarity(distances[2], distances[0]);
     const float secondThird = similarity(distances[2], distances[1]);
 
@@ -254,7 +283,7 @@ OverworldAquifer::Substance OverworldAquifer::compute(int32_t x, int32_t y, int3
     float firstThirdTerm = 0.0f;
     float secondThirdTerm = 0.0f;
     if (secondThird > 0.0f) {
-        const FluidStatus third = status(closest[2]);
+        const FluidStatus third = _statusOf(*closest[2]);
         if (firstThird > 0.0f)
             firstThirdTerm = firstThird * _pressure(x, y, z, first, third, barrier, barrierSampled);
         secondThirdTerm = secondThird * _pressure(x, y, z, second, third, barrier, barrierSampled);

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 class OverworldClimate;
 
@@ -53,9 +54,22 @@ private:
         std::optional<FluidStatus> mStatus;
     };
 
+    // the blocks of one cell compare the same sources
+    struct Cell {
+        int64_t mKey = -1;
+        int32_t mAsked = 0;
+        // every source holds the same fluid: no block of the cell needs their distances
+        bool mUniform = false;
+        std::array<Candidate, 12> mCandidates{};
+    };
+
     static int64_t _cellKey(int32_t x, int32_t y, int32_t z);
 
-    void _selectCell(int32_t cellX, int32_t cellY, int32_t cellZ);
+    Cell &_cell(int32_t cellX, int32_t cellY, int32_t cellZ);
+
+    const FluidStatus &_statusOf(Candidate &candidate);
+
+    bool _isUniform(Cell &cell);
 
     Location _location(int32_t cellX, int32_t cellY, int32_t cellZ);
 
@@ -71,8 +85,8 @@ private:
     const OverworldAquiferNoises &mNoises;
     const OverworldClimate &mClimate;
     int32_t mSeaLevel;
-    int64_t mSelectedCell = -1;
-    std::array<Candidate, 12> mCandidates{};
+    // the cells over one chunk: 2 x 2 columns of 32
+    std::vector<Cell> mCells;
     std::unordered_map<int64_t, Location> mLocations;
     std::unordered_map<int64_t, FluidStatus> mStatuses;
     std::unordered_map<int64_t, int32_t> mSurfaceLevels;

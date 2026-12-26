@@ -44,7 +44,19 @@ private:
 
     Shift _shift(int32_t quartX, int32_t quartZ) const;
 
-    int32_t _computePreliminarySurfaceLevel(int32_t quartX, int32_t quartZ) const;
+    // preliminary surface of a column with the climate it comes from
+    struct Surface {
+        uint64_t mClimate = 0;
+        int32_t mQuartX = 0;
+        int32_t mQuartZ = 0;
+        int32_t mLevel = 0;
+        float mOffset = 0.0f;
+        float mErosion = 0.0f;
+    };
+
+    const Surface &_surface(int32_t quartX, int32_t quartZ) const;
+
+    Surface _computeSurface(int32_t quartX, int32_t quartZ) const;
 
     TerrainSpline::Climate _climate(const Shift &shift) const;
 
