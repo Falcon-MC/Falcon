@@ -16,6 +16,8 @@ namespace {
 
 BlockManager::BlockManager(Level &level) : mLevel(&level) {}
 
+BlockManager::BlockManager(Level &level, std::pmr::memory_resource &storage) : mLevel(&level), mPlaces(&storage) {}
+
 int64_t BlockManager::hashXYZ(int32_t x, int32_t y, int32_t z) {
     return (((int64_t) (x + 30000000) & 0x3FFFFFFLL) << 37) | (((int64_t) (z + 30000000) & 0x3FFFFFFLL) << 11)
            | (((int64_t) (y + 400) & 0x3FFLL) << 1);
@@ -32,7 +34,7 @@ const BlockState &BlockManager::getExtraBlockAt(int32_t x, int32_t y, int32_t z)
 const BlockState &BlockManager::_getBlockAt(int32_t x, int32_t y, int32_t z, int32_t layer) {
     const int64_t key = hashXYZ(x, y, z) | layer;
 
-    const std::unordered_map<int64_t, const BlockState *>::const_iterator cached = mPlaces.find(key);
+    const auto cached = mPlaces.find(key);
     if (cached != mPlaces.end())
         return *cached->second;
 

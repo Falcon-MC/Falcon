@@ -4,6 +4,7 @@
 #include "World/Level/Chunk/GeneratedBlockChange.h"
 
 #include <cstdint>
+#include <memory_resource>
 #include <unordered_map>
 #include <vector>
 
@@ -12,6 +13,8 @@ class Level;
 class BlockManager {
 public:
     explicit BlockManager(Level &level);
+
+    BlockManager(Level &level, std::pmr::memory_resource &storage);
 
     virtual ~BlockManager() = default;
 
@@ -56,7 +59,7 @@ protected:
     Level *mLevel;
     // keyed by hashXYZ, layer in the lowest bit; states interned (SubChunk::intern): recording copies no state,
     // placing finds the palette entry by address
-    std::unordered_map<int64_t, const BlockState *> mPlaces;
+    std::pmr::unordered_map<int64_t, const BlockState *> mPlaces;
     std::vector<GeneratedBlockChange> *mOverflowSink = nullptr;
     const BlockManager *mPending = nullptr;
     int32_t mCenterChunkX = 0;

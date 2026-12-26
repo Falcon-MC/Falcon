@@ -10,6 +10,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 
 #include <algorithm>
+#include <memory_resource>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -132,7 +133,9 @@ void OverworldFeatureBuilder::apply(Level &level, LevelChunk &chunk, const Overw
     root.applySubChunkUpdate();
 
     // applied at once: the features placed after them see the rules' blocks
-    BlockManager rules(level);
+    // all writes of this pass are discarded together after the chunk takes them
+    std::pmr::monotonic_buffer_resource storage;
+    BlockManager rules(level, storage);
     rules.setOverflowSink(chunk.getX(), chunk.getZ(), overflow);
     OverworldRulePlacer::apply(rules, chunk, climate, (uint32_t) level.getSeed(), biomesInSectionOrder(chunk));
     rules.applySubChunkUpdate();
