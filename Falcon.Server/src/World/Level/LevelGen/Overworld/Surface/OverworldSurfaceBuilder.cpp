@@ -149,20 +149,20 @@ void OverworldSurfaceBuilder::_fillSurfaceNoise(int32_t chunkX, int32_t chunkZ, 
     }
 }
 
-void OverworldSurfaceBuilder::apply(LevelChunk &chunk, std::mt19937 &random) const {
+void OverworldSurfaceBuilder::apply(LevelChunk &chunk, std::mt19937 &random, const int32_t *columnTops) const {
     float noise[256];
     _fillSurfaceNoise(chunk.getX(), chunk.getZ(), noise);
 
     // surface builders only write their own column, so the empty sections above the terrain stay skippable
     const LevelChunk &terrain = chunk;
     int sections = LevelChunk::SUB_CHUNK_COUNT;
-    while (sections > 0 && terrain.getSubChunk(sections - 1).isEmpty())
+    while (columnTops == nullptr && sections > 0 && terrain.getSubChunk(sections - 1).isEmpty())
         --sections;
 
     // columns in the game's order, each with the biome just above its highest block
     for (int32_t x = 0; x < 16; x++) {
         for (int32_t z = 0; z < 16; z++) {
-            int32_t top = LevelChunk::MIN_Y + sections * 16 - 1;
+            int32_t top = columnTops != nullptr ? columnTops[(x << 4) | z] : LevelChunk::MIN_Y + sections * 16 - 1;
             while (top >= LevelChunk::MIN_Y && isAirState(chunk.getBlock(x, top, z)))
                 top--;
 
@@ -319,13 +319,25 @@ void OverworldSurfaceBuilder::_buildOverworldColumn(LevelChunk &chunk, int32_t x
     static const BlockStateSet GRAVEL = {VanillaBlocks::GRAVEL().getIdentifier()};
     static const BlockStateSet SEA_ICE = {VanillaBlocks::PACKED_ICE().getIdentifier(),
                                           VanillaBlocks::BLUE_ICE().getIdentifier()};
+    static const BlockState *const stone = []() -> const BlockState * {
+        const BlockState *state = SubChunk::intern(VanillaBlocks::STONE().toBlockState());
+        if (BEDROCK.contains(*state) || isAirState(*state) || isLiquid(*state) || !isReplaceable(*state))
+            return nullptr;
+        return state;
+    }();
+    const bool harden = foundation != nullptr && !NETHERRACK.contains(*foundation);
     for (int32_t y = std::min(height, LevelChunk::MAX_Y); y > lowest; y--) {
         const BlockState &state = chunk.getBlock(x, y, z);
-        if (BEDROCK.contains(state))
+        const bool plainStone = &state == stone;
+        if (plainStone && remaining == 0) {
+            chunk.setBlock(x, y, z, *foundation);
+            continue;
+        }
+        if (!plainStone && BEDROCK.contains(state))
             continue;
 
         // a sand or gravel layer left over a cave or a liquid would float: harden it
-        if (remaining >= 0 && !NETHERRACK.contains(*foundation) && (isAirState(state) || isLiquid(state))
+        if (remaining >= 0 && harden && !plainStone && (isAirState(state) || isLiquid(state))
             && y < LevelChunk::MAX_Y) {
             const BlockState &above = chunk.getBlock(x, y + 1, z);
             if (SAND.contains(above))
@@ -336,13 +348,13 @@ void OverworldSurfaceBuilder::_buildOverworldColumn(LevelChunk &chunk, int32_t x
                 chunk.setBlock(x, y + 1, z, *foundation);
         }
 
-        if (isAirState(state)) {
+        if (!plainStone && isAirState(state)) {
             remaining = -1;
             seaLevel = NO_LIQUID;
             continue;
         }
 
-        if (!isReplaceable(state)) {
+        if (!plainStone && !isReplaceable(state)) {
             if (isWaterState(state) && sea != &waterState())
                 chunk.setBlock(x, y, z, *sea);
             if (isLiquid(state) || SEA_ICE.contains(state))

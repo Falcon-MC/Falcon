@@ -21,7 +21,7 @@ public:
                             int64_t levelSeed);
 
     // random is the chunk's random, already past the bedrock floor
-    void apply(LevelChunk &chunk, std::mt19937 &random) const;
+    void apply(LevelChunk &chunk, std::mt19937 &random, const int32_t *columnTops = nullptr) const;
 
 private:
     void _fillSurfaceNoise(int32_t chunkX, int32_t chunkZ, float *noise) const;

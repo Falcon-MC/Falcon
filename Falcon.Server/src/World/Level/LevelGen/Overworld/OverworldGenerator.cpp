@@ -293,6 +293,15 @@ void OverworldGenerator::generate(LevelChunk &chunk) const {
     // the chunk's random, shared by the bedrock floor and the surface
     std::mt19937 random(132899541u * (uint32_t) chunk.getZ() + 341872712u * (uint32_t) chunk.getX());
     OverworldAquifer aquifer = mTerrainFiller->createAquifer();
+    // The fill records an upper bound for every column only if no earlier blocks can be above it.
+    const LevelChunk &initial = chunk;
+    bool empty = true;
+    for (int section = LevelChunk::SUB_CHUNK_COUNT - 1; section >= 0; --section) {
+        if (!initial.getSubChunk(section).isEmpty()) {
+            empty = false;
+            break;
+        }
+    }
     _generateTerrain(chunk, heightMap, random, aquifer);
 
     for (int32_t x = 0; x < 16; x++) {
@@ -302,7 +311,7 @@ void OverworldGenerator::generate(LevelChunk &chunk) const {
 
     _generateBiomeMap(chunk);
 
-    mSurfaceBuilder->apply(chunk, random);
+    mSurfaceBuilder->apply(chunk, random, empty ? heightMap : nullptr);
 
     mSurfaceOverwriteBuilder->apply(chunk);
 
