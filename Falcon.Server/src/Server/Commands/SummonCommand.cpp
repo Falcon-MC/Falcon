@@ -1,5 +1,7 @@
 #include "Server/Commands/SummonCommand.h"
 
+#include "Scripting/Content/CustomContentRegistry.h"
+
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/VanillaActorTable.h"
@@ -17,7 +19,9 @@ namespace {
                 return true;
         }
 
-        return false;
+        const CustomActorDefinition *definition =
+                CustomContentRegistry::getInstance().getActorDefinition(identifier);
+        return definition != nullptr && definition->mIsSummonable;
     }
 }
 
