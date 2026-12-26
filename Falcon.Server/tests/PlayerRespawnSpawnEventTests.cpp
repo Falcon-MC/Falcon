@@ -16,10 +16,53 @@
 #include <string>
 #include <vector>
 
+class ServerTickProbe {
+public:
+    static void refreshCounts(ServerNetworkHandler &server) {
+        server._updatePlayerCounts();
+    }
+
+    static int authenticated(const ServerNetworkHandler &server) {
+        return server.mAuthenticatedConnections.load();
+    }
+};
+
 namespace {
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
+    }
+
+    void announceSpawnedPlayers(ServerNetworkHandler &server) {
+        using State = ServerPlayer::LoginState;
+        const NetworkIdentifier id("joining", 4311);
+        const NetworkIdentifier other("other", 4312);
+        ServerPlayer &player = server.getPlayers().try_emplace(id, id, 4311).first->second;
+        player.setName("Joining");
+        for (const State state: {State::LoggedIn, State::ResourcePacksSent, State::StartGameSent}) {
+            player.setLoginState(state);
+            ServerTickProbe::refreshCounts(server);
+            require(server.getActivePlayerCount() == 0 && server.getAnnouncement().mCurrentPlayers == 0,
+                    "discovery advertised a player still joining");
+            require(ServerTickProbe::authenticated(server) == 1 && server.isServerFull(other),
+                    "a player still joining lost the reserved slot");
+        }
+
+        player.setLoginState(State::Spawned);
+        ServerPlayer &simulated = server.getPlayers().try_emplace(other, other, 4312).first->second;
+        simulated.makeSimulated();
+        simulated.setName("Simulated");
+        simulated.setLoginState(State::Spawned);
+        ServerTickProbe::refreshCounts(server);
+        require(server.getActivePlayerCount() == 1 && server.getAnnouncement().mCurrentPlayers == 1
+                        && ServerTickProbe::authenticated(server) == 1,
+                "discovery did not count exactly one real player");
+
+        server.erasePlayer(id);
+        ServerTickProbe::refreshCounts(server);
+        require(server.getActivePlayerCount() == 0 && ServerTickProbe::authenticated(server) == 0,
+                "discovery kept a disconnected player");
+        server.erasePlayer(other);
     }
 
     // a dead player that answers the respawn screen gets world.afterEvents.playerSpawn with initialSpawn false
@@ -68,6 +111,7 @@ int main() {
         Level &level = server.getWorlds().getDefault().getOverworld();
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
 
+        announceSpawnedPlayers(server);
         respawnFiresPlayerSpawn(server, level);
         std::cout << "respawn playerSpawn checks passed\n";
     } catch (const std::exception &error) {

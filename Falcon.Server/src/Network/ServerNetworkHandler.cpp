@@ -648,14 +648,9 @@ ServerNetworkHandler::~ServerNetworkHandler() {
 }
 
 void ServerNetworkHandler::setMotd(const std::string &serverName, const std::string &subName) {
-    {
-        std::lock_guard<std::mutex> lock(mAnnouncementMutex);
-        mAnnouncement.mServerName = serverName;
-        mAnnouncement.mSubName = subName;
-    }
-
-    if (mIsListening)
-        _updateServerAnnouncement();
+    std::lock_guard<std::mutex> lock(mAnnouncementMutex);
+    mAnnouncement.mServerName = serverName;
+    mAnnouncement.mSubName = subName;
 }
 
 std::string ServerNetworkHandler::getMotd() const {
@@ -664,14 +659,9 @@ std::string ServerNetworkHandler::getMotd() const {
 }
 
 void ServerNetworkHandler::setProtocolVersion(int protocolVersion, const std::string &gameVersion) {
-    {
-        std::lock_guard<std::mutex> lock(mAnnouncementMutex);
-        mAnnouncement.mProtocolVersion = protocolVersion;
-        mAnnouncement.mGameVersion = gameVersion;
-    }
-
-    if (mIsListening)
-        _updateServerAnnouncement();
+    std::lock_guard<std::mutex> lock(mAnnouncementMutex);
+    mAnnouncement.mProtocolVersion = protocolVersion;
+    mAnnouncement.mGameVersion = gameVersion;
 }
 
 void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
@@ -703,6 +693,7 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
             {
                 std::lock_guard<std::mutex> lock(mAnnouncementMutex);
                 data.mServerName = mAnnouncement.mServerName;
+                data.mPlayerCount = mAnnouncement.mCurrentPlayers;
                 data.mMaxPlayerCount = mAnnouncement.mMaxPlayers;
                 data.mProtocol = mAnnouncement.mProtocolVersion;
                 data.mGameVersion = mAnnouncement.mGameVersion;
@@ -711,7 +702,6 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
                 data.mAcceptsOnlineAuth = mDiscoveryProperties.mOnlineMode;
                 data.mAcceptsSelfSignedAuth = !mDiscoveryProperties.mOnlineMode;
             }
-            data.mPlayerCount = getActivePlayerCount();
             return data;
         });
 
@@ -789,9 +779,6 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     }
 
     mAnnouncement.mServerAvailability = 1;
-
-    if (mIsListening)
-        _updateServerAnnouncement();
 }
 
 void ServerNetworkHandler::_logPackStack() const {
@@ -854,7 +841,7 @@ bool ServerNetworkHandler::startServerListening(const ConnectionDefinition &defi
             _dispatchWorldOpen(*world, created);
     }
 
-    _updateServerAnnouncement();
+    _updatePlayerCounts();
     _queueSpawnWarmup();
     mNetworkHandler->startIoThread();
     _loadScripts();
@@ -960,6 +947,7 @@ void ServerNetworkHandler::stopServerListening() {
         finish([this]() { mNetworkHandler->runEvents(); });
     }
 
+    _updatePlayerCounts();
     finish([this]() { saveWorldDynamicProperties(true); });
     finish([this]() { saveScoreboard(true); });
     finish([this]() {
@@ -1048,6 +1036,7 @@ void ServerNetworkHandler::tick(bool paused) {
             }
             player.getAcknowledgements().flush(*this, entry.first);
         }
+        _updatePlayerCounts();
         return;
     }
 
@@ -1269,10 +1258,6 @@ void ServerNetworkHandler::tick(bool paused) {
         mProfiler.endSection(ProfilerSection::NaturalSpawning);
     }
 
-    mProfiler.beginSection(ProfilerSection::Announcement);
-    _updateServerAnnouncement();
-    mProfiler.endSection(ProfilerSection::Announcement);
-
     mProfiler.beginSection(ProfilerSection::Scripts);
     if (!mFunctions.getTickFunctions().empty()) {
         // pack content: game director level, never the console's
@@ -1285,15 +1270,11 @@ void ServerNetworkHandler::tick(bool paused) {
     mNetworkHandler->uncork();
     mProfiler.endSection(ProfilerSection::Scripts);
 
-    mProfiler.beginSection(ProfilerSection::ClientMaintenance);
-    // a named player passed every login check; a connection still unnamed at its deadline is dropped
-    int authenticated = 0;
-    for (const auto &entry: mPlayers) {
-        if (!entry.second.isSimulated() && !entry.second.getName().empty())
-            authenticated++;
-    }
-    mAuthenticatedConnections.store(authenticated);
+    mProfiler.beginSection(ProfilerSection::Announcement);
+    _updatePlayerCounts();
+    mProfiler.endSection(ProfilerSection::Announcement);
 
+    mProfiler.beginSection(ProfilerSection::ClientMaintenance);
     std::vector<NetworkIdentifier> lateLogins;
     for (auto it = mLoginDeadlines.begin(); it != mLoginDeadlines.end();) {
         const ServerPlayer *waiting = _getPlayer(it->first);
@@ -1550,8 +1531,21 @@ void ServerNetworkHandler::pumpLoginEvents() {
     });
 }
 
-void ServerNetworkHandler::_updateServerAnnouncement() {
-    mAnnouncement.mCurrentPlayers = getActivePlayerCount();
+void ServerNetworkHandler::_updatePlayerCounts() {
+    // a named player has passed authentication but may still be loading the world
+    int authenticated = 0;
+    int spawned = 0;
+    for (const auto &[id, player]: mPlayers) {
+        if (player.isSimulated() || player.getName().empty())
+            continue;
+        ++authenticated;
+        if (player.isSpawned() && !mLeaveReasons.contains(id))
+            ++spawned;
+    }
+    mAuthenticatedConnections.store(authenticated);
+
+    std::lock_guard<std::mutex> lock(mAnnouncementMutex);
+    mAnnouncement.mCurrentPlayers = spawned;
 }
 
 void ServerNetworkHandler::_updateDiscoveryProperties() {

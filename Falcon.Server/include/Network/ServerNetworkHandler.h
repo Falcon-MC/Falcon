@@ -194,7 +194,8 @@ public:
     }
 
     int getActivePlayerCount() const {
-        return (int) mNetworkHandler->getConnectionCount();
+        std::lock_guard<std::mutex> lock(mAnnouncementMutex);
+        return mAnnouncement.mCurrentPlayers;
     }
 
     int64_t getCurrentTick() const {
@@ -1461,7 +1462,7 @@ private:
 
     void onReceiveIPSupport(RakPeerHelper::IPSupport support) override;
 
-    void _updateServerAnnouncement();
+    void _updatePlayerCounts();
     void _updateDiscoveryProperties();
 
     void _updateJoinBurst();
