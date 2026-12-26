@@ -645,6 +645,9 @@ namespace {
         if (state.mBurnTime <= 0 && canSmelt) {
             ItemStack fuel = state.mInventory.mItems[FurnaceInventory::SLOT_FUEL];
             int duration = fuelTime(fuel);
+            // smokers and blast furnaces burn fuel twice as fast as a regular furnace
+            if (duration > 0 && state.mKind != FurnaceKind::Furnace)
+                duration = std::max(1, duration / 2);
             if (duration > 0 && fuel.mCount > 0) {
                 EventSignal<FurnaceBurnBeforeEvent> &burn = owner.getEventBus().before().mFurnaceBurn;
                 if (burn.hasSubscribers()) {

@@ -136,19 +136,24 @@ namespace {
                                                               {FurnaceKind::Furnace, "minecraft:raw_iron"}};
         for (const auto &[kind, input]: kinds) {
             Fixture fixture(kind);
-            fixture.load(input, "minecraft:coal", 2);
+            fixture.load(input, "minecraft:coal", 16);
             fixture.tick();
             const std::string lit = fixture.mLevel.getBlockState(AT.x, AT.y, AT.z).mName;
             require(lit.rfind("minecraft:lit_", 0) == 0, "the furnace did not light: " + lit);
             require(fixture.mLevel.getBlockActors().find(AT) == fixture.mFurnace,
                     "lighting " + lit + " dropped its block actor");
-            require(fixture.mFurnace->getInventory().getContainerItem(0).mCount == 2,
+            require(fixture.mFurnace->getInventory().getContainerItem(0).mCount == 16,
                     "lighting " + lit + " lost its input");
 
-            fixture.tick(2000);
+            const int burnTicks = kind == FurnaceKind::Furnace ? 1600 : 800;
+            fixture.tick(burnTicks - 2);
+            require(fixture.outputCount() == 7 && fixture.mFurnace->mBurnTime == 1,
+                    lit + " used coal at the wrong rate");
+            fixture.tick(2);
             require(fixture.mLevel.getBlockActors().find(AT) == fixture.mFurnace,
                     "going out dropped the block actor of " + lit);
-            require(fixture.outputCount() == 2, lit + " did not cook both items");
+            require(fixture.outputCount() == 8 && fixture.mFurnace->mBurnTime == 0,
+                    lit + " did not cook exactly eight items on one coal");
         }
     }
 }
