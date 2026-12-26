@@ -94,7 +94,7 @@ namespace {
     }
 
     // the village table of the game: the same beard, built in floats with the float fast inverse square root
-    float villageBeard(int32_t dx, int32_t dy, int32_t dz) {
+    float calculateVillageBeard(int32_t dx, int32_t dy, int32_t dz) {
         const float horizontal = (float) (dz * dz + dx * dx);
         const float ground = (float) ((double) dy + 0.5);
         const float kernel = std::pow(2.7182817f, -(ground * ground * 0.0625f + horizontal * 0.0625f));
@@ -108,6 +108,21 @@ namespace {
 
         const float root = (1.5f - half * 0.5f * inverse * inverse) * inverse;
         return -ground * root * 0.5f * kernel;
+    }
+
+    float villageBeard(int32_t dx, int32_t dy, int32_t dz) {
+        static const auto table = [] {
+            std::array<float, 12 * 12 * 24> values{};
+            size_t index = 0;
+            for (int32_t z = 0; z < 12; ++z) {
+                for (int32_t x = 0; x < 12; ++x) {
+                    for (int32_t y = -12; y < 12; ++y)
+                        values[index++] = (float) calculateVillageBeard(x, y, z);
+                }
+            }
+            return values;
+        }();
+        return table[(size_t) (dz * 288 + dx * 24 + dy + 12)];
     }
 
     // max(0, 1 - length / 6) on half steps, stored as a float
