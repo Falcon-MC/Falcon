@@ -204,7 +204,7 @@ public:
         return mCurrentTick;
     }
 
-    // a player is still waiting for its spawn chunks: the others' streaming makes way
+    // a crowd is waiting for its spawn chunks: the others' streaming makes way
     bool isJoinBurst() const {
         return mJoinBurst;
     }

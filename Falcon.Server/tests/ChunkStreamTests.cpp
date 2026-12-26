@@ -35,6 +35,10 @@ public:
         owner._admitPlayerChunks();
     }
 
+    static void updateJoinBurst(ServerNetworkHandler &owner) {
+        owner._updateJoinBurst();
+    }
+
     static uint64_t nextAdmissionPlayer(const ServerNetworkHandler &owner, Level &level) {
         return owner.mChunkAdmissions.at(&level).mNextPlayer;
     }
@@ -321,6 +325,25 @@ namespace {
     }
 
     // a player crossing chunks while some wait to be sent: each one goes out once
+    // a player joining alone leaves the others their chunks; only a crowd takes them for its spawn
+    void onlyACrowdJoiningSlowsTheOthers() {
+        ServerNetworkHandler owner("Join burst", "", 100);
+        ServerPlayer *joining = nullptr;
+        for (uint32_t count = 1; count <= ChunkStreamHandler::JOIN_BURST_PLAYERS; ++count) {
+            const NetworkIdentifier id("joining", count);
+            joining = &owner.getPlayers().try_emplace(id, id, 6000 + count, nullptr).first->second;
+            joining->setLoginState(ServerPlayer::LoginState::LoggedIn);
+            joining->setLoggedInTick(owner.getCurrentTick());
+            ServerTickProbe::updateJoinBurst(owner);
+            require(owner.isJoinBurst() == (count == ChunkStreamHandler::JOIN_BURST_PLAYERS),
+                    std::to_string(count) + " players joining together were not told apart from a crowd");
+        }
+
+        joining->setSpawnChunksReady(true);
+        ServerTickProbe::updateJoinBurst(owner);
+        require(!owner.isJoinBurst(), "a player with its spawn chunks still slowed the others");
+    }
+
     void flyingSendsEachChunkOnce() {
         ServerNetworkHandler owner("Chunk stream", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -400,6 +423,7 @@ int main() {
         require(grant(handler, id, player, 2) == 5, "a request under 5 chunks was not raised to 5");
         transferBetweenWorlds(handler);
         returningToTerrainOriginRefreshesOnlyForeignChunks();
+        onlyACrowdJoiningSlowsTheOthers();
         flyingSendsEachChunkOnce();
         populatedChunkSendsWithoutResidentNeighbours();
         saturatedGenerationGivesPlayersATurn(false);

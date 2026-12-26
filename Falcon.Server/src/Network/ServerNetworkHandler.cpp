@@ -1397,14 +1397,15 @@ void ServerNetworkHandler::tick(bool paused) {
 }
 
 void ServerNetworkHandler::_updateJoinBurst() {
-    // bounded in time: a client stalling before its spawn must not slow the others for good
-    mJoinBurst = false;
+    // bounded in time: clients stalling before their spawn must not slow the others for good
+    size_t joining = 0;
     for (const auto &entry: mPlayers) {
         const ServerPlayer &player = entry.second;
         if (player.getLoginState() >= ServerPlayer::LoginState::LoggedIn && !player.hasSpawnChunksReady()
             && mCurrentTick - player.getLoggedInTick() < JOIN_BURST_TICKS)
-            mJoinBurst = true;
+            ++joining;
     }
+    mJoinBurst = joining >= ChunkStreamHandler::JOIN_BURST_PLAYERS;
 }
 
 void ServerNetworkHandler::_admitPlayerChunks() {

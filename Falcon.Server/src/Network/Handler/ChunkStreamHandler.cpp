@@ -34,14 +34,12 @@ namespace {
     const size_t TOTAL_QUEUED_CHUNK_BYTES = 16 * 1024 * 1024;
     const size_t MAX_QUEUED_CHUNK_BYTES_PER_PLAYER = 1024 * 1024;
 
-    // chunks sent per tick by every player together, and the most one player is sent: at flying speed a view of 32
-    // takes in more than 20 new chunks a tick
-    const unsigned TOTAL_SENDS_PER_TICK = 512;
+    // the most one player is sent: at flying speed a view of 32 takes in more than 20 new chunks a tick
     const unsigned MAX_SENDS_PER_TICK_PER_PLAYER = 48;
 
     unsigned sendsPerTickFor(ServerNetworkHandler &owner) {
         const unsigned players = (unsigned) std::max<size_t>(1, owner.getPlayers().size());
-        return std::clamp(TOTAL_SENDS_PER_TICK / players, ChunkStreamHandler::MAX_SENDS_PER_TICK,
+        return std::clamp(ChunkStreamHandler::TOTAL_SENDS_PER_TICK / players, ChunkStreamHandler::MAX_SENDS_PER_TICK,
                           MAX_SENDS_PER_TICK_PER_PLAYER);
     }
 

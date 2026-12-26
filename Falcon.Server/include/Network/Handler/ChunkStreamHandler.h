@@ -65,8 +65,12 @@ public:
     static constexpr unsigned MAX_SENDS_PER_TICK = 16;
     // pending outbound bytes before more chunks are encoded for this player, with many players online
     static constexpr size_t MAX_QUEUED_CHUNK_BYTES = 256 * 1024;
+    // chunks sent per tick by every player together
+    static constexpr unsigned TOTAL_SENDS_PER_TICK = 512;
     // sent chunks the PlayStatus PlayerSpawn waits for
     static constexpr size_t SPAWN_CHUNK_COUNT = 56;
+    // players joining together whose spawn chunks fill a tick: fewer leave room for the others
+    static constexpr size_t JOIN_BURST_PLAYERS = TOTAL_SENDS_PER_TICK / SPAWN_CHUNK_COUNT;
     static constexpr unsigned JOIN_BURST_SENDS_PER_TICK = 2;
 
     static void tick(ServerNetworkHandler &owner, ServerPlayer &player);
