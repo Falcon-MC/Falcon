@@ -327,7 +327,9 @@ void InventoryHandler::swapOffhand(ServerNetworkHandler &owner, ServerPlayer &pl
         return;
 
     PlayerInventory &inventory = player.getInventory();
-    if (hasOffhandParity(owner, player) || ItemProperties::allowsOffhand(inventory.getItemInHand()))
+    const bool locked = ItemProperties::getLockMode(inventory.getItemInHand()) == ItemLockMode::LockInSlot
+                        || ItemProperties::getLockMode(inventory.getOffhand()) == ItemLockMode::LockInSlot;
+    if (!locked && (hasOffhandParity(owner, player) || ItemProperties::allowsOffhand(inventory.getItemInHand())))
         inventory.swapOffhand();
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Offhand, 0);

@@ -5,6 +5,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/FlowerPotBlockActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -98,7 +99,7 @@ bool FlowerPotBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &playe
     const bool pottable = plant != nullptr && isPottable(heldIdentifier);
 
     if (pottable) {
-        if (!pot.hasPlant()) {
+        if (!pot.hasPlant() && ItemProperties::getLockMode(held) == ItemLockMode::None) {
             pot.setPlant(plant->toBlockState());
             player.consumeOneHeldItem();
             changed(owner, level, position, pot, &player);

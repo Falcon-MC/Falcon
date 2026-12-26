@@ -140,7 +140,7 @@ namespace {
     bool placeCampfireFood(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
         PlayerInventory &inventory = player.getInventory();
         ItemStack held = inventory.getItemInHand();
-        if (held.isAir() || held.mCount <= 0)
+        if (held.isAir() || held.mCount <= 0 || ItemProperties::getLockMode(held) != ItemLockMode::None)
             return false;
 
         Level &level = owner.getLevelFor(player);
@@ -552,7 +552,7 @@ namespace {
             }
         } else {
             ItemStack held = inventory.getItemInHand();
-            if (!bookshelf.insertBook(slot, held))
+            if (ItemProperties::getLockMode(held) != ItemLockMode::None || !bookshelf.insertBook(slot, held))
                 return true;
             sound = isEnchantedBook(held) ? "insert_enchanted" : "insert";
             if (!player.isCreative()) {

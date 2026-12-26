@@ -5,6 +5,7 @@
 FALCON_REGISTER_BLOCK(ItemFrameBlock, 60);
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/BlockData.h"
@@ -148,7 +149,7 @@ bool ItemFrameBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &playe
 
     if (frame->isEmpty()) {
         const ItemStack held = inventory.getItemInHand();
-        if (held.isAir() || held.mCount <= 0)
+        if (held.isAir() || held.mCount <= 0 || ItemProperties::getLockMode(held) != ItemLockMode::None)
             return false;
 
         ItemStack framed = held;

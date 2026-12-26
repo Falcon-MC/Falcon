@@ -194,6 +194,8 @@ namespace {
                 player.getInventoryManager().syncSelectedHotbarSlot();
             } else {
                 const int slot = pickSlotOf(inventory, shownSlots);
+                if (ItemProperties::getLockMode(inventory.getItem(slot)) == ItemLockMode::LockInSlot)
+                    return;
                 ItemStack replaced = inventory.getItem(slot);
                 inventory.setItem(slot, inventory.getItem(existingSlot));
                 inventory.setItem(existingSlot, std::move(replaced));

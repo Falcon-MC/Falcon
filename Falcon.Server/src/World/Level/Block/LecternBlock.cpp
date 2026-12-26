@@ -5,6 +5,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Containers/Managers/Models/BlockContainerManagerModel.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -44,7 +45,7 @@ bool LecternBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player,
 
     PlayerInventory &inventory = player.getInventory();
     ItemStack held = inventory.getItemInHand();
-    if (!isBook(held))
+    if (!isBook(held) || ItemProperties::getLockMode(held) != ItemLockMode::None)
         return false;
 
     lectern.setBook(held);

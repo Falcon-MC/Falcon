@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/JukeboxBlockActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -32,7 +33,7 @@ bool JukeboxBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player,
 
     const ItemStack held = player.getInventory().getItemInHand();
     const JukeboxBlockActor::Song *song = JukeboxBlockActor::findSong(held);
-    if (song == nullptr)
+    if (song == nullptr || ItemProperties::getLockMode(held) != ItemLockMode::None)
         return false;
 
     jukebox.setRecord(held, true);
