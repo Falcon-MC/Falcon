@@ -11,6 +11,7 @@
 #include "World/Actor/ServerActor.h"
 #include "Scripting/ScriptEngine.h"
 #include "World/Level/Block/Block.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/FenceBlock.h"
 #include "World/Level/Block/FenceGateBlock.h"
 #include "World/Level/Block/FurnaceBlock.h"
@@ -20,6 +21,7 @@
 #include "World/Inventory/BundleInventory.h"
 #include "World/Inventory/TemporaryContainer.h"
 #include "World/Inventory/StonecutterRecipes.h"
+#include "World/Item/BucketItem.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/EnchantmentHelper.h"
 #include "World/Item/FurnaceExperience.h"
@@ -700,6 +702,11 @@ namespace {
                         if (!currentOutput.isAir())
                             produced.mCount += currentOutput.mCount;
                         state.mInventory.mItems[FurnaceInventory::SLOT_OUTPUT] = std::move(produced);
+
+                        ItemStack &bucket = state.mInventory.mItems[FurnaceInventory::SLOT_FUEL];
+                        if (input.mDefinition != nullptr && input.mDefinition->getIdentifier() == BlockNames::WET_SPONGE
+                            && bucket.mCount == 1 && BucketItem::getContent(bucket) == BucketItem::Content::Empty)
+                            bucket = owner.createItemStack("minecraft:water_bucket", 1);
 
                         ItemStack consumed = input;
                         consumed.mCount -= recipe->mInputCount;

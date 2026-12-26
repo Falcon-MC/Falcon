@@ -80,6 +80,24 @@ namespace {
                 "coal's normal duration changed");
     }
 
+    void drySponge() {
+        for (const char *fuel: {"minecraft:lava_bucket", "minecraft:coal"}) {
+            Fixture fixture;
+            fixture.load("minecraft:wet_sponge", fuel);
+            fixture.tick(199);
+            auto &inventory = fixture.mFurnace->getInventory();
+            const ItemStack &bucket = inventory.getContainerItem(FurnaceInventory::SLOT_FUEL);
+            if (bucket.isAir())
+                inventory.setContainerItem(FurnaceInventory::SLOT_FUEL, fixture.mOwner.createItemStack("minecraft:bucket", 1));
+            require(bucket.mDefinition != nullptr && bucket.mDefinition->getIdentifier() == "minecraft:bucket",
+                    "the bucket filled before the sponge dried");
+            fixture.tick();
+            require(fixture.outputCount() == 1 && bucket.mDefinition != nullptr
+                            && bucket.mDefinition->getIdentifier() == "minecraft:water_bucket",
+                    "drying a sponge did not fill the bucket");
+        }
+    }
+
     void storedExperience() {
         Fixture fixture;
         fixture.load("minecraft:raw_iron");
@@ -171,6 +189,7 @@ int main(int argc, char **argv) {
         const std::string scenario = argv[1];
         if (scenario == "fuels") {
             fuels();
+            drySponge();
             storedExperience();
             litFurnacesKeepTheirActor();
         } else if (scenario == "plants")
