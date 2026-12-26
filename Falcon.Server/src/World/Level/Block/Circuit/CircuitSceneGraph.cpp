@@ -507,14 +507,18 @@ bool CircuitSceneGraph::isWireConnected(const Vector3i &position, uint8_t face) 
 }
 
 bool CircuitSceneGraph::isWirePointingAt(const Vector3i &position, const Vector3i &delta) const {
-    const bool north = isWireConnected(position, CircuitFace::NORTH);
-    const bool south = isWireConnected(position, CircuitFace::SOUTH);
-    const bool east = isWireConnected(position, CircuitFace::EAST);
-    const bool west = isWireConnected(position, CircuitFace::WEST);
-    const int count = (north ? 1 : 0) + (south ? 1 : 0) + (east ? 1 : 0) + (west ? 1 : 0);
-    if (count == 0)
-        return true;
-    if (count != 1)
-        return false;
-    return ((delta.x != 0 && east) != (delta.x != 0 && west)) || ((delta.z != 0 && north) != (delta.z != 0 && south));
+    static const uint8_t NORTH_FIRST[] = {CircuitFace::NORTH, CircuitFace::SOUTH, CircuitFace::WEST, CircuitFace::EAST};
+    static const uint8_t WEST_FIRST[] = {CircuitFace::WEST, CircuitFace::EAST, CircuitFace::NORTH, CircuitFace::SOUTH};
+    // a connection across the power axis rules out pointing along it
+    const uint8_t *faces = delta.z != 0 ? WEST_FIRST : NORTH_FIRST;
+    bool connected = false;
+    for (int side = 0; side < 4; ++side) {
+        const uint8_t face = faces[side];
+        if (!isWireConnected(position, face))
+            continue;
+        if (connected || (face <= CircuitFace::SOUTH ? delta.z == 0 : delta.x == 0))
+            return false;
+        connected = true;
+    }
+    return true;
 }
