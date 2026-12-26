@@ -135,6 +135,8 @@ public:
 
     void setBiomeAt(int x, int32_t y, int z, uint32_t biomeId);
 
+    void setGeneratedBiomes(int index, const std::array<uint32_t, SubChunk::BLOCK_COUNT> &biomes);
+
     void fillSubChunkBiome(int index, uint32_t biomeId);
 
     uint32_t getBiomeAt(int x, int32_t y, int z) const;

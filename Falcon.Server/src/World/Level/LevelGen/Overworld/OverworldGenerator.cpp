@@ -260,6 +260,8 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
             }
         }
 
+        std::array<uint32_t, SubChunk::BLOCK_COUNT> biomes;
+        size_t next = 0;
         const int32_t chunkX = chunk.getX() << 4;
         const int32_t chunkZ = chunk.getZ() << 4;
         for (int32_t x = 0; x < 16; ++x) {
@@ -270,15 +272,16 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
                     const auto &biome = uniformCells[(size_t) (cell + half)];
                     if (biome) {
                         for (int32_t y = 0; y < 8; ++y)
-                            chunk.setBiomeAt(x, baseY + y, z, (uint32_t) *biome);
+                            biomes[next++] = (uint32_t) *biome;
                         continue;
                     }
                     const auto nearest = zoom.nearestSamples(chunkX + x, baseY, chunkZ + z);
                     for (int32_t y = 0; y < 8; ++y)
-                        chunk.setBiomeAt(x, baseY + y, z, (uint32_t) samples[(size_t) nearest[y]]);
+                        biomes[next++] = (uint32_t) samples[(size_t) nearest[y]];
                 }
             }
         }
+        chunk.setGeneratedBiomes(section, biomes);
     }
 }
 

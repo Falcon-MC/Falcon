@@ -383,6 +383,13 @@ void LevelChunk::setBiomeAt(int x, int32_t y, int z, uint32_t biomeId) {
     mNetworkAnchorValid = false;
 }
 
+void LevelChunk::setGeneratedBiomes(int index, const std::array<uint32_t, SubChunk::BLOCK_COUNT> &biomes) {
+    _ensureUnpacked();
+    mNetworkRevision += SubChunk::BLOCK_COUNT;
+    mSubChunks[index].setGeneratedBiomes(biomes);
+    mNetworkAnchorValid = false;
+}
+
 void LevelChunk::fillSubChunkBiome(int index, uint32_t biomeId) {
     _ensureUnpacked();
     ++mNetworkRevision;

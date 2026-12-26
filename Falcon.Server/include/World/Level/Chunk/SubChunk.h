@@ -84,6 +84,8 @@ public:
 
     void setBiome(int x, int y, int z, uint32_t biomeId);
 
+    void setGeneratedBiomes(const std::array<uint32_t, BLOCK_COUNT> &biomes);
+
     void fillBiome(uint32_t biomeId);
 
     // most sections end up holding a single biome: drops their index array

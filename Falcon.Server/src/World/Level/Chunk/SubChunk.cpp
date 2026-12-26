@@ -275,6 +275,27 @@ void SubChunk::setBiome(int x, int y, int z, uint32_t biomeId) {
     mBiomes.set(_index(x, y, z), index);
 }
 
+void SubChunk::setGeneratedBiomes(const std::array<uint32_t, BLOCK_COUNT> &biomes) {
+    // keep the existing width and palette when regenerating a populated section
+    if (!mBiomes.empty()) {
+        for (size_t i = 0; i < biomes.size(); ++i)
+            mBiomes.set(i, _biomePaletteIndexFor(biomes[i]));
+        return;
+    }
+
+    std::array<uint16_t, BLOCK_COUNT> indices;
+    uint16_t largest = 0;
+    uint16_t index = 0;
+    for (size_t i = 0; i < biomes.size(); ++i) {
+        if (i == 0 || biomes[i] != biomes[i - 1])
+            index = _biomePaletteIndexFor(biomes[i]);
+        indices[i] = index;
+        largest = std::max(largest, index);
+    }
+    if (largest != 0)
+        mBiomes.assignDecoded(indices.size(), indices.data(), largest);
+}
+
 void SubChunk::fillBiome(uint32_t biomeId) {
     mBiomePalette.assign(1, biomeId);
     mBiomes.clear();
