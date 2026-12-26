@@ -1,6 +1,7 @@
 #include "Core/NBT/NbtIo.h"
 #include "Core/NBT/Tag.h"
 #include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Core/Utility/BinaryStream.h"
 
 #include <cmath>
@@ -353,6 +354,19 @@ namespace {
         check(json::parse(nestedObjects) == nullptr, "over-deep JSON object nesting is rejected");
     }
 
+    void testPackJsonComments() {
+        const std::string commented = "// head\n{/* a */\"a\"/**/: 1, // b\n\"b\": [1, /* c */ 2]} // tail";
+        const std::unique_ptr<json::Value> pack = json::parsePackFile(commented);
+        check(pack != nullptr && pack->get("b") != nullptr && pack->get("b")->mArray.size() == 2,
+              "comments in a pack file are skipped");
+        check(json::parse(commented) == nullptr, "comments outside pack files are still rejected");
+
+        const std::unique_ptr<json::Value> text = json::parsePackFile("{\"a\": \"http://x/*y*/ \\\" //\"}");
+        check(text != nullptr && text->get("a")->string() == "http://x/*y*/ \" //",
+              "comment marks inside a string are kept");
+        check(json::parsePackFile("{\"a\": 1 /* open") == nullptr, "an unclosed comment does not close the document");
+    }
+
     void testTagApi() {
         Tag compound = Tag::ofCompound();
         compound.putInt("b", 1);
@@ -431,6 +445,7 @@ int main() {
     testMaxDepth();
     testMalformedInput();
     testJsonDepthLimit();
+    testPackJsonComments();
     testTagApi();
     testLargeCompound();
 

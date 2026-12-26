@@ -1,6 +1,7 @@
 #include "World/Actor/Trade/TradeTableRegistry.h"
 
 #include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "TradeTablesJson.h"
 
 #include <filesystem>
@@ -47,7 +48,7 @@ void TradeTableRegistry::addPack(const std::string &packRoot) {
         const std::string path = fs::relative(it->path(), root, error).generic_string();
         if (error || mPackTables.count(path) != 0)
             continue;
-        const std::unique_ptr<json::Value> definition = json::parse(readFile(it->path()));
+        const std::unique_ptr<json::Value> definition = json::parsePackFile(readFile(it->path()));
         if (definition == nullptr || !definition->isObject())
             continue;
         std::unique_ptr<TradeTable> table = TradeTable::parse(*definition);

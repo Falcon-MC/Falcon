@@ -2,7 +2,7 @@
 
 #include "Core/Archive/ZipArchive.h"
 #include "Core/Debug/BedrockLog.h"
-#include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Core/Text/StringUtil.h"
 #include "Resources/PackDependencies.h"
 #include "Server/ServerPaths.h"
@@ -23,40 +23,6 @@ namespace {
         std::ostringstream buffer;
         buffer << file.rdbuf();
         return buffer.str();
-    }
-
-    // manifests may carry comments: the game reads them leniently
-    std::string stripComments(const std::string &json) {
-        std::string result;
-        result.reserve(json.size());
-        bool inString = false;
-        for (size_t i = 0; i < json.size(); ++i) {
-            const char character = json[i];
-            if (inString) {
-                result.push_back(character);
-                if (character == '\\' && i + 1 < json.size())
-                    result.push_back(json[++i]);
-                else if (character == '"')
-                    inString = false;
-                continue;
-            }
-            if (character == '"') {
-                inString = true;
-                result.push_back(character);
-            } else if (character == '/' && i + 1 < json.size() && json[i + 1] == '/') {
-                while (i < json.size() && json[i] != '\n')
-                    ++i;
-                result.push_back('\n');
-            } else if (character == '/' && i + 1 < json.size() && json[i + 1] == '*') {
-                i += 2;
-                while (i + 1 < json.size() && !(json[i] == '*' && json[i + 1] == '/'))
-                    ++i;
-                ++i;
-            } else {
-                result.push_back(character);
-            }
-        }
-        return result;
     }
 
     std::string versionText(const json::Value *version) {
@@ -80,7 +46,7 @@ namespace {
 }
 
 bool BehaviorPackManager::_readManifest(const std::string &manifest, BehaviorPack &out) {
-    const std::unique_ptr<json::Value> root = json::parse(stripComments(manifest));
+    const std::unique_ptr<json::Value> root = json::parsePackFile(manifest);
     const json::Value *header = root && root->isObject() ? root->get("header") : nullptr;
     if (!header || !header->isObject() || !header->get("uuid"))
         return false;
@@ -165,7 +131,7 @@ void BehaviorPack::visitJson(std::string_view folder, const std::function<void(c
     }
     std::sort(files.begin(), files.end());
     for (const fs::path &file: files) {
-        const auto document = json::parse(stripComments(readFile(file)));
+        const auto document = json::parsePackFile(readFile(file));
         if (document != nullptr && document->isObject())
             visit(*document);
     }

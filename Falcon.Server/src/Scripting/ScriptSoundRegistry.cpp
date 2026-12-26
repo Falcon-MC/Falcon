@@ -1,6 +1,6 @@
 #include "Scripting/ScriptSoundRegistry.h"
 
-#include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 
 #include <algorithm>
 #include <cctype>
@@ -149,7 +149,7 @@ void ScriptSoundRegistry::addPack(const std::string &packRoot) {
     std::error_code error;
     if (!fs::is_regular_file(path, error))
         return;
-    const std::unique_ptr<json::Value> document = json::parse(readFile(path));
+    const std::unique_ptr<json::Value> document = json::parsePackFile(readFile(path));
     const json::Value *entries = document == nullptr ? nullptr : document->get(DOCUMENT_KEY);
     if (entries == nullptr || !entries->isArray())
         return;

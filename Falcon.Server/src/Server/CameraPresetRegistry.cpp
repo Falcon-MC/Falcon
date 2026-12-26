@@ -1,7 +1,7 @@
 #include "Server/CameraPresetRegistry.h"
 
 #include "Core/Debug/BedrockLog.h"
-#include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Protocol/Types/CameraPresets.h"
 #include "Scripting/BehaviorPackManager.h"
 
@@ -131,7 +131,7 @@ void CameraPresetRegistry::load(const std::vector<BehaviorPack> &packs) {
             std::ifstream file(path, std::ios::binary);
             std::stringstream contents;
             contents << file.rdbuf();
-            const auto document = json::parse(contents.str());
+            const auto document = json::parsePackFile(contents.str());
             const json::Value *body = document != nullptr ? document->get("minecraft:camera_preset") : nullptr;
             const json::Value *identifier = body != nullptr ? body->get("identifier") : nullptr;
             const json::Value *parent = body != nullptr ? body->get("inherit_from") : nullptr;

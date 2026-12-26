@@ -1,6 +1,7 @@
 #include "World/Level/Storage/Loot/LootTableRegistry.h"
 
 #include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "EntityLootTablesJson.h"
 #include "LootTablesJson.h"
 
@@ -52,7 +53,7 @@ void LootTableRegistry::addPack(const std::string &packRoot) {
         const std::string path = fs::relative(it->path(), root, error).generic_string();
         if (error || mPackTables.count(path) != 0)
             continue;
-        std::unique_ptr<json::Value> definition = json::parse(readFile(it->path()));
+        std::unique_ptr<json::Value> definition = json::parsePackFile(readFile(it->path()));
         if (definition == nullptr || !definition->isObject())
             continue;
         mPackTables[path] = std::make_unique<LootTable>(*definition);

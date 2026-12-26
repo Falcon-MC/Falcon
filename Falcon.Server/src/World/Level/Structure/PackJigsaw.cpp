@@ -1,6 +1,6 @@
 #include "World/Level/Structure/PackJigsaw.h"
 
-#include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
 #include "World/Level/Block/BlockNames.h"
@@ -23,39 +23,6 @@ namespace {
         return text.str();
     }
 
-    // packs write // and /* */ comments in their json
-    std::string stripComments(const std::string &source) {
-        std::string out;
-        bool inString = false;
-        for (size_t index = 0; index < source.size(); ++index) {
-            const char c = source[index];
-            if (inString) {
-                out += c;
-                if (c == '\\' && index + 1 < source.size())
-                    out += source[++index];
-                else if (c == '"')
-                    inString = false;
-                continue;
-            }
-            if (c == '"') {
-                inString = true;
-                out += c;
-            } else if (c == '/' && index + 1 < source.size() && source[index + 1] == '/') {
-                while (index < source.size() && source[index] != '\n')
-                    ++index;
-                out += '\n';
-            } else if (c == '/' && index + 1 < source.size() && source[index + 1] == '*') {
-                index += 2;
-                while (index + 1 < source.size() && !(source[index] == '*' && source[index + 1] == '/'))
-                    ++index;
-                ++index;
-            } else {
-                out += c;
-            }
-        }
-        return out;
-    }
-
     template <typename Visit>
     void eachJson(const std::filesystem::path &directory, Visit visit) {
         namespace fs = std::filesystem;
@@ -65,7 +32,7 @@ namespace {
         for (fs::recursive_directory_iterator it(directory, error), end; it != end && !error; it.increment(error)) {
             if (!it->is_regular_file(error) || it->path().extension() != ".json")
                 continue;
-            const std::unique_ptr<json::Value> root = json::parse(stripComments(readText(it->path())));
+            const std::unique_ptr<json::Value> root = json::parsePackFile(readText(it->path()));
             if (root != nullptr && root->isObject())
                 visit(*root);
         }

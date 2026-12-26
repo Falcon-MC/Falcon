@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Core/Text/StringUtil.h"
 #include "World/Item/Item.h"
 #include "World/Item/StringToItemParser.h"
@@ -710,7 +711,7 @@ void CustomContentRegistry::_loadPackRecipes(const std::string &packPath) {
             continue;
 
         const std::string contents = readFile(entry.path());
-        std::unique_ptr<json::Value> root = json::parse(contents);
+        std::unique_ptr<json::Value> root = json::parsePackFile(contents);
         if (root == nullptr || !root->isObject())
             continue;
 
@@ -795,7 +796,7 @@ void CustomContentRegistry::_loadPackActors(const std::string &packPath) {
             continue;
 
         const std::string contents = readFile(entry.path());
-        std::unique_ptr<json::Value> root = json::parse(contents);
+        std::unique_ptr<json::Value> root = json::parsePackFile(contents);
         if (root == nullptr || !root->isObject())
             continue;
 
@@ -894,7 +895,7 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
             continue;
 
         const std::string contents = readFile(entry.path());
-        std::unique_ptr<json::Value> root = json::parse(contents);
+        std::unique_ptr<json::Value> root = json::parsePackFile(contents);
         if (root == nullptr || !root->isObject())
             continue;
 
@@ -1621,7 +1622,7 @@ void CustomContentRegistry::_loadPackBlocks(const std::string &packPath, ItemDef
             continue;
 
         const std::string contents = readFile(entry.path());
-        std::unique_ptr<json::Value> root = json::parse(contents);
+        std::unique_ptr<json::Value> root = json::parsePackFile(contents);
         if (root == nullptr || !root->isObject())
             continue;
 
