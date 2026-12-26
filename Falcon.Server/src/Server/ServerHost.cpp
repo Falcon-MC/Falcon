@@ -15,6 +15,7 @@
 #include "Core/Utility/UUID.h"
 #include "World/Item/StringToItemParser.h"
 #include "World/Level/Storage/AutoCompaction.h"
+#include "World/Level/Storage/SaveJournal.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Overworld/Biome/OverworldBiomeParameters.h"
@@ -344,8 +345,10 @@ bool ServerHost::start(const ServerHostOptions &options) {
     PropertiesSettings properties(propertiesPath);
     const std::exception_ptr propertiesError = loadProperties(properties, propertiesPath, options);
     PreopenedLevelGuard preopenedLevel;
-    if (propertiesError == nullptr)
+    if (propertiesError == nullptr) {
+        SaveJournal::recover();
         LevelStorage::preopen(WorldManager::getWorldsDirectory(), properties.getLevelName());
+    }
 
     // independent registries; joined before the handler exists: the game sees only complete definitions
     auto entityDefinitions = std::async(std::launch::async, EntityDefinitions::initialize);

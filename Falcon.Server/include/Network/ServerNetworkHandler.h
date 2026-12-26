@@ -86,6 +86,8 @@ class ScriptEngine;
 class SerializedSkin;
 class ServerActor;
 class ServerPlayer;
+class SaveJournal;
+class SaveTransaction;
 class SharedPacket;
 class StructureBlockUpdatePacket;
 class StructureTemplateDataRequestPacket;
@@ -719,7 +721,11 @@ public:
 
     bool saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
-    bool saveAllActors();
+    bool saveAllActors(SaveTransaction *transaction = nullptr);
+
+    SaveJournal &getSaveJournal();
+
+    void saveCheckpoint(SaveTransaction transaction, bool wait);
 
     // actors of `level` outside `loadedColumns`, added to their chunk's stored actors
     bool saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
@@ -1021,7 +1027,7 @@ public:
         return mCachedCraftingData;
     }
 
-    void _loadPlayerData(ServerPlayer &player);
+    std::vector<ItemStack> _loadPlayerData(ServerPlayer &player);
 
     // counts the sleepers of a world and tells its players
     void _updateSleepingPlayerList(World &world);
@@ -1414,10 +1420,9 @@ private:
 
     void _validatePackDependencies();
 
-    void _savePlayerData(const ServerPlayer &player, bool checked = false);
+    void _savePlayerData(const ServerPlayer &player, SaveTransaction &transaction);
 
-    // the containers the player opened since the last save, written before the player itself
-    void _saveTouchedContainers(ServerPlayer &player);
+    void _checkpointBeforeUnload(Level &level, const std::unordered_set<int64_t> &columns);
 
     void _handleVoidDamage(ServerPlayer &player);
 

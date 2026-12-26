@@ -302,7 +302,7 @@ public:
     // the entity and block entity writes in between go to the database as one write (LevelStorage::beginBatch())
     bool beginStorageBatch();
 
-    bool commitStorageBatch();
+    bool commitStorageBatch(SaveTransaction *transaction = nullptr);
     void discardStorageBatch();
 
     bool appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities);

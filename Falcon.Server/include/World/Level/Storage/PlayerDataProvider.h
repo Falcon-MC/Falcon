@@ -6,6 +6,8 @@
 #include <unordered_map>
 #include <vector>
 
+class SaveTransaction;
+
 // one .dat file per player: gzipped big endian NBT
 class PlayerDataProvider {
 public:
@@ -24,17 +26,19 @@ public:
 
     bool claimData(const std::string &name, const std::string &xuid) const;
     bool loadPlayerData(const std::string &name, const std::string &xuid, Tag &outData) const;
-    bool savePlayerData(const std::string &name, const std::string &xuid, const Tag &data) const;
+    bool savePlayerData(const std::string &name, const std::string &xuid, const Tag &data,
+                        SaveTransaction *transaction = nullptr) const;
 
     // no path separators, no traversal; every name used as a file goes through it
     static bool isSafeName(const std::string &name);
+    static bool validXuid(const std::string &xuid);
 
 private:
     std::string _getPlayerDataPath(const std::string &name) const;
     std::string _getAccountDataPath(const std::string &xuid) const;
     bool _indexLegacyAccounts() const;
     static bool _loadDataAt(const std::string &path, Tag &outData);
-    static bool _saveDataAt(const std::string &path, const Tag &data);
+    static bool _saveDataAt(const std::string &path, const Tag &data, SaveTransaction *transaction = nullptr);
 
     static bool _gzipCompress(const std::string &input, std::string &output);
 

@@ -1,4 +1,7 @@
 #include "Server/ServerHost.h"
+#include "Falcon/Plugin/PluginTransactions.h"
+#include "World/Inventory/PlayerInventory.h"
+#include "World/Level/Storage/PlayerDataProvider.h"
 #include "Server/ServerPaths.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/ChunkStreamHandler.h"
@@ -1157,6 +1160,35 @@ int main() {
             handler.removeActor(pigId);
             require(pigs == 1, "An actor outside the loaded columns was not saved once in its column");
             require(sheep, "Saving a stray actor dropped the actors stored in its column");
+        });
+        check("a checkpoint keeps temporary inputs without closing the screen", [&]() {
+            PlayerInventory &inventory = player.getInventory();
+            inventory.setCursor(handler.createItemStack("minecraft:stone", 2));
+            inventory.setCraftingItem(0, handler.createItemStack("minecraft:stone", 3));
+            handler.autoSave(true);
+            require(inventory.getCursor().mCount == 2 && inventory.getCraftingItem(0).mCount == 3,
+                    "The save took the live inputs");
+            Tag saved;
+            require(handler.getPlayerDataProvider().loadPlayerData(player.getName(), player.getXuid(), saved),
+                    "Could not read the checkpoint player");
+            const Tag *inputs = saved.get("FalconReturnItems");
+            require(inputs && inputs->getList().size() == 2, "Missing temporary inputs in the checkpoint");
+            inventory.setCursor(ItemStack::air());
+            inventory.setCraftingItem(0, ItemStack::air());
+        });
+        check("plugin transaction isolation and conflicts", [&]() {
+            const std::string read = R"({"op":"get","key":"a"})";
+            const std::string initial = R"({"op":"commit","changes":[{"key":"a","expected":null,"value":"10"}]})";
+            const std::string conflict = R"({"op":"commit","changes":[{"key":"a","expected":"10","value":"5"},
+                {"key":"b","expected":"0","value":"5"}]})";
+            require(PluginTransactions::call(handler, "shop", initial) == R"({"status":"ok"})",
+                    "Could not save an initial balance");
+            require(PluginTransactions::call(handler, "shop", conflict) == R"({"status":"conflict"})",
+                    "A stale balance was accepted");
+            require(PluginTransactions::call(handler, "shop", read) == R"({"status":"ok","value":"10"})",
+                    "A failed transaction changed the other balance");
+            require(PluginTransactions::call(handler, "other", read) == R"({"status":"ok","value":null})",
+                    "Another plugin could read the balance");
         });
         check("explicit save reports disk errors", [&]() {
             const auto metadata = root / "worlds" / "World" / "level.dat";

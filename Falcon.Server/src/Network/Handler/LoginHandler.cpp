@@ -760,7 +760,7 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     player.getFlags().applyPlayerDefaults();
     player.initializeAttributes();
     player.setGameType((int32_t) owner.getProperties().getGameType());
-    owner._loadPlayerData(player);
+    const auto overflow = owner._loadPlayerData(player);
     if (owner.getProperties().getForceGameType())
         player.setGameType((int32_t) owner.getProperties().getGameType());
     player.setHungerEnabled(player.isSurvival()
@@ -870,6 +870,9 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
 
     player.setLoginState(ServerPlayer::LoginState::StartGameSent);
     player.getInventoryManager().attach(&player, &owner);
+    // only once the player can be saved alongside the dropped stacks
+    for (const auto &item: overflow)
+        owner._throwItem(player, item);
 
     sendItemComponents(owner, player);
     // the clock registry follows the item registry

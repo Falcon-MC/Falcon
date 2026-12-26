@@ -3,10 +3,12 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginApiGuard.h"
+#include "Falcon/Plugin/PluginManager.h"
+#include "Falcon/Plugin/PluginTransactions.h"
 
 bool PluginServices::registerService(LoadedPlugin &plugin, const std::string &name, FalconServiceHandler handler,
                                      void *userData) {
-    if (name.empty() || handler == nullptr)
+    if (name.empty() || name == PluginTransactions::SERVICE || handler == nullptr)
         return false;
 
     const auto existing = mServices.find(name);
@@ -24,6 +26,8 @@ void PluginServices::unregisterService(LoadedPlugin &plugin, const std::string &
 }
 
 bool PluginServices::hasService(const std::string &name) const {
+    if (name == PluginTransactions::SERVICE)
+        return true;
     const auto it = mServices.find(name);
     return it != mServices.end() && it->second.mPlugin->mEnabled;
 }
@@ -37,6 +41,13 @@ const LoadedPlugin *PluginServices::getProvider(const std::string &name) const {
 }
 
 std::optional<std::string> PluginServices::call(const std::string &name, const std::string &request) {
+    if (name == PluginTransactions::SERVICE) {
+        const LoadedPlugin *caller = PluginApiGuard::current();
+        if (caller == nullptr || !PluginApiGuard::onMainThread())
+            return std::nullopt;
+        return PluginTransactions::call(PluginManager::getInstance().getOwner(), caller->mDescription.mName, request);
+    }
+
     static constexpr int MAX_CALL_DEPTH = 16;
     thread_local int depth = 0;
 

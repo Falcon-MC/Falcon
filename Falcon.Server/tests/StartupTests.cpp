@@ -9,7 +9,10 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/Level.h"
+#include "Server/ServerPaths.h"
 #include "World/Level/Storage/LevelStorage.h"
+#include "World/Level/Storage/PlayerDataProvider.h"
+#include "World/Level/Storage/SaveJournal.h"
 #include "World/Level/World.h"
 
 #include <chrono>
@@ -130,6 +133,80 @@ namespace {
                 "The actor save did not publish both records");
         require(storage.eraseEntities({218}) && storage.loadEntities(0, 0).empty(),
                 "A saved item remained visible after its deletion was committed");
+    }
+
+    void checkInterruptedSave(const std::filesystem::path &directory) {
+        const auto previous = ServerPaths::getRoot();
+        ServerPaths::setRoot(directory);
+        const auto blocked = directory / "players" / "accounts" / "123.dat.tmp";
+        PlayerDataProvider players(ServerPaths::file("players"));
+        Tag player = Tag::ofCompound();
+        player.putString(PlayerDataProvider::TAG_OWNER_XUID, "123");
+        player.putInt("count", 2);
+        Tag chest = unknownBlockActor("Chest", Vector3i(1, 100, 1));
+        chest.putInt("count", 3);
+        Tag item = Tag::ofCompound();
+        item.putString("identifier", "minecraft:item");
+        item.putLong("UniqueID", 218);
+        item.putInt("count", 1);
+
+        {
+            LevelStorage world;
+            LevelStorage nether;
+            require(world.open(ServerPaths::file("worlds"), "Economy") && nether.attach(world, 1),
+                    "Could not open checkpoint world");
+            require(world.saveBlockEntities(0, 0, {chest}), "Could not seed an old chest");
+            SaveTransaction save;
+            require(world.beginBatch() && world.saveBlockEntities(0, 0, {}) && world.saveEntities(0, 0, {item})
+                            && world.commitBatch(&save),
+                    "Could not stage ground items and a chest removal");
+            require(nether.beginBatch() && nether.saveBlockEntities(0, 0, {chest}) && nether.commitBatch(&save),
+                    "Could not stage another dimension");
+            require(players.claimData("Alex", "123") && players.savePlayerData("Alex", "123", player, &save),
+                    "Could not stage player");
+            save.mPluginChanges["balance"] = "75";
+            require(world.loadEntities(0, 0).empty() && world.loadBlockEntities(0, 0).size() == 1,
+                    "Uncommitted world data became visible");
+            std::filesystem::create_directory(blocked);
+            SaveJournal journal;
+            bool failed = false;
+            try {
+                journal.commit(std::move(save), true);
+            } catch (const std::exception &) {
+                failed = true;
+            }
+            require(failed && world.loadEntities(0, 0).size() == 1, "Save did not stop between the world and player");
+            Tag missing;
+            require(!players.loadPlayerData("Alex", "123", missing), "Blocked player file was written");
+        }
+        std::filesystem::remove(blocked);
+        SaveJournal::recover();
+        {
+            LevelStorage world;
+            LevelStorage nether;
+            require(world.open(ServerPaths::file("worlds"), "Economy") && nether.attach(world, 1),
+                    "Could not reopen checkpoint world");
+            Tag loaded;
+            require(players.loadPlayerData("Alex", "123", loaded) && loaded == player, "Player was not recovered");
+            require(world.loadBlockEntities(0, 0).empty() && world.loadEntities(0, 0) == std::vector<Tag>{item}
+                            && nether.loadBlockEntities(0, 0) == std::vector<Tag>{chest},
+                    "Recovery changed the ground items or containers");
+            SaveJournal journal;
+            require(journal.read("balance") == "75", "Missing plugin balance after recovery");
+            SaveTransaction next;
+            player.putInt("count", 3);
+            require(players.savePlayerData("Alex", "123", player, &next), "Could not stage the next player save");
+            next.mPluginChanges["balance"] = std::nullopt;
+            journal.commit(std::move(next), false);
+            require(players.loadPlayerData("Alex", "123", loaded) && loaded == player, "Read overtook async save");
+            journal.finish();
+        }
+        SaveJournal::recover();
+        SaveJournal journal;
+        Tag loaded;
+        require(!journal.read("balance") && players.loadPlayerData("Alex", "123", loaded) && loaded == player,
+                "A second recovery replayed an old checkpoint");
+        ServerPaths::setRoot(previous);
     }
 
     const Tag *savedAt(const std::vector<Tag> &saved, const Vector3i &position) {
@@ -267,6 +344,7 @@ int main() {
         checkPreopenedStorage(directory);
         checkUnknownBlockActors(directory);
         checkEntitySaveBatch(directory);
+        checkInterruptedSave(directory);
         checkBlockActorChunks();
         {
             LevelStorage legacy;

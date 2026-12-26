@@ -56,7 +56,7 @@ bool SaveCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
     }
 
     sender.sendTranslation("commands.save.start", {});
-    mHandler.autoSave();
+    mHandler.autoSave(true);
     sender.sendTranslation("commands.save.success", {});
     return true;
 }

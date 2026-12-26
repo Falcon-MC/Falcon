@@ -412,6 +412,7 @@ void InventoryManager::_storeFurnaceState(bool clearLocal) {
         const ItemStack &local = mPlayer->getInventory().getFurnaceItem(slot);
         const ItemStack &observed = mFurnaceObservedItems[(size_t) slot];
         if (state != nullptr && !furnaceItemsEqual(local, observed)) {
+            touchColumn(mFurnacePosition);
             state->mInventory.mItems[(size_t) slot] = local;
             if (slot == FurnaceInventory::SLOT_OUTPUT && !observed.isAir()
                 && (local.isAir() || local.mCount < observed.mCount))
@@ -1449,6 +1450,8 @@ Container *InventoryManager::getContainer() {
     BlockActorStore *blockActors = _blockActors();
     if (blockActors == nullptr || !isContainerOpenIn(mOwner->getLevelFor(*mPlayer)))
         return nullptr;
+    // the same screen may stay open across several saves
+    touchColumn(mContainerPosition);
     if (mContainerActorId != -1) {
         ServerActor *actor = mOwner->getActor(mContainerActorId);
         return actor == nullptr ? nullptr : actor->getEntityContainer();
@@ -1464,12 +1467,12 @@ Container *InventoryManager::getContainer() {
 
     if (auto *chest = dynamic_cast<ChestBlockActor *>(blockActor)) {
         if (ChestBlockActor *pair = chest->getPair())
-            _touchColumn(pair->getPosition());
+            touchColumn(pair->getPosition());
     }
     return blockActor->getContainer();
 }
 
-void InventoryManager::_touchColumn(const Vector3i &position) {
+void InventoryManager::touchColumn(const Vector3i &position) {
     if (mOwner == nullptr || mPlayer == nullptr)
         return;
 
@@ -1477,16 +1480,6 @@ void InventoryManager::_touchColumn(const Vector3i &position) {
                                                    ((int64_t) (position.x >> 4) << 32) | (uint32_t) (position.z >> 4));
     if (std::find(mTouchedColumns.begin(), mTouchedColumns.end(), column) == mTouchedColumns.end())
         mTouchedColumns.push_back(column);
-}
-
-bool InventoryManager::forgetTouchedColumn(const Level &level, int64_t column) {
-    const auto found = std::find(mTouchedColumns.begin(), mTouchedColumns.end(),
-                                 std::pair<const Level *, int64_t>(&level, column));
-    if (found == mTouchedColumns.end())
-        return false;
-
-    mTouchedColumns.erase(found);
-    return true;
 }
 
 bool InventoryManager::takeRequestBudget(int64_t tick) {
@@ -1518,7 +1511,7 @@ bool InventoryManager::onClientOpenBlockContainer(const Vector3i &position, Cont
     mContainerPosition = position;
     mContainerLevel = &mOwner->getLevelFor(*mPlayer);
     mCurrentWindowType = type;
-    _touchColumn(position);
+    touchColumn(position);
 
     BlockActorDataPacket blockActorData;
     blockActorData.mBlockPosition = position;
@@ -1579,7 +1572,7 @@ bool InventoryManager::openEntityContainer(ServerActor &actor, ContainerType typ
     mContainerPosition = Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                                   (int32_t) std::floor(position.z));
     mCurrentWindowType = type;
-    _touchColumn(mContainerPosition);
+    touchColumn(mContainerPosition);
 
     ContainerOpenPacket open;
     open.mWindowId = (int8_t) windowId;
@@ -1770,7 +1763,7 @@ bool InventoryManager::onClientOpenChest(const Vector3i &position) {
     mContainerPosition = position;
     mContainerLevel = &mOwner->getLevelFor(*mPlayer);
     mCurrentWindowType = ContainerType::Container;
-    _touchColumn(position);
+    touchColumn(position);
 
     BlockActorDataPacket blockActorData;
     blockActorData.mBlockPosition = position;
@@ -1905,7 +1898,7 @@ bool InventoryManager::onClientOpenFurnace(const Vector3i &position, FurnaceKind
     mWindowKind = WindowKind::Furnace;
     mFurnacePosition = position;
     mFurnaceLevel = &mOwner->getLevelFor(*mPlayer);
-    _touchColumn(position);
+    touchColumn(position);
     mFurnaceKind = kind;
     mFurnaceContainerType = type;
     mFurnaceBurnTime = 0;

@@ -286,8 +286,7 @@ public:
         return mCurrentWindowType;
     }
 
-    // packed columns of the containers opened since the last save: written with the player when it leaves,
-    // its items and theirs together
+    // containers and pickups linked to this inventory since the last save
     const std::vector<std::pair<const Level *, int64_t>> &getTouchedColumns() const {
         return mTouchedColumns;
     }
@@ -296,8 +295,7 @@ public:
         mTouchedColumns.clear();
     }
 
-    // true when the player opened a container of that column since the last save; it is forgotten
-    bool forgetTouchedColumn(const Level &level, int64_t column);
+    void touchColumn(const Vector3i &position);
 
     // false once this tick's requests are spent
     bool takeRequestBudget(int64_t tick);
@@ -364,7 +362,6 @@ private:
     // the crafting table keeps nothing: what its grid held goes back to the player
     void _returnCraftingTableItems();
 
-    void _touchColumn(const Vector3i &position);
 
     int _getWindowId(InventoryId inventory) const;
 

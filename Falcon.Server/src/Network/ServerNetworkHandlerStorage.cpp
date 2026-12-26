@@ -7,6 +7,9 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Inventory/ItemStackNbt.h"
+#include "World/Inventory/PlayerInventory.h"
+#include "World/Inventory/TemporaryContainer.h"
 #include "World/Level/Block/RespawnAnchorBlock.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "Core/Debug/BedrockLog.h"
@@ -27,6 +30,8 @@
 #include <vector>
 
 namespace {
+    constexpr const char *RETURN_ITEMS = "FalconReturnItems";
+
     int64_t actorColumn(const Actor &actor) {
         const Vector3f &position = actor.getPosition();
         return ChunkStreamHandler::packChunk((int32_t) std::floor(position.x) >> 4,
@@ -42,12 +47,24 @@ namespace {
     }
 }
 
-void ServerNetworkHandler::_savePlayerData(const ServerPlayer &player, bool checked) {
+void ServerNetworkHandler::_savePlayerData(const ServerPlayer &player, SaveTransaction &transaction) {
     // loaded in sendStartGame: before it the player is blank, and would overwrite its own save
     if (player.getLoginState() < ServerPlayer::LoginState::StartGameSent)
         return;
 
     Tag data = player.saveNbt(getWorldFor(player).getName());
+    // after a crash the open screen won't exist, but its inputs still belong to the player
+    PlayerInventory inventory = player.getInventory();
+    auto returned = TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerLeft);
+    for (auto &item: TemporaryContainer::take(inventory, ContainerType::Trade))
+        returned.push_back(std::move(item));
+    if (!returned.empty()) {
+        Tag items = Tag::ofList(Tag::Type::Compound);
+        for (const auto &item: returned)
+            items.addToList(ItemStackNbt::write(item));
+        data.put(RETURN_ITEMS, std::move(items));
+    }
+
     EventSignal<PlayerDataSaveBeforeEvent> &dataSave = mEventBus.before().mPlayerDataSave;
     if (dataSave.hasSubscribers()) {
         PlayerDataSaveBeforeEvent event(player, data);
@@ -56,34 +73,11 @@ void ServerNetworkHandler::_savePlayerData(const ServerPlayer &player, bool chec
     if (!player.getXuid().empty())
         data.putString(PlayerDataProvider::TAG_OWNER_XUID, player.getXuid());
 
-    if (mPlayerData.savePlayerData(player.getName(), player.getXuid(), data))
-        LOG_INFO(LogAreaID::Server, "Saved player data for %s", player.getName().c_str());
-    else {
-        LOG_WARN(LogAreaID::Server, "Could not save player data for %s", player.getName().c_str());
-        if (checked)
-            throw std::runtime_error("Could not save player: " + player.getName());
-    }
+    if (!mPlayerData.savePlayerData(player.getName(), player.getXuid(), data, &transaction))
+        throw std::runtime_error("Could not save player: " + player.getName());
 }
 
-void ServerNetworkHandler::_saveTouchedContainers(ServerPlayer &player) {
-    const std::vector<Level *> levels = getLevels();
-    for (const std::pair<const Level *, int64_t> &touched: player.getInventoryManager().getTouchedColumns()) {
-        const auto found = std::find(levels.begin(), levels.end(), touched.first);
-        if (found == levels.end() || !(*found)->isStorageOpen())
-            continue;
-
-        Level &level = **found;
-        const int32_t chunkX = (int32_t) (touched.second >> 32);
-        const int32_t chunkZ = (int32_t) (touched.second & 0xffffffff);
-        if (level.getBlockActors().isChunkLoaded(chunkX, chunkZ))
-            saveBlockActorsForChunk(level, chunkX, chunkZ, false);
-        if (getWorldOf(level).getActorLoadedChunks(level.getDimensionType()).count(touched.second) != 0)
-            saveActorsForChunk(level, chunkX, chunkZ, false);
-    }
-    player.getInventoryManager().clearTouchedColumns();
-}
-
-void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
+std::vector<ItemStack> ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     World &defaultWorld = mWorlds.getDefault();
     player.moveToLevel(defaultWorld.getOverworld());
     player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());
@@ -94,7 +88,7 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
     Tag data;
     if (!mPlayerData.loadPlayerData(player.getName(), player.getXuid(), data)) {
         player.resetFallDistance();
-        return;
+        return {};
     }
 
     player.loadNbt(data, mCodecContext);
@@ -129,6 +123,21 @@ void ServerNetworkHandler::_loadPlayerData(ServerPlayer &player) {
         player.setMotion(Vector3f());
         player.resetFallDistance();
     }
+
+    std::vector<ItemStack> overflow;
+    const Tag *items = data.get(RETURN_ITEMS);
+    if (items != nullptr && items->getType() == Tag::Type::List) {
+        std::vector<int> touched;
+        for (const Tag &entry: items->getList()) {
+            ItemStack item = ItemStackNbt::read(entry, mCodecContext);
+            if (item.isAir())
+                continue;
+            item.mCount = player.getInventory().addItemPartial(item, touched);
+            if (item.mCount > 0)
+                overflow.push_back(std::move(item));
+        }
+    }
+    return overflow;
 }
 
 void ServerNetworkHandler::loadActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ) {
@@ -291,7 +300,7 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
     return true;
 }
 
-bool ServerNetworkHandler::saveAllActors() {
+bool ServerNetworkHandler::saveAllActors(SaveTransaction *transaction) {
     bool saved = true;
     for (Level *level: getLevels()) {
         if (!level->isStorageOpen())
@@ -322,10 +331,8 @@ bool ServerNetworkHandler::saveAllActors() {
         }
 
         // two writes per loaded column, thousands with many players: a write slowdown sleeps a millisecond on each
-        if (!level->beginStorageBatch()) {
-            saved = false;
-            continue;
-        }
+        if (!level->beginStorageBatch())
+            return false;
         try {
             for (const int64_t column: columns) {
                 const int32_t chunkX = (int32_t) (column >> 32);
@@ -339,18 +346,37 @@ bool ServerNetworkHandler::saveAllActors() {
                     for (const ItemActor *item: found->second.mItems)
                         entities.push_back(item->saveNbt());
                 }
-                level->saveEntities(chunkX, chunkZ, entities);
-                saveBlockActorsForChunk(*level, chunkX, chunkZ, false);
+                if (!level->saveEntities(chunkX, chunkZ, entities)
+                    || !saveBlockActorsForChunk(*level, chunkX, chunkZ, false))
+                    saved = false;
             }
-            if (!level->commitStorageBatch())
+            if (transaction != nullptr) {
+                for (auto &entry: mPlayers) {
+                    for (const auto &[source, column]: entry.second.getInventoryManager().getTouchedColumns()) {
+                        if (source != level || columns.contains(column))
+                            continue;
+                        const int32_t x = (int32_t) (column >> 32);
+                        const int32_t z = (int32_t) column;
+                        if (level->getBlockActors().isChunkLoaded(x, z)
+                            && !saveBlockActorsForChunk(*level, x, z, false))
+                            saved = false;
+                    }
+                }
+                if (level == &getLevel())
+                    saveWorldDynamicProperties(true);
+            }
+            if (!saveStrayActors(*level, columns))
                 saved = false;
+            if (!saved) {
+                level->discardStorageBatch();
+                return false;
+            }
+            if (!level->commitStorageBatch(transaction))
+                return false;
         } catch (...) {
             level->discardStorageBatch();
             throw;
         }
-
-        if (!saveStrayActors(*level, columns))
-            saved = false;
     }
     return saved;
 }
@@ -389,6 +415,56 @@ bool ServerNetworkHandler::_isStorageWriteStalled() {
     return false;
 }
 
+SaveJournal &ServerNetworkHandler::getSaveJournal() {
+    return mState->mSaveJournal;
+}
+
+void ServerNetworkHandler::saveCheckpoint(SaveTransaction transaction, bool wait) {
+    if (mState->mSavingCheckpoint)
+        throw std::runtime_error("A save is already being collected");
+    mState->mSavingCheckpoint = true;
+    struct Reset {
+        bool &mSaving;
+        ~Reset() {
+            mSaving = false;
+        }
+    } reset{mState->mSavingCheckpoint};
+
+    getSaveJournal().finish();
+    for (auto &entry: mPlayers) {
+        const ServerPlayer &player = entry.second;
+        if (!player.getName().empty() && !player.isSimulated())
+            _savePlayerData(player, transaction);
+    }
+    if (!saveAllActors(&transaction))
+        throw std::runtime_error("Could not save world entities");
+
+    getSaveJournal().commit(std::move(transaction), wait);
+    for (auto &entry: mPlayers)
+        entry.second.getInventoryManager().clearTouchedColumns();
+}
+
+void ServerNetworkHandler::_checkpointBeforeUnload(Level &level, const std::unordered_set<int64_t> &columns) {
+    if (mPlayers.empty() || columns.empty())
+        return;
+
+    // one inventory can link several columns, including a double chest across a border
+    for (auto &entry: mPlayers) {
+        for (const auto &[source, column]: entry.second.getInventoryManager().getTouchedColumns()) {
+            if (source == &level && columns.contains(column)) {
+                saveCheckpoint({}, true);
+                return;
+            }
+        }
+    }
+    for (const auto &item: mItemEntities) {
+        if (!item->isRemoved() && item->isIn(level) && columns.contains(actorColumn(*item))) {
+            saveCheckpoint({}, true);
+            return;
+        }
+    }
+}
+
 void ServerNetworkHandler::autoSave(bool wait) {
     if (!getLevel().isStorageOpen())
         return;
@@ -409,20 +485,9 @@ void ServerNetworkHandler::autoSave(bool wait) {
             failures.emplace_back(level, level->getSaveFailureCount());
     }
 
-    for (auto &entry: mPlayers) {
-        const ServerPlayer &player = entry.second;
-        if (player.isSpawned() && !player.getName().empty() && !player.isSimulated())
-            _savePlayerData(player, wait);
-    }
-
-    saveWorldDynamicProperties(wait);
+    saveCheckpoint({}, wait);
     saveScoreboard(wait);
     mScriptEngine.saveWorldClocks();
-    const bool savedActors = saveAllActors();
-    if (savedActors) {
-        for (auto &entry: mPlayers)
-            entry.second.getInventoryManager().clearTouchedColumns();
-    }
 
     for (World *world: mWorlds.getWorlds())
         world->saveAll(wait);
@@ -431,12 +496,9 @@ void ServerNetworkHandler::autoSave(bool wait) {
             throw std::runtime_error("Could not save level: " + entry.first->getName());
     }
 
-    if (wait && !savedActors)
-        throw std::runtime_error("Could not save world entities");
-
     const long long elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-    LOG_INFO(LogAreaID::Server, "Auto-saved the world in %lld ms", elapsed);
+    LOG_INFO(LogAreaID::Server, "%s the world save in %lld ms", wait ? "Completed" : "Queued", elapsed);
 }
 
 bool ServerNetworkHandler::_loadActiveColumnActors(Level &level, std::unordered_set<int64_t> &loaded, int64_t column) {
@@ -476,6 +538,7 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     if (!unloaded.empty()) {
         const std::unordered_set<int64_t> leaving(unloaded.begin(), unloaded.end());
         PistonSystem::finishMoves(*this, level, &leaving);
+        _checkpointBeforeUnload(level, leaving);
     }
 
     for (const int64_t column: unloaded) {
@@ -484,15 +547,6 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
         if (!saveActorsForChunk(level, chunkX, chunkZ, true))
             continue;
         loadedChunks.erase(column);
-
-        // the column's containers are on disk now: so are the players who moved items in or out of them, or a crash
-        // before the next save would bring back one side only
-        for (auto &entry: mPlayers) {
-            ServerPlayer &player = entry.second;
-            if (player.getInventoryManager().forgetTouchedColumn(level, column) && player.isSpawned()
-                && !player.getName().empty() && !player.isSimulated())
-                _savePlayerData(player);
-        }
     }
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);

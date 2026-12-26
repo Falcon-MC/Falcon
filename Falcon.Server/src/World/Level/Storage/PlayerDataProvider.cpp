@@ -1,5 +1,6 @@
 #include "World/Level/Storage/PlayerDataProvider.h"
 
+#include "World/Level/Storage/SaveJournal.h"
 #include "Core/NBT/NbtIo.h"
 #include "Core/Text/StringUtil.h"
 #include "Core/Utility/BinaryStream.h"
@@ -47,10 +48,6 @@ namespace {
         }
     };
 
-    bool validXuid(const std::string &xuid) {
-        return !xuid.empty() && xuid.size() <= 20 && xuid.find_first_not_of("0123456789") == std::string::npos;
-    }
-
     // the server wrote the file: the packet limits would refuse a player with many unlocked recipes
     const EncodingSettings &saveEncodingSettings() {
         static const EncodingSettings settings = []() {
@@ -67,6 +64,10 @@ namespace {
 
 PlayerDataProvider::PlayerDataProvider(const std::string &directory) : mDirectory(directory) {
     MAKE_DIRECTORY(mDirectory.c_str());
+}
+
+bool PlayerDataProvider::validXuid(const std::string &xuid) {
+    return !xuid.empty() && xuid.size() <= 20 && xuid.find_first_not_of("0123456789") == std::string::npos;
 }
 
 bool PlayerDataProvider::isSafeName(const std::string &name) {
@@ -163,6 +164,7 @@ bool PlayerDataProvider::_gzipDecompress(const std::string &input, std::string &
 }
 
 bool PlayerDataProvider::hasData(const std::string &name) const {
+    SaveJournal::waitForWrites();
     if (!isSafeName(name))
         return false;
 
@@ -171,6 +173,7 @@ bool PlayerDataProvider::hasData(const std::string &name) const {
 }
 
 bool PlayerDataProvider::removeData(const std::string &name) const {
+    SaveJournal::waitForWrites();
     if (!isSafeName(name))
         return false;
 
@@ -186,6 +189,7 @@ bool PlayerDataProvider::loadData(const std::string &name, Tag &outData) const {
 }
 
 bool PlayerDataProvider::_loadDataAt(const std::string &path, Tag &outData) {
+    SaveJournal::waitForWrites();
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
         return false;
@@ -241,6 +245,7 @@ bool PlayerDataProvider::_indexLegacyAccounts() const {
 }
 
 bool PlayerDataProvider::claimData(const std::string &name, const std::string &xuid) const {
+    SaveJournal::waitForWrites();
     if (!isSafeName(name))
         return false;
 
@@ -297,20 +302,22 @@ bool PlayerDataProvider::loadPlayerData(const std::string &name, const std::stri
            && outData.getString(TAG_OWNER_XUID, std::string()) == xuid;
 }
 
-bool PlayerDataProvider::savePlayerData(const std::string &name, const std::string &xuid, const Tag &data) const {
+bool PlayerDataProvider::savePlayerData(const std::string &name, const std::string &xuid, const Tag &data,
+                                        SaveTransaction *transaction) const {
     if (!isSafeName(name))
         return false;
     if (xuid.empty())
-        return claimData(name, xuid) && saveData(name, data);
+        return claimData(name, xuid) && _saveDataAt(_getPlayerDataPath(name), data, transaction);
     return validXuid(xuid) && data.getString(TAG_OWNER_XUID, std::string()) == xuid
-           && _saveDataAt(_getAccountDataPath(xuid), data);
+           && _saveDataAt(_getAccountDataPath(xuid), data, transaction);
 }
 
 bool PlayerDataProvider::saveData(const std::string &name, const Tag &data) const {
     return isSafeName(name) && _saveDataAt(_getPlayerDataPath(name), data);
 }
 
-bool PlayerDataProvider::_saveDataAt(const std::string &path, const Tag &data) {
+bool PlayerDataProvider::_saveDataAt(const std::string &path, const Tag &data, SaveTransaction *transaction) {
+    SaveJournal::waitForWrites();
     BinaryStream stream;
 
     try {
@@ -322,6 +329,9 @@ bool PlayerDataProvider::_saveDataAt(const std::string &path, const Tag &data) {
     std::string compressed;
     if (!_gzipCompress(stream.getBuffer(), compressed))
         return false;
+
+    if (transaction != nullptr)
+        return transaction->addPlayer(path, std::move(compressed));
 
     // written beside the save, then renamed over it: a crash mid-write leaves the previous save whole
     const std::string pending = path + ".tmp";

@@ -493,8 +493,8 @@ bool Level::beginStorageBatch() {
     return mStorage.beginBatch();
 }
 
-bool Level::commitStorageBatch() {
-    return mStorage.commitBatch();
+bool Level::commitStorageBatch(SaveTransaction *transaction) {
+    return mStorage.commitBatch(transaction);
 }
 
 void Level::discardStorageBatch() {

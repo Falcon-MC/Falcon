@@ -627,6 +627,9 @@ add.mMetadata.mEntries.push_back(flags3);
             return false;
         pickedItem.mCount = collectedCount;
         actor.getItem().mCount -= collectedCount;
+        const Vector3f &pickupPosition = actor.getPosition();
+        player.getInventoryManager().touchColumn(
+                Vector3i((int32_t) std::floor(pickupPosition.x), 0, (int32_t) std::floor(pickupPosition.z)));
 
         if (pickedItem.mDefinition != nullptr) {
             EntityItemPickupAfterEvent pickupEvent(player, pickedItem.mDefinition->getIdentifier(), collectedCount);

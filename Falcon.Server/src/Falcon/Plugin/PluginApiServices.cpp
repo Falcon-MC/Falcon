@@ -2,9 +2,11 @@
 #include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginServerApi.h"
+#include "Falcon/Plugin/PluginTransactions.h"
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 using namespace PluginApiHelpers;
 
@@ -35,6 +37,9 @@ namespace {
     const char *serviceProvider(const char *name) {
         if (name == nullptr)
             return nullptr;
+
+        if (std::string_view(name) == PluginTransactions::SERVICE)
+            return "Falcon";
 
         const LoadedPlugin *provider = PluginManager::getInstance().getServices().getProvider(name);
         if (provider == nullptr)

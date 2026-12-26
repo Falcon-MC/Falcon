@@ -39,7 +39,12 @@ enum class LevelDbTag : unsigned char {
 };
 
 // one dimension; called from the main thread and the chunk workers, on LevelDB's own thread safety
+class SaveTransaction;
+
 class LevelStorage {
+    friend class SaveTransaction;
+    friend class SaveJournal;
+
 public:
     LevelStorage();
 
@@ -74,7 +79,7 @@ public:
     // saveEntities() and saveBlockEntities() wait for commitBatch(): a write slowdown (level-0 files piling up)
     // sleeps once per database write
     bool beginBatch();
-    bool commitBatch();
+    bool commitBatch(SaveTransaction *transaction = nullptr);
     void discardBatch();
 
     bool isOpen() const {

@@ -922,20 +922,18 @@ void ServerNetworkHandler::stopServerListening() {
     });
     finish([this]() { mPluginManager->disableAll(); });
 
-    if (!mPlayers.empty()) {
-        LOG_INFO(LogAreaID::Server, "Saving data for %zu player(s)", mPlayers.size());
-
+    finish([this]() {
         for (auto &entry: mPlayers) {
             ServerPlayer &player = entry.second;
-
-            finish([this, &player]() {
-                if (player.getName().empty() || player.isSimulated())
-                    return;
-                // as on a disconnect: the cursor, the grids and the open workstation go back to the inventory first
-                if (player.isSpawned())
-                    InventoryHandler::resetInventory(*this, player);
-                _savePlayerData(player, true);
-            });
+            // return the cursor, crafting grids and workstation contents before capturing either side
+            if (player.isSpawned() && !player.isSimulated() && !player.getName().empty())
+                InventoryHandler::resetInventory(*this, player);
+        }
+        saveCheckpoint({}, true);
+    });
+    if (!mPlayers.empty()) {
+        for (auto &entry: mPlayers) {
+            ServerPlayer &player = entry.second;
             finish([this, &entry, &player]() {
                 _disconnect(entry.first, DisconnectReason::Shutdown, player.localize("falcon.disconnect.disconnected"));
             });
@@ -948,12 +946,7 @@ void ServerNetworkHandler::stopServerListening() {
     }
 
     _updatePlayerCounts();
-    finish([this]() { saveWorldDynamicProperties(true); });
     finish([this]() { saveScoreboard(true); });
-    finish([this]() {
-        if (!saveAllActors())
-            throw std::runtime_error("Could not save world entities");
-    });
 
     for (World *world: mWorlds.getWorlds()) {
         LOG_INFO(LogAreaID::Server, "Saving level %s", world->getName().c_str());
@@ -981,6 +974,7 @@ void ServerNetworkHandler::tick(bool paused) {
     mSimulationPaused = paused;
     if (!mIsListening)
         return;
+    getSaveJournal().finish(false);
 
     if (!paused) {
         mProfiler.beginTick(mCurrentTick + 1, tickStarted);
@@ -1691,10 +1685,8 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
             player->getInventoryManager().closeAllWindows();
             InventoryHandler::resetInventory(*this, *player);
         }
-        if (!player->isSimulated()) {
-            _saveTouchedContainers(*player);
-            _savePlayerData(*player);
-        }
+        if (!player->isSimulated() && player->getLoginState() >= ServerPlayer::LoginState::StartGameSent)
+            saveCheckpoint({}, false);
         EnderChestInventoryStore::getInstance().remove(player->getUniqueId());
 
         if (player->isSpawned()) {

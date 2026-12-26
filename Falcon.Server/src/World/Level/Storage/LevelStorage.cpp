@@ -7,6 +7,7 @@
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Storage/FalconDataVersion.h"
+#include "World/Level/Storage/SaveJournal.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -321,6 +322,7 @@ void LevelStorage::close() {
 }
 
 bool LevelStorage::beginBatch() {
+    SaveJournal::waitForWrites();
     if (mDb == nullptr || mBatch != nullptr)
         return false;
 
@@ -329,7 +331,7 @@ bool LevelStorage::beginBatch() {
     return true;
 }
 
-bool LevelStorage::commitBatch() {
+bool LevelStorage::commitBatch(SaveTransaction *transaction) {
     if (mBatch == nullptr || !_isBatching())
         return true;
 
@@ -338,6 +340,9 @@ bool LevelStorage::commitBatch() {
     mBatch.reset();
     if (mDb == nullptr || batch->ApproximateSize() == 0)
         return true;
+
+    if (transaction != nullptr)
+        return transaction->addWorld(*this, batch);
 
     const leveldb::Status status = dbWrite(*mDb, leveldb::WriteOptions(), batch.get());
     if (!status.ok())
@@ -765,6 +770,8 @@ namespace {
 }
 
 bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
+    if (!_isBatching())
+        SaveJournal::waitForWrites();
     if (mDb == nullptr)
         return false;
 
@@ -774,13 +781,18 @@ bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vecto
     for (const Tag &entity: entities) {
         if (!entity.contains(ACTOR_UNIQUE_ID_TAG)) {
             LOG_WARN(LogAreaID::Server, "Skipped an entity without a unique id in chunk %d %d", chunkX, chunkZ);
+            if (_isBatching())
+                return false;
             continue;
         }
 
         const std::string storageId = _makeActorStorageId(entity.getLong(ACTOR_UNIQUE_ID_TAG));
         std::string encoded;
-        if (!encodeStoredTag(entity, encoded, "an entity", chunkX, chunkZ))
+        if (!encodeStoredTag(entity, encoded, "an entity", chunkX, chunkZ)) {
+            if (_isBatching())
+                return false;
             continue;
+        }
         batch.Put(ACTOR_PREFIX + storageId, encoded);
         digest += storageId;
     }
@@ -804,6 +816,8 @@ bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vecto
 }
 
 bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
+    if (!_isBatching())
+        SaveJournal::waitForWrites();
     if (mDb == nullptr)
         return false;
 
@@ -821,13 +835,18 @@ bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vec
     for (const Tag &entity: entities) {
         if (!entity.contains(ACTOR_UNIQUE_ID_TAG)) {
             LOG_WARN(LogAreaID::Server, "Skipped an entity without a unique id in chunk %d %d", chunkX, chunkZ);
+            if (_isBatching())
+                return false;
             continue;
         }
 
         const std::string storageId = _makeActorStorageId(entity.getLong(ACTOR_UNIQUE_ID_TAG));
         std::string encoded;
-        if (!encodeStoredTag(entity, encoded, "an entity", chunkX, chunkZ))
+        if (!encodeStoredTag(entity, encoded, "an entity", chunkX, chunkZ)) {
+            if (_isBatching())
+                return false;
             continue;
+        }
         batch.Put(ACTOR_PREFIX + storageId, encoded);
 
         bool listed = false;
@@ -839,6 +858,10 @@ bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vec
     }
 
     batch.Put(digestKey, digest);
+    if (_isBatching()) {
+        mBatch->Append(batch);
+        return true;
+    }
 
     const leveldb::Status status = dbWrite(*mDb, leveldb::WriteOptions(), &batch);
     if (!status.ok()) {
@@ -852,6 +875,7 @@ bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vec
 }
 
 bool LevelStorage::eraseEntity(int64_t uniqueId) {
+    SaveJournal::waitForWrites();
     if (mDb == nullptr)
         return false;
 
@@ -861,6 +885,7 @@ bool LevelStorage::eraseEntity(int64_t uniqueId) {
 }
 
 bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
+    SaveJournal::waitForWrites();
     if (mDb == nullptr)
         return false;
     leveldb::WriteBatch batch;
@@ -870,6 +895,7 @@ bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
 }
 
 bool LevelStorage::hasEntity(int64_t uniqueId) const {
+    SaveJournal::waitForWrites();
     if (mDb == nullptr)
         return false;
 
@@ -878,6 +904,7 @@ bool LevelStorage::hasEntity(int64_t uniqueId) const {
 }
 
 std::vector<Tag> LevelStorage::loadEntities(int32_t chunkX, int32_t chunkZ) {
+    SaveJournal::waitForWrites();
     std::vector<Tag> entities;
 
     if (mDb == nullptr)
@@ -919,6 +946,8 @@ std::vector<Tag> LevelStorage::loadEntities(int32_t chunkX, int32_t chunkZ) {
 }
 
 bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities) {
+    if (!_isBatching())
+        SaveJournal::waitForWrites();
     if (mDb == nullptr)
         return false;
 
@@ -933,8 +962,9 @@ bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::
         std::string stored;
         for (const Tag &blockEntity: blockEntities) {
             std::string encoded;
-            if (encodeStoredTag(blockEntity, encoded, "a block entity", chunkX, chunkZ))
-                stored += encoded;
+            if (!encodeStoredTag(blockEntity, encoded, "a block entity", chunkX, chunkZ))
+                return false;
+            stored += encoded;
         }
         mBatch->Put(key, stored);
         return true;
@@ -964,6 +994,7 @@ bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::
 }
 
 std::vector<Tag> LevelStorage::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
+    SaveJournal::waitForWrites();
     std::vector<Tag> blockEntities;
 
     if (mDb == nullptr)
@@ -1198,6 +1229,10 @@ bool LevelStorage::saveSavedData(const std::string &key, const Tag &data, bool w
     BinaryStream stream;
     NbtIo::writeTag(stream, root, NbtVariant::LittleEndian);
 
+    if (_isBatching()) {
+        mBatch->Put(key, stream.getBuffer());
+        return true;
+    }
     const leveldb::Status status = dbPut(*mDb, leveldb::WriteOptions(), key, stream.getBuffer());
     if (!status.ok()) {
         _recordWrite(false);

@@ -28,6 +28,7 @@
 /Falcon.Server/allowlist.json
 /Falcon.Server/banned-ips.json
 /Falcon.Server/banned-players.json
+/Falcon.Server/save-journal/
 /Falcon.Server/benchmarks/
 /Falcon.Server/docs/
 # local tools, kept out of the repository

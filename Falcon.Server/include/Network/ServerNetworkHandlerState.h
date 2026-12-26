@@ -1,5 +1,6 @@
 #pragma once
 
+#include "World/Level/Storage/SaveJournal.h"
 #include "Core/Event/EventBus.h"
 #include "Network/ChunkPacketCache.h"
 #include "Network/ClientProbe.h"
@@ -131,6 +132,8 @@ struct ServerNetworkHandler::State {
     RecipeUnlockIndex mRecipeUnlockIndex;
     std::unordered_map<int32_t, uint32_t> mStonecutterRecipeIndices;
     PlayerDataProvider mPlayerData;
+    SaveJournal mSaveJournal;
+    bool mSavingCheckpoint = false;
     OpList mOps;
     AllowList mAllowList;
     BanList mBanList;
