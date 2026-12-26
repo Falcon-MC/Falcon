@@ -357,6 +357,12 @@ bool ServerNetworkHandler::_equipHeldArmor(ServerPlayer &player, const Item &ite
 }
 
 void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
+    if (player.isSpectator()) {
+        player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
+                                              player.getInventory().getSelectedSlot());
+        return;
+    }
+
     if (mScriptEngine.beforeItemUse(player)) {
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
                                               player.getInventory().getSelectedSlot());

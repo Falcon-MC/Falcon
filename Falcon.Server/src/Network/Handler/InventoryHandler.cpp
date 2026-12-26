@@ -986,6 +986,9 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
 }
 
 void InventoryHandler::useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer &player) {
+    if (player.isDead() || player.isSpectator())
+        return;
+
     const ItemStack held = player.getInventory().getItemInHand();
     const Item *itemType = held.isAir() || held.mDefinition == nullptr
                                    ? nullptr
