@@ -737,7 +737,8 @@ public:
     void emitItemUse(ServerPlayer &player);
 
     // starts holding the selected item: the client keeps its own use only while the flag stays on
-    void startItemUse(ServerPlayer &player, const ItemStack &item, int32_t durationTicks);
+    // clientStarted: the client began it by itself, and the flag sent back late could restart a use it has ended
+    void startItemUse(ServerPlayer &player, const ItemStack &item, int32_t durationTicks, bool clientStarted = false);
 
     void stopItemUse(ServerPlayer &player);
 
@@ -956,7 +957,16 @@ public:
 
     void _useHeldItem(ServerPlayer &player);
 
-    void _consumeHeldItem(ServerPlayer &player);
+    // clientFinished: the client reports the end of the use, a little before or after the ticks counted here
+    void _consumeHeldItem(ServerPlayer &player, bool clientFinished = false);
+
+    // the client is done with the item it eats or drinks
+    void _finishItemUse(ServerPlayer &player);
+
+    void _beginItemUse(ServerPlayer &player, const ItemStack &item, bool clientStarted);
+
+    // the client ended the use itself: its flags are not sent back to it
+    void _endItemUseFromClient(ServerPlayer &player);
 
     void _tickItemUse(ServerPlayer &player);
 
@@ -1121,7 +1131,11 @@ public:
 
     bool _equipHeldArmor(ServerPlayer &player, const Item &itemType);
 
-    void _sendEntityData(ServerPlayer &player);
+    enum class OwnFlags { Always, WhenChanged };
+
+    // the client follows the UsingItem flag it receives: without it, it drops the use it has just begun, with it,
+    // it starts one. WhenChanged leaves the flags out of what the player itself gets when it holds them already
+    void _sendEntityData(ServerPlayer &player, OwnFlags ownFlags = OwnFlags::Always);
 
     EntityDataMap _buildPlayerData(ServerPlayer &player);
 

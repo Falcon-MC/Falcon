@@ -1022,6 +1022,11 @@ public:
 
     void setItemUseStartTick(int64_t tick) {
         mItemInUse->mStartTick = tick;
+        mItemInUse->mStartTime = std::chrono::steady_clock::now();
+    }
+
+    std::chrono::steady_clock::duration getItemUseTime() const {
+        return std::chrono::steady_clock::now() - mItemInUse->mStartTime;
     }
 
     // the slot, hand and item a use started with
@@ -1033,6 +1038,15 @@ public:
 
     bool isItemUseOffhand() const {
         return mItemInUse->mOffhand;
+    }
+
+    // a use the client started itself, before the server heard of it
+    bool isItemUseClientStarted() const {
+        return mItemInUse->mClientStarted;
+    }
+
+    void setItemUseClientStarted(bool started) {
+        mItemInUse->mClientStarted = started;
     }
 
     int getItemUseSlot() const {
@@ -1221,12 +1235,17 @@ public:
         mAwaitingConsumableRelease = false;
     }
 
-    int64_t getLastEarlyConsumableReleaseTick() const {
-        return mLastEarlyConsumableReleaseTick;
+    // the flags the player's own client holds: the last ones sent to it, with what it changed itself since
+    const ActorFlags &getClientFlags() const {
+        return mClientFlags;
     }
 
-    void setLastEarlyConsumableReleaseTick(int64_t tick) {
-        mLastEarlyConsumableReleaseTick = tick;
+    void setClientFlags(const ActorFlags &flags) {
+        mClientFlags = flags;
+    }
+
+    void setClientFlag(ActorFlag flag, bool value) {
+        mClientFlags.set(flag, value);
     }
 
     bool hasItemCooldown(const ItemStack &item, int64_t currentTick) const;
@@ -1679,7 +1698,7 @@ private:
     std::string mSpawnWorld;
     int32_t mTicksSinceInAir = 0;
     bool mAwaitingConsumableRelease = false;
-    int64_t mLastEarlyConsumableReleaseTick = 0;
+    ActorFlags mClientFlags;
     bool mArmorHidden = false;
     int64_t mArmorRevealEndTick = 0;
     bool mHasLastRightClick = false;

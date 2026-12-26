@@ -168,6 +168,8 @@ public:
 
     void applyPlayerDefaults();
 
+    bool operator==(const ActorFlags &other) const = default;
+
 private:
     int64_t mBits[3] = {0, 0, 0};
 };

@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 namespace {
@@ -443,7 +444,7 @@ void MovementHandler::tickBreathing(ServerNetworkHandler &owner, ServerPlayer &p
     }
 
     if (breathingChanged || player.getAirSupply() != previousAir)
-        owner._sendEntityData(player);
+        owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
 }
 
 bool MovementHandler::requestFlight(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player,
@@ -581,6 +582,7 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     bool sneaking = packet.hasInputFlag((int32_t) PlayerAuthInputData::Sneaking) || sneakPressed;
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopSneaking))
         sneaking = false;
+    const bool clientSneaking = sneaking;
     std::optional<PlayerAuthInputPacket> adjustedPose;
     // movement (2) or sneaking (5) locked
     const bool sneakLocked = sneaking && (player.isInputLocked(2) || player.isInputLocked(5));
@@ -731,7 +733,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
 
     // read again: a toggle handler can move the player to another world, which moves its flags
     ActorFlags &current = player.getFlags();
-    current.set(ActorFlag::Emoting, packet.hasInputFlag((int32_t) PlayerAuthInputData::Emoting));
+    const bool emoting = packet.hasInputFlag((int32_t) PlayerAuthInputData::Emoting);
+    current.set(ActorFlag::Emoting, emoting);
 
     if (player.hasSimulatedVelocity()) {
         current.set(ActorFlag::Crawling, player.isSimulatedCrawling());
@@ -744,6 +747,19 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
 
     const bool flagsChanged = current.getLowBits() != previous.getLowBits()
                               || current.getHighBits() != previous.getHighBits();
+    // the client made these changes itself: only the ones refused here are sent back to it
+    player.setClientFlag(ActorFlag::Sneaking, clientSneaking);
+    player.setClientFlag(ActorFlag::Emoting, emoting);
+    for (const auto &[flag, start, stop]:
+         {std::tuple{ActorFlag::Sprinting, PlayerAuthInputData::StartSprinting, PlayerAuthInputData::StopSprinting},
+          std::tuple{ActorFlag::Swimming, PlayerAuthInputData::StartSwimming, PlayerAuthInputData::StopSwimming},
+          std::tuple{ActorFlag::Gliding, PlayerAuthInputData::StartGliding, PlayerAuthInputData::StopGliding},
+          std::tuple{ActorFlag::Crawling, PlayerAuthInputData::StartCrawling, PlayerAuthInputData::StopCrawling}}) {
+        if (packet.hasInputFlag((int32_t) start))
+            player.setClientFlag(flag, true);
+        if (packet.hasInputFlag((int32_t) stop))
+            player.setClientFlag(flag, false);
+    }
 
     if (sneaking != previous.get(ActorFlag::Sneaking))
         owner.getScriptEngine().onEntitySneak(player, sneaking);
@@ -770,8 +786,11 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         }
     }
 
-    if (startsUsingItem)
+    if (startsUsingItem) {
+        // the client starts again once its last use is over, even if the ticks counted here are still short
+        owner._finishItemUse(player);
         player.clearAwaitingConsumableRelease();
+    }
     // a single click can carry both a start signal and a use-in-air transaction
     if (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1) {
         if (hasItemUse) {
@@ -788,7 +807,7 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began
     if (flagsChanged)
-        owner._sendEntityData(player);
+        owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
 
     // the input flag and the player action carry the same key press: one swap per input
     bool swapOffhand = packet.hasInputFlag((int32_t) PlayerAuthInputData::SwapOffhand);

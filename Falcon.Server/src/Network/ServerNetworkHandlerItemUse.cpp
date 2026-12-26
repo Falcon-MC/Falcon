@@ -23,13 +23,18 @@
 #include "World/Level/Vibration/GameEvent.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <random>
 #include <string>
 
 namespace {
     const int64_t DEFAULT_USE_DURATION_TICKS = 32;
-    const int64_t EARLY_CONSUMABLE_RELEASE_BLOCK_TICKS = 10;
+    // the client reports the end of a meal from its own clock: how early it can be, and how long the tick waits
+    // for it before it ends the meal itself
+    const int64_t CLIENT_USE_END_EARLY_TICKS = 3;
+    const int64_t CLIENT_USE_END_WAIT_TICKS = 5;
+    constexpr std::chrono::milliseconds TICK_TIME(50);
     const int64_t ITEM_USE_DEBOUNCE_TICKS = 4;
     // eating shows and sounds every fourth tick left, from this one on
     const int64_t EATING_EVENT_TICKS_LEFT = 25;
@@ -99,6 +104,12 @@ namespace {
         return "minecraft:" + name;
     }
 
+    // on a server short of 20 ticks a second the client is done long before the ticks are counted
+    bool hasClientFinished(const ServerPlayer &player, int64_t currentTick) {
+        const int64_t needed = ServerNetworkHandler::useDurationTicksFor(player.getItemUseItem())
+                               - CLIENT_USE_END_EARLY_TICKS;
+        return currentTick - player.getItemUseStartTick() >= needed || player.getItemUseTime() >= needed * TICK_TIME;
+    }
 }
 
 int64_t ServerNetworkHandler::useDurationTicksFor(const ItemStack &item) {
@@ -171,8 +182,8 @@ bool ServerNetworkHandler::_keepItemUse(ServerPlayer &player) {
     if (sameSource && !held.isAir() && held.mDefinition == used.mDefinition)
         return true;
 
-    player.getFlags().set(ActorFlag::UsingItem, false);
-    _sendEntityData(player);
+    // the client drops the use by itself too, and may already eat what it holds now
+    _endItemUseFromClient(player);
     const int64_t left = useDurationTicksFor(used) - (mCurrentTick - player.getItemUseStartTick());
     mScriptEngine.onItemStopUse(player, used, left > 0 ? (int32_t) left : 0, false);
     return false;
@@ -191,7 +202,7 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
     const bool consumable = isConsumable(item);
     const int64_t ticksLeft = consumable ? useDurationTicksFor(item) - itemUseTicks : 0;
 
-    if (consumable && itemUseTicks > 0 && ticksLeft <= EATING_EVENT_TICKS_LEFT
+    if (consumable && itemUseTicks > 0 && ticksLeft >= 0 && ticksLeft <= EATING_EVENT_TICKS_LEFT
         && ticksLeft % EATING_EVENT_INTERVAL_TICKS == 0 && item.mDefinition != nullptr) {
         if (!isSilentFood(item)) {
             const int32_t eventData = (int32_t) (((item.mDefinition->getRuntimeId() & 0xffff) << 16)
@@ -202,7 +213,8 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
         getLevelFor(player).postGameEvent(GameEvents::EAT, player.getEyePosition(), &player);
     }
 
-    if (consumable && ticksLeft <= 0) {
+    // ended here first, the flags sent would cut the next bite the client has already begun
+    if (consumable && ticksLeft <= (player.isSimulated() ? 0 : -CLIENT_USE_END_WAIT_TICKS)) {
         hand.syncOnExit();
         _consumeHeldItem(player);
         return;
@@ -217,22 +229,35 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
 }
 
 void ServerNetworkHandler::_completeItemUse(ServerPlayer &player, int32_t itemId) {
-    if (!player.getFlags().get(ActorFlag::UsingItem))
+    const auto &used = player.getItemUseItem().mDefinition;
+    if (used != nullptr && static_cast<uint16_t>(itemId) == static_cast<uint16_t>(used->getRuntimeId()))
+        _finishItemUse(player);
+}
+
+void ServerNetworkHandler::_finishItemUse(ServerPlayer &player) {
+    if (!player.getFlags().get(ActorFlag::UsingItem) || !isConsumable(player.getItemUseItem())
+        || !hasClientFinished(player, mCurrentTick))
         return;
+
     const ActiveHandScope hand(*this, player, player.isItemUseOffhand() ? HandSlot::OffHand : HandSlot::MainHand);
-    if (!_keepItemUse(player))
-        return;
+    if (_keepItemUse(player))
+        _consumeHeldItem(player, true);
+}
 
-    const ItemStack &heldItem = player.getInventory().getItemInHand();
-    const int64_t heldTicks = mCurrentTick - player.getItemUseStartTick();
-    if (heldTicks < useDurationTicksFor(heldItem))
-        return;
+void ServerNetworkHandler::_beginItemUse(ServerPlayer &player, const ItemStack &item, bool clientStarted) {
+    player.getFlags().set(ActorFlag::UsingItem, true);
+    player.setItemUseStartTick(mCurrentTick);
+    player.setItemUseSource(player.getInventory().getSelectedSlot(), item, player.getInventory().isOffhandActive());
+    player.setItemUseClientStarted(clientStarted);
+    if (clientStarted)
+        player.setClientFlag(ActorFlag::UsingItem, true);
+    _sendEntityData(player, clientStarted ? OwnFlags::WhenChanged : OwnFlags::Always);
+}
 
-    if (heldItem.isAir() || heldItem.mDefinition == nullptr
-        || static_cast<uint16_t>(itemId) != static_cast<uint16_t>(heldItem.mDefinition->getRuntimeId()))
-        return;
-
-    _consumeHeldItem(player);
+void ServerNetworkHandler::_endItemUseFromClient(ServerPlayer &player) {
+    player.getFlags().set(ActorFlag::UsingItem, false);
+    player.setClientFlag(ActorFlag::UsingItem, false);
+    _sendEntityData(player, player.isItemUseClientStarted() ? OwnFlags::WhenChanged : OwnFlags::Always);
 }
 
 int32_t ServerNetworkHandler::getItemUseTicksLeft(const ServerPlayer &player) const {
@@ -255,11 +280,9 @@ void ServerNetworkHandler::emitItemUse(ServerPlayer &player) {
     mScriptEngine.onItemUse(player);
 }
 
-void ServerNetworkHandler::startItemUse(ServerPlayer &player, const ItemStack &item, int32_t durationTicks) {
-    player.getFlags().set(ActorFlag::UsingItem, true);
-    player.setItemUseStartTick(mCurrentTick);
-    player.setItemUseSource(player.getInventory().getSelectedSlot(), item, player.getInventory().isOffhandActive());
-    _sendEntityData(player);
+void ServerNetworkHandler::startItemUse(ServerPlayer &player, const ItemStack &item, int32_t durationTicks,
+                                        bool clientStarted) {
+    _beginItemUse(player, item, clientStarted);
     mScriptEngine.onItemStartUse(player, item, durationTicks);
 }
 
@@ -331,6 +354,10 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         return;
     }
 
+    // the slot can change and the new item be used before a tick notices that the last use is over
+    if (player.isItemUseOffhand() == player.getInventory().isOffhandActive())
+        _keepItemUse(player);
+
     const ItemStack &heldItem = player.getInventory().getItemInHand();
     EventSignal<PlayerItemUseBeforeEvent> &use = mEventBus.before().mPlayerItemUse;
     if (use.hasSubscribers()) {
@@ -365,7 +392,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         if (packUse == PackShooter::Use::Done)
             return;
         if (packUse == PackShooter::Use::Drawing) {
-            startItemUse(player, heldItem, drawDuration);
+            startItemUse(player, heldItem, drawDuration, true);
             return;
         }
 
@@ -382,7 +409,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         if (itemType != nullptr && !player.getFlags().get(ActorFlag::UsingItem)
             && itemType->onStartUsing(*this, player, heldItem)) {
             const int32_t duration = itemType->getUseDuration(heldItem);
-            startItemUse(player, heldItem, duration > 0 ? duration : (int32_t) useDurationTicksFor(heldItem));
+            startItemUse(player, heldItem, duration > 0 ? duration : (int32_t) useDurationTicksFor(heldItem), true);
             return;
         }
     }
@@ -395,9 +422,6 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
         return;
 
     if (player.isAwaitingConsumableRelease())
-        return;
-
-    if (mCurrentTick - player.getLastEarlyConsumableReleaseTick() < EARLY_CONSUMABLE_RELEASE_BLOCK_TICKS)
         return;
 
     const bool usingItem = player.getFlags().get(ActorFlag::UsingItem);
@@ -414,11 +438,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
     if (usingItem)
         return;
 
-    player.getFlags().set(ActorFlag::UsingItem, true);
-    player.setItemUseStartTick(mCurrentTick);
-    player.setItemUseSource(player.getInventory().getSelectedSlot(), heldItem,
-                            player.getInventory().isOffhandActive());
-    _sendEntityData(player);
+    _beginItemUse(player, heldItem, true);
 
     if (heldItem.mDefinition != nullptr) {
         ItemStartUseAfterEvent event(player, heldItem.mDefinition->getIdentifier(),
@@ -428,7 +448,7 @@ void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
     mScriptEngine.onItemStartUse(player, heldItem, (int32_t) useDurationTicksFor(heldItem));
 }
 
-void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
+void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player, bool clientFinished) {
     _keepItemUse(player);
     const bool wasUsing = player.getFlags().get(ActorFlag::UsingItem);
     const int64_t heldTicks = mCurrentTick - player.getItemUseStartTick();
@@ -440,12 +460,17 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player) {
     const Item *itemType = itemTypeOf(heldItem);
     const bool consumable = isConsumable(heldItem);
 
-    if (wasUsing && consumable && heldTicks < useDurationTicksFor(heldItem))
+    if (wasUsing && consumable && heldTicks < useDurationTicksFor(heldItem)
+        && !(clientFinished && hasClientFinished(player, mCurrentTick)))
         return;
 
     if (wasUsing) {
-        player.getFlags().set(ActorFlag::UsingItem, false);
-        _sendEntityData(player);
+        if (clientFinished) {
+            _endItemUseFromClient(player);
+        } else {
+            player.getFlags().set(ActorFlag::UsingItem, false);
+            _sendEntityData(player);
+        }
         mScriptEngine.onItemStopUse(player, heldItem, getItemUseTicksLeft(player), false);
     }
 

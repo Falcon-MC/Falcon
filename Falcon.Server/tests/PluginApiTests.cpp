@@ -168,7 +168,8 @@ namespace {
         ServerTickProbe::advanceItemUse(fixture.owner, player, 19);
         require(player.getFood() == 12.0f && player.getInventory().getItemInHand().mCount == 2,
                 "the snack was consumed before its use duration");
-        ServerTickProbe::advanceItemUse(fixture.owner, player, 1);
+        // the server leaves the client five ticks to report the end itself
+        ServerTickProbe::advanceItemUse(fixture.owner, player, 6);
         require(player.getFood() == 16.0f && player.getSaturation() == 4.0f
                         && player.getInventory().getItemInHand().mCount == 1,
                 "the snack did not apply its food component and consume one item");

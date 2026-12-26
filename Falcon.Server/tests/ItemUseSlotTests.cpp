@@ -1,7 +1,9 @@
 #include "Core/Json/Json.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/MovementHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
+#include "Protocol/Packets/InventoryTransactionPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Packets/SetActorDataPacket.h"
@@ -96,13 +98,9 @@ namespace {
         require(reelIn("minecraft:armor_stand") == 0, "the hook caught an armor stand");
     }
 
-    // starting to eat ends a sprint in the same input: no flags sent for it may clear the use
-    void checkSprintingEatInput(ServerNetworkHandler &owner, ServerPlayer &player) {
-        player.getInventory().setItemInHand(owner.createItemStack("minecraft:golden_apple", 1));
-        player.getFlags().set(ActorFlag::UsingItem, false);
-        player.getFlags().set(ActorFlag::Sprinting, true);
-        ServerTickProbe::advance(owner, 40);
-
+    // the UsingItem flag of each flags word sent while the action runs
+    template<typename Action>
+    std::vector<bool> usingItemSentBy(ServerNetworkHandler &owner, Action &&action) {
         std::vector<bool> usingItemSent;
         owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
             ReadOnlyBinaryStream header(bytes);
@@ -119,6 +117,19 @@ namespace {
             }
             return false;
         });
+        action();
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        return usingItemSent;
+    }
+
+    // starting to eat ends a sprint in the same input: no flags sent for it may clear the use
+    void checkSprintingEatInput(ServerNetworkHandler &owner, ServerPlayer &player) {
+        player.getInventory().setItemInHand(owner.createItemStack("minecraft:golden_apple", 1));
+        player.getFlags().set(ActorFlag::UsingItem, false);
+        player.getFlags().set(ActorFlag::Sprinting, true);
+        ServerTickProbe::advance(owner, 40);
+        owner._sendEntityData(player);
+
         PlayerAuthInputPacket input;
         input.mTick = 100;
         input.mPosition = Vector3f(0.5f, 101.62f, 0.5f);
@@ -126,14 +137,82 @@ namespace {
                             (int32_t) PlayerAuthInputData::StartUsingItem};
         input.mHasItemUseTransaction = true;
         input.mItemUseTransaction.mActionType = 1;
-        MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);
-        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        const std::vector<bool> usingItemSent = usingItemSentBy(owner, [&] {
+            MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);
+        });
 
         require(player.getFlags().get(ActorFlag::UsingItem), "the apple did not start being eaten while sprinting");
         require(!player.getFlags().get(ActorFlag::Sprinting), "the sprint survived StopSprinting");
-        require(!usingItemSent.empty(), "the sprint stop sent no flags");
-        for (const bool usingItem: usingItemSent)
-            require(usingItem, "flags sent with the eating input cleared UsingItem on the client");
+        require(usingItemSent.empty(), "the client got back the flags it changed itself");
+    }
+
+    // the client eats on its own clock and may start again before the server has counted the last meal
+    void checkEatingAgain(ServerNetworkHandler &owner, ServerPlayer &player) {
+        PlayerInventory &inventory = player.getInventory();
+        inventory.setItemInHand(owner.createItemStack("minecraft:golden_apple", 10));
+        player.getFlags().set(ActorFlag::UsingItem, false);
+        player.clearAwaitingConsumableRelease();
+        owner._sendEntityData(player);
+
+        PlayerAuthInputPacket start;
+        start.mTick = 200;
+        start.mPosition = Vector3f(0.5f, 101.62f, 0.5f);
+        start.mInputData = {(int32_t) PlayerAuthInputData::StartUsingItem};
+        const auto startEating = [&] {
+            ++start.mTick;
+            MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, start);
+        };
+        InventoryTransactionPacket release;
+        release.mTransactionType = InventoryTransactionType::ItemRelease;
+        const auto stopEating = [&](bool finished) {
+            release.mActionType = finished ? 1 : 0;
+            InventoryHandler::handleTransaction(owner, player, release);
+        };
+        const auto isEating = [&] { return player.getFlags().get(ActorFlag::UsingItem); };
+        const auto left = [&] { return inventory.getItemInHand().mCount; };
+
+        const std::vector<bool> usingItemSent = usingItemSentBy(owner, [&] {
+            startEating();
+            require(isEating(), "the first apple did not start being eaten");
+            ServerTickProbe::advance(owner, 10);
+            stopEating(true);
+            require(isEating() && left() == 10, "a report far too early ate the apple or ended the meal");
+
+            ServerTickProbe::advance(owner, 20);
+            stopEating(true);
+            require(!isEating() && left() == 9, "a report two ticks early did not eat the apple");
+            startEating();
+            require(isEating(), "the second apple did not start being eaten");
+
+            ServerTickProbe::advance(owner, 30);
+            startEating();
+            require(isEating() && left() == 8, "starting again did not end the last apple and start the next");
+
+            ServerTickProbe::advance(owner, 12);
+            stopEating(false);
+            require(!isEating() && left() == 8, "letting go early ate the apple");
+            ServerTickProbe::advance(owner, 1);
+            startEating();
+            require(isEating(), "eating again right after letting go was refused");
+            owner.updatePlayerNameTag(player, "Archer");
+        });
+        require(usingItemSent.empty(), "the client got back the uses it started and ended itself");
+
+        ServerTickProbe::advance(owner, 34);
+        owner._tickItemUse(player);
+        require(isEating() && left() == 8, "the server ended the meal before the client could report it");
+        ServerTickProbe::advance(owner, 3);
+        owner._tickItemUse(player);
+        require(!isEating() && left() == 7, "a meal the client never reported was not ended");
+
+        // another food started before a tick saw the slot change
+        startEating();
+        ServerTickProbe::advance(owner, 5);
+        inventory.setItemInHand(owner.createItemStack("minecraft:enchanted_golden_apple", 1));
+        startEating();
+        require(isEating() && player.getItemUseItem().mDefinition == inventory.getItemInHand().mDefinition,
+                "the food held now did not start being eaten");
+        player.getFlags().set(ActorFlag::UsingItem, false);
     }
 
     // a brush on a block is held like food: without the flag the client drops the brushing
@@ -260,6 +339,7 @@ namespace {
         checkFishingInput(owner, player);
         checkHookedActors(owner, player);
         checkSprintingEatInput(owner, player);
+        checkEatingAgain(owner, player);
         checkBrushUse(owner, player);
         checkHeldUses(owner, player);
         checkFoodEffects(owner, player, true);

@@ -31,7 +31,7 @@ bool GoatHornItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
     player.startItemCooldown(item, owner.getCurrentTick());
     // the game holds the horn as an item use while it toots
     if (!player.getFlags().get(ActorFlag::UsingItem))
-        owner.startItemUse(player, item, getUseDuration(item));
+        owner.startItemUse(player, item, getUseDuration(item), true);
     return true;
 }
 

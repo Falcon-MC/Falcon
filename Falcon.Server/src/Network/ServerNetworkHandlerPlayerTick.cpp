@@ -352,7 +352,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     const bool effectStateChanged = player.isSpawned() && player.tickEffects(1);
     if (player.isSpawned() && (effectAttributesDirty || effectStateChanged)) {
         _sendAttributes(player);
-        _sendEntityData(player);
+        _sendEntityData(player, OwnFlags::WhenChanged);
     }
 
     player.tickDefinition(*this);
@@ -387,7 +387,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     if (hungerChanged)
         _sendAttributes(player);
     if (player.isSpawned() && player.refreshVisibleEffects())
-        _sendEntityData(player);
+        _sendEntityData(player, OwnFlags::WhenChanged);
 
     if (player.consumeStarveDamage())
         hurt(player, 1.0f,

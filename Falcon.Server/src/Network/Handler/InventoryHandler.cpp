@@ -1054,22 +1054,21 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
                             : nullptr;
             if ((itemType != nullptr && itemType->onStopUsing(owner, player, releasedItem, elapsedTicks))
                 || (pack != nullptr && PackShooter::release(owner, player, *pack, elapsedTicks))) {
-                player.getFlags().set(ActorFlag::UsingItem, false);
-                owner._sendEntityData(player);
+                owner._endItemUseFromClient(player);
                 owner.getScriptEngine().onItemStopUse(player, released, ticksLeft, true);
                 return;
             }
         }
 
-        owner._consumeHeldItem(player);
+        // 0 lets go of the use button, 1 reports a use the client counted to its end
+        const bool letGo = packet.mActionType == 0;
+        owner._consumeHeldItem(player, !letGo);
 
-        if (packet.mActionType == 0) {
+        if (letGo) {
             player.clearAwaitingConsumableRelease();
 
             if (wasUsing && player.getFlags().get(ActorFlag::UsingItem)) {
-                player.setLastEarlyConsumableReleaseTick(owner.getCurrentTick());
-                player.getFlags().set(ActorFlag::UsingItem, false);
-                owner._sendEntityData(player);
+                owner._endItemUseFromClient(player);
                 owner.getScriptEngine().onItemStopUse(player, player.getInventory().getItemInHand(),
                                                       owner.getItemUseTicksLeft(player), true);
             }

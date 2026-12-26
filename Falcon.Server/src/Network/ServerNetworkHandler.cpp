@@ -2340,19 +2340,31 @@ void ServerNetworkHandler::_sendStartGame(ServerPlayer &player) {
     LoginHandler::sendStartGame(*this, player);
 }
 
-void ServerNetworkHandler::_sendEntityData(ServerPlayer &player) {
+void ServerNetworkHandler::_sendEntityData(ServerPlayer &player, OwnFlags ownFlags) {
     SetActorDataPacket entityData;
     entityData.mRuntimeActorId = (int64_t) player.getRuntimeId();
     entityData.mTick = 0;
     entityData.mMetadata = _buildPlayerData(player);
     entityData.mProperties = player.getNetworkProperties();
 
+    const NetworkIdentifier &own = player.getNetworkIdentifier();
+    const bool omitOwnFlags = ownFlags == OwnFlags::WhenChanged && player.getClientFlags() == player.getFlags();
     std::vector<NetworkIdentifier> recipients;
     for (const auto &entry: mPlayers) {
-        if (entry.first == player.getNetworkIdentifier() || entry.second.isSpawned())
+        if (entry.first == own ? !omitOwnFlags : entry.second.isSpawned())
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, entityData, mCodecContext);
+    if (!omitOwnFlags) {
+        player.setClientFlags(player.getFlags());
+        return;
+    }
+
+    std::erase_if(entityData.mMetadata.mEntries, [](const EntityDataEntry &entry) {
+        return entry.mId == ActorFlags::FLAGS_DATA_ID || entry.mId == ActorFlags::FLAGS_2_DATA_ID
+               || entry.mId == ActorFlags::FLAGS_3_DATA_ID;
+    });
+    mNetworkHandler->send(own, entityData, mCodecContext);
 }
 
 // the game sends a player's property change to that player too: its own renderer reads them
@@ -2367,7 +2379,7 @@ void ServerNetworkHandler::syncPlayerProperties(ServerPlayer &player) {
 void ServerNetworkHandler::updatePlayerNameTag(ServerPlayer &player, std::string nameTag) {
     player.setPluginNameTag(std::move(nameTag));
     if (isTransportReady() && player.isSpawned())
-        _sendEntityData(player);
+        _sendEntityData(player, OwnFlags::WhenChanged);
 }
 
 EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
