@@ -126,12 +126,20 @@ namespace {
         return ruleSeed(decorationSeed, (uint32_t) hashedString(identifier));
     }
 
+    int32_t scatterCoordinate(float value) {
+        constexpr float LIMIT = 0x1p29f;
+        return std::isfinite(value) ? (int32_t) std::round(std::clamp(value, -LIMIT, LIMIT)) : 0;
+    }
+
     // one axis of a scatter: a single value or a distribution between two bounds
     struct Axis {
         int32_t mDistribution = 0;
         ExpressionPtr mMin = nullptr;
         ExpressionPtr mMax = nullptr;
         bool mReadsWorld = false;
+        bool mLiteral = false;
+        int32_t mMinValue = 0;
+        int32_t mMaxValue = 0;
         // step_size and grid_offset of a fixed_grid
         int32_t mStep = 0;
         int32_t mGridOffset = 0;
@@ -150,10 +158,17 @@ namespace {
         axis.mReadsWorld = readsWorld(min);
         if (axis.mMin == nullptr)
             return false;
+        float value = 0.0f;
+        axis.mLiteral = axis.mMin->literal(value);
+        if (axis.mLiteral)
+            axis.mMinValue = scatterCoordinate(value);
         if (distribution == 0)
             return true;
 
         axis.mMax = FeatureExpression::find(max);
+        axis.mLiteral = axis.mLiteral && axis.mMax != nullptr && axis.mMax->literal(value);
+        if (axis.mLiteral)
+            axis.mMaxValue = scatterCoordinate(value);
         axis.mReadsWorld = axis.mReadsWorld || readsWorld(max);
         return axis.mMax != nullptr && (distribution == 1 || distribution == 2 || distribution == 6);
     }
@@ -390,19 +405,16 @@ namespace {
         float mWorld[3];
     };
 
-    int32_t scatterCoordinate(float value) {
-        constexpr float LIMIT = 0x1p29f;
-        return std::isfinite(value) ? (int32_t) std::round(std::clamp(value, -LIMIT, LIMIT)) : 0;
-    }
-
     // a fixed_grid reads the iteration's grid index and leaves the rest for the next axis:
     // a signed remainder over the extent, not offset by its minimum
     int32_t sampleAxis(const Axis &axis, const ScatterVariables &variables, std::mt19937 &random, uint32_t *grid) {
-        const auto min = scatterCoordinate(axis.mMin->evaluate(variables));
+        if (axis.mLiteral && axis.mDistribution == 1 && axis.mMaxValue > axis.mMinValue)
+            return nextInt(random, axis.mMaxValue - axis.mMinValue) + axis.mMinValue;
+        const auto min = axis.mLiteral ? axis.mMinValue : scatterCoordinate(axis.mMin->evaluate(variables));
         if (axis.mDistribution == 0)
             return min;
 
-        const auto max = scatterCoordinate(axis.mMax->evaluate(variables));
+        const auto max = axis.mLiteral ? axis.mMaxValue : scatterCoordinate(axis.mMax->evaluate(variables));
         if (max <= min)
             return min;
         if (axis.mDistribution != FIXED_GRID || grid == nullptr)

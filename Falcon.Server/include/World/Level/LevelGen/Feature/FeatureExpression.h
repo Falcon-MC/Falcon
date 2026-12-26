@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -70,6 +71,23 @@ public:
     static const FeatureExpression *find(const std::string &text);
 
     float evaluate(const Context &context) const;
+
+    bool literal(float &value) const {
+        if (mRoot < 0)
+            return false;
+        const Node &root = mNodes[(std::size_t) mRoot];
+        if (root.mOperation == Operation::Constant) {
+            value = root.mValue;
+            return true;
+        }
+        if (root.mOperation != Operation::Negate)
+            return false;
+        const Node &operand = mNodes[(std::size_t) root.mOperands[0]];
+        if (operand.mOperation != Operation::Constant)
+            return false;
+        value = -operand.mValue;
+        return true;
+    }
 
 private:
     std::vector<Node> mNodes;
