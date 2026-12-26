@@ -35,7 +35,14 @@ int32_t StructureTerrain::getTopHeight(int32_t x, int32_t z) {
 }
 
 const BlockState &StructureTerrain::getBlock(int32_t x, int32_t y, int32_t z) {
-    return _chunkAt(x, z).mChunk->getBlock(x & 15, y, z & 15);
+    const int32_t chunkX = x >> 4;
+    const int32_t chunkZ = z >> 4;
+    if (mLastChunk == nullptr || mLastX != chunkX || mLastZ != chunkZ) {
+        mLastChunk = _chunkAt(x, z).mChunk.get();
+        mLastX = chunkX;
+        mLastZ = chunkZ;
+    }
+    return mLastChunk->getBlock(x & 15, y, z & 15);
 }
 
 StructureTerrain::Chunk &StructureTerrain::_chunkAt(int32_t x, int32_t z) {

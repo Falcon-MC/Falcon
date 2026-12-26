@@ -41,4 +41,8 @@ private:
     TerrainCache *mCache;
     GeneratorChunkSource *mPopulated;
     std::map<std::pair<int32_t, int32_t>, Chunk> mChunks;
+    // mChunks retains each immutable chunk for the lifetime of the plan
+    const LevelChunk *mLastChunk = nullptr;
+    int32_t mLastX = 0;
+    int32_t mLastZ = 0;
 };
