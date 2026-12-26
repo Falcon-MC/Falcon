@@ -97,7 +97,17 @@ namespace {
         if ((bits & bit) != 0 || !PlacementHelpers::hasSolidFace(support, opposite(face)))
             return false;
 
-        world.setBlock(position, veinWith(bits | bit));
+        static const auto veins = [] {
+            std::array<BlockState, 64> states;
+            for (int32_t i = 0; i < 64; ++i)
+                states[i] = veinWith(i);
+            return states;
+        }();
+        const int32_t mask = bits | bit;
+        if ((uint32_t) mask < veins.size())
+            world.setBlock(position, veins[(size_t) mask]);
+        else
+            world.setBlock(position, veinWith(mask));
         return true;
     }
 
