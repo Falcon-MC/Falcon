@@ -70,8 +70,7 @@ namespace {
                                        "minecraft:warped_pressure_plate",
                                        "minecraft:warped_slab",
                                        "minecraft:warped_stairs",
-                                       "minecraft:warped_trapdoor",
-                                       "minecraft:ice"};
+                                       "minecraft:warped_trapdoor"};
 
     const int NEIGHBOUR_BOUND_HORIZONTAL = 300;
     const int NEIGHBOUR_BOUND_VERTICAL = 250;
@@ -327,6 +326,9 @@ int FireSystem::getBurnAbility(const std::string &identifier) {
 }
 
 bool FireSystem::canBeIgnitedAgainst(const std::string &identifier) {
+    if (!identifier.starts_with("minecraft:crimson_") && !identifier.starts_with("minecraft:warped_"))
+        return identifier != "minecraft:ice";
+
     for (const char *unburnable: UNBURNABLE_BLOCKS) {
         if (identifier == unburnable)
             return false;
