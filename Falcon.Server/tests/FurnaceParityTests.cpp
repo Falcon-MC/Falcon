@@ -92,6 +92,17 @@ namespace {
         require(restored.mStoredExperience == 0.7f, "The smelting XP fraction survives a reload");
 
         saved.remove("FalconStoredXp");
+        saved.putInt("StoredXPInt", 40000);
+        restored.loadNbt(saved, fixture.mOwner.getCodecContext());
+        require(restored.mStoredExperience == 40000.0f && restored.saveNbt().getInt("StoredXPInt") == 40000,
+                "a vanilla furnace lost its stored XP");
+
+        saved.remove("StoredXPInt");
+        saved.putShort("StoredXP", 7);
+        restored.loadNbt(saved, fixture.mOwner.getCodecContext());
+        require(restored.mStoredExperience == 7.0f, "a legacy vanilla furnace lost its stored XP");
+
+        saved.remove("StoredXP");
         saved.putShort("StoredXpInt", 3);
         restored.loadNbt(saved, fixture.mOwner.getCodecContext());
         require(restored.mStoredExperience == 3.0f, "An older furnace retains its stored XP");

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <random>
 
 namespace {
@@ -13,7 +14,11 @@ namespace {
     const char *TAG_BURN_TIME = "BurnTime";
     const char *TAG_BURN_DURATION = "BurnDuration";
     const char *TAG_COOK_TIME = "CookTime";
-    const char *TAG_STORED_EXPERIENCE = "StoredXpInt";
+    const char *TAG_STORED_EXPERIENCE = "StoredXPInt";
+
+    int32_t wholeExperience(float experience) {
+        return (int32_t) std::min<double>(std::max(0.0f, experience), std::numeric_limits<int32_t>::max());
+    }
 
     std::mt19937 &experienceRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -38,7 +43,7 @@ Tag FurnaceBlockActor::saveNbt() const {
     data.putShort(TAG_BURN_TIME, (int16_t) mBurnTime);
     data.putShort(TAG_BURN_DURATION, (int16_t) mMaxBurnTime);
     data.putShort(TAG_COOK_TIME, (int16_t) mCookTime);
-    data.putShort(TAG_STORED_EXPERIENCE, (int16_t) std::min(mStoredExperience, 32767.0f));
+    data.putInt(TAG_STORED_EXPERIENCE, wholeExperience(mStoredExperience));
     data.putFloat("FalconStoredXp", mStoredExperience);
     return data;
 }
@@ -50,7 +55,11 @@ void FurnaceBlockActor::loadNbt(const Tag &data, const PacketCodecContext &conte
     mBurnTime = data.getShort(TAG_BURN_TIME);
     mMaxBurnTime = data.getShort(TAG_BURN_DURATION);
     mCookTime = data.getShort(TAG_COOK_TIME);
-    mStoredExperience = data.getFloat("FalconStoredXp", (float) data.getShort(TAG_STORED_EXPERIENCE));
+    const int32_t stored = data.getInt(TAG_STORED_EXPERIENCE, data.getShort("StoredXP", data.getShort("StoredXpInt")));
+    mStoredExperience = data.getFloat("FalconStoredXp", (float) stored);
+    // a vanilla save can change the whole points without updating the extra fraction
+    if (data.contains(TAG_STORED_EXPERIENCE) && wholeExperience(mStoredExperience) != stored)
+        mStoredExperience = (float) stored;
     mInventory.loadNbt(data, context);
 }
 
@@ -74,5 +83,5 @@ int32_t FurnaceBlockActor::takeStoredExperience() {
     const float fraction = mStoredExperience - whole;
     const bool roundUp = std::uniform_real_distribution<float>(0.0f, 1.0f)(experienceRandom()) < fraction;
     mStoredExperience = 0.0f;
-    return (int32_t) whole + (roundUp ? 1 : 0);
+    return wholeExperience(whole + (roundUp ? 1.0f : 0.0f));
 }
