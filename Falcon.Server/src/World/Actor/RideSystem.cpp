@@ -169,7 +169,8 @@ namespace {
         const float yaw = vehicle.getRotation().y * DEGREES_TO_RADIANS;
         const float cosine = std::cos(yaw);
         const float sine = std::sin(yaw);
-        const Vector3f position = vehicle.getPosition();
+        const ServerActor *actor = dynamic_cast<const ServerActor *>(&vehicle);
+        const Vector3f position = actor == nullptr ? vehicle.getPosition() : actor->getNetworkPosition();
         return Vector3f(position.x + seat.x * cosine - seat.z * sine, position.y + seat.y,
                         position.z + seat.x * sine + seat.z * cosine);
     }

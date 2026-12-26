@@ -447,7 +447,8 @@ void BoatActor::_applyControllerMovement(ServerNetworkHandler &owner, ServerPlay
     }
 
     const Vector3f seat = rotated(getSeatOffset(0, getPassengers().size()), yaw);
-    const Vector3f predicted(feetPosition.x - seat.x, feetPosition.y - seat.y, feetPosition.z - seat.z);
+    const Vector3f predicted(feetPosition.x - seat.x, feetPosition.y - seat.y - getBaseOffset(),
+                             feetPosition.z - seat.z);
     const float dx = predicted.x - before.x;
     const float dy = predicted.y - before.y;
     const float dz = predicted.z - before.z;
@@ -473,8 +474,7 @@ void BoatActor::_applyControllerMovement(ServerNetworkHandler &owner, ServerPlay
 void BoatActor::_correct(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick) {
     CorrectPlayerMovePredictionPacket correction;
     correction.mPredictionType = PredictionType::Vehicle;
-    correction.mPosition = getPosition();
-    correction.mPosition.y += getBaseOffset();
+    correction.mPosition = getNetworkPosition();
     correction.mDelta = getMotion();
     correction.mVehicleRotation = Vector2f(getRotation().x, getRotation().y);
     correction.mHasVehicleAngularVelocity = true;
@@ -655,7 +655,7 @@ void BoatActor::_pullInMobs(ServerNetworkHandler &owner) {
 // the boat friction system: water and its surface keep 0.9 of the speed, ground its block's friction, air all of
 // it; a boat out of water and off the ground cannot be steered
 float BoatActor::_friction(Level &level) {
-    const Vector3f position = getPosition();
+    const Vector3f position = getNetworkPosition();
     const int32_t x = (int32_t) std::floor(position.x);
     const int32_t y = (int32_t) std::floor(position.y);
     const int32_t z = (int32_t) std::floor(position.z);
@@ -781,11 +781,12 @@ void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors
                                                         : "minecraft:above_bubble_column_down";
         buoyancy = BuoyancySystem::read(groupComponent(getTypeId(), group, BUOYANT));
     }
-    const BuoyancyContact contact = BuoyancySystem::contact(level, getPosition(), buoyancy);
+    const Vector3f floating = getNetworkPosition();
+    const BuoyancyContact contact = BuoyancySystem::contact(level, floating, buoyancy);
     if (contact.floats()) {
         if (buoyancy.mApplyGravity)
             motion.y = BuoyancySystem::pullDown(motion.y);
-        motion.y = BuoyancySystem::floatVelocity(motion.y, getPosition().y, getBuoyancyTimer(), buoyancy, contact,
+        motion.y = BuoyancySystem::floatVelocity(motion.y, floating.y, getBuoyancyTimer(), buoyancy, contact,
                                                  getFlags().get(ActorFlag::Leashed));
     } else if (!result.mOnGround) {
         motion.y = BuoyancySystem::pullDown(motion.y);

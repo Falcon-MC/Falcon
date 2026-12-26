@@ -41,6 +41,11 @@ public:
         return nominalSizeOr({WIDTH, HEIGHT});
     }
 
+    // clients place a minecart by the middle of its box
+    float getBaseOffset() const override {
+        return getSize().mHeight * 0.5f;
+    }
+
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;
 
     // each minecart actor shares its identifier with the item placing it

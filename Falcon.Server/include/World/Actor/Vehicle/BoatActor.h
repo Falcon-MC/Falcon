@@ -55,6 +55,11 @@ public:
 
     ActorSize getSize() const override;
 
+    // clients place a boat this far above its bottom
+    float getBaseOffset() const override {
+        return 0.375f;
+    }
+
     size_t getSeatCount() const override;
 
     Vector3f getSeatOffset(size_t index, size_t passengerCount) const override;

@@ -35,6 +35,8 @@ namespace {
         const Vector3f back = boat.getSeatOffset(1, 2);
         require(near(back.x, -0.6f) && near(back.y, -0.2f), "the second rider sits at the back");
 
+        require(near(boat.getBaseOffset(), 0.375f), "the clients place a boat above its bottom");
+
         BoatActor raft(2, BoatActor::BOAT);
         raft.setVariant(BoatActor::RAFT_VARIANT);
         require(near(raft.getSeatOffset(0, 1).y, 0.1f), "a raft seats its rider higher");

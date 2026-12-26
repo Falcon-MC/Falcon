@@ -2,6 +2,8 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Movement/PushableByEntity.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "World/Item/MinecartItem.h"
 #include "World/Level/Block/DispenseSource.h"
@@ -101,6 +103,22 @@ namespace {
         require(near(minecart->getPosition().z, 8.5f), "the minecart left the middle of its rail");
     }
 
+    // the clients place a minecart by its middle, and its seat goes by the same point
+    void clientsPlaceItByItsMiddle() {
+        Fixture fixture;
+        ServerActor *minecart = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:minecart",
+                                                          Vector3f(5.5f, 64.0f, 8.5f));
+        require(minecart != nullptr, "the minecart did not spawn");
+        require(near(minecart->getNetworkPosition().y, 64.35f), "the minecart is sent too low");
+
+        const NetworkIdentifier id("rider", 4501);
+        ServerPlayer &rider = fixture.mOwner.getPlayers().try_emplace(id, id, 4501).first->second;
+        rider.moveToLevel(fixture.mLevel);
+        rider.setLoginState(ServerPlayer::LoginState::Spawned);
+        require(RideSystem::mount(fixture.mOwner, rider, *minecart, true), "the player could not get in");
+        require(near(rider.getPosition().y, 64.15f), "the rider does not sit in the minecart");
+    }
+
     size_t minecartsIn(ServerNetworkHandler &owner) {
         size_t count = 0;
         for (auto &entry: owner.getActors())
@@ -180,6 +198,7 @@ int main() {
         itemsPlaceTheirMinecart();
         minecartsPushAsLegacyMinecarts();
         poweredRailStartsAMinecart();
+        clientsPlaceItByItsMiddle();
         dispenserPutsAMinecartOnTheRail();
         lavaLightsATntMinecart();
         commandBlockMinecartShowsItsCommand();

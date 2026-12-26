@@ -132,6 +132,12 @@ public:
         return 0.0f;
     }
 
+    // where the game itself puts the actor: seats, floating and the clients go by it
+    Vector3f getNetworkPosition() const {
+        const Vector3f &position = getPosition();
+        return Vector3f(position.x, position.y + getBaseOffset(), position.z);
+    }
+
     virtual Vector3f getSeatOffset() const {
         return Vector3f(0.0f, 0.0f, 0.0f);
     }
@@ -156,7 +162,7 @@ public:
 
     virtual Vector3f getDismountPosition(size_t index, size_t passengerCount) const {
         const Vector3f seat = getSeatOffset(index, passengerCount);
-        const Vector3f position = getPosition();
+        const Vector3f position = getNetworkPosition();
         const float yaw = getRotation().y * 0.017453292f;
         return Vector3f(position.x + seat.x * std::cos(yaw) - seat.z * std::sin(yaw), position.y + seat.y,
                         position.z + seat.x * std::sin(yaw) + seat.z * std::cos(yaw));
