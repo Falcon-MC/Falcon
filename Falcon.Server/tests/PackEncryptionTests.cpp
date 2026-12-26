@@ -213,6 +213,21 @@ namespace {
                             && packs.getPacks()[0].mData == expected,
                     "a folder with a key is not sent encrypted");
         }
+
+        // the packs of plugins: a folder of theirs, or an archive they register
+        {
+            ResourcePackManager packs;
+            packs.loadFolder((directory / "folder").string(), "Plugin");
+            require(packs.count() == 1 && packs.getPacks()[0].mData == expected, "a plugin's folder is not encrypted");
+        }
+        {
+            ResourcePackManager packs;
+            require(packs.replacePluginPacks("Plugin", {{archive(filled), KEY}}, false), "a plugin's pack was refused");
+            const auto offer = packs.getOffer(false);
+            require(offer->mPacks.size() == 1 && offer->mPacks[0].mData == expected
+                            && offer->mPacks[0].mContentKey == KEY,
+                    "a plugin's archive with a key is not encrypted");
+        }
     }
 }
 

@@ -39,6 +39,7 @@ public:
 
     bool loadCdnConfig(const std::string &path);
 
+    // the folder a plugin brings; its key is beside it, as for the packs of the server
     void loadFolder(const std::string &path, const std::string &label);
 
     const std::vector<ResourcePack> &getPacks() const {
@@ -73,7 +74,9 @@ private:
     bool _loadPackBytes(std::string data, const std::string &label, const std::string &contentKey,
                         size_t maxManifestSize = 1024 * 1024);
 
-    void _loadFolder(const std::string &path, const std::string &label, const std::string &keyPath = std::string());
+    static bool _encrypt(std::string &data, const std::string &key);
+
+    void _loadFolder(const std::string &path, const std::string &label, const std::string &keyPath);
 
     void _loadAddon(const std::string &data);
 

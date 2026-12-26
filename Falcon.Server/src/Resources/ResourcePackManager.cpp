@@ -304,12 +304,18 @@ bool ResourcePackManager::_applyKeyFile(const std::string &keyPath, const std::s
         return false;
     }
 
-    std::string manifest, uuid, version, name, encrypted;
-    if (!_extractZipEntry(data, "manifest.json", manifest, 1024 * 1024) || !_readManifest(manifest, uuid, version, name)
-        || !PackEncryption::encrypt(data, uuid, key, encrypted)) {
+    if (!_encrypt(data, key)) {
         LOG_ERROR(LogAreaID::Resource, "Could not encrypt resource pack %s: it is not offered", label.c_str());
         return false;
     }
+    return true;
+}
+
+bool ResourcePackManager::_encrypt(std::string &data, const std::string &key) {
+    std::string manifest, uuid, version, name, encrypted;
+    if (!_extractZipEntry(data, "manifest.json", manifest, 1024 * 1024) || !_readManifest(manifest, uuid, version, name)
+        || !PackEncryption::encrypt(data, uuid, key, encrypted))
+        return false;
     data = std::move(encrypted);
     return true;
 }
@@ -336,12 +342,12 @@ void ResourcePackManager::_loadFolder(const std::string &path, const std::string
 
     std::string data = writer.finish();
     std::string key;
-    if (keyPath.empty() || _applyKeyFile(keyPath, label, data, key))
+    if (_applyKeyFile(keyPath, label, data, key))
         _loadPackBytes(std::move(data), label, key);
 }
 
 void ResourcePackManager::loadFolder(const std::string &path, const std::string &label) {
-    _loadFolder(path, label);
+    _loadFolder(path, label, path + ".key");
 }
 
 void ResourcePackManager::loadBundledAddonsFrom(const std::string &directory) {
@@ -490,6 +496,8 @@ bool ResourcePackManager::replacePluginPacks(const std::string &owner,
                                              bool required) {
     ResourcePackManager staged;
     for (auto &[data, key]: archives) {
+        if (PackEncryption::isKey(key) && !PackEncryption::isEncrypted(data) && !_encrypt(data, key))
+            return false;
         if (!staged._loadPackBytes(std::move(data), owner, key, 1024 * 1024))
             return false;
     }
