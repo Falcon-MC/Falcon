@@ -73,6 +73,87 @@ namespace {
         stream.put(bytes);
     }
 
+    template<int Bits>
+    uint16_t decodeIndices(ReadOnlyBinaryStream &stream, uint16_t *values, int bits) {
+        const int width = Bits == 0 ? bits : Bits;
+        const int perWord = 32 / width;
+        const uint32_t mask = (1u << width) - 1u;
+        uint16_t largest = 0;
+        int index = 0;
+        while (index < SubChunk::BLOCK_COUNT) {
+            const uint32_t word = stream.getLInt();
+            for (int slot = 0; slot < perWord && index < SubChunk::BLOCK_COUNT; ++slot) {
+                const uint16_t value = (uint16_t) ((word >> (slot * width)) & mask);
+                values[index++] = value;
+                largest = std::max(largest, value);
+            }
+        }
+        return largest;
+    }
+
+    template<int Bits>
+    uint16_t readPackedIndices(ReadOnlyBinaryStream &stream, PaletteIndices &blocks) {
+        constexpr int perWord = 32 / Bits;
+        constexpr int count = SubChunk::BLOCK_COUNT / perWord;
+        uint32_t words[count];
+        uint32_t largest = 0;
+        for (int i = 0; i < count; ++i) {
+            const uint32_t word = stream.getLInt();
+            words[i] = word;
+            if constexpr (Bits == 1) {
+                largest |= word != 0;
+            } else {
+                for (int slot = 0; slot < perWord; ++slot)
+                    largest = std::max(largest, (word >> (slot * Bits)) & ((1u << Bits) - 1u));
+            }
+        }
+        blocks.assignPacked(SubChunk::BLOCK_COUNT, Bits, words, (uint16_t) largest);
+        return (uint16_t) largest;
+    }
+
+    uint16_t readIndexWords(ReadOnlyBinaryStream &stream, PaletteIndices &blocks, int bits) {
+        // a truncated layer must leave the same partial indices when the stream throws
+        if (stream.getRemainingLength() >= (size_t) SubChunk::BLOCK_COUNT * bits / 8) {
+            switch (bits) {
+                case 1: return readPackedIndices<1>(stream, blocks);
+                case 2: return readPackedIndices<2>(stream, blocks);
+                case 4: return readPackedIndices<4>(stream, blocks);
+                case 8: return readPackedIndices<8>(stream, blocks);
+                case 16: return readPackedIndices<16>(stream, blocks);
+            }
+        }
+
+        const int perWord = 32 / bits;
+        const int count = (SubChunk::BLOCK_COUNT + perWord - 1) / perWord;
+        if (stream.getRemainingLength() >= (size_t) count * 4) {
+            uint16_t values[SubChunk::BLOCK_COUNT];
+            uint16_t largest;
+            switch (bits) {
+                case 3: largest = decodeIndices<3>(stream, values, bits); break;
+                case 5: largest = decodeIndices<5>(stream, values, bits); break;
+                case 6: largest = decodeIndices<6>(stream, values, bits); break;
+                default: largest = decodeIndices<0>(stream, values, bits); break;
+            }
+            blocks.assignDecoded(SubChunk::BLOCK_COUNT, values, largest);
+            return largest;
+        }
+
+        blocks.assign(SubChunk::BLOCK_COUNT, 0);
+
+        const uint32_t mask = (1u << bits) - 1u;
+        uint16_t largest = 0;
+        int index = 0;
+        while (index < SubChunk::BLOCK_COUNT) {
+            const uint32_t word = stream.getLInt();
+            for (int slot = 0; slot < perWord && index < SubChunk::BLOCK_COUNT; ++slot) {
+                const uint16_t value = (uint16_t) ((word >> (slot * bits)) & mask);
+                blocks.set(index++, value);
+                largest = std::max(largest, value);
+            }
+        }
+        return largest;
+    }
+
     struct InternedStateHash {
         size_t operator()(const BlockState &state) const {
             return (size_t) (uint32_t) state.getHash();
@@ -661,20 +742,9 @@ bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const Bloc
 
     // the game saves a section holding a single block with no indices and no palette size
     uint32_t paletteSize = 1;
+    uint16_t largest = 0;
     if (bitsPerBlock > 0) {
-        const int blocksPerWord = 32 / bitsPerBlock;
-        const int wordCount = (BLOCK_COUNT + blocksPerWord - 1) / blocksPerWord;
-        const uint32_t mask = (1u << bitsPerBlock) - 1u;
-
-        int blockIndex = 0;
-        for (int word = 0; word < wordCount; word++) {
-            const uint32_t packed = stream.getLInt();
-            for (int slot = 0; slot < blocksPerWord && blockIndex < BLOCK_COUNT; slot++) {
-                blocks.set(blockIndex, (uint16_t) ((packed >> (slot * bitsPerBlock)) & mask));
-                blockIndex++;
-            }
-        }
-
+        largest = readIndexWords(stream, blocks, bitsPerBlock);
         paletteSize = stream.getLInt();
     }
 
@@ -712,9 +782,11 @@ bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const Bloc
         palette.push_back(internState(states == nullptr ? BlockState(name) : BlockState(name, *states)));
     }
 
-    for (int i = 0; i < BLOCK_COUNT; i++) {
-        if (blocks[i] >= palette.size())
-            blocks.set(i, 0);
+    if (largest >= palette.size()) {
+        for (int i = 0; i < BLOCK_COUNT; i++) {
+            if (blocks[i] >= palette.size())
+                blocks.set(i, 0);
+        }
     }
 
     return true;

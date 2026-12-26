@@ -52,6 +52,40 @@ public:
         mWords.assign(_wordCount(count, mWidthLog2), word);
     }
 
+    // disk words can be adopted directly when the largest index needs exactly this width
+    void assignPacked(size_t count, uint32_t bits, const uint32_t *words, uint16_t largest) {
+        assign(count, 0);
+        if (largest == 0)
+            return;
+
+        mWidthLog2 = _widthFor(largest);
+        if (bitsPerIndex() == bits) {
+            mWords.assign(words, words + _wordCount(count, mWidthLog2));
+            return;
+        }
+
+        const size_t perWord = 32 / bits;
+        const uint32_t mask = (1u << bits) - 1u;
+        for (size_t i = 0; i < count; ++i)
+            set(i, (uint16_t) ((words[i / perWord] >> (i % perWord * bits)) & mask));
+    }
+
+    void assignDecoded(size_t count, const uint16_t *values, uint16_t largest) {
+        assign(count, 0);
+        if (largest == 0)
+            return;
+
+        mWidthLog2 = _widthFor(largest);
+        mWords.resize(_wordCount(count, mWidthLog2));
+        switch (mWidthLog2) {
+            case 0: _pack<1>(values); break;
+            case 1: _pack<2>(values); break;
+            case 2: _pack<4>(values); break;
+            case 3: _pack<8>(values); break;
+            case 4: _pack<16>(values); break;
+        }
+    }
+
     // words() hold the indices in the Bedrock storage layout at this width
     uint32_t bitsPerIndex() const {
         return 1u << mWidthLog2;
@@ -87,6 +121,18 @@ public:
     }
 
 private:
+    template<int Bits>
+    void _pack(const uint16_t *values) {
+        constexpr size_t perWord = 32 / Bits;
+        size_t index = 0;
+        for (uint32_t &word: mWords) {
+            uint32_t packed = 0;
+            for (size_t slot = 0; slot < perWord && index < mCount; ++slot)
+                packed |= (uint32_t) values[index++] << (slot * Bits);
+            word = packed;
+        }
+    }
+
     static uint32_t _mask(uint32_t widthLog2) {
         return (1u << (1u << widthLog2)) - 1u;
     }
