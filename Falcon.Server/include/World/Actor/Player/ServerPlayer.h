@@ -1128,6 +1128,15 @@ public:
         mBedEnterPosition = position;
     }
 
+    // no lying down before this tick of the server
+    int64_t getNextSleepTick() const {
+        return mNextSleepTick;
+    }
+
+    void setNextSleepTick(int64_t tick) {
+        mNextSleepTick = tick;
+    }
+
     void resetSleepCounter() {
         mSleepCounter->mTicks = 0;
     }
@@ -1690,6 +1699,7 @@ private:
     SleepCounterComponent *mSleepCounter = nullptr;
     Vector3i mSleepingPosition;
     Vector3f mBedEnterPosition;
+    int64_t mNextSleepTick = 0;
     bool mHasSpawnPoint = false;
     bool mHasSpawnBlock = false;
     Vector3i mSpawnPoint;

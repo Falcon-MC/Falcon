@@ -18,6 +18,9 @@ namespace {
     // BedBlock::use: network position of a sleeper above the bed's block position
     const float BED_SLEEP_HEIGHT = 0.90625f;
 
+    // between two times a player lies down
+    const int64_t SLEEP_COOLDOWN_TICKS = 40;
+
     bool countsForSleep(const ServerPlayer &player, const Level &level) {
         return player.isSpawned() && !player.isDead() && player.isIn(level) && !player.isSpectator();
     }
@@ -43,6 +46,7 @@ bool ServerNetworkHandler::sleepOn(ServerPlayer &player, const Vector3i &head) {
 
     player.setSleeping(head);
     player.resetSleepCounter();
+    player.setNextSleepTick(mCurrentTick + SLEEP_COOLDOWN_TICKS);
     player.setSpawnPoint(head, player.getSpawnStandPositionHere(), player.getDimension(),
                          getWorldFor(player).getName());
     player.getFlags().set(ActorFlag::Sleeping, true);

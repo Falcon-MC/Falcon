@@ -151,6 +151,24 @@ namespace {
         require(!liesDownAt(12000, false), "the player slept at 12000 under a clear sky");
         require(liesDownAt(6000, true), "a thunderstorm at noon did not let the player sleep");
     }
+
+    // every player reads in the chat that someone lies down
+    void bedUsedOverAndOver() {
+        BedFixture fixture;
+        fixture.mLevel.setTime(13000);
+        fixture.mLevel.updateSkyLightSubtracted();
+        const auto useBed = [&fixture]() {
+            BedBlock::use(fixture.mOwner, fixture.mPlayer, HEAD, fixture.mLevel.getBlockState(HEAD.x, HEAD.y, HEAD.z));
+            return fixture.mPlayer.isSleeping();
+        };
+        require(useBed(), "the player could not lie down");
+        const int64_t next = fixture.mPlayer.getNextSleepTick();
+        require(next > fixture.mOwner.getCurrentTick(), "lying down again has no delay");
+        fixture.mOwner.stopSleep(fixture.mPlayer);
+        require(!useBed(), "the player lay down again at once");
+        fixture.mPlayer.setNextSleepTick(fixture.mOwner.getCurrentTick());
+        require(useBed(), "the player could not lie down once the delay was over");
+    }
 }
 
 int main() {
@@ -161,6 +179,7 @@ int main() {
         hurtAsleep();
         strawBed();
         sleepTime();
+        bedUsedOverAndOver();
         std::cout << "bed checks passed\n";
         return 0;
     } catch (const std::exception &error) {

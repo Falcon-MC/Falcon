@@ -237,8 +237,12 @@ bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vect
         return true;
     }
 
+    const bool sameSpawn = player.hasSpawnPoint() && player.hasSpawnBlock() && player.getSpawnPoint() == head
+                           && player.getSpawnDimension() == player.getDimension()
+                           && player.getSpawnWorld() == level.getName();
     player.setSpawnPoint(head, player.getSpawnStandPositionHere(), player.getDimension(), level.getName());
-    player.sendTranslation("§7%tile.bed.respawnSet", {});
+    if (!sameSpawn)
+        player.sendTranslation("§7%tile.bed.respawnSet", {});
 
     // refused while the dimension has a day (vfunc 8) and its sky darkening stays under 4
     if (level.getSkyLightSubtracted() < MIN_SLEEP_SKY_DARKEN) {
@@ -250,6 +254,10 @@ bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vect
         player.sendTranslation("§7%tile.bed.notSafe", {});
         return true;
     }
+
+    // every client writes a chat line when someone lies down: a bed used over and over would flood them all
+    if (player.isSleeping() || owner.getCurrentTick() < player.getNextSleepTick())
+        return true;
 
     EventSignal<PlayerBedEnterBeforeEvent> &bedEnter = owner.getEventBus().before().mPlayerBedEnter;
     if (bedEnter.hasSubscribers()) {
