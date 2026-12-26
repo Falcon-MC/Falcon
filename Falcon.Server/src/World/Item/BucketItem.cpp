@@ -5,6 +5,7 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/LiquidBlock.h"
 #include "World/Level/Block/WaterBlock.h"
@@ -74,6 +75,10 @@ bool BucketItem::isBucket(const ItemStack &item) {
 bool BucketItem::isReplaceable(const BlockState &state) {
     if (state.mName == BlockNames::AIR)
         return true;
+
+    // not solid, yet no liquid takes their place
+    if (BlockIdentifier::equalsAny(state.mName, {"minecraft:end_portal", "minecraft:border_block"}))
+        return false;
 
     const BlockData *data = BlockDataTable::find(state.mName.c_str());
     return data != nullptr && !data->mSolid;
