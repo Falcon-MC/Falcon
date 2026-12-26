@@ -4,6 +4,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <tuple>
+
+class BlockManager;
+class LevelChunk;
 
 /**
  * What a fence or bars of a structure connect to. The files keep the shapes of the editor, so the game works them
@@ -19,6 +24,12 @@ public:
 
     // the block with its four connections set from its neighbours, given by east, north, south and west
     static BlockState connected(const BlockState &post, bool east, bool north, bool south, bool west);
+
+    static bool needsShape(const BlockState &block);
+
+    using Position = std::tuple<int32_t, int32_t, int32_t>;
+    static void placeShaped(LevelChunk &chunk, BlockManager &features, const std::map<Position, BlockState> &blocks,
+                            const Lookup &at);
 
     // a fence or thin fence with its connections, or a stair with its corner, worked out from the neighbours at
     // x, y, z; any other block is returned unchanged

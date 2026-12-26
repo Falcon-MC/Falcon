@@ -657,26 +657,7 @@ void VillageStructure::place(const ChunkGenerator &generator, Level &level, Leve
             const auto found = around.find({x, y, z});
             return found != around.end() ? found->second : terrain.getBlock(x, y, z);
         };
-        const auto shape = [&](const ChunkShare &share) {
-            std::vector<std::pair<Position, BlockState>> blocks;
-            for (const auto &entry: share.mBlocks) {
-                const int32_t x = std::get<0>(entry.first);
-                const int32_t y = std::get<1>(entry.first);
-                const int32_t z = std::get<2>(entry.first);
-                blocks.emplace_back(entry.first, StructureConnections::shaped(entry.second, x, y, z, neighbour));
-            }
-            return blocks;
-        };
-        const auto write = [](LevelChunk &target, const std::vector<std::pair<Position, BlockState>> &blocks) {
-            for (const auto &entry: blocks)
-                target.setBlock(std::get<0>(entry.first) & 15, std::get<1>(entry.first), std::get<2>(entry.first) & 15,
-                                entry.second);
-        };
-
-        // shaped before the manager is applied: it holds the final blocks of this chunk
-        const std::vector<std::pair<Position, BlockState>> shapedOwn = shape(own);
-        features.applySubChunkUpdate();
-        write(chunk, shapedOwn);
+        StructureConnections::placeShaped(chunk, features, own.mBlocks, neighbour);
 
         const auto kept = [&own](const Position &position) { return own.mBlocks.count(position) != 0; };
         for (const Chest &chest: own.mChests) {

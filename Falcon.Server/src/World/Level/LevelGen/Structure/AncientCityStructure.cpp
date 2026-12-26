@@ -409,6 +409,8 @@ void AncientCityStructure::place(const ChunkGenerator &generator, Level &level, 
             return found != placed.end() ? found->second : terrain.getBlock(x, y, z);
         };
         for (const auto &[position, block]: placed) {
+            if (!StructureConnections::needsShape(block))
+                continue;
             const auto [x, y, z] = position;
             const BlockState shaped = StructureConnections::shaped(block, x, y, z, neighbour);
             if (!(shaped == block))

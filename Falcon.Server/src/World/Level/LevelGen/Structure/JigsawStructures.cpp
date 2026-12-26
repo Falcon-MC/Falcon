@@ -1077,16 +1077,7 @@ void JigsawStructures::place(const ChunkGenerator &generator, Level &level, Leve
                 return found->second;
             return terrain.getBlock(x, y, z);
         };
-        std::vector<std::pair<Position, BlockState>> shaped;
-        for (const auto &entry: share.mBlocks)
-            shaped.emplace_back(entry.first, StructureConnections::shaped(entry.second, std::get<0>(entry.first),
-                                                                          std::get<1>(entry.first),
-                                                                          std::get<2>(entry.first), neighbour));
-
-        features.applySubChunkUpdate();
-        for (const auto &entry: shaped)
-            chunk.setBlock(std::get<0>(entry.first) & 15, std::get<1>(entry.first), std::get<2>(entry.first) & 15,
-                           entry.second);
+        StructureConnections::placeShaped(chunk, features, share.mBlocks, neighbour);
 
         for (const ChunkShare::Loot &loot: share.mLoot) {
             const Vector3i position(std::get<0>(loot.mPosition), std::get<1>(loot.mPosition),

@@ -13,8 +13,13 @@
 #include "World/Level/Block/WallBannerBlock.h"
 #include "World/Level/Block/WallSignBlock.h"
 
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/LevelGen/Feature/BlockManager.h"
+
 #include <array>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
     struct Side {
@@ -206,4 +211,36 @@ BlockState StructureConnections::shaped(const BlockState &block, int32_t x, int3
     }
 
     return block;
+}
+
+bool StructureConnections::needsShape(const BlockState &block) {
+    for (const std::string &key: block.mStates.getKeys()) {
+        if (key == "minecraft:connection_east" || key == "wall_connection_type_east" || key == "weirdo_direction")
+            return true;
+    }
+    return false;
+}
+
+void StructureConnections::placeShaped(LevelChunk &chunk, BlockManager &features,
+                                       const std::map<Position, BlockState> &blocks, const Lookup &at) {
+    // neighbours must see the pending features, but only connected blocks need a second state
+    std::vector<std::pair<const BlockState *, BlockState>> changed;
+    for (const auto &[position, block]: blocks) {
+        if (!needsShape(block))
+            continue;
+        const auto &[x, y, z] = position;
+        changed.emplace_back(&block, shaped(block, x, y, z, at));
+    }
+
+    features.applySubChunkUpdate();
+    auto next = changed.begin();
+    for (const auto &[position, block]: blocks) {
+        const auto &[x, y, z] = position;
+        const BlockState *state = &block;
+        if (next != changed.end() && next->first == state) {
+            state = &next->second;
+            ++next;
+        }
+        chunk.setBlock(x & 15, y, z & 15, *state);
+    }
 }
