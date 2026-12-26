@@ -12,6 +12,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // a test server does not listen, so its tick returns at once: the clock is moved by hand
@@ -41,13 +42,13 @@ namespace {
     struct Arena {
         ServerNetworkHandler mOwner{"Evokers", "", 1};
         Level &mLevel = mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
-        // held in the middle: a fang or vex whose spot is past the edge of the floor has no ground and never comes
-        MobActor *mHeld = nullptr;
 
         Arena() {
             for (int32_t x = -2; x <= 2; x++) {
-                for (int32_t z = -2; z <= 2; z++)
+                for (int32_t z = -2; z <= 2; z++) {
+                    mLevel.dropChunk(x, z);
                     mLevel.insertChunk(LevelChunk(x, z)).setPopulated(true);
+                }
             }
             for (int32_t x = -28; x <= 28; x++) {
                 for (int32_t z = -28; z <= 28; z++)
@@ -84,9 +85,8 @@ namespace {
         }
 
         // the target is kept healed at a fixed offset from the evoker: the spell picked depends on that distance
-        void tick(Actor &target, const MobActor &evoker, float offset) {
-            if (mHeld != nullptr)
-                mHeld->setPosition(Vector3f(0.5f, 64.0f, 0.5f));
+        void tick(Actor &target, MobActor &evoker, float offset) {
+            evoker.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
             const Vector3f &from = evoker.getPosition();
             target.setPosition(Vector3f(from.x + offset, from.y, from.z));
             target.setHealth(target.getMaxHealth());
@@ -96,10 +96,26 @@ namespace {
             mOwner.tickActors();
         }
 
-        // ticks until something of the type appears; one cast in four is the vexes and their 17 s cooldown:
-        // the waits are long so a run of them does not starve the spell under test
-        std::vector<ServerActor *> until(const char *identifier, Actor &target, const MobActor &evoker, float offset,
+        // keep both fang shapes and their range checks, but don't let a roll pick the other kind of summon
+        std::vector<ServerActor *> until(const char *identifier, Actor &target, MobActor &evoker, float offset,
                                          int32_t seconds) {
+            const char *behavior = "minecraft:behavior.summon_entity";
+            const auto *summon = evoker.getComponent(behavior);
+            const auto *choices = summon == nullptr ? nullptr : summon->get("summon_choices");
+            require(choices != nullptr && choices->isArray(), "the evoker has no summon choices");
+            auto selected = json::Value::ofArray();
+            for (const auto &choice: choices->mArray) {
+                const auto *sequence = choice->get("sequence");
+                require(sequence != nullptr && !sequence->mArray.empty(), "the summon has no sequence");
+                const auto *type = sequence->mArray.front()->get("entity_type");
+                if (type != nullptr && type->string() == identifier)
+                    selected->push(choice->clone());
+            }
+            require(!selected->mArray.empty(), "the evoker cannot summon " + std::string(identifier));
+            auto spell = summon->clone();
+            spell->set("summon_choices", std::move(selected));
+            require(evoker.giveComponent(behavior, json::stringify(*spell)), "the evoker refused its spell");
+
             for (int32_t tick = 0; tick < seconds * TICKS_PER_SECOND; tick++) {
                 this->tick(target, evoker, offset);
                 std::vector<ServerActor *> found = all(identifier);
@@ -130,7 +146,6 @@ namespace {
         Arena arena;
         ServerPlayer &player = arena.player(1, Vector3f(10.5f, 64.0f, 0.5f));
         MobActor &evoker = arena.spawn(EVOKER, Vector3f(0.5f, 64.0f, 0.5f));
-        arena.mHeld = &evoker;
         std::vector<ServerActor *> fangs = arena.until(FANG, player, evoker, 10.0f, 120);
         require(!fangs.empty(), "the evoker never cast fangs at a far target");
         // the line comes out one fang every tick: let a few of them come up
@@ -151,7 +166,6 @@ namespace {
         Arena arena;
         ServerPlayer &player = arena.player(1, Vector3f(10.5f, 64.0f, 0.5f));
         MobActor &evoker = arena.spawn(EVOKER, Vector3f(0.5f, 64.0f, 0.5f));
-        arena.mHeld = &evoker;
         std::vector<ServerActor *> vexes = arena.until(VEX, player, evoker, 10.0f, 300);
         require(!vexes.empty(), "the evoker never summoned vexes");
         // the vexes appear with the summon's delay: give the rest of the cast time

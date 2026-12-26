@@ -369,11 +369,13 @@ namespace {
         DolphinActor *adult = dynamic_cast<DolphinActor *>(arena.mOwner.spawnActor(
                 *arena.mLevel, "minecraft:dolphin", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
                     auto &dolphin = static_cast<DolphinActor &>(actor);
-                    dolphin.setSpawnEvent("");
-                    dolphin.addComponentGroup("dolphin_adult");
+                    // an empty event rolls the age on the first tick, when a baby can eat salmon to grow
+                    dolphin.setSpawnEvent("ageable_grow_up");
                     dolphin.addComponentGroup("dolphin_swimming_navigation");
                 }));
         require(adult != nullptr, "the adult dolphin did not spawn");
+        adult->startDefinition(arena.mOwner);
+        require(adult->hasComponentGroup("dolphin_adult"), "the dolphin did not grow up");
         FindUnderwaterTreasureGoal goal(0.2f, 30, 50.0f);
         require(!goal.canUse(arena.mOwner, *adult), "the dolphin searched before it received fish");
         require(adult->onInteract(arena.mOwner, player) && player.getInventory().getItemInHand().mCount == 1,
@@ -510,10 +512,11 @@ namespace {
         auto *parent = dynamic_cast<FoxActor *>(arena.mOwner.spawnActor(
                 *arena.mLevel, "minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f), [](ServerActor &actor) {
                     auto &fox = static_cast<FoxActor &>(actor);
-                    fox.setSpawnEvent("");
-                    fox.addComponentGroup("minecraft:fox_adult");
+                    fox.setSpawnEvent("minecraft:ageable_grow_up");
                 }));
-        require(parent != nullptr && parent->onInteract(arena.mOwner, player) && parent->isInLove(),
+        require(parent != nullptr, "the parent fox did not spawn");
+        parent->startDefinition(arena.mOwner);
+        require(parent->onInteract(arena.mOwner, player) && parent->isInLove(),
                 "the parent fox did not record the player who fed it");
         auto &child = static_cast<FoxActor &>(arena.spawn("minecraft:fox", Vector3f(2.5f, 100.0f, 2.5f)));
         child.inheritTrust(*parent, nullptr);
