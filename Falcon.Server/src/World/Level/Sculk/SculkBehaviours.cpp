@@ -82,13 +82,32 @@ namespace {
                && state.mName != BlockNames::FLOWING_LAVA && state.mName.find("fire") == std::string::npos;
     }
 
-    bool trySpread(SculkWorld &world, const Vector3i &position, int32_t face) {
-        const BlockState &support = world.getBlock(add(position, faceStep(face)));
+    // A spread only visits the centre, axial neighbours and the diagonals between perpendicular faces.
+    struct SpreadCells {
+        SculkWorld &mWorld;
+        Vector3i mOrigin;
+        std::array<const BlockState *, 27> mCells{};
+
+        const BlockState &get(const Vector3i &position) {
+            const int32_t dx = position.x - mOrigin.x;
+            const int32_t dy = position.y - mOrigin.y;
+            const int32_t dz = position.z - mOrigin.z;
+            const size_t slot = (size_t) (13 + dx * 9 + dy * 3 + dz);
+            const BlockState *&cell = mCells[slot];
+            if (cell == nullptr)
+                cell = &mWorld.getBlock(position);
+            return *cell;
+        }
+    };
+
+    bool trySpread(SpreadCells &around, const Vector3i &position, int32_t face) {
+        SculkWorld &world = around.mWorld;
+        const BlockState &support = around.get(add(position, faceStep(face)));
         if (support.mName == BlockNames::SCULK_CATALYST || support.mName == BlockNames::MOVING_BLOCK
             || support.mName == BlockNames::SCULK)
             return false;
 
-        const BlockState &state = world.getBlock(position);
+        const BlockState &state = around.get(position);
         const bool vein = state.mName == BlockNames::SCULK_VEIN;
         if (!vein && !isAir(state) && !veinCanReplace(world, position, state) && !world.isWaterSource(position))
             return false;
@@ -109,34 +128,6 @@ namespace {
         else
             world.setBlock(position, veinWith(mask));
         return true;
-    }
-
-    int32_t spreadFromFace(SculkWorld &world, const Vector3i &position, int32_t from, bool samePositionOnly) {
-        int32_t placed = 0;
-        const BlockState *source = &world.getBlock(position);
-        for (int32_t to: SPREAD_ORDER) {
-            if (to == from || to == opposite(from))
-                continue;
-            if (source->mName == BlockNames::SCULK_VEIN) {
-                const int32_t bits = source->mStates.getInt(STATE_FACES, 0);
-                if ((bits & SculkBehaviours::faceBit(from)) == 0)
-                    break;
-                if ((bits & SculkBehaviours::faceBit(to)) != 0)
-                    continue;
-            }
-
-            if (!trySpread(world, position, to)) {
-                if (samePositionOnly)
-                    continue;
-                const Vector3i next = add(position, faceStep(to));
-                if (!trySpread(world, next, from) && !trySpread(world, add(next, faceStep(from)), opposite(to)))
-                    continue;
-            }
-            ++placed;
-            // even a neighbouring placement can update the source in a ticking level
-            source = &world.getBlock(position);
-        }
-        return placed;
     }
 
     // a vein loses the faces it lays on sculk with; with none left it is gone, and the water it held comes back
@@ -315,9 +306,43 @@ namespace SculkBehaviours {
     }
 
     int32_t spreadVeinsAll(SculkWorld &world, const Vector3i &position, bool samePositionOnly) {
+        SpreadCells around{world, position};
         int32_t placed = 0;
-        for (int32_t from: SPREAD_ORDER)
-            placed += spreadFromFace(world, position, from, samePositionOnly);
+        bool refresh = true;
+        bool vein = false;
+        int32_t bits = 0;
+        int32_t failed = 0;
+        for (int32_t from: SPREAD_ORDER) {
+            for (int32_t to: SPREAD_ORDER) {
+                if (to == from || to == opposite(from))
+                    continue;
+                if (refresh) {
+                    const BlockState &source = around.get(position);
+                    vein = source.mName == BlockNames::SCULK_VEIN;
+                    bits = vein ? source.mStates.getInt(STATE_FACES, 0) : 0;
+                    failed = 0;
+                    refresh = false;
+                }
+                if (vein && (bits & SculkBehaviours::faceBit(from)) == 0)
+                    break;
+                const int32_t bit = SculkBehaviours::faceBit(to);
+                if ((bits & bit) != 0)
+                    continue;
+                if ((failed & bit) != 0 || !trySpread(around, position, to)) {
+                    failed |= bit;
+                    if (samePositionOnly)
+                        continue;
+                    const Vector3i next = add(position, faceStep(to));
+                    if (!trySpread(around, next, from)
+                        && !trySpread(around, add(next, faceStep(from)), opposite(to)))
+                        continue;
+                }
+                ++placed;
+                // A ticking level may update any neighbour when a vein is placed.
+                around.mCells.fill(nullptr);
+                refresh = true;
+            }
+        }
         return placed;
     }
 
