@@ -10,6 +10,8 @@
 #include "World/Inventory/InventoryManager.h"
 #include "World/Item/Item.h"
 #include "World/Item/ItemData.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/PackShooter.h"
 #include "World/Item/StringToItemParser.h"
@@ -334,6 +336,9 @@ bool ServerNetworkHandler::_equipHeldArmor(ServerPlayer &player, const Item &ite
 
     if (ItemProperties::getLockMode(held) == ItemLockMode::LockInSlot
         || ItemProperties::getLockMode(worn) == ItemLockMode::LockInSlot)
+        return false;
+
+    if (!player.isCreative() && ItemEnchantments::getLevel(worn, EnchantmentIds::BINDING) > 0)
         return false;
 
     const ItemStack before[PlayerInventory::ARMOR_SIZE] = {inventory.getArmor(0), inventory.getArmor(1),
