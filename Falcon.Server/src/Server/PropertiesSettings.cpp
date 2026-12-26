@@ -284,7 +284,9 @@ std::string PropertiesSettings::getDefaultContents() {
     return getContents({});
 }
 
-PropertiesSettings::PropertiesSettings() : mLoaded(false) {}
+PropertiesSettings::PropertiesSettings() : mLoaded(false) {
+    _resolveTickSettings();
+}
 
 PropertiesSettings::PropertiesSettings(const std::string &path) : mLoaded(false) {
     load(path);
@@ -365,6 +367,16 @@ void PropertiesSettings::_validate() {
     }
 }
 
+void PropertiesSettings::_resolveTickSettings() {
+    mTickDistance = getInt("tick-distance");
+    mServerPerformanceWarningThresholdMs = getInt("server-performance-warning-threshold-ms");
+    mServerPerformanceWarningCooldownMinutes = getInt("server-performance-warning-cooldown-minutes");
+    mPlayerPositionAcceptanceThreshold = getFloat("player-position-acceptance-threshold");
+    mPlayerMovementActionDirectionThreshold = getFloat("player-movement-action-direction-threshold");
+    mPlayerTickThrottledInputBatchSize = getInt("player-tick-throttled-input-batch-size");
+    mPlayerTickThrottledMaxTickCredits = getInt("player-tick-throttled-max-tick-credits");
+}
+
 void PropertiesSettings::_resolveMovementSettings() {
     mServerAuthoritativeMovementStrict = getBool("server-authoritative-movement-strict");
     // a file predating movement-simulation keeps its behaviour: the former name if set, else strict mode:
@@ -410,8 +422,10 @@ bool PropertiesSettings::load(const std::string &path) {
         file.open(path);
     }
 
-    if (!file.is_open())
+    if (!file.is_open()) {
+        _resolveTickSettings();
         return false;
+    }
 
     std::string line;
     while (std::getline(file, line)) {
@@ -432,6 +446,7 @@ bool PropertiesSettings::load(const std::string &path) {
 
     _validate();
     _resolveMovementSettings();
+    _resolveTickSettings();
 
     mLoaded = true;
     return true;
@@ -440,6 +455,7 @@ bool PropertiesSettings::load(const std::string &path) {
 bool PropertiesSettings::setProperty(const std::string &key, const std::string &value) {
     mProperties[key] = value;
     _resolveMovementSettings();
+    _resolveTickSettings();
 
     std::vector<std::string> lines;
     bool replaced = false;

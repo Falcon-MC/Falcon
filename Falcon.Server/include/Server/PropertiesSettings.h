@@ -177,7 +177,7 @@ public:
     }
 
     int getTickDistance() const {
-        return getInt("tick-distance");
+        return mTickDistance;
     }
 
     int getPlayerIdleTimeout() const {
@@ -185,11 +185,11 @@ public:
     }
 
     int getServerPerformanceWarningThresholdMs() const {
-        return getInt("server-performance-warning-threshold-ms");
+        return mServerPerformanceWarningThresholdMs;
     }
 
     int getServerPerformanceWarningCooldownMinutes() const {
-        return getInt("server-performance-warning-cooldown-minutes");
+        return mServerPerformanceWarningCooldownMinutes;
     }
 
     int getMaxThreads() const {
@@ -357,7 +357,7 @@ public:
     }
 
     float getPlayerPositionAcceptanceThreshold() const {
-        return getFloat("player-position-acceptance-threshold");
+        return mPlayerPositionAcceptanceThreshold;
     }
 
     // read on every player input: resolved once at load
@@ -374,15 +374,15 @@ public:
     }
 
     float getPlayerMovementActionDirectionThreshold() const {
-        return getFloat("player-movement-action-direction-threshold");
+        return mPlayerMovementActionDirectionThreshold;
     }
 
     int getPlayerTickThrottledInputBatchSize() const {
-        return getInt("player-tick-throttled-input-batch-size");
+        return mPlayerTickThrottledInputBatchSize;
     }
 
     int getPlayerTickThrottledMaxTickCredits() const {
-        return getInt("player-tick-throttled-max-tick-credits");
+        return mPlayerTickThrottledMaxTickCredits;
     }
 
     bool getServerAuthoritativeBlockBreaking() const {
@@ -411,8 +411,17 @@ private:
 
     void _resolveMovementSettings();
 
+    void _resolveTickSettings();
+
     std::string mPath;
     bool mLoaded;
+    int mTickDistance;
+    int mServerPerformanceWarningThresholdMs;
+    int mServerPerformanceWarningCooldownMinutes;
+    float mPlayerPositionAcceptanceThreshold;
+    float mPlayerMovementActionDirectionThreshold;
+    int mPlayerTickThrottledInputBatchSize;
+    int mPlayerTickThrottledMaxTickCredits;
     bool mMovementSimulation = false;
     bool mServerAuthoritativeMovementStrict = false;
     std::unordered_map<std::string, std::string> mProperties;
