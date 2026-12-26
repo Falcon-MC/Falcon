@@ -127,17 +127,32 @@ namespace {
 
         MobActor &allay = arena.spawn("minecraft:allay", Vector3f(2.5f, 100.0f, 2.5f));
         allay.startDefinition(arena.mOwner);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "false");
         require(allay.onInteract(arena.mOwner, player), "the allay did not accept the reference item");
         require(allay.isOwnedBy(player) && player.getInventory().getItemInHand().mCount == 1,
                 "the allay did not remember its owner or took an incorrect count");
 
         PickupItemsGoal pickup(0.6f, 32.0f, 2.2f, 0, false, nullptr, nullptr, true);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "true");
         ItemActor *other = arena.mOwner.dropItem(*arena.mLevel, allay.getPosition(),
                                                 arena.mOwner.createItemStack("minecraft:carrot", 1), {}, 0);
         require(other != nullptr && !pickup.canUse(arena.mOwner, allay), "the allay chose a different item type");
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "false");
         ItemActor *matches = arena.mOwner.dropItem(*arena.mLevel, allay.getPosition(),
                                                   arena.mOwner.createItemStack("minecraft:apple", 4), {}, 0);
-        require(matches != nullptr && pickup.canUse(arena.mOwner, allay), "the allay ignored matching apples");
+        require(matches != nullptr && !pickup.canUse(arena.mOwner, allay), "the allay ignored mobGriefing");
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "true");
+        require(pickup.canUse(arena.mOwner, allay), "the allay ignored matching apples");
+        pickup.start(arena.mOwner, allay);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "false");
+        require(!pickup.canContinueToUse(arena.mOwner, allay), "the allay kept pursuing a forbidden pickup");
+        pickup.tick(arena.mOwner, allay);
+        require(!matches->isRemoved() && matches->getItem().mCount == 4
+                        && allay.getEquipment().getInventoryItem(0).isAir(),
+                "the allay collected apples after mobGriefing was turned off");
+        pickup.stop(arena.mOwner, allay);
+        arena.mLevel->getGameRules().setFromString("mobgriefing", "true");
+        require(pickup.canUse(arena.mOwner, allay), "the allay did not resume collecting apples");
         pickup.start(arena.mOwner, allay);
         pickup.tick(arena.mOwner, allay);
         require(allay.getEquipment().getInventoryItem(0).mCount == 4 && !other->isRemoved(),

@@ -5,6 +5,7 @@
 #include "World/Actor/Mob/Component/MobShareables.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Level/Level.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
@@ -18,6 +19,10 @@ namespace {
     const int32_t REPATH_INTERVAL = 10;
 
     using VectorMath::distanceSquared;
+
+    bool canPickUp(ServerNetworkHandler &owner, const MobActor &mob) {
+        return owner.getLevelFor(mob).getGameRules().getBool("mobgriefing");
+    }
 }
 
 PickupItemsGoal::PickupItemsGoal(float speed, float maxDistance, float goalRadius, int32_t hurtCooldownTicks,
@@ -64,6 +69,8 @@ bool PickupItemsGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
         return false;
     if (mStopIfHolding && !mob.getEquipment().getSlot(MobEquipment::MAINHAND).isAir())
         return false;
+    if (owner.getItemEntities().empty() || !canPickUp(owner, mob))
+        return false;
 
     const ItemActor *item = _findItem(owner, mob);
     if (item == nullptr)
@@ -75,7 +82,7 @@ bool PickupItemsGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 bool PickupItemsGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
     const ItemActor *item = _currentItem(owner);
-    return item != nullptr && _isAvailable(owner, mob, *item)
+    return item != nullptr && canPickUp(owner, mob) && _isAvailable(owner, mob, *item)
            && owner.getCurrentTick() - mob.getLastHurtTick() >= mHurtCooldownTicks
            && !(mStopIfHolding && !mob.getEquipment().getSlot(MobEquipment::MAINHAND).isAir());
 }
@@ -128,6 +135,9 @@ int PickupItemsGoal::_matchingPickupCount(const MobActor &mob, const ItemActor &
 }
 
 void PickupItemsGoal::_pickUp(ServerNetworkHandler &owner, MobActor &mob, ItemActor &item) {
+    // a start event can change the rule after the goal chose an item
+    if (!canPickUp(owner, mob))
+        return;
     ItemStack pickedUp = item.getItem();
     pickedUp.mCount = mMatchHeldItem ? _matchingPickupCount(mob, item) : 1;
     if (pickedUp.mCount <= 0 || owner.getScriptEngine().beforeEntityItemPickup(mob, item, pickedUp))

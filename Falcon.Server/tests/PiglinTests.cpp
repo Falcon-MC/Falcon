@@ -1,6 +1,7 @@
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/AI/Goal/ChargeHeldItemGoal.h"
+#include "World/Actor/AI/Goal/PickupItemsGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/Component/MobShareables.h"
@@ -177,12 +178,25 @@ namespace {
                 "the piglin did not admire the apple without bartering");
     }
 
+    void goldOnTheGround() {
+        Arena arena(DimensionType::Nether);
+        MobActor &piglin = arena.spawn("minecraft:piglin", Vector3f(0.5f, 64.0f, 0.5f), "spawn_adult_melee");
+        const ItemStack gold = arena.mOwner.createItemStack("minecraft:gold_ingot", 1);
+        arena.mOwner.dropItem(arena.mLevel, piglin.getPosition(), gold, {}, 0);
+        PickupItemsGoal pickup(0.8f, 10.0f, 2.0f, 0);
+        arena.mLevel.getGameRules().setFromString("mobgriefing", "false");
+        require(!pickup.canUse(arena.mOwner, piglin), "the piglin pursued dropped gold with mobGriefing off");
+        arena.mLevel.getGameRules().setFromString("mobgriefing", "true");
+        require(pickup.canUse(arena.mOwner, piglin), "the piglin ignored dropped gold with mobGriefing on");
+    }
+
     void barter() {
         Arena arena(DimensionType::Nether);
         ServerPlayer &player = arena.player(1, Vector3f(0.5f, 64.0f, 4.5f));
         MobActor &piglin = arena.spawn("minecraft:piglin", Vector3f(0.5f, 64.0f, 6.5f), "spawn_adult_melee");
         player.getInventory().setArmor(0, arena.mOwner.createItemStack("minecraft:golden_helmet", 1));
         player.getInventory().setItemInHand(arena.mOwner.createItemStack("minecraft:gold_ingot", 2));
+        arena.mLevel.getGameRules().setFromString("mobgriefing", "false");
         require(InventoryHandler::interactWithEntity(arena.mOwner, player, piglin.getRuntimeId(), Vector3f()),
                 "the gold ingot did not reach the piglin");
         require(piglin.getFlags().get(ActorFlag::Admiring), "the piglin does not admire the ingot");
@@ -269,6 +283,7 @@ int main() {
         goldArmorNeutrality();
         angerFollowsTheCooldown();
         admiresEnchantedApple();
+        goldOnTheGround();
         barter();
         barterAfterReload();
         zombification();
