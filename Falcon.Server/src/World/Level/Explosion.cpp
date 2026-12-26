@@ -1791,17 +1791,16 @@ bool BlastField::scanBlocks(const Vector3i &center, int32_t reach, Vector3i &low
     for (int32_t x = minX; x < minX + side; ++x) {
         for (int32_t z = minZ; z < minZ + side; ++z) {
             const BlockState *const *column = mStates.data() + (size_t) ((x * mDimZ + z) * mDimY);
-            int32_t first = -1;
-            int32_t last = -1;
-            for (int32_t y = minY; y < minY + side; ++y) {
-                if (column[y] == nullptr)
-                    continue;
-                if (first < 0)
-                    first = y;
-                last = y;
-            }
-            if (first < 0)
+            const int32_t end = minY + side;
+            int32_t first = minY;
+            while (first < end && column[first] == nullptr)
+                ++first;
+            if (first == end)
                 continue;
+
+            int32_t last = end - 1;
+            while (last > first && column[last] == nullptr)
+                --last;
 
             any = true;
             low = Vector3i(std::min(low.x, x + mOriginX), std::min(low.y, first + mOriginY), std::min(low.z, z + mOriginZ));
