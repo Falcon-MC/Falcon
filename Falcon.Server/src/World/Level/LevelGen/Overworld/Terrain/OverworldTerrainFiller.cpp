@@ -599,6 +599,9 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
                             interpolators[i]->selectX(tx);
 
                         std::array<const BlockState *, 8> states{};
+                        std::array<float, 8> village{};
+                        if (beardCellY)
+                            village = beard->villageColumn(baseX + x, cellBottom, baseZ + z);
                         for (int32_t layer = 0; layer < 8; layer++) {
                             const int32_t localY = HeightsOnly ? 7 - layer : layer;
                             const float ty = 0.125f * static_cast<float>(localY);
@@ -622,7 +625,7 @@ void OverworldTerrainFiller::_fill(int32_t chunkX, int32_t chunkZ, LevelChunk *c
 
                             if (beardCellY) {
                                 value = (float) (beard->compute(worldX, y, worldZ) + (double) value);
-                                value = beard->adjust(worldX, y, worldZ, value) + value;
+                                value = beard->adjust(worldX, y, worldZ, value, village[(size_t) localY]) + value;
                             }
 
                             OverworldAquifer::Substance substance;

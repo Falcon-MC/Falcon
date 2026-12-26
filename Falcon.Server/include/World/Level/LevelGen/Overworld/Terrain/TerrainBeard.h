@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <vector>
@@ -64,6 +65,8 @@ public:
     // what the village pieces and then the buried boxes add to a density the other pieces already moved; the
     // buried boxes count only where the sum would otherwise be empty
     float adjust(int32_t x, int32_t y, int32_t z, float density) const;
+    std::array<float, 8> villageColumn(int32_t x, int32_t y, int32_t z) const;
+    float adjust(int32_t x, int32_t y, int32_t z, float density, float total) const;
 
 private:
     struct Junction {

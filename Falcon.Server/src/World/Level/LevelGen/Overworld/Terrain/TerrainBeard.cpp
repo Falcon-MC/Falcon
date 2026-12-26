@@ -33,7 +33,7 @@ namespace {
 
     // one entry of the game's second table: the kernel weighted by the distance to the ground,
     // with the double fast inverse square root of the game
-    double beard(int32_t dx, int32_t dz, int32_t kernelY, int32_t toGround) {
+    double calculateBeard(int32_t dx, int32_t dz, int32_t kernelY, int32_t toGround) {
         const double ground = (double) toGround + 0.5;
         const double xSquared = (double) dx * (double) dx;
         const double zSquared = (double) dz * (double) dz;
@@ -58,6 +58,20 @@ namespace {
         const float kernel = beardKernel()[(size_t) ((dz + 12) * 576 + (dx + 12) * 24 + (kernelY + 12))];
         value = value * (double) kernel;
         return (double) (float) value;
+    }
+
+    double beard(int32_t dx, int32_t dz, int32_t dy) {
+        // Every caller samples the kernel at the ground offset. The result already rounds to float.
+        static const auto table = [] {
+            std::array<float, 24 * 24 * 24> values{};
+            size_t index = 0;
+            for (int32_t z = -12; z < 12; ++z)
+                for (int32_t x = -12; x < 12; ++x)
+                    for (int32_t y = -12; y < 12; ++y)
+                        values[index++] = (float) calculateBeard(x, z, y, y);
+            return values;
+        }();
+        return table[(size_t) ((dz + 12) * 576 + (dx + 12) * 24 + dy + 12)];
     }
 
     int32_t outside(int32_t value, int32_t min, int32_t max) {
@@ -90,7 +104,7 @@ namespace {
         if (!(distance <= radius))
             return 0.0;
 
-        return (double) ((float) beard(dx, dz, dy, dy) * (1.5f - distance / radius));
+        return (double) ((float) beard(dx, dz, dy) * (1.5f - distance / radius));
     }
 
     // the village table of the game: the same beard, built in floats with the float fast inverse square root
@@ -182,14 +196,24 @@ void TerrainBeard::addVillagePiece(int32_t chunkX, int32_t chunkZ, const Box &bo
 }
 
 float TerrainBeard::adjust(int32_t x, int32_t y, int32_t z, float density) const {
-    float total = 0.0f;
+    return adjust(x, y, z, density, villageColumn(x, y, z)[0]);
+}
+
+std::array<float, 8> TerrainBeard::villageColumn(int32_t x, int32_t y, int32_t z) const {
+    std::array<float, 8> values{};
     for (const VillagePiece &piece: mVillagePieces) {
         const int32_t dx = std::max(outside(x, piece.mBox.mMinX, piece.mBox.mMaxX), 0);
         const int32_t dz = std::max(outside(z, piece.mBox.mMinZ, piece.mBox.mMaxZ), 0);
+        if (dx > 11 || dz > 11)
+            continue;
         const int32_t dy = y - piece.mGroundY;
-        if (dx <= 11 && (uint32_t) (dy + 12) <= 23u && dz <= 11)
-            total += villageBeard(dx, dy, dz) * 0.8f;
+        for (int32_t i = std::max(0, -12 - dy); i < std::min(8, 12 - dy); ++i)
+            values[(size_t) i] += villageBeard(dx, dy + i, dz) * 0.8f;
     }
+    return values;
+}
+
+float TerrainBeard::adjust(int32_t x, int32_t y, int32_t z, float density, float total) const {
     if (density + total > 0.0f)
         return total;
 
@@ -225,7 +249,7 @@ double TerrainBeard::compute(int32_t x, int32_t y, int32_t z) const {
                 break;
             case Adaptation::BeardThin:
                 if (outX <= 11 && (uint32_t) (toGround + 12) <= 23u && outZ <= 11)
-                    contribution = beard(std::max(outX, 0), std::max(outZ, 0), toGround, toGround) * 0.8;
+                    contribution = beard(std::max(outX, 0), std::max(outZ, 0), toGround) * 0.8;
                 break;
             case Adaptation::Encapsulate: {
                 const int32_t outY = outside(y, piece.mMinY, piece.mMaxY);
@@ -248,7 +272,7 @@ double TerrainBeard::compute(int32_t x, int32_t y, int32_t z) const {
         const int32_t dz = z - junction.z;
         double contribution = 0.0;
         if ((uint32_t) (dx + 12) < 24u && (uint32_t) (dy + 12) < 24u && (uint32_t) (dz + 12) < 24u)
-            contribution = beard(dx, dz, dy, dy) * 0.4;
+            contribution = beard(dx, dz, dy) * 0.4;
         around = around + contribution;
     }
 
