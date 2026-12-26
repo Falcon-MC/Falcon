@@ -231,8 +231,8 @@ void OverworldGenerator::_generateBiomeMap(LevelChunk &chunk) const {
     }
 
     // the zoom takes the level's 32-bit seed
-    const BiomeZoom zoom((uint32_t) mSeed, originX, originY, originZ, BIOME_SAMPLE_COUNT_XZ, BIOME_SAMPLE_COUNT_Y,
-                         BIOME_SAMPLE_COUNT_XZ);
+    BiomeZoom zoom((uint32_t) mSeed, originX, originY, originZ, BIOME_SAMPLE_COUNT_XZ, BIOME_SAMPLE_COUNT_Y,
+                   BIOME_SAMPLE_COUNT_XZ);
     const auto uniformSamples = [&](int32_t startX, int32_t startY, int32_t startZ, int32_t size)
             -> std::optional<int32_t> {
         const int32_t first = samples[(size_t) zoom.sampleIndex(startX, startY, startZ)];
