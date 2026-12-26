@@ -1374,6 +1374,8 @@ void ServerNetworkHandler::sendActorMotion(Actor &actor) {
     packet.mTick = (uint64_t) mCurrentTick;
 
     broadcastToSpawned(packet);
+    if (actor.isPlayer() && mProperties.getPredictedKnockback())
+        static_cast<ServerPlayer &>(actor).predictKnockback(*this);
 }
 
 void ServerNetworkHandler::knockBack(Actor &actor, float deltaX, float deltaZ, float force, float verticalLimit) {

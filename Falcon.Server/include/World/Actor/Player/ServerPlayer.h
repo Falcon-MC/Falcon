@@ -23,6 +23,7 @@
 #include "World/Actor/Component/UserEntityIdentifierComponent.h"
 #include "World/Actor/Component/WardenSpawnTrackerComponent.h"
 #include "World/Actor/Movement/BlockCollisionEngine.h"
+#include "World/Actor/Movement/PredictedKnockback.h"
 #include "World/Actor/Movement/ServerPlayerMovementComponent.h"
 #include "World/Actor/Movement/PlayerMovementValidator.h"
 #include "Core/Math/Vector3i.h"
@@ -761,6 +762,18 @@ public:
         mAcknowledgements.add([this, motion]() { queueKnockback(motion); });
     }
 
+    // the push its client was just sent, shown to the others at once when its ping would hold it back
+    void predictKnockback(ServerNetworkHandler &owner);
+
+    PredictedKnockback &getPredictedKnockback() {
+        return mPredictedKnockback;
+    }
+
+    // feet, where the other players see it: its position unless a push is predicted
+    Vector3f getShownPosition() const {
+        return mPredictedKnockback.isActive() ? mPredictedKnockback.getPosition() : getPosition();
+    }
+
     PlayerAcknowledgements &getAcknowledgements() {
         return mAcknowledgements;
     }
@@ -1284,6 +1297,7 @@ public:
     void markTeleported() {
         mMovementInputs.clearPending();
         clearMovementSimulation();
+        mPredictedKnockback.cancel();
         mLastTeleport = std::chrono::steady_clock::now();
         awaitMovementChange();
         const uint64_t teleport = ++mTeleportCount;
@@ -1510,7 +1524,7 @@ public:
     }
 
     bool hasMovedSinceBroadcast() const {
-        const Vector3f pos = getPosition();
+        const Vector3f pos = getShownPosition();
         const Vector3f rot = getRotation();
         const float dx = pos.x - mBroadcastPosition.x;
         const float dy = pos.y - mBroadcastPosition.y;
@@ -1524,7 +1538,7 @@ public:
     }
 
     void markMoveBroadcast() {
-        mBroadcastPosition = getPosition();
+        mBroadcastPosition = getShownPosition();
         mBroadcastRotation = getRotation();
     }
 
@@ -1597,6 +1611,9 @@ private:
     bool _isCriticalHit() const;
 
     bool _isFacing(ServerNetworkHandler &owner, const Vector3f &targetFeet, float width, float height) const;
+
+    // whether this player can hit the victim from here, where its own client was showing it
+    bool _canReach(ServerNetworkHandler &owner, const ServerPlayer &victim) const;
 
     // the plugin attack before event; true when it cancelled the attack
     bool _attackCancelled(ServerNetworkHandler &owner, Actor &target);
@@ -1780,6 +1797,7 @@ private:
     bool mHasSupportingBlock = false;
     Vector3i mSupportingBlock;
     PlayerAcknowledgements mAcknowledgements;
+    PredictedKnockback mPredictedKnockback;
     std::shared_ptr<SimulatedPlayerController> mSimulated;
     int32_t mPendingMovementChanges = 0;
     static constexpr int32_t MAX_INPUTS_WHILE_PENDING = 20;

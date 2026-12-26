@@ -19,6 +19,9 @@ public:
 
     static AxisAlignedBB boundingBoxOf(const Actor &actor);
 
+    // where the players see it: not where a player hit with a high ping is yet
+    static AxisAlignedBB shownBoxOf(const Actor &actor);
+
     // a minecraft:pushable_by_entity ball preset adds its kick to the default push
     static Vector3f computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &motion);
 

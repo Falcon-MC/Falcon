@@ -94,9 +94,12 @@ void KnockbackRules::aim(const Actor &attacker, const Actor &target, KnockbackPr
                          float &awayZ) {
     const auto *player = dynamic_cast<const ServerPlayer *>(&attacker);
     const AxisAlignedBB attackerBox = ActorPushSystem::boundingBoxOf(attacker);
-    const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(target);
+    const AxisAlignedBB box = player != nullptr ? ActorPushSystem::shownBoxOf(target)
+                                                : ActorPushSystem::boundingBoxOf(target);
     const Vector3f feet = attacker.getPosition();
-    const Vector3f position = target.getPosition();
+    const Vector3f position = player != nullptr && target.isPlayer()
+                                      ? static_cast<const ServerPlayer &>(target).getShownPosition()
+                                      : target.getPosition();
     const float eyeY = player != nullptr ? feet.y + player->getEyeHeight()
                                          : attackerBox.mMinY + (attackerBox.mMaxY - attackerBox.mMinY) * EYE_RATIO;
     const Vector3f rotation = attacker.getRotation();

@@ -148,6 +148,9 @@ namespace {
     }
 
     constexpr float MAX_REACH = 8.0f;
+    constexpr int TICK_MILLISECONDS = 50;
+    // a client slides another player to each new place in 3 ticks; one more for the tick it swings in
+    constexpr size_t SHOWN_POSITION_DELAY = 4;
     constexpr float FACING_MIN_DISTANCE = 1.0e-4f;
 
     template <typename Flag>
@@ -431,6 +434,33 @@ Vector3f ServerPlayer::getLookDirection() const {
     return Vector3f(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch));
 }
 
+bool ServerPlayer::_canReach(ServerNetworkHandler &owner, const ServerPlayer &victim) const {
+    const auto reaches = [&](const Vector3f &feet) {
+        const Vector3f delta(feet.x - getPosition().x, feet.y - getPosition().y, feet.z - getPosition().z);
+        return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z <= MAX_REACH * MAX_REACH
+               && _isFacing(owner, feet, victim.getBodyWidth(), victim.getBodyHeight());
+    };
+    if (!victim.mPredictedKnockback.isActive())
+        return reaches(victim.getPosition());
+
+    // the attack was aimed a round trip ago, at a victim its client was still sliding to the place it had been sent
+    const int ping = std::max(0, owner.getNetworkHandler().getAveragePing(getNetworkIdentifier()));
+    const size_t ticks = (size_t) (ping / TICK_MILLISECONDS) + SHOWN_POSITION_DELAY;
+    return victim.mPredictedKnockback.wasShownWhere(ticks, reaches);
+}
+
+void ServerPlayer::predictKnockback(ServerNetworkHandler &owner) {
+    // under a tick of ping there is nothing to show earlier; one not measured yet may be long
+    const int ping = owner.getNetworkHandler().getAveragePing(getNetworkIdentifier());
+    if (isSimulated() || (!mPredictedKnockback.isActive() && ping >= 0 && ping < TICK_MILLISECONDS))
+        return;
+
+    const uint32_t push = mPredictedKnockback.push(*this, getMotion());
+    mAcknowledgements.add([this, push]() {
+        mPredictedKnockback.acknowledge(push, mMovementInputs.lastReceivedTick());
+    });
+}
+
 bool ServerPlayer::_isFacing(ServerNetworkHandler &owner, const Vector3f &targetFeet, float width, float height) const {
     const float threshold = std::clamp(owner.getProperties().getPlayerMovementActionDirectionThreshold(), 0.0f, 1.0f);
     const Vector3f eye(getPosition().x, getPosition().y + getEyeHeight(), getPosition().z);
@@ -607,12 +637,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (!owner.getWorldFor(*victim).getOverworld().getGameRules().getBool("pvp"))
         return false;
 
-    const Vector3f delta(victim->getPosition().x - getPosition().x, victim->getPosition().y - getPosition().y,
-                         victim->getPosition().z - getPosition().z);
-    if (checkReach && delta.x * delta.x + delta.y * delta.y + delta.z * delta.z > MAX_REACH * MAX_REACH)
-        return false;
-
-    if (checkReach && !_isFacing(owner, victim->getPosition(), victim->getBodyWidth(), victim->getBodyHeight()))
+    if (checkReach && !_canReach(owner, *victim))
         return false;
 
     _reportAttackSwing(owner);

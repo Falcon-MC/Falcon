@@ -140,7 +140,7 @@ std::vector<uint64_t> SpearItem::findTargets(ServerNetworkHandler &owner, Server
     std::vector<std::pair<float, uint64_t>> found;
     const auto consider = [&](const Actor &candidate) {
         const AxisAlignedBB box =
-                ActorPushSystem::boundingBoxOf(candidate).expand(reach.mMargin, reach.mMargin, reach.mMargin);
+                ActorPushSystem::shownBoxOf(candidate).expand(reach.mMargin, reach.mMargin, reach.mMargin);
         const float entry = rayEntry(box, from, look, farthest - nearest);
         if (entry < 0.0f)
             return;

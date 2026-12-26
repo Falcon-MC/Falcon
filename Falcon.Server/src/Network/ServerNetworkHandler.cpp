@@ -1194,8 +1194,10 @@ void ServerNetworkHandler::tick(bool paused) {
 
     const bool catchup = !mPlayerMovementCatchup.empty();
     const auto broadcastPlayerMoves = [this] {
-        for (auto &entry: mPlayers)
+        for (auto &entry: mPlayers) {
+            entry.second.getPredictedKnockback().tick(*this, entry.second);
             broadcastPlayerMove(entry.second);
+        }
     };
     mProfiler.beginSection(ProfilerSection::Visibility);
     mNetworkHandler->cork();

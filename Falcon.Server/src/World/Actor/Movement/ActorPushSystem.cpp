@@ -131,6 +131,12 @@ AxisAlignedBB ActorPushSystem::boundingBoxOf(const Actor &actor) {
     return boundingBoxOf(static_cast<const ServerActor &>(actor));
 }
 
+AxisAlignedBB ActorPushSystem::shownBoxOf(const Actor &actor) {
+    if (!actor.isPlayer())
+        return boundingBoxOf(actor);
+    return boxAround(static_cast<const ServerPlayer &>(actor).getShownPosition(), PLAYER_WIDTH, PLAYER_HEIGHT);
+}
+
 Vector3f ActorPushSystem::computePush(ServerNetworkHandler &owner, ServerActor &actor, const Vector3f &motion) {
     return _computePush(owner, actor, motion, nullptr);
 }

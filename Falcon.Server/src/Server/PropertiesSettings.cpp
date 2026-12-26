@@ -195,6 +195,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "ticks a late player may catch up on, -1 for no limit"},
             {"player-movement-action-direction-threshold", "0.85", PropertyKind::Float, 0, 0, nullptr,
              "how straight a player must look at what they attack, from 0 to 1"},
+            {"experimental-predicted-knockback", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "Falcon only, experimental: on, the others see a player with a high ping fly off as soon as it is hit, "
+             "then slide to where it really is; hits follow what the attacker sees"},
             {"allow-inbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
              "accepted for the files of the official server, no effect yet"},
             {"allow-outbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
@@ -373,6 +376,7 @@ void PropertiesSettings::_resolveTickSettings() {
     mServerPerformanceWarningCooldownMinutes = getInt("server-performance-warning-cooldown-minutes");
     mPlayerPositionAcceptanceThreshold = getFloat("player-position-acceptance-threshold");
     mPlayerMovementActionDirectionThreshold = getFloat("player-movement-action-direction-threshold");
+    mPredictedKnockback = getBool("experimental-predicted-knockback");
     mPlayerTickThrottledInputBatchSize = getInt("player-tick-throttled-input-batch-size");
     mPlayerTickThrottledMaxTickCredits = getInt("player-tick-throttled-max-tick-credits");
 }

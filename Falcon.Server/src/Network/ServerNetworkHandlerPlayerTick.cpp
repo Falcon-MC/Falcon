@@ -20,6 +20,7 @@
 #include "World/Level/Block/Systems/FurnaceSystem.h"
 #include "World/Item/ChemistryStickItem.h"
 #include "World/Item/ElytraItem.h"
+#include "World/Level/Block/BlockView.h"
 #include "World/Level/Level.h"
 #include "World/Actor/FreezingSystem.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -141,8 +142,13 @@ ServerNetworkHandler::PlayerMovementInputResult ServerNetworkHandler::_consumePl
         const auto entity = player.getLevelEntity();
         const DimensionType dimension = player.getDimension();
         const bool wasRiding = player.isRiding();
+        const Vector3f from = player.getPosition();
+        const bool wasOnGround = player.isOnGround();
         MovementHandler::handlePlayerAuthInput(*this, player.getNetworkIdentifier(), player, *packet);
         committed = _applyPendingPlayerMove(player);
+        if (mProperties.getPredictedKnockback())
+            player.getPredictedKnockback().noteInput(BlockView(getLevelFor(player), player), player, *packet, from,
+                                                     wasOnGround);
         const Vector3f position = player.getPosition();
         applyFlightRequests(true);
 

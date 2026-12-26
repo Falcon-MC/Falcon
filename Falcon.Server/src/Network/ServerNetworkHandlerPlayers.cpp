@@ -255,13 +255,14 @@ void ServerNetworkHandler::broadcastPlayerMove(ServerPlayer &player) {
 
     player.markMoveBroadcast();
 
+    const PredictedKnockback &predicted = player.getPredictedKnockback();
+    const Vector3f feet = player.getShownPosition();
     MovePlayerPacket move;
     move.mRuntimeActorId = (int64_t) player.getRuntimeId();
-    move.mPosition = Vector3f(player.getPosition().x, player.getPosition().y + PLAYER_EYE_HEIGHT,
-                              player.getPosition().z);
+    move.mPosition = Vector3f(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z);
     move.mRotation = player.getRotation();
     move.mMode = MovePlayerMode::Normal;
-    move.mOnGround = player.isOnGround();
+    move.mOnGround = predicted.isActive() ? predicted.isOnGround() : player.isOnGround();
     move.mTick = (int64_t) mCurrentTick;
 
     sendToActorViewers(player, move, false);

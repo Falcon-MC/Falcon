@@ -344,7 +344,10 @@ void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource 
         return;
 
     const Vector3f from = damager->getPosition();
-    const Vector3f at = victim.getPosition();
+    // a player is pushed away from the one who hit it as that one sees it
+    const Vector3f at = victim.isPlayer() && damager->isPlayer()
+                                ? static_cast<const ServerPlayer &>(victim).getShownPosition()
+                                : victim.getPosition();
     const float level = source.mKnockbackLevel;
     float awayX = at.x - from.x;
     float awayZ = at.z - from.z;

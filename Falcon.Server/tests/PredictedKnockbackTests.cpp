@@ -1,0 +1,301 @@
+#include "Core/Utility/BinaryStream.h"
+#include "Network/Handler/NetworkHandler.h"
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/NetworkStackLatencyPacket.h"
+#include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Server/PropertiesSettings.h"
+#include "Server/ServerPaths.h"
+#include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
+
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+class MovementInputProbe {
+public:
+    static void step(ServerNetworkHandler &owner, ServerPlayer &player, int64_t tick) {
+        owner.mCurrentTick = tick;
+        player.setLastChunkPosition((int32_t) std::floor(player.getPosition().x) >> 4,
+                                    (int32_t) std::floor(player.getPosition().z) >> 4);
+        owner._tickPlayer(player);
+    }
+};
+
+namespace {
+    const float FLOOR_Y = 100.0f;
+
+    void require(bool condition, const std::string &message) {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    float distance(const Vector3f &a, const Vector3f &b) {
+        return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    }
+
+    // the walk and the fall of a client over a stone floor, written apart from the server's
+    struct Client {
+        Vector3f mFeet = Vector3f(0.5f, FLOOR_Y, 0.5f);
+        Vector3f mVelocity;
+        bool mGrounded = true;
+
+        void move(float forward) {
+            const float friction = mGrounded ? 0.91f * 0.6f : 0.91f;
+            mVelocity.z += forward * 0.98f * (mGrounded ? 0.1f : 0.02f);
+            mFeet = Vector3f(mFeet.x + mVelocity.x, mFeet.y + mVelocity.y, mFeet.z + mVelocity.z);
+            mGrounded = false;
+            if (mFeet.y <= FLOOR_Y) {
+                mFeet.y = FLOOR_Y;
+                mGrounded = mVelocity.y <= 0.0f;
+                mVelocity.y = 0.0f;
+            }
+            mVelocity = Vector3f(mVelocity.x * friction, (mVelocity.y - 0.08f) * 0.98f, mVelocity.z * friction);
+        }
+    };
+
+    struct Arena {
+        ServerNetworkHandler mOwner{"Predicted knockback", "", 2};
+        Level *mLevel = nullptr;
+        ServerPlayer *mVictim = nullptr;
+        ServerPlayer *mAttacker = nullptr;
+        Client mClient;
+        // the same player had it no ping at all
+        Client mInstant;
+        float mForward = 0.0f;
+        bool mTakesKnockback = true;
+        int64_t mTick = 0;
+        int64_t mDelay = 4;
+        uint64_t mLastTimestamp = 0;
+
+        struct OnItsWay {
+            int64_t mDue;
+            uint64_t mTimestamp;
+            Vector3f mMotion;
+        };
+        std::deque<OnItsWay> mOnTheirWay;
+
+        explicit Arena(bool predicted) {
+            PropertiesSettings settings;
+            settings.setProperty("experimental-predicted-knockback", predicted ? "true" : "false");
+            mOwner.setProperties(settings);
+            mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+            for (int32_t chunkX = -1; chunkX <= 1; ++chunkX) {
+                for (int32_t chunkZ = -1; chunkZ <= 1; ++chunkZ) {
+                    mLevel->dropChunk(chunkX, chunkZ);
+                    LevelChunk &chunk = mLevel->insertChunk(LevelChunk(chunkX, chunkZ));
+                    for (int32_t x = 0; x < 16; ++x) {
+                        for (int32_t z = 0; z < 16; ++z)
+                            chunk.setBlock(x, (int32_t) FLOOR_Y - 1, z, VanillaBlocks::STONE().toBlockState());
+                    }
+                    chunk.setPopulated(true);
+                }
+            }
+            mOwner.getNetworkHandler().setOutboundFilter([this](const NetworkIdentifier &, std::string &bytes) {
+                ReadOnlyBinaryStream header(bytes);
+                unsigned char sender = 0, recipient = 0;
+                if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::NetworkStackLatency)
+                    return false;
+                ReadOnlyBinaryStream body(bytes);
+                NetworkStackLatencyPacket packet;
+                packet.readHeader(body);
+                packet.read(body, mOwner.getCodecContext());
+                mLastTimestamp = packet.mTimestamp;
+                return false;
+            });
+            mVictim = &player(7001, mClient.mFeet);
+            mAttacker = &player(7002, Vector3f(-1.5f, FLOOR_Y, 0.5f));
+        }
+
+        ~Arena() {
+            mOwner.getNetworkHandler().setOutboundFilter(nullptr);
+        }
+
+        ServerPlayer &player(uint64_t runtimeId, const Vector3f &position) {
+            const NetworkIdentifier id(std::to_string(runtimeId), runtimeId);
+            ServerPlayer &player = mOwner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+            player.setName("Player" + std::to_string(runtimeId));
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(*mLevel);
+            player.setPosition(position);
+            player.setOnGround(true);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            return player;
+        }
+
+        void push(float x, float z) {
+            mOwner.knockBack(*mVictim, x, z, 0.4f, 0.4f);
+            mOnTheirWay.push_back({mTick + mDelay, 0, mVictim->getMotion()});
+            mInstant.mVelocity = mVictim->getMotion();
+        }
+
+        // one tick of the server, then of the client whose answers are all late
+        void tick() {
+            mVictim->getAcknowledgements().flush(mOwner, mVictim->getNetworkIdentifier());
+            for (OnItsWay &sent: mOnTheirWay) {
+                if (sent.mTimestamp == 0)
+                    sent.mTimestamp = mLastTimestamp;
+            }
+
+            mVictim->getPredictedKnockback().tick(mOwner, *mVictim);
+            ++mTick;
+            while (!mOnTheirWay.empty() && mOnTheirWay.front().mDue <= mTick) {
+                require(mVictim->getAcknowledgements().acknowledge(mOnTheirWay.front().mTimestamp),
+                        "the push was not followed by a request to acknowledge");
+                if (mTakesKnockback)
+                    mClient.mVelocity = mOnTheirWay.front().mMotion;
+                mOnTheirWay.pop_front();
+            }
+            mClient.move(mForward);
+            mInstant.move(mForward);
+            PlayerAuthInputPacket input;
+            input.mTick = mTick;
+            input.mPosition = Vector3f(mClient.mFeet.x, mClient.mFeet.y + 1.62f, mClient.mFeet.z);
+            input.mMotionY = mForward;
+            require(mVictim->getMovementInputs().enqueue(input), "an input was refused");
+            MovementInputProbe::step(mOwner, *mVictim, mTick);
+            require(distance(mVictim->getPosition(), mClient.mFeet) < 0.001f,
+                    "the victim is not where its client says");
+        }
+    };
+
+    // seen flying off in the tick of the hit, on the way it would take without ping, until its client has caught up
+    void fliesOffAtOnce() {
+        for (const int64_t delay: {2, 4, 8}) {
+            Arena arena(true);
+            arena.mDelay = delay;
+            for (int32_t tick = 0; tick < 5; ++tick)
+                arena.tick();
+
+            const Vector3f start = arena.mVictim->getPosition();
+            arena.push(1.0f, 0.0f);
+            const std::string late = " with an answer " + std::to_string(delay) + " ticks late";
+            for (int32_t tick = 0; tick < 60; ++tick) {
+                Client expected = arena.mInstant;
+                expected.move(0.0f);
+                arena.tick();
+                if (tick == 0)
+                    require(arena.mVictim->getShownPosition().x > start.x + 0.35f
+                                    && distance(arena.mVictim->getPosition(), start) < 0.001f,
+                            "the others did not see the push at once" + late);
+                if (tick < 8)
+                    require(distance(arena.mVictim->getShownPosition(), expected.mFeet) < 0.1f,
+                            "the push shown is not the one the client makes" + late);
+            }
+            require(!arena.mVictim->getPredictedKnockback().isActive(), "the prediction never ended" + late);
+            require(distance(arena.mVictim->getShownPosition(), arena.mClient.mFeet) < 0.001f,
+                    "the player was left away from its real place" + late);
+        }
+    }
+
+    // a wrong guess slides back: a client that ignores the push, or that was walking against it
+    void wrongGuessesSlideBack() {
+        for (const bool ignores: {true, false}) {
+            Arena arena(true);
+            arena.mTakesKnockback = !ignores;
+            arena.mForward = ignores ? 0.0f : 1.0f;
+            for (int32_t tick = 0; tick < 10; ++tick)
+                arena.tick();
+
+            arena.push(0.0f, -1.0f);
+            arena.tick();
+            Vector3f previous = arena.mVictim->getShownPosition();
+            for (int32_t tick = 0; tick < 60; ++tick) {
+                arena.tick();
+                const Vector3f shown = arena.mVictim->getShownPosition();
+                require(distance(shown, previous) < 0.8f, "the shown player jumped");
+                previous = shown;
+            }
+            require(!arena.mVictim->getPredictedKnockback().isActive()
+                            && distance(previous, arena.mClient.mFeet) < 0.001f,
+                    "a wrong guess was never made up for");
+        }
+    }
+
+    // a combo: the second hit lands on the player the attacker sees, and pushes it on from there
+    void hitsFollowWhatTheAttackerSees() {
+        Arena arena(true);
+        arena.mDelay = 9;
+        for (int32_t tick = 0; tick < 3; ++tick)
+            arena.tick();
+        arena.push(1.0f, 0.0f);
+        for (int32_t tick = 0; tick < 7; ++tick)
+            arena.tick();
+
+        ServerPlayer &attacker = *arena.mAttacker;
+        ServerPlayer &victim = *arena.mVictim;
+        const Vector3f shown = victim.getShownPosition();
+        require(shown.x > victim.getPosition().x + 1.2f, "the victim is not shown away from its real place");
+
+        // so close that the real place is well off its look
+        attacker.setPosition(Vector3f(shown.x, FLOOR_Y, shown.z - 1.5f));
+        attacker.setRotation(Vector3f(0.0f, 180.0f, 180.0f));
+        require(!attacker.attackActor(arena.mOwner, victim.getRuntimeId(), true), "a player looking away hit");
+        attacker.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        const float health = victim.getHealth();
+        require(attacker.attackActor(arena.mOwner, victim.getRuntimeId(), true) && victim.getHealth() < health,
+                "a hit on the player the attacker sees was refused");
+        require(victim.getMotion().z > 0.3f, "the hit did not push away from the attacker as it sees the victim");
+    }
+
+    void teleportsEndIt() {
+        Arena arena(true);
+        arena.tick();
+        arena.push(1.0f, 0.0f);
+        arena.tick();
+        require(arena.mVictim->getPredictedKnockback().isActive(), "the push was not predicted");
+        arena.mVictim->teleport(arena.mOwner, Vector3f(8.5f, FLOOR_Y, 8.5f));
+        require(!arena.mVictim->getPredictedKnockback().isActive()
+                        && distance(arena.mVictim->getShownPosition(), Vector3f(8.5f, FLOOR_Y, 8.5f)) < 0.001f,
+                "a teleported player is still shown on the way of a push");
+    }
+
+    void offByDefault() {
+        PropertiesSettings defaults;
+        require(!defaults.getPredictedKnockback(), "the experiment is on by default");
+
+        Arena arena(false);
+        arena.tick();
+        arena.push(1.0f, 0.0f);
+        arena.tick();
+        require(!arena.mVictim->getPredictedKnockback().isActive()
+                        && distance(arena.mVictim->getShownPosition(), arena.mVictim->getPosition()) == 0.0f,
+                "a push was predicted with the setting off");
+    }
+}
+
+int main() {
+    const std::filesystem::path originalRoot = ServerPaths::getRoot();
+    const std::filesystem::path directory =
+            std::filesystem::temp_directory_path()
+            / ("falcon-knockback-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
+    try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
+        EntityDefinitions::initialize();
+        fliesOffAtOnce();
+        wrongGuessesSlideBack();
+        hitsFollowWhatTheAttackerSees();
+        teleportsEndIt();
+        offByDefault();
+        std::cout << "predicted knockback checks passed\n";
+    } catch (const std::exception &error) {
+        std::cout << error.what() << '\n';
+        result = 1;
+    }
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
+}

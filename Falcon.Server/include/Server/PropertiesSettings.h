@@ -373,6 +373,10 @@ public:
         return getBool("server-authoritative-dismount-strict");
     }
 
+    bool getPredictedKnockback() const {
+        return mPredictedKnockback;
+    }
+
     float getPlayerMovementActionDirectionThreshold() const {
         return mPlayerMovementActionDirectionThreshold;
     }
@@ -423,6 +427,7 @@ private:
     int mPlayerTickThrottledInputBatchSize;
     int mPlayerTickThrottledMaxTickCredits;
     bool mMovementSimulation = false;
+    bool mPredictedKnockback = false;
     bool mServerAuthoritativeMovementStrict = false;
     std::unordered_map<std::string, std::string> mProperties;
     std::vector<std::string> mInvalid;

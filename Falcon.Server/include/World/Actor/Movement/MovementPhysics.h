@@ -33,6 +33,12 @@ namespace MovementPhysics {
 
     const Block *blockAt(const BlockView &blocks, float x, float y, float z);
 
+    // how much a step on it slips, the default over nothing
+    float blockFriction(const Block *ground);
+
+    // webs, bushes and powder snow the box is in: what they leave of the velocity
+    bool stuckMultiplier(const BlockView &blocks, const Actor &actor, const AxisAlignedBB &box, Vector3f &multiplier);
+
     // honey in or under the feet shortens a jump
     float jumpFactor(const BlockView &blocks, const Vector3f &feet);
 
