@@ -13,6 +13,7 @@
 #include <memory_resource>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -82,8 +83,9 @@ void OverworldFeatureBuilder::apply(Level &level, LevelChunk &chunk, const Overw
 
     const std::set<int32_t> biomes = collectBiomesInChunk(chunk);
 
-    std::unordered_set<std::string> seenIdentifiers;
-    std::vector<BiomeFeatureEntry> sortedFeatures;
+    // the biome registry owns these entries throughout decoration
+    std::unordered_set<std::string_view> seenIdentifiers;
+    std::vector<const BiomeFeatureEntry *> sortedFeatures;
 
     for (int32_t biomeId: biomes) {
         const std::vector<BiomeFeatureEntry> *features = BiomeChunkGenDataRegistry::getConsolidatedFeatures(biomeId);
@@ -97,13 +99,13 @@ void OverworldFeatureBuilder::apply(Level &level, LevelChunk &chunk, const Overw
             if (!seenIdentifiers.insert(feature.mIdentifier).second)
                 continue;
 
-            sortedFeatures.push_back(feature);
+            sortedFeatures.push_back(&feature);
         }
     }
 
     std::stable_sort(sortedFeatures.begin(), sortedFeatures.end(),
-                     [](const BiomeFeatureEntry &left, const BiomeFeatureEntry &right) {
-                         return left.mEvalOrder < right.mEvalOrder;
+                     [](const BiomeFeatureEntry *left, const BiomeFeatureEntry *right) {
+                         return left->mEvalOrder < right->mEvalOrder;
                      });
 
     GeneratorRoot root(level);
@@ -112,7 +114,8 @@ void OverworldFeatureBuilder::apply(Level &level, LevelChunk &chunk, const Overw
     ChunkGenerateContext context(level, chunk);
 
     const auto place = [&](bool early) {
-        for (const BiomeFeatureEntry &data: sortedFeatures) {
+        for (const BiomeFeatureEntry *entry: sortedFeatures) {
+            const BiomeFeatureEntry &data = *entry;
             if (beforeUnderground(data) != early)
                 continue;
 
