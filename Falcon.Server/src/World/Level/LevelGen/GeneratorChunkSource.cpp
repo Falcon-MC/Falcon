@@ -22,10 +22,39 @@ namespace {
                < std::make_tuple(TerrainCache::decorationClass(bx, bz), bx, bz);
     }
 
+    void sortWrites(std::vector<ChunkWrite> &log) {
+        if (log.size() < 256) {
+            std::stable_sort(log.begin(), log.end(),
+                             [](const ChunkWrite &a, const ChunkWrite &b) { return a.mIndex < b.mIndex; });
+            return;
+        }
+
+        // two stable passes cover x, z, height and layer, preserving the order at each position
+        std::array<size_t, 512> low{};
+        std::array<size_t, 512> high{};
+        for (const ChunkWrite &write: log) {
+            ++low[write.mIndex & 511];
+            ++high[write.mIndex >> 9];
+        }
+        size_t firstLow = 0;
+        size_t firstHigh = 0;
+        for (size_t i = 0; i < low.size(); ++i) {
+            firstLow += low[i];
+            firstHigh += high[i];
+            low[i] = firstLow - low[i];
+            high[i] = firstHigh - high[i];
+        }
+        thread_local std::vector<ChunkWrite> scratch;
+        scratch.resize(log.size());
+        for (const ChunkWrite &write: log)
+            scratch[low[write.mIndex & 511]++] = write;
+        for (const ChunkWrite &write: scratch)
+            log[high[write.mIndex >> 9]++] = write;
+    }
+
     // first before and last after of each block, in index order; a block put back as it was is no change
     void addNetWrites(ChunkDecoration &decoration, size_t slot, std::vector<ChunkWrite> &log) {
-        std::stable_sort(log.begin(), log.end(),
-                         [](const ChunkWrite &a, const ChunkWrite &b) { return a.mIndex < b.mIndex; });
+        sortWrites(log);
         for (size_t first = 0; first < log.size();) {
             size_t last = first;
             while (last + 1 < log.size() && log[last + 1].mIndex == log[first].mIndex)
