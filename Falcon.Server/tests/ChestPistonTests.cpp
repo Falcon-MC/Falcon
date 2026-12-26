@@ -56,10 +56,10 @@ namespace {
         }
 
         void step() {
+            PistonSystem::tick(mOwner, mLevel);
             RedstoneSystem::tickCircuit(mOwner, mLevel);
             mLevel.tickBlockUpdates();
             RedstoneSystem::tick(mOwner, mLevel);
-            PistonSystem::tick(mOwner, mLevel);
         }
     };
 

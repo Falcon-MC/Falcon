@@ -1,4 +1,9 @@
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/ItemDefinition.h"
+#include "Protocol/Types/StartGameTypes.h"
+#include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/BaseRailBlock.h"
 #include "World/Level/Block/Block.h"
@@ -15,6 +20,7 @@
 
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,10 +72,10 @@ namespace {
         }
 
         void step() {
+            PistonSystem::tick(mOwner, mLevel);
             RedstoneSystem::tickCircuit(mOwner, mLevel);
             mLevel.tickBlockUpdates();
             RedstoneSystem::tick(mOwner, mLevel);
-            PistonSystem::tick(mOwner, mLevel);
         }
 
         void run(int ticks) {
@@ -674,6 +680,70 @@ namespace {
         }
     }
 
+    // the arm is out at once and the block lands two ticks later
+    void pistonTakesTwoTicks() {
+        PistonLine line(true);
+        const Vector3i stone = east(line.mPiston, 1);
+        const Vector3i pushed = east(line.mPiston, 2);
+        line.mFixture.set(stone, line.mFixture.block("minecraft:stone"));
+        line.mFixture.set(Vector3i(0, line.mPiston.y, line.mPiston.z), line.mFixture.block("minecraft:redstone_block"));
+        const auto isStone = [&](const Vector3i &at) { return line.mFixture.at(at).mName == "minecraft:stone"; };
+        require(line.mFixture.within(10, [&] { return line.extended(); }) > 0, "a powered piston did not extend");
+        require(line.mFixture.within(6, [&] { return isStone(pushed); }) == 2, "a push did not take two ticks");
+
+        line.mFixture.set(Vector3i(0, line.mPiston.y, line.mPiston.z), BlockState(BlockNames::AIR));
+        require(line.mFixture.within(10, [&] { return !line.extended(); }) > 0, "a piston without power stayed out");
+        require(line.mFixture.within(6, [&] { return isStone(stone); }) == 2, "a pull did not take two ticks");
+    }
+
+    // two pistons face each other around a block with one free cell: the first to move takes it
+    void pistonsShareACell() {
+        PistonLine line(false);
+        const Vector3i cell = east(line.mPiston, 2);
+        const Vector3i other = east(line.mPiston, 3);
+        line.mFixture.set(east(line.mPiston, 1), line.mFixture.block("minecraft:stone"));
+        BlockState facing = line.mFixture.block("minecraft:piston");
+        facing.mStates.putInt("facing_direction", 5);
+        line.mFixture.set(other, facing);
+        line.mFixture.set(east(other, 1), line.mFixture.block("minecraft:redstone_block"));
+        line.power(true);
+        const bool first = line.extended();
+        const bool second = PistonSystem::isExtended(line.mFixture.mLevel, other, line.mFixture.at(other));
+        require(first != second, "two pistons put their arm and a block in the same cell");
+        require(line.mFixture.at(first ? cell : east(line.mPiston, 1)).mName == "minecraft:stone",
+                "the block between two pistons was lost");
+    }
+
+    size_t droppedPistons(ServerNetworkHandler &owner) {
+        size_t count = 0;
+        for (const std::unique_ptr<ItemActor> &dropped: owner.getItemEntities())
+            count += !dropped->isRemoved() && !dropped->getItem().isAir()
+                     && dropped->getItem().mDefinition->getIdentifier() == "minecraft:piston";
+        return count;
+    }
+
+    // the arm and its piston break together; the piston drops, except for a player in creative
+    void brokenArmTakesItsPiston() {
+        for (const bool creative: {false, true}) {
+            PistonLine line(false);
+            line.power(true);
+            ServerNetworkHandler &owner = line.mFixture.mOwner;
+            Level &level = line.mFixture.mLevel;
+            const Vector3i arm = east(line.mPiston, 1);
+            const BlockState state = line.mFixture.at(arm);
+            require(PistonSystem::isArmCollision(state.mName), "the piston has no arm");
+            ServerPlayer player(NetworkIdentifier(), 9201);
+            player.setGameType((int32_t) (creative ? GameType::Creative : GameType::Survival));
+            VanillaBlocks::fromState(state)->onPlayerWillDestroy(owner, player, level, arm, state);
+            BlockActionHandler::destroyBlock(owner, level, arm, state, !creative, ItemStack::air());
+            require(line.mFixture.at(arm).mName == BlockNames::AIR
+                            && line.mFixture.at(line.mPiston).mName == BlockNames::AIR,
+                    "a piston stayed after its arm was broken");
+            require(droppedPistons(owner) == (creative ? 0u : 1u),
+                    "a broken arm did not drop its piston once, or dropped it in creative");
+        }
+    }
+
     // no quasi-connectivity: power above and beside a piston's top does nothing
     void pistonNoQuasiConnectivity() {
         Fixture fixture;
@@ -715,6 +785,9 @@ int main() {
         railSlopeConnection();
         pistonMovableTable();
         pistonMoves();
+        pistonTakesTwoTicks();
+        pistonsShareACell();
+        brokenArmTakesItsPiston();
         std::cout << "circuit checks passed\n";
         return 0;
     } catch (const std::exception &error) {

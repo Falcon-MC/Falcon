@@ -1229,10 +1229,10 @@ void ServerNetworkHandler::tick(bool paused) {
 
     mProfiler.beginSection(ProfilerSection::Redstone);
     for (Level *level: levels) {
+        PistonSystem::tick(*this, *level);
         RedstoneSystem::tickCircuit(*this, *level);
         level->tickBlockUpdates();
         RedstoneSystem::tick(*this, *level);
-        PistonSystem::tick(*this, *level);
         CommandBlockSystem::tickCommandBlocks(*this, *level);
         getWorldOf(*level).getStructureBlocks().tick(*this, *level);
     }

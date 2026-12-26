@@ -658,6 +658,8 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         level.setBlock(pistonAt, vanilla("minecraft:piston"), false);
         level.setBlock(Vector3i(26, 101, 5), vanilla("minecraft:redstone_block"), false);
         settleCircuit(owner, level);
+        for (int tick = 0; tick < 2; ++tick)
+            PistonSystem::tick(owner, level);
 
         // a wire between two hooks facing each other, tripped by the player standing on it
         BlockState eastHook = vanilla("minecraft:tripwire_hook");

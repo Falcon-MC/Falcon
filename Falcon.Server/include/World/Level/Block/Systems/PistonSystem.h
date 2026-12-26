@@ -32,9 +32,11 @@ public:
     static bool isGettingPower(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                const BlockState &state);
 
+    // the piston answers its new power two ticks later
     static void onRedstoneUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                  const BlockState &state);
 
+    // before the circuit's own tick: the pistons see the power of its last evaluation
     static void tick(ServerNetworkHandler &owner, Level &level);
 
     static bool isMovingNear(const Level &level, const AxisAlignedBB &area);
@@ -60,8 +62,8 @@ public:
     static bool canSticksBlock(const BlockState &state);
 
 private:
-    static bool _checkState(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                            const BlockState &state, bool powered);
+    static void _checkState(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                            const BlockState &state);
 
     static bool _doMove(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                         bool extending);

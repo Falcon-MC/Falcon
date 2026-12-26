@@ -65,10 +65,10 @@ namespace {
         }
 
         void step() {
+            PistonSystem::tick(mOwner, mLevel);
             RedstoneSystem::tickCircuit(mOwner, mLevel);
             mLevel.tickBlockUpdates();
             RedstoneSystem::tick(mOwner, mLevel);
-            PistonSystem::tick(mOwner, mLevel);
         }
 
         // the tick it lit on, counted from 1; 0 when it stayed dark
@@ -138,7 +138,7 @@ namespace {
         fixture.mLevel.setBlock(Vector3i(7, 64, 2), fixture.block("minecraft:redstone_block"), false);
         PistonSystem::onRedstoneUpdate(fixture.mOwner, fixture.mLevel, piston,
                                        fixture.mLevel.getBlockState(piston.x, piston.y, piston.z));
-        require(fixture.litWithin(watcher, 6) != 0, "a block pushed in front of an observer did not light it");
+        require(fixture.litWithin(watcher, 8) != 0, "a block pushed in front of an observer did not light it");
         fixture.settle();
 
         // the same piston pushes an observer along: it lights at once on landing

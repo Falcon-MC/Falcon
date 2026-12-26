@@ -138,6 +138,8 @@ namespace {
         MobActor &villager = arena.adult(Vector3f(-4.5f, 65.0f, -4.5f));
         arena.mLevel->setBlockState(piston.x + 1, piston.y, piston.z, BlockState("minecraft:redstone_block"));
         settleCircuit(arena.mOwner, *arena.mLevel);
+        for (int tick = 0; tick < 2; ++tick)
+            PistonSystem::tick(arena.mOwner, *arena.mLevel);
         require(villager.getPosition().y == 66.0f, "the extending piston did not push the villager up");
     }
 

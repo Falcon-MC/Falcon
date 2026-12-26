@@ -552,6 +552,8 @@ namespace {
             fixture.set(8, 101, 8, "minecraft:stone");
             fixture.mLevel.setBlockState(9, 100, 8, block("minecraft:redstone_block"));
             settleCircuit(fixture.mOwner, fixture.mLevel);
+            for (int tick = 0; tick < 2; ++tick)
+                PistonSystem::tick(fixture.mOwner, fixture.mLevel);
             // the arm takes the source at once, the pushed block waits for it at its destination
             require(fixture.at(8, 102, 8) == "minecraft:air" && PistonSystem::isMovingInto(fixture.mLevel, {8, 102, 8}),
                     "a pushed block did not wait for the arm");

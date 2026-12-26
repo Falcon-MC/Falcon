@@ -52,12 +52,24 @@ namespace {
     // per level: worlds share dimension ids
     std::unordered_map<const Level *, std::vector<PendingMove>> gPendingMoves;
 
-    // the pistons whose power asks for a move they could not make yet: blocked, cancelled or still moving. The
-    // circuit sends a steady strength only once, so each tick looks at them again
-    std::unordered_map<const Level *, std::map<int64_t, Vector3i>> gWaiting;
+    // a piston looks at its power on the tick of the next evaluation of the circuit, just before it
+    const int POWER_DELAY_TICKS = 2;
+
+    struct WaitingPiston {
+        Vector3i mPosition;
+        int mTicks = POWER_DELAY_TICKS;
+    };
+
+    // the pistons whose power changed, or asks for a move they could not make yet: blocked, cancelled or still
+    // moving. The circuit sends a steady strength only once, so they look at it again
+    std::unordered_map<const Level *, std::map<int64_t, WaitingPiston>> gWaiting;
 
     int64_t waitKey(const Vector3i &position) {
         return ((int64_t) position.x << 38) ^ ((int64_t) (position.z & 0x3FFFFFF) << 12) ^ (int64_t) (position.y & 0xFFF);
+    }
+
+    void waitForTurn(const Level &level, const Vector3i &position) {
+        gWaiting[&level].try_emplace(waitKey(position), WaitingPiston{position});
     }
 
     BlockState stateAt(Level &level, const Vector3i &position) {
@@ -165,6 +177,10 @@ namespace {
         bool walk(const Vector3i &position, int branch) {
             if (contains(mToMove, position))
                 return true;
+
+            // a block another piston moves here already holds the cell, still empty to the eye
+            if (PistonSystem::isMovingInto(mLevel, position))
+                return branch != mDirection;
 
             const BlockState state = stateAt(mLevel, position);
             if (isAir(state) || (mHasFreed && position == mFreed))
@@ -283,7 +299,9 @@ bool PistonSystem::isGettingPower(ServerNetworkHandler &owner, Level &level, con
 
 void PistonSystem::onRedstoneUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                     const BlockState &state) {
-    _checkState(owner, level, position, state, isGettingPower(owner, level, position, state));
+    (void) owner;
+    (void) state;
+    waitForTurn(level, position);
 }
 
 void PistonSystem::onBlockBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -296,25 +314,15 @@ void PistonSystem::onBlockBroken(ServerNetworkHandler &owner, Level &level, cons
         level.setBlock(armPosition, BlockState(AIR), false);
 }
 
-bool PistonSystem::_checkState(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                               const BlockState &state, bool powered) {
-    const bool extended = isExtended(level, position, state);
+void PistonSystem::_checkState(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                               const BlockState &state) {
+    const bool powered = isGettingPower(owner, level, position, state);
     const PistonArmBlockActor *arm = level.getBlockActors().find<PistonArmBlockActor>(position);
     const bool moving = arm != nullptr && arm->isMoving();
-    if (powered == extended && !moving) {
-        const auto found = gWaiting.find(&level);
-        if (found != gWaiting.end())
-            found->second.erase(waitKey(position));
-        return false;
-    }
-    if (!moving && _doMove(owner, level, position, state, powered)) {
-        const auto found = gWaiting.find(&level);
-        if (found != gWaiting.end())
-            found->second.erase(waitKey(position));
-        return true;
-    }
-    gWaiting[&level][waitKey(position)] = position;
-    return false;
+    if (!moving && powered == isExtended(level, position, state))
+        return;
+    if (moving || !_doMove(owner, level, position, state, powered))
+        waitForTurn(level, position);
 }
 
 namespace {
@@ -468,17 +476,22 @@ namespace {
 
 void PistonSystem::tick(ServerNetworkHandler &owner, Level &level) {
     const auto waiting = gWaiting.find(&level);
-    if (waiting != gWaiting.end() && !waiting->second.empty()) {
-        std::vector<Vector3i> positions;
-        for (const auto &entry: waiting->second)
-            positions.push_back(entry.second);
-        waiting->second.clear();
-        for (const Vector3i &position: positions) {
+    if (waiting != gWaiting.end()) {
+        std::vector<Vector3i> due;
+        for (auto it = waiting->second.begin(); it != waiting->second.end();) {
+            if (--it->second.mTicks > 0) {
+                ++it;
+                continue;
+            }
+            due.push_back(it->second.mPosition);
+            it = waiting->second.erase(it);
+        }
+        for (const Vector3i &position: due) {
             if (!level.isChunkResident(position.x >> 4, position.z >> 4))
                 continue;
             const BlockState state = stateAt(level, position);
             if (isPiston(state.mName))
-                _checkState(owner, level, position, state, isGettingPower(owner, level, position, state));
+                _checkState(owner, level, position, state);
         }
     }
 
@@ -491,12 +504,11 @@ void PistonSystem::tick(ServerNetworkHandler &owner, Level &level) {
 
     for (PendingMove &move: pending) {
         PistonArmBlockActor *arm = level.getBlockActors().find<PistonArmBlockActor>(move.mPiston);
+        // two ticks of movement, which the client draws by itself, then the blocks land on the third
         if (arm != nullptr) {
-            arm->advance();
-
             const bool done = arm->isExtending() ? arm->getProgress() >= 1.0f : arm->getProgress() <= 0.0f;
             if (!done) {
-                BlockActionHandler::broadcastBlockActorData(owner, level, *arm);
+                arm->advance();
                 gPendingMoves[&level].push_back(std::move(move));
                 continue;
             }
