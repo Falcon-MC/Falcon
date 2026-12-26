@@ -381,6 +381,10 @@ public:
         return mPredictedKnockback;
     }
 
+    int getPredictedKnockbackMaxPing() const {
+        return mPredictedKnockbackMaxPing;
+    }
+
     float getPlayerMovementActionDirectionThreshold() const {
         return mPlayerMovementActionDirectionThreshold;
     }
@@ -434,6 +438,7 @@ private:
     int mPlayerTickThrottledMaxTickCredits;
     bool mMovementSimulation = false;
     bool mPredictedKnockback = false;
+    int mPredictedKnockbackMaxPing = 500;
     bool mServerAuthoritativeMovementStrict = false;
     std::vector<std::string> mDisabledCommands;
     std::unordered_map<std::string, std::string> mProperties;

@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Protocol/Types/StartGameTypes.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
@@ -34,6 +35,7 @@ public:
 
 namespace {
     const float FLOOR_Y = 100.0f;
+    const int32_t LIQUID_DEPTH = 8;
 
     void require(bool condition, const std::string &message) {
         if (!condition)
@@ -44,13 +46,35 @@ namespace {
         return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
     }
 
+    enum class Around { Air, Water, Lava };
+
     // the walk and the fall of a client over a stone floor, written apart from the server's
     struct Client {
         Vector3f mFeet = Vector3f(0.5f, FLOOR_Y, 0.5f);
         Vector3f mVelocity;
         bool mGrounded = true;
+        Around mAround = Around::Air;
+
+        // under a still liquid, no key held
+        void drift() {
+            const bool water = mAround == Around::Water;
+            const float drag = water ? 0.8f : 0.5f;
+            mFeet = Vector3f(mFeet.x + mVelocity.x, mFeet.y + mVelocity.y, mFeet.z + mVelocity.z);
+            mGrounded = false;
+            if (mFeet.y <= FLOOR_Y) {
+                mFeet.y = FLOOR_Y;
+                mGrounded = mVelocity.y <= 0.0f;
+                mVelocity.y = 0.0f;
+            }
+            mVelocity = Vector3f(mVelocity.x * drag, mVelocity.y * drag - (water ? 0.005f : 0.02f),
+                                 mVelocity.z * drag);
+        }
 
         void move(float forward) {
+            if (mAround != Around::Air) {
+                drift();
+                return;
+            }
             const float friction = mGrounded ? 0.91f * 0.6f : 0.91f;
             mVelocity.z += forward * 0.98f * (mGrounded ? 0.1f : 0.02f);
             mFeet = Vector3f(mFeet.x + mVelocity.x, mFeet.y + mVelocity.y, mFeet.z + mVelocity.z);
@@ -85,7 +109,8 @@ namespace {
         };
         std::deque<OnItsWay> mOnTheirWay;
 
-        explicit Arena(bool predicted) {
+        explicit Arena(bool predicted, Around around = Around::Air) {
+            mClient.mAround = mInstant.mAround = around;
             PropertiesSettings settings;
             settings.setProperty("experimental-predicted-knockback", predicted ? "true" : "false");
             mOwner.setProperties(settings);
@@ -98,6 +123,8 @@ namespace {
                         for (int32_t z = 0; z < 16; ++z)
                             chunk.setBlock(x, (int32_t) FLOOR_Y - 1, z, VanillaBlocks::STONE().toBlockState());
                     }
+                    if (around != Around::Air)
+                        flood(chunk, around == Around::Water ? VanillaBlocks::WATER() : VanillaBlocks::LAVA());
                     chunk.setPopulated(true);
                 }
             }
@@ -115,6 +142,18 @@ namespace {
             });
             mVictim = &player(7001, mClient.mFeet);
             mAttacker = &player(7002, Vector3f(-1.5f, FLOOR_Y, 0.5f));
+            // the lava must not end the push
+            if (around == Around::Lava)
+                mVictim->setGameType((int32_t) GameType::Creative);
+        }
+
+        static void flood(LevelChunk &chunk, const Block &liquid) {
+            for (int32_t x = 0; x < 16; ++x) {
+                for (int32_t z = 0; z < 16; ++z) {
+                    for (int32_t y = 0; y < LIQUID_DEPTH; ++y)
+                        chunk.setBlock(x, (int32_t) FLOOR_Y + y, z, liquid.toBlockState());
+                }
+            }
         }
 
         ~Arena() {
@@ -198,6 +237,32 @@ namespace {
         }
     }
 
+    // the drag of the liquid, not the one of the air
+    void liquidsSlowThePush() {
+        for (const Around around: {Around::Water, Around::Lava}) {
+            Arena arena(true, around);
+            for (int32_t tick = 0; tick < 5; ++tick)
+                arena.tick();
+
+            const std::string where = around == Around::Water ? " in water" : " in lava";
+            const Vector3f start = arena.mVictim->getPosition();
+            arena.push(1.0f, 0.0f);
+            for (int32_t tick = 0; tick < 60; ++tick) {
+                Client expected = arena.mInstant;
+                expected.move(0.0f);
+                arena.tick();
+                if (tick == 0)
+                    require(arena.mVictim->getShownPosition().x > start.x + 0.2f
+                                    && distance(arena.mVictim->getPosition(), start) < 0.05f,
+                            "the others did not see the push at once" + where);
+                if (tick < 8)
+                    require(distance(arena.mVictim->getShownPosition(), expected.mFeet) < 0.1f,
+                            "the push shown is not the one the client makes" + where);
+            }
+            require(!arena.mVictim->getPredictedKnockback().isActive(), "the prediction never ended" + where);
+        }
+    }
+
     // a wrong guess slides back: a client that ignores the push, or that was walking against it
     void wrongGuessesSlideBack() {
         for (const bool ignores: {true, false}) {
@@ -262,16 +327,22 @@ namespace {
 
     void onlyWhereItHelps() {
         PredictedKnockback still;
+        PropertiesSettings settings;
+        const int maxPing = settings.getPredictedKnockbackMaxPing();
         for (const int ping: {-1, 50, 200, 500})
-            require(still.helpsAtPing(ping), "no prediction at a ping of " + std::to_string(ping));
+            require(still.helpsAtPing(ping, maxPing), "no prediction at a ping of " + std::to_string(ping));
         for (const int ping: {0, 49, 501, 2000})
-            require(!still.helpsAtPing(ping), "a prediction at a ping of " + std::to_string(ping));
+            require(!still.helpsAtPing(ping, maxPing), "a prediction at a ping of " + std::to_string(ping));
+
+        settings.setProperty("experimental-predicted-knockback-max-ping", "300");
+        require(settings.getPredictedKnockbackMaxPing() == 300, "the longest ping is not read from the settings");
 
         Arena arena(true);
         arena.tick();
         arena.push(1.0f, 0.0f);
         const PredictedKnockback &pushed = arena.mVictim->getPredictedKnockback();
-        require(pushed.helpsAtPing(49) && !pushed.helpsAtPing(501), "a second hit is judged as the first one");
+        require(pushed.helpsAtPing(49, maxPing) && !pushed.helpsAtPing(501, maxPing),
+                "a second hit is judged as the first one");
     }
 
     void offByDefault() {
@@ -299,6 +370,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         fliesOffAtOnce();
+        liquidsSlowThePush();
         wrongGuessesSlideBack();
         hitsFollowWhatTheAttackerSees();
         teleportsEndIt();

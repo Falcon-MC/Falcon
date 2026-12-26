@@ -452,7 +452,7 @@ bool ServerPlayer::_canReach(ServerNetworkHandler &owner, const ServerPlayer &vi
 
 void ServerPlayer::predictKnockback(ServerNetworkHandler &owner) {
     const int ping = owner.getNetworkHandler().getAveragePing(getNetworkIdentifier());
-    if (isSimulated() || !mPredictedKnockback.helpsAtPing(ping))
+    if (isSimulated() || !mPredictedKnockback.helpsAtPing(ping, owner.getProperties().getPredictedKnockbackMaxPing()))
         return;
 
     const uint32_t push = mPredictedKnockback.push(*this, getMotion());

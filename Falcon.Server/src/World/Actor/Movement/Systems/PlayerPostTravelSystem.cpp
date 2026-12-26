@@ -31,6 +31,11 @@ namespace MovementPhysics {
 }
 
 void PlayerPostTravelSystem::tick(PlayerMovementContext &context) {
+    slowOnBlocks(context);
+    context.player.setJumpDelay(context.state.jumpDelay);
+}
+
+void PlayerPostTravelSystem::slowOnBlocks(PlayerMovementContext &context) {
     auto &state = context.state;
     auto &abilities = context.abilities;
     auto &travel = context.travel;
@@ -45,6 +50,4 @@ void PlayerPostTravelSystem::tick(PlayerMovementContext &context) {
 
     if (!abilities.spectator && !context.waterTravel.active)
         slideAlongHoney(context.blocks, travel.box, state.velocity);
-
-    context.player.setJumpDelay(state.jumpDelay);
 }

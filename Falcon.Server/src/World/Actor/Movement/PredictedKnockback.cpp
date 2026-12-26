@@ -2,24 +2,15 @@
 
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Server/PropertiesSettings.h"
 #include "World/Actor/ActorFlags.h"
-#include "World/Actor/Component/DepenetrationComponent.h"
-#include "World/Actor/MobEffect.h"
-#include "World/Actor/Movement/BlockCollisionEngine.h"
-#include "World/Actor/Movement/MovementPhysics.h"
-#include "World/Actor/Movement/PlayerMovementSimulator.h"
+#include "World/Actor/Movement/PlayerMovementReplay.h"
 #include "World/Actor/Player/ServerPlayer.h"
-#include "World/Level/Block/Block.h"
-#include "World/Level/Block/BlockView.h"
-#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
-#include "World/Level/Level.h"
-
-#include <cmath>
-
-using namespace MovementPhysics;
 
 namespace {
     constexpr int TICK_MILLISECONDS = 50;
+    // an input waits for its turn on the server, on top of the ping
+    constexpr int64_t QUEUED_TICKS = 2;
     // of a wrong guess, what is left after each tick: the shown player slides to its real path, never jumps to it
     const float ERROR_KEPT = 0.7f;
     const float SETTLED_DISTANCE_SQUARED = 0.02f * 0.02f;
@@ -41,22 +32,10 @@ namespace {
     float lengthSquared(const Vector3f &vector) {
         return vector.x * vector.x + vector.y * vector.y + vector.z * vector.z;
     }
-
-    const Block *groundUnder(const BlockView &blocks, const Vector3f &feet) {
-        return blockAt(blocks, feet.x, feet.y - GROUND_PROBE_DEPTH, feet.z);
-    }
-
-    // levitation, slow falling or gravity, then the drag of the air
-    float fall(const ServerPlayer &player, float velocityY) {
-        if (const MobEffectInstance *levitation = player.getEffects().get(MobEffectId::Levitation))
-            return (velocityY * 0.8f + 0.01f * (float) levitation->level()) * GRAVITY_MULTIPLIER;
-        const bool slow = velocityY < 0.0f && player.hasEffect(MobEffectId::SlowFalling);
-        return (velocityY - (slow ? SLOW_FALLING_GRAVITY : GRAVITY)) * GRAVITY_MULTIPLIER;
-    }
 }
 
-bool PredictedKnockback::helpsAtPing(int ping) const {
-    if (ping > (int) MAX_LEAD_TICKS * TICK_MILLISECONDS)
+bool PredictedKnockback::helpsAtPing(int ping, int maxPing) const {
+    if (ping > maxPing)
         return false;
     return ping < 0 || ping >= TICK_MILLISECONDS || mActive;
 }
@@ -94,18 +73,9 @@ void PredictedKnockback::acknowledge(uint32_t number, int64_t lastReceivedInput)
     }
 }
 
-void PredictedKnockback::noteInput(const BlockView &blocks, const ServerPlayer &player,
+void PredictedKnockback::noteInput(ServerNetworkHandler &owner, ServerPlayer &player,
                                    const PlayerAuthInputPacket &packet, const Vector3f &from, bool wasOnGround) {
-    const float sideways = std::clamp(packet.mMotionX, -1.0f, 1.0f);
-    const float forward = std::clamp(packet.mMotionY, -1.0f, 1.0f);
-    const float length = std::sqrt(sideways * sideways + forward * forward);
-    const float scale = IMPULSE_SCALE / std::max(1.0f, length);
-    mHeld.mSideways = sideways * scale;
-    mHeld.mForward = forward * scale;
-    mHeld.mYaw = packet.mRotation.y;
-    mHeld.mSprinting = player.getFlags().get(ActorFlag::Sprinting) && forward > 0.0f && length >= SPRINT_INPUT_AXIS
-                       && std::fabs(sideways) <= SPRINT_INPUT_AXIS;
-    mHeld.mJumping = packet.hasInputFlag((int32_t) PlayerAuthInputData::Jumping);
+    mKeys = PlayerMovementReplay::keysOf(player, packet);
     if (!mActive)
         return;
 
@@ -116,9 +86,11 @@ void PredictedKnockback::noteInput(const BlockView &blocks, const ServerPlayer &
         mReportedVelocity = Vector3f();
         return;
     }
-    const float friction = AIR_FRICTION * (wasOnGround ? blockFriction(groundUnder(blocks, from)) : 1.0f);
-    mReportedVelocity = Vector3f(step.x * friction, fall(player, player.isOnGround() ? 0.0f : step.y),
-                                 step.z * friction);
+    PlayerMovementReplay::Body before;
+    before.mFeet = from;
+    before.mOnGround = wasOnGround;
+    PlayerMovementReplay replay(owner, player, mKeys, packet.mTick);
+    mReportedVelocity = replay.velocityAfter(before, player.getPosition(), player.isOnGround());
 }
 
 void PredictedKnockback::tick(ServerNetworkHandler &owner, ServerPlayer &player) {
@@ -148,7 +120,9 @@ void PredictedKnockback::tick(ServerNetworkHandler &owner, ServerPlayer &player)
         if (mPushes.size() > 1)
             reached = std::min(reached, mPushes[1].mStep);
     }
-    reached = std::clamp(reached, mStep - MAX_LEAD_TICKS, mStep);
+    const int maxPing = owner.getProperties().getPredictedKnockbackMaxPing();
+    const int64_t longestLead = maxPing / TICK_MILLISECONDS + QUEUED_TICKS;
+    reached = std::clamp(reached, mStep - longestLead, mStep);
 
     const bool allTaken = waiting == mPushes.size();
     if (!mGivingBack && allTaken
@@ -157,8 +131,9 @@ void PredictedKnockback::tick(ServerNetworkHandler &owner, ServerPlayer &player)
         mGiveBackTicks = 0;
     }
 
-    const BlockView blocks(owner.getLevelFor(player), player);
-    Body body{player.getPosition(), mReportedVelocity, player.isOnGround()};
+    PlayerMovementReplay replay(owner, player, mKeys, processed + 1);
+    PlayerMovementReplay::Body body{player.getPosition(), mReportedVelocity, player.isOnGround(),
+                                    player.getJumpDelay()};
     Vector3f moved = minus(body.mFeet, mReportedFeet);
     mReportedFeet = body.mFeet;
     for (int64_t step = reached; step < mStep; ++step) {
@@ -168,8 +143,7 @@ void PredictedKnockback::tick(ServerNetworkHandler &owner, ServerPlayer &player)
                 body.mVelocity = push.mMotion;
         }
         const Vector3f before = body.mFeet;
-        if (!_advance(blocks, player, body))
-            break;
+        replay.advance(body);
         moved = minus(body.mFeet, before);
     }
 
@@ -193,60 +167,6 @@ void PredictedKnockback::cancel() {
 bool PredictedKnockback::_canPredict(const ServerPlayer &player) {
     return !player.isDead() && !player.isRiding() && !player.isSleeping() && !player.isFlying()
            && !player.isSpectator() && !player.getFlags().get(ActorFlag::Gliding);
-}
-
-bool PredictedKnockback::_advance(const BlockView &blocks, const ServerPlayer &player, Body &body) const {
-    const LiquidContact liquid = LiquidBlocksFetch::at(blocks, body.mFeet);
-    if (liquid.water || liquid.lava)
-        return false;
-
-    float friction = AIR_FRICTION;
-    float acceleration = mHeld.mSprinting ? SPRINT_AIR_SPEED : WALK_AIR_SPEED;
-    if (body.mOnGround) {
-        const Block *ground = groundUnder(blocks, body.mFeet);
-        const float slip = blockFriction(ground);
-        const float multiplier = ground == nullptr ? 1.0f : ground->getAccelerationFrictionMultiplier();
-        friction *= slip;
-        acceleration = PlayerMovementSimulator::groundAcceleration(player, slip * multiplier * AIR_FRICTION,
-                                                                   mHeld.mSprinting);
-        if (mHeld.mJumping) {
-            body.mVelocity.y = std::max(JUMP_VELOCITY * jumpFactor(blocks, body.mFeet), body.mVelocity.y);
-            if (mHeld.mSprinting) {
-                body.mVelocity.x -= mojangSinDegrees(mHeld.mYaw) * 0.2f;
-                body.mVelocity.z += mojangCosDegrees(mHeld.mYaw) * 0.2f;
-            }
-        }
-    }
-    moveRelative(body.mVelocity, mHeld.mSideways, mHeld.mForward, acceleration, mHeld.mYaw);
-    const Block *inside = blockAt(blocks, body.mFeet.x, body.mFeet.y, body.mFeet.z);
-    if (inside != nullptr && inside->isClimbable())
-        body.mVelocity.y = std::max(body.mVelocity.y, -CLIMB_SPEED);
-
-    const AxisAlignedBB box = boxAt(body.mFeet, player.getPoseHeight());
-    Vector3f slowdown;
-    const bool stuck = stuckMultiplier(blocks, player, box, slowdown);
-    if (stuck)
-        body.mVelocity = Vector3f(body.mVelocity.x * slowdown.x, body.mVelocity.y * slowdown.y,
-                                  body.mVelocity.z * slowdown.z);
-
-    DepenetrationComponent recovery;
-    const BlockCollisionEngine::Result result = BlockCollisionEngine::move(
-            blocks, box, body.mVelocity, STEP_HEIGHT, body.mOnGround, false, false, false, recovery, &player);
-    body.mFeet = BlockCollisionEngine::feetOf(result.mBox);
-    body.mOnGround = result.mOnGround;
-    if (stuck)
-        body.mVelocity = Vector3f();
-    if (result.mCollidedX && !result.mKeepsHorizontalVelocity)
-        body.mVelocity.x = 0.0f;
-    if (result.mCollidedZ && !result.mKeepsHorizontalVelocity)
-        body.mVelocity.z = 0.0f;
-    if (result.mCollidedY)
-        body.mVelocity.y = 0.0f;
-
-    body.mVelocity.x *= friction;
-    body.mVelocity.y = fall(player, body.mVelocity.y);
-    body.mVelocity.z *= friction;
-    return true;
 }
 
 void PredictedKnockback::_remember(const Vector3f &shown) {
