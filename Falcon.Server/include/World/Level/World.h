@@ -32,6 +32,9 @@ public:
     bool open(const std::string &worldsDirectory, size_t workerThreads, const Level::PacketBroadcaster &broadcaster,
               ServerNetworkHandler *owner);
 
+    // reads chunks: the blocks and items of the packs must be registered first
+    void attachTickingAreas();
+
     void saveAll(bool wait = false);
 
     // Nether and End first: they write through the overworld database

@@ -321,6 +321,30 @@ namespace {
         }
         world.close();
     }
+
+    void checkTickingAreas(const std::filesystem::path &directory) {
+        TickingArea area = TickingArea::box(Vector3i(0, 0, 0), Vector3i(15, 0, 15));
+        area.mName = "stored";
+        area.mPreload = true;
+        {
+            World world(8, "TickingAreas", 4, 12345);
+            require(world.open(directory.string(), 1, Level::PacketBroadcaster(), nullptr), "Could not open world");
+            const size_t loaded = world.getOverworld().getLoadedChunkCount();
+            world.getTickingAreas().add(world, area);
+            require(world.getOverworld().getLoadedChunkCount() == loaded,
+                    "A ticking area added before the packs read a chunk");
+            world.close();
+        }
+        World world(8, "TickingAreas", 4, 12345);
+        require(world.open(directory.string(), 1, Level::PacketBroadcaster(), nullptr), "Could not reopen world");
+        // a plugin adds its area again when it finds none of that name
+        require(world.getTickingAreas().hasName("stored") && world.getTickingAreas().getAreas().size() == 1,
+                "A stored ticking area is not listed before the packs");
+        require(world.getOverworld().getLoadedChunkCount() == 0, "A stored ticking area read a chunk before the packs");
+        world.attachTickingAreas();
+        require(world.getOverworld().getLoadedChunkCount() == 1, "A stored ticking area did not load its chunk");
+        world.close();
+    }
 }
 
 int main() {
@@ -370,6 +394,7 @@ int main() {
         checkDrySpawn(directory, 11, Vector3i(16, 63, -16));
         checkDimensions(directory, 12345);
         checkDimensions(directory, 67890);
+        checkTickingAreas(directory);
         checkPreopenedStorage(directory);
         checkUnknownBlockActors(directory);
         checkEntitySaveBatch(directory);

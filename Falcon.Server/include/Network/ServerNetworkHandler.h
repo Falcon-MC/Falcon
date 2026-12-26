@@ -1441,6 +1441,7 @@ private:
     size_t _getChunkWorkerThreadCount() const;
 
     void _loadScripts();
+    void _attachTickingAreas();
 
     void _validatePackDependencies();
 
@@ -1540,6 +1541,8 @@ private:
     World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
     void _dispatchWorldOpen(World &world, bool created);
     std::vector<std::pair<uint32_t, bool>> mStartingWorlds;
+    // a world opened earlier, by a plugin too, keeps its ticking areas waiting
+    bool mPacksRegistered = false;
 
     std::vector<uint32_t> mRecipeSourceIndices;
     std::vector<int32_t> mCreativeSourceIndices;
