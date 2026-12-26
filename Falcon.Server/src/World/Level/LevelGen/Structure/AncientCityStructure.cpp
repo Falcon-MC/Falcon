@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -295,8 +296,40 @@ namespace {
         return {box.mMinX, box.mMinY, box.mMinZ, box.mMaxX, box.mMaxY, box.mMaxZ};
     }
 
+    // The chunk owns the interned states. Remember their original values while connections are rewritten.
+    class CityBlocks {
+    public:
+        CityBlocks(int32_t x, int32_t z) : mX(x), mZ(z) {}
+
+        void put(int32_t x, int32_t y, int32_t z, const BlockState &state) {
+            if (mStates.empty())
+                mStates.resize(16 * 16 * LevelChunk::SUB_CHUNK_COUNT * 16);
+            mStates[_index(x, y, z)] = &state;
+            if (StructureConnections::needsShape(state))
+                mConnections.emplace(x, y, z);
+        }
+
+        const BlockState *get(int32_t x, int32_t y, int32_t z) const {
+            if (mStates.empty() || (uint32_t) (x - mX) >= 16 || (uint32_t) (z - mZ) >= 16
+                || y < LevelChunk::MIN_Y || y > LevelChunk::MAX_Y)
+                return nullptr;
+            return mStates[_index(x, y, z)];
+        }
+
+        std::set<Position> mConnections;
+
+    private:
+        size_t _index(int32_t x, int32_t y, int32_t z) const {
+            return (size_t) (((y - LevelChunk::MIN_Y) * 16 + (x - mX)) * 16 + z - mZ);
+        }
+
+        int32_t mX;
+        int32_t mZ;
+        std::vector<const BlockState *> mStates;
+    };
+
     void placePiece(const CityPools &pools, const JigsawPlacer::Piece &piece, Level &level, LevelChunk &chunk,
-                    const Box &clip, uint32_t seed, std::mt19937 &lootRandom, std::map<Position, BlockState> &placed) {
+                    const Box &clip, uint32_t seed, std::mt19937 &lootRandom, CityBlocks &placed) {
         const auto shape = StructureTemplate::load(piece.mElement->mLocation);
         if (shape == nullptr)
             return;
@@ -349,7 +382,7 @@ namespace {
                 }
             }
             chunk.setBlock(localX, y, localZ, block);
-            placed[{x, y, z}] = block;
+            placed.put(x, y, z, chunk.getBlock(localX, y, localZ));
             if (block.mName != BlockNames::CHEST)
                 continue;
 
@@ -394,7 +427,7 @@ void AncientCityStructure::place(const ChunkGenerator &generator, Level &level, 
             continue;
 
         std::mt19937 lootRandom(seed);
-        std::map<Position, BlockState> placed;
+        CityBlocks placed(clip.minX, clip.minZ);
         std::vector<Box> boxes;
         Box whole = boxOf(pieces->front().mBox);
         for (const JigsawPlacer::Piece &piece: *pieces) {
@@ -410,13 +443,13 @@ void AncientCityStructure::place(const ChunkGenerator &generator, Level &level, 
 
         // walls meet what stands around them once the pieces are down
         const auto neighbour = [&](int32_t x, int32_t y, int32_t z) -> BlockState {
-            const auto found = placed.find({x, y, z});
-            return found != placed.end() ? found->second : terrain.getBlock(x, y, z);
+            const BlockState *found = placed.get(x, y, z);
+            return found != nullptr ? *found : terrain.getBlock(x, y, z);
         };
-        for (const auto &[position, block]: placed) {
+        for (const auto &[x, y, z]: placed.mConnections) {
+            const BlockState &block = *placed.get(x, y, z);
             if (!StructureConnections::needsShape(block))
                 continue;
-            const auto [x, y, z] = position;
             const BlockState shaped = StructureConnections::shaped(block, x, y, z, neighbour);
             if (!(shaped == block))
                 chunk.setBlock(x - clip.minX, y, z - clip.minZ, shaped);
