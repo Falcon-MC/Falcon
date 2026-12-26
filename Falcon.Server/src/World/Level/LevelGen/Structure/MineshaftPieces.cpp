@@ -60,12 +60,23 @@ namespace {
         const int32_t maxX = std::min(box.mMaxX + 1, clip.mMaxX);
         const int32_t maxY = std::min(box.mMaxY + 1, clip.mMaxY);
         const int32_t maxZ = std::min(box.mMaxZ + 1, clip.mMaxZ);
+        const BlockState *dry = nullptr;
+        const auto wet = [&](int32_t x, int32_t y, int32_t z) {
+            const BlockState &state = chunk.getBlock(x & 15, y, z & 15);
+            if (dry == &state)
+                return false;
+            dry = &state;
+            return StructureMaterials::isLiquid(state);
+        };
         for (int32_t x = minX; x <= maxX; ++x) {
             for (int32_t z = minZ; z <= maxZ; ++z) {
+                if (x != minX && x != maxX && z != minZ && z != maxZ) {
+                    if (wet(x, minY, z) || wet(x, maxY, z))
+                        return true;
+                    continue;
+                }
                 for (int32_t y = minY; y <= maxY; ++y) {
-                    if (x != minX && x != maxX && y != minY && y != maxY && z != minZ && z != maxZ)
-                        continue;
-                    if (StructureMaterials::isLiquid(chunk.getBlock(x & 15, y, z & 15)))
+                    if (wet(x, y, z))
                         return true;
                 }
             }
