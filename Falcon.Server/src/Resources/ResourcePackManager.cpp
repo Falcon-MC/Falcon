@@ -4,6 +4,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Json/Json.h"
 #include "Resources/PackDependencies.h"
+#include "Resources/PackEncryption.h"
 
 #include <algorithm>
 #include <cctype>
@@ -242,7 +243,7 @@ bool ResourcePackManager::_loadPackBytes(std::string data, const std::string &la
     pack.mContentKey = contentKey;
 
     if (!contentKey.empty())
-        LOG_INFO(LogAreaID::Resource, "Resource pack %s is encrypted (loaded content key)", pack.mName.c_str());
+        LOG_INFO(LogAreaID::Resource, "Resource pack %s is encrypted", pack.mName.c_str());
 
     mPacks.push_back(std::move(pack));
     mCachedOffer.reset();
@@ -260,17 +261,60 @@ bool ResourcePackManager::_loadPackFile(const std::string &path, const std::stri
     keyPath.replace_extension(".key");
 
     std::string key;
-    if (_readWholeFile(keyPath.string(), key)) {
-        while (!key.empty() && (key.back() == '\n' || key.back() == '\r' || key.back() == ' ' || key.back() == '\t'))
-            key.pop_back();
-    } else {
-        key.clear();
-    }
-
-    return _loadPackBytes(std::move(data), fileName, key);
+    return _applyKeyFile(keyPath.string(), fileName, data, key) && _loadPackBytes(std::move(data), fileName, key);
 }
 
-void ResourcePackManager::_loadFolder(const std::string &path, const std::string &label) {
+bool ResourcePackManager::_applyKeyFile(const std::string &keyPath, const std::string &label, std::string &data,
+                                        std::string &key) {
+    key.clear();
+    std::error_code error;
+    if (!std::filesystem::exists(keyPath, error))
+        return true;
+    if (std::filesystem::file_size(keyPath, error) != 0 && !_readWholeFile(keyPath, key)) {
+        LOG_ERROR(LogAreaID::Resource, "Could not read the key of resource pack %s: it is not offered", label.c_str());
+        return false;
+    }
+    while (!key.empty() && std::isspace((unsigned char) key.back()))
+        key.pop_back();
+
+    if (PackEncryption::isEncrypted(data)) {
+        if (key.empty())
+            LOG_ERROR(LogAreaID::Resource, "Resource pack %s is encrypted and its key is missing: it is not offered",
+                      label.c_str());
+        return !key.empty();
+    }
+
+    if (key.empty()) {
+        key = PackEncryption::createKey();
+        std::ofstream file(keyPath, std::ios::binary | std::ios::trunc);
+        file << key << '\n';
+        file.close();
+        if (key.empty() || !file) {
+            LOG_ERROR(LogAreaID::Resource, "Could not write a key for resource pack %s: it is not offered",
+                      label.c_str());
+            return false;
+        }
+        LOG_INFO(LogAreaID::Resource, "Wrote a new key for resource pack %s", label.c_str());
+    }
+    if (!PackEncryption::isKey(key)) {
+        LOG_ERROR(LogAreaID::Resource,
+                  "The key of resource pack %s must have %zu characters and no space, or an empty file for a new one: "
+                  "it is not offered",
+                  label.c_str(), PackEncryption::KEY_LENGTH);
+        return false;
+    }
+
+    std::string manifest, uuid, version, name, encrypted;
+    if (!_extractZipEntry(data, "manifest.json", manifest, 1024 * 1024) || !_readManifest(manifest, uuid, version, name)
+        || !PackEncryption::encrypt(data, uuid, key, encrypted)) {
+        LOG_ERROR(LogAreaID::Resource, "Could not encrypt resource pack %s: it is not offered", label.c_str());
+        return false;
+    }
+    data = std::move(encrypted);
+    return true;
+}
+
+void ResourcePackManager::_loadFolder(const std::string &path, const std::string &label, const std::string &keyPath) {
     std::error_code error;
     if (!std::filesystem::exists(std::filesystem::path(path) / "manifest.json", error))
         return;
@@ -290,7 +334,10 @@ void ResourcePackManager::_loadFolder(const std::string &path, const std::string
         writer.addFile(relative, content);
     }
 
-    _loadPackBytes(writer.finish(), label, std::string());
+    std::string data = writer.finish();
+    std::string key;
+    if (keyPath.empty() || _applyKeyFile(keyPath, label, data, key))
+        _loadPackBytes(std::move(data), label, key);
 }
 
 void ResourcePackManager::loadFolder(const std::string &path, const std::string &label) {
@@ -366,7 +413,7 @@ void ResourcePackManager::loadFromDirectory(const std::string &directory) {
 
     for (const std::filesystem::directory_entry &entry: std::filesystem::directory_iterator(directory, error)) {
         if (entry.is_directory()) {
-            _loadFolder(entry.path().string(), entry.path().filename().string());
+            _loadFolder(entry.path().string(), entry.path().filename().string(), entry.path().string() + ".key");
             continue;
         }
 

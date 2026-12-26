@@ -65,10 +65,15 @@ public:
 private:
     bool _loadPackFile(const std::string &path, const std::string &fileName);
 
+    // encrypts a pack that has a .key file beside it, unless it already is. false when it cannot be done: such a pack
+    // is not offered at all, rather than readable
+    static bool _applyKeyFile(const std::string &keyPath, const std::string &label, std::string &data,
+                              std::string &key);
+
     bool _loadPackBytes(std::string data, const std::string &label, const std::string &contentKey,
                         size_t maxManifestSize = 1024 * 1024);
 
-    void _loadFolder(const std::string &path, const std::string &label);
+    void _loadFolder(const std::string &path, const std::string &label, const std::string &keyPath = std::string());
 
     void _loadAddon(const std::string &data);
 
