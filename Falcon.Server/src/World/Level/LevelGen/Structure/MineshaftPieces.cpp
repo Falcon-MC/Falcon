@@ -360,14 +360,15 @@ void MineshaftStructure::place(const ChunkGenerator &generator, Level &level, Le
     std::vector<Vector3i> fences;
     for (int32_t x = chunkX - REACH; x <= chunkX + REACH; ++x) {
         for (int32_t z = chunkZ - REACH; z <= chunkZ + REACH; ++z) {
-            const auto layout = plan(generator, x, z);
-            if (!layout || !layout->mBounds.intersects(clip))
+            const auto layout = indexedPlan(generator, x, z);
+            if (!layout || !layout->mPlan.mBounds.intersects(clip))
                 continue;
 
-            const Palette blocks(layout->mMesa);
+            const Palette blocks(layout->mPlan.mMesa);
             std::vector<ChunkStructureBounds::Box> boxes;
             std::vector<const Piece *> corridors;
-            for (const Piece &piece: layout->mPieces) {
+            for (const size_t index: layout->mPiecesByChunk[layout->slot(chunkX, chunkZ)]) {
+                const Piece &piece = layout->mPlan.mPieces[index];
                 const Box &box = piece.getBox();
                 if (!box.intersects(clip))
                     continue;
@@ -405,7 +406,7 @@ void MineshaftStructure::place(const ChunkGenerator &generator, Level &level, Le
                 }
             }
 
-            const Box &bounds = layout->mBounds;
+            const Box &bounds = layout->mPlan.mBounds;
             chunk.getStructureBounds().addStart("minecraft:mineshaft", 0,
                     {bounds.mMinX, bounds.mMinY, bounds.mMinZ, bounds.mMaxX, bounds.mMaxY, bounds.mMaxZ}, boxes, chunkBox);
         }

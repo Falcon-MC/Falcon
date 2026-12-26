@@ -2,6 +2,8 @@
 
 #include "World/Level/LevelGen/Structure/StructurePiece.h"
 
+#include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -33,6 +35,16 @@ namespace MineshaftStructure {
         bool mMesa;
         std::vector<Piece> mPieces;
     };
+
+    struct IndexedPlan {
+        Plan mPlan;
+        std::vector<std::vector<std::size_t>> mPiecesByChunk;
+
+        explicit IndexedPlan(Plan layout);
+        std::size_t slot(int32_t x, int32_t z) const;
+    };
+
+    std::shared_ptr<const IndexedPlan> indexedPlan(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ);
 
     std::optional<Plan> plan(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ);
     void place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk);

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -222,30 +223,69 @@ namespace {
     };
 }
 
-std::optional<MineshaftStructure::Plan> MineshaftStructure::plan(const ChunkGenerator &generator, int32_t chunkX,
-                                                               int32_t chunkZ) {
+MineshaftStructure::IndexedPlan::IndexedPlan(Plan layout) : mPlan(std::move(layout)) {
+    const Box &bounds = mPlan.mBounds;
+    mPiecesByChunk.resize(slot(bounds.mMaxX >> 4, bounds.mMaxZ >> 4) + 1);
+    for (size_t i = 0; i < mPlan.mPieces.size(); ++i) {
+        const Box &box = mPlan.mPieces[i].getBox();
+        for (int32_t x = box.mMinX >> 4; x <= (box.mMaxX >> 4); ++x) {
+            for (int32_t z = box.mMinZ >> 4; z <= (box.mMaxZ >> 4); ++z)
+                mPiecesByChunk[slot(x, z)].push_back(i);
+        }
+    }
+}
+
+std::size_t MineshaftStructure::IndexedPlan::slot(int32_t x, int32_t z) const {
+    const Box &bounds = mPlan.mBounds;
+    const int32_t width = (bounds.mMaxZ >> 4) - (bounds.mMinZ >> 4) + 1;
+    return (size_t) ((x - (bounds.mMinX >> 4)) * width + z - (bounds.mMinZ >> 4));
+}
+
+std::shared_ptr<const MineshaftStructure::IndexedPlan>
+MineshaftStructure::indexedPlan(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ) {
     // every decoration rolls the 15x15 chunks around it: most were rolled for its neighbours already, and
     // nearly all of them hold no start
     thread_local int64_t rolledSeed = 0;
     thread_local std::unordered_set<int64_t> withoutStart;
+    thread_local std::unordered_map<int64_t, std::shared_ptr<const IndexedPlan>> starts;
     const int64_t seed = generator.getSeed();
     if (seed != rolledSeed || withoutStart.size() > MAX_REMEMBERED_ROLLS) {
         withoutStart.clear();
+        starts.clear();
         rolledSeed = seed;
     }
     const int64_t key = ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
     if (withoutStart.count(key) != 0)
-        return std::nullopt;
+        return nullptr;
 
     std::mt19937 random;
     if (!MineshaftFeature::rollStart(seed, chunkX, chunkZ, random)) {
         withoutStart.insert(key);
-        return std::nullopt;
+        return nullptr;
     }
 
     const int32_t x = chunkX * 16;
     const int32_t z = chunkZ * 16;
     const int32_t biome = generator.pickBiome(x, 1, z);
     const bool mesa = biome == BiomeIds::MESA || biome == BiomeIds::MESA_BRYCE || biome == BiomeIds::MESA_PLATEAU_STONE;
-    return Planner(random, mesa, x, z).finish(generator, mesa);
+    // only mesa plans use surface data. Check the biome on each call even for worlds sharing a seed.
+    if (!mesa) {
+        const auto found = starts.find(key);
+        if (found != starts.end())
+            return found->second;
+    }
+    auto result = std::make_shared<const IndexedPlan>(Planner(random, mesa, x, z).finish(generator, mesa));
+    if (!mesa) {
+        if (starts.size() >= 64)
+            starts.clear();
+        starts.emplace(key, result);
+    }
+    return result;
+}
+
+std::optional<MineshaftStructure::Plan> MineshaftStructure::plan(const ChunkGenerator &generator, int32_t chunkX,
+                                                               int32_t chunkZ) {
+    if (const auto layout = indexedPlan(generator, chunkX, chunkZ))
+        return layout->mPlan;
+    return std::nullopt;
 }
