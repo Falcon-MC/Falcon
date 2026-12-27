@@ -1,3 +1,5 @@
+#include <falcon/Plugin.hpp>
+
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginActor.h"
 #include "Falcon/Plugin/PluginApiGuard.h"
@@ -1908,10 +1910,44 @@ namespace {
         require(manager.unsubscribe(listener, &second), "a plugin could not remove its own listener");
     }
 
+    void nativeStartupDiagnostics(const FalconServerApi &server) {
+        struct BrokenPlugin : falcon::Plugin {
+            BrokenPlugin() {
+                throw std::runtime_error("invalid plugin configuration");
+            }
+        };
+        LoadedPlugin plugin;
+        auto *handle = PluginManager::toHandle(plugin);
+        FalconPluginCallbacks callbacks{};
+        static std::string message;
+        auto api = server;
+        api.log = [](FalconPlugin *, FalconLogLevel severity, const char *text) {
+            if (severity == FALCON_LOG_ERROR)
+                message = text;
+        };
+
+        // An older server may accept the manifest but offer fewer functions than the plugin was built with.
+        api.size = (uint32_t) offsetof(FalconServerApi, levelImportStructure);
+        require(!falcon::detail::entry<BrokenPlugin>(&api, handle, &callbacks)
+                        && message.find(std::to_string(api.size)) != std::string::npos
+                        && message.find(std::to_string(sizeof(FalconServerApi))) != std::string::npos,
+                "a short server API table did not report both sizes");
+        message.clear();
+        api.size = server.size;
+        require(!falcon::detail::entry<BrokenPlugin>(&api, handle, &callbacks)
+                        && message.find("constructor") != std::string::npos
+                        && message.find("invalid plugin configuration") != std::string::npos
+                        && callbacks.onLoad == nullptr && callbacks.onEnable == nullptr,
+                "a failed plugin constructor lost the exception or installed callbacks");
+        falcon::detail::gApi = nullptr;
+        falcon::detail::gPlugin = nullptr;
+    }
+
     void run() {
         Fixture fixture;
         const FalconServerApi &api = PluginServerApi::get();
         require(api.size == sizeof(FalconServerApi), "the table size is not the header's");
+        nativeStartupDiagnostics(api);
         customItems(api, fixture);
         wasmCustomItems();
         attributes(api, fixture);

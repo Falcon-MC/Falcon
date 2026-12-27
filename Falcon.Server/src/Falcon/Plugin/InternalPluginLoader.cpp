@@ -13,6 +13,7 @@
 #include "Falcon/Plugin/PluginRegistrationScope.h"
 
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -66,13 +67,18 @@ namespace {
         return plugin.mLibrary->open(path, error);
     }
 
-    int enter(InternalPluginEntry entry, LoadedPlugin &plugin, ServerNetworkHandler &owner) {
+    bool enter(InternalPluginEntry entry, LoadedPlugin &plugin, ServerNetworkHandler &owner, std::string &error) {
         const PluginRegistrationScope scope(&plugin, false);
         try {
-            return entry(owner, plugin, &plugin.mCallbacks);
+            if (entry(owner, plugin, &plugin.mCallbacks) != 0)
+                return true;
+            error = "returned 0 before onLoad";
+        } catch (const std::exception &exception) {
+            error = std::string("threw an exception: ") + exception.what();
         } catch (...) {
-            return 0;
+            error = "threw an unknown exception";
         }
+        return false;
     }
 
 #if defined(_WIN32)
@@ -147,9 +153,10 @@ bool InternalPluginLoader::load(LoadedPlugin &plugin, ServerNetworkHandler &owne
         return false;
     }
 
-    if (enter(entry, plugin, owner) == 0) {
+    if (!enter(entry, plugin, owner, error)) {
         discard(plugin);
-        LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: it refused to initialise", name.c_str());
+        LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: %s %s", name.c_str(),
+                  FALCON_INTERNAL_PLUGIN_ENTRY_NAME, error.c_str());
         return false;
     }
 

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <thread>
 #include <functional>
@@ -254,16 +255,25 @@ bool PluginManager::_loadNative(LoadedPlugin &plugin) {
         return false;
     }
 
-    int accepted = 0;
+    const auto &api = PluginServerApi::get();
     try {
         const PluginApiGuard::CallScope scope(&plugin);
-        accepted = entry(&PluginServerApi::get(), toHandle(plugin), &plugin.mCallbacks);
+        if (entry(&api, toHandle(plugin), &plugin.mCallbacks) == 0) {
+            LOG_ERROR(LogAreaID::Server,
+                      "Could not load plugin %s: %s returned 0 before onLoad. "
+                      "plugin.json declares API %s, server provides API %s (%u bytes). "
+                      "Check the plugin's startup logs and the PluginAPI headers used to build it.",
+                      name.c_str(), FALCON_PLUGIN_ENTRY_NAME, plugin.mDescription.apiVersionText().c_str(),
+                      PluginDescription::serverApiVersionText().c_str(), (unsigned) api.size);
+            return false;
+        }
+    } catch (const std::exception &exception) {
+        LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: %s threw an exception: %s", name.c_str(),
+                  FALCON_PLUGIN_ENTRY_NAME, exception.what());
+        return false;
     } catch (...) {
-        accepted = 0;
-    }
-
-    if (accepted == 0) {
-        LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: it refused to initialise", name.c_str());
+        LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: %s threw an unknown exception", name.c_str(),
+                  FALCON_PLUGIN_ENTRY_NAME);
         return false;
     }
 
