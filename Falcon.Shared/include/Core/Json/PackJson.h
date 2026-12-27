@@ -24,14 +24,18 @@ namespace json {
                 inString = true;
                 result.push_back(character);
             } else if (character == '/' && i + 1 < source.size() && source[i + 1] == '/') {
-                while (i < source.size() && source[i] != '\n')
+                while (i < source.size() && source[i] != '\n' && source[i] != '\r')
                     ++i;
                 result.push_back('\n');
             } else if (character == '/' && i + 1 < source.size() && source[i + 1] == '*') {
                 i += 2;
                 while (i + 1 < source.size() && !(source[i] == '*' && source[i + 1] == '/'))
                     ++i;
+                if (i + 1 >= source.size())
+                    return {};
                 ++i;
+                // a comment separates tokens, even between two digits
+                result.push_back(' ');
             } else {
                 result.push_back(character);
             }

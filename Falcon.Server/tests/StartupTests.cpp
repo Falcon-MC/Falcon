@@ -343,6 +343,14 @@ namespace {
         require(world.getOverworld().getLoadedChunkCount() == 0, "A stored ticking area read a chunk before the packs");
         world.attachTickingAreas();
         require(world.getOverworld().getLoadedChunkCount() == 1, "A stored ticking area did not load its chunk");
+        auto &areas = world.getTickingAreas();
+        areas.load(world);
+        std::vector<int64_t> columns;
+        areas.appendColumns(DimensionType::Overworld, columns);
+        require(columns.empty(), "A reloaded area was already active before attachment");
+        world.attachTickingAreas();
+        areas.appendColumns(DimensionType::Overworld, columns);
+        require(columns.size() == 1, "A reloaded area did not become active again");
         world.close();
     }
 }

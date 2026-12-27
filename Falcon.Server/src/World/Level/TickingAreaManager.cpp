@@ -117,8 +117,11 @@ TickingArea TickingArea::circle(const Vector3i &center, int32_t radius) {
 }
 
 void TickingAreaManager::load(World &world) {
-    for (const TickingArea &area: mAreas)
-        _detach(world, area);
+    if (mAttached) {
+        for (const TickingArea &area: mAreas)
+            _detach(world, area);
+        mAttached = false;
+    }
     mAreas.clear();
 
     for (const std::pair<std::string, Tag> &entry: world.getLevel(DimensionType::Overworld).loadTickingAreas()) {
@@ -138,8 +141,13 @@ void TickingAreaManager::attach(World &world) {
     if (mAttached)
         return;
     mAttached = true;
+    // a synchronous preload can fire plugin callbacks that add or remove areas
+    std::vector<std::string> pending;
+    pending.reserve(mAreas.size());
     for (const TickingArea &area: mAreas)
-        _attach(world, area);
+        pending.push_back(area.mId);
+    for (const std::string &id: pending)
+        _attach(world, id);
 }
 
 bool TickingAreaManager::hasName(const std::string &name) const {
@@ -154,15 +162,13 @@ std::string TickingAreaManager::nextDefaultName() const {
     }
 }
 
-const TickingArea &TickingAreaManager::add(World &world, TickingArea area) {
+TickingArea TickingAreaManager::add(World &world, TickingArea area) {
     area.mId = _randomId();
-    mAreas.push_back(std::move(area));
-
-    const TickingArea &added = mAreas.back();
-    world.getLevel(DimensionType::Overworld).saveTickingArea(added.mId, added.toNbt());
+    mAreas.push_back(area);
+    world.getLevel(DimensionType::Overworld).saveTickingArea(area.mId, area.toNbt());
     if (mAttached)
-        _attach(world, added);
-    return added;
+        _attach(world, area.mId);
+    return area;
 }
 
 std::vector<TickingArea> TickingAreaManager::remove(World &world,
@@ -175,7 +181,8 @@ std::vector<TickingArea> TickingAreaManager::remove(World &world,
         }
 
         world.getLevel(DimensionType::Overworld).eraseTickingArea(it->mId);
-        _detach(world, *it);
+        if (mAttached)
+            _detach(world, *it);
         removed.push_back(std::move(*it));
         it = mAreas.erase(it);
     }
@@ -197,6 +204,8 @@ TickingAreaManager::setPreload(World &world, const std::function<bool(const Tick
 }
 
 void TickingAreaManager::appendColumns(DimensionType dimension, std::vector<int64_t> &columns) const {
+    if (!mAttached)
+        return;
     for (const TickingArea &area: mAreas) {
         if (area.mDimension != dimension)
             continue;
@@ -220,6 +229,8 @@ std::string TickingAreaManager::_randomId() {
 }
 
 void TickingAreaManager::retryPendingLoads(World &world) {
+    if (!mAttached)
+        return;
     for (const auto &area: mAreas) {
         Level &level = world.getLevel(area.mDimension);
         for (const int64_t column: area.getColumns()) {
@@ -231,21 +242,29 @@ void TickingAreaManager::retryPendingLoads(World &world) {
     }
 }
 
-void TickingAreaManager::_attach(World &world, const TickingArea &area) {
-    Level &level = world.getLevel(area.mDimension);
-    const uint64_t loader = _loaderId(area);
+void TickingAreaManager::_attach(World &world, const std::string &id) {
+    const auto matches = [&id](const TickingArea &area) { return area.mId == id; };
+    const auto area = std::find_if(mAreas.begin(), mAreas.end(), matches);
+    if (!mAttached || area == mAreas.end())
+        return;
 
-    for (const int64_t column: area.getColumns()) {
+    Level &level = world.getLevel(area->mDimension);
+    const uint64_t loader = _loaderId(*area);
+    const bool preload = area->mPreload;
+    const auto columns = area->getColumns();
+    world.mActiveColumnsStale = true;
+    for (const int64_t column: columns) {
         const int32_t chunkX = (int32_t) (column >> 32);
         const int32_t chunkZ = (int32_t) (column & 0xffffffff);
         level.registerChunkLoader(loader, chunkX, chunkZ);
-        if (area.mPreload)
+        if (preload) {
             level.getChunk(chunkX, chunkZ);
-        else
+            if (!mAttached || std::none_of(mAreas.begin(), mAreas.end(), matches))
+                return;
+        } else {
             level.requestChunkAsync(chunkX, chunkZ);
+        }
     }
-
-    world.mActiveColumnsStale = true;
 }
 
 void TickingAreaManager::_detach(World &world, const TickingArea &area) {

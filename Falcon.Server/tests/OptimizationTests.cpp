@@ -9,6 +9,7 @@
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/Commands/ExecuteCommandOrigin.h"
 #include "Server/Commands/CommandMap.h"
+#include "Core/Event/EventBus.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ContentLogEndPoint.h"
 #include "Protocol/Packets/CommandRequestPacket.h"
@@ -44,6 +45,11 @@
 
 class LevelPersistenceProbe {
 public:
+    static void useFlatGenerator(Level &level) {
+        level.mGenerator = DimensionFactory::createGenerator(DimensionType::Overworld, level.getSeed(),
+                                                            DimensionFactory::GeneratorType::Flat);
+    }
+
     static bool savedBlock(Level &level, int32_t x, int32_t y, int32_t z, const std::string &name) {
         LevelChunk chunk(x >> 4, z >> 4);
         return level.mStorage.loadChunk(chunk) && chunk.getBlock(x & 15, y, z & 15).mName == name;
@@ -1039,6 +1045,32 @@ int main() {
             for (int x = 40; x < 64; ++x)
                 require(pressure.isChunkPopulated(x, 40), "Deferred generation request never completed");
             pressure.closeStorage();
+        });
+        check("a chunk callback can replace ticking areas during startup", [&]() {
+            World world(42, "AreaCallbacks", 4, 1);
+            Level &flat = world.getOverworld();
+            LevelPersistenceProbe::useFlatGenerator(flat);
+            flat.setOwner(&handler);
+            auto &areas = world.getTickingAreas();
+            auto add = [&](int x, int end, const std::string &name) {
+                auto area = TickingArea::box(Vector3i(x * 16, 0, 0), Vector3i(end * 16, 0, 0));
+                area.mName = name;
+                area.mPreload = true;
+                return areas.add(world, area);
+            };
+            add(0, 1, "first");
+            add(2, 2, "second");
+            auto &signal = handler.getEventBus().after().mChunkPopulate;
+            const auto listener = signal.subscribe([&](ChunkAfterEvent &event) {
+                if (&event.mLevel == &flat && event.mChunkX == 0) {
+                    areas.remove(world, [](const TickingArea &) { return true; });
+                    add(3, 3, "second");
+                }
+            });
+            world.attachTickingAreas();
+            signal.unsubscribe(listener);
+            require(flat.isChunkResident(0, 0) && flat.isChunkResident(3, 0), "the replacement was not preloaded");
+            require(!flat.isChunkResident(1, 0) && !flat.isChunkResident(2, 0), "a removed area still loaded chunks");
         });
         check("ticking areas retry chunks deferred by generation pressure", [&]() {
             World &world = handler.getWorldFor(player);

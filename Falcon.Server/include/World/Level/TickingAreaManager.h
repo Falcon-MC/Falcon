@@ -79,7 +79,7 @@ public:
 
     std::string nextDefaultName() const;
 
-    const TickingArea &add(World &world, TickingArea area);
+    TickingArea add(World &world, TickingArea area);
 
     std::vector<TickingArea> remove(World &world, const std::function<bool(const TickingArea &)> &match);
 
@@ -93,7 +93,7 @@ private:
 
     static std::string _randomId();
 
-    void _attach(World &world, const TickingArea &area);
+    void _attach(World &world, const std::string &id);
 
     void _detach(World &world, const TickingArea &area);
 

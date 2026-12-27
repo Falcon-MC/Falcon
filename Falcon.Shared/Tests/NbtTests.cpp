@@ -364,7 +364,10 @@ namespace {
         const std::unique_ptr<json::Value> text = json::parsePackFile("{\"a\": \"http://x/*y*/ \\\" //\"}");
         check(text != nullptr && text->get("a")->string() == "http://x/*y*/ \" //",
               "comment marks inside a string are kept");
-        check(json::parsePackFile("{\"a\": 1 /* open") == nullptr, "an unclosed comment does not close the document");
+        check(json::parsePackFile(R"({"a": 1} /* open)") == nullptr, "a trailing block comment must close");
+        check(json::parsePackFile(R"({"a": 1/**/2})") == nullptr, "a comment merged two numbers");
+        check(json::parsePackFile(R"({"a": tr/*x*/ue})") == nullptr, "a comment joined parts of a literal");
+        check(json::parsePackFile("// head\r{\"a\": 1}") != nullptr, "a line comment swallowed the next line");
     }
 
     void testTagApi() {
