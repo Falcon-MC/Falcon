@@ -1808,8 +1808,13 @@ void Level::setActiveColumns(std::vector<int64_t> columns) {
         if (mActiveColumns.insert(column).second)
             mBlockUpdates.activateColumn((int32_t) (column >> 32), (int32_t) (column & 0xffffffff));
     }
-    std::sort(columns.begin(), columns.end(), inViewOrder);
+    // signed z first, then signed x: flip x's sign bit for the unsigned low half of the sort key
+    for (int64_t &column: columns)
+        column = (int64_t) (std::rotl((uint64_t) column, 32) ^ 0x80000000u);
+    std::sort(columns.begin(), columns.end());
     columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+    for (int64_t &column: columns)
+        column = (int64_t) std::rotl((uint64_t) column ^ 0x80000000u, 32);
 
     std::vector<const LevelChunk *> chunks;
     chunks.reserve(columns.size());

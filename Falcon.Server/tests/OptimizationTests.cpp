@@ -562,6 +562,13 @@ int main() {
                 "Shrinking the active view left stale columns");
         level.dropChunk(-1, 2);
         require(level.getActiveChunkOrder().front() == nullptr, "Dropped chunk stayed active");
+
+        const int64_t northEast = BlockTickingQueue::column(1, -2);
+        const int64_t northWest = BlockTickingQueue::column(-1, -2);
+        const int64_t origin = BlockTickingQueue::column(0, 0);
+        level.setActiveColumns({east, northEast, origin, west, northWest, northEast, west});
+        require(level.getActiveColumnOrder() == std::vector<int64_t>{northWest, northEast, origin, west, east},
+                "Active columns crossed the axes out of order or kept duplicates");
     });
     try {
         std::filesystem::create_directories(root);
