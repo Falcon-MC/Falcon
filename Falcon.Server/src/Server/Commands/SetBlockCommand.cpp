@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 
 namespace {
@@ -78,7 +79,15 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
     if (!level.isChunkResident(position.x >> 4, position.z >> 4))
         return false;
 
-    const BlockState existing = level.getBlockState(position.x, position.y, position.z);
+    const BlockState *current = level.peekBlockPtr(position.x, position.y, position.z);
+    if (current == nullptr)
+        return false;
+
+    // interned states survive replacement, but copying an unknown block drops its preserved storage tag
+    std::optional<BlockState> snapshot;
+    if (current->getPreserved() != nullptr)
+        current = &snapshot.emplace(*current);
+    const BlockState &existing = *current;
 
     // keep places into air only: grass, water or a snow layer stay
     if (mode == "keep" && existing.mName != BlockNames::AIR)
