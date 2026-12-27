@@ -19,6 +19,7 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace RangedWeaponHelpers;
@@ -27,8 +28,7 @@ namespace {
     const char *TRIDENT_ACTOR = "minecraft:thrown_trident";
 
     const int32_t TRIDENT_MINIMUM_TICKS = 10;
-    // makes up for the tick of gravity, or of water drag, taken before the player leaves the ground
-    const float RIPTIDE_GROUND_LIFT = 0.08f;
+    // Compensate for water drag on the tick the player leaves the ground.
     const float RIPTIDE_WET_GROUND_FACTOR = 0.98f / 0.8f;
 }
 
@@ -39,15 +39,17 @@ bool TridentItem::applyRiptide(ServerNetworkHandler &owner, ServerPlayer &player
         return false;
 
     Level &world = owner.getLevelFor(player);
-    const Vector3f &feet = player.getPosition();
+    // A spin in movement input runs after simulation but before the move is committed.
+    const bool moving = player.hasPendingMove();
+    const Vector3f feet = moving && player.hasSimulatedPosition() ? player.getSimulatedPosition() : player.getPosition();
     const bool inWater = LiquidBlocksFetch::at(world, feet).water;
     // A slab or farmland can cover the feet in the height map while rain still hits the player's head.
     const Vector3i at((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
-    if (!inWater && !PrecipitationSystem::isRainingOn(world, at)
-        && !PrecipitationSystem::isRainingOn(world, Vector3i(at.x, (int32_t) std::floor(player.getEyePosition().y), at.z)))
+    const Vector3i head(at.x, (int32_t) std::floor(feet.y + player.getEyeHeight()), at.z);
+    if (!inWater && !PrecipitationSystem::isRainingOn(world, at) && !PrecipitationSystem::isRainingOn(world, head))
         return false;
 
-    const Vector3f rotation = player.getRotation();
+    const Vector3f rotation = moving ? player.getPendingMoveRotation() : player.getRotation();
     const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
     const float yaw = rotation.y * MathConstants::DEGREES_TO_RADIANS_F;
 
@@ -63,11 +65,18 @@ bool TridentItem::applyRiptide(ServerNetworkHandler &owner, ServerPlayer &player
     y *= strength / length;
     z *= strength / length;
 
-    if (player.isOnGround())
-        y = inWater ? y * RIPTIDE_WET_GROUND_FACTOR : y + RIPTIDE_GROUND_LIFT;
-
-    const Vector3f motion = player.hasSimulatedVelocity() ? player.getSimulatedVelocity() : player.getMotion();
-    player.applyServerMotion(owner, Vector3f(motion.x + x, motion.y + y, motion.z + z));
+    const bool grounded = moving && player.hasSimulatedGround() ? player.isSimulatedOnGround() : player.isOnGround();
+    const Vector3f motion = player.getVelocityToPush();
+    float vertical = motion.y + y;
+    if (grounded && inWater)
+        vertical = motion.y + y * RIPTIDE_WET_GROUND_FACTOR;
+    else if (grounded) {
+        vertical += MovementPhysics::GRAVITY;
+        // A flat launch in rain needs clearance. Cancelling gravity alone leaves the player on the floor.
+        if (y >= 0.0f)
+            vertical = std::max(MovementPhysics::JUMP_VELOCITY, vertical);
+    }
+    player.applyServerMotion(owner, Vector3f(motion.x + x, vertical, motion.z + z));
 
     player.startSpinAttack(owner);
 

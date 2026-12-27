@@ -9,6 +9,8 @@
 #include "Server/PropertiesSettings.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Movement/MovementConstants.h"
+#include "World/Actor/Movement/PlayerMovementReplay.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/InventoryManager.h"
@@ -451,6 +453,39 @@ namespace {
         require(player.getMotion() == motion, "duplicate spin applied a second impulse");
     }
 
+    void rainLaunchVelocity() {
+        Fixture fixture;
+        auto &player = *fixture.mPlayer;
+        auto &chunk = fixture.mLevel.getChunk(0, 0);
+        chunk.setBiome((uint32_t) BiomeIds::PLAINS);
+        fixture.mLevel.setRainingState(true);
+        chunk.setHeight(8, 3, 70);
+        chunk.setHeight(8, 6, 64);
+        const Vector3f outside(8.5f, 64.0f, 6.5f);
+        player.setRotation(Vector3f(0, 0, 0));
+        player.queueMove(outside, Vector3f(0, 90, 90));
+        player.setSimulatedPosition(outside);
+        player.setSimulatedOnGround(true);
+        player.setSimulatedVelocity(Vector3f(0, -0.0784f, 0));
+        player.applyServerMotion(fixture.mOwner, Vector3f(-0.25f, -0.0784f, 0));
+        ItemStack held = fixture.mOwner.createItemStack("minecraft:trident", 1);
+        ItemEnchantments::write(held, {{EnchantmentIds::RIPTIDE, 3}});
+        fixture.hold(held);
+        const auto *trident = VanillaItems::fromIdentifier("minecraft:trident");
+        require(trident && trident->onStopUsing(fixture.mOwner, player, held, 10),
+                "Riptide used the previous sheltered position after stepping into rain");
+        const auto launch = player.getMotion();
+        require(launch.x < -3.24f && launch.x > -3.26f && launch.z > -0.01f && launch.z < 0.01f,
+                "Riptide lost the current aim or the pending push");
+        require(launch.y >= MovementPhysics::JUMP_VELOCITY, "a horizontal Riptide launch stayed grounded");
+
+        PlayerMovementReplay replay(fixture.mOwner, player, HeldKeys{}, 1);
+        PlayerMovementReplay::Body body{outside, launch, true};
+        replay.advance(body);
+        require(!body.mOnGround && body.mFeet.y > outside.y && body.mVelocity.x < -2.9f,
+                "ground friction slowed the first step of a Riptide launch");
+    }
+
     void visitorsOnlyLook() {
         Fixture fixture("default-player-permission-level=visitor\nspawn-protection=0\n");
         fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
@@ -479,6 +514,7 @@ int main() {
         lockedItemsStayInTheirSlot();
         rainExposure();
         standaloneRiptideActions();
+        rainLaunchVelocity();
         visitorsOnlyLook();
         protectedColumns();
         indirectChanges();
