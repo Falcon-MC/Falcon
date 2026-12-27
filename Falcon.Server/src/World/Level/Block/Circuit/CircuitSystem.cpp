@@ -1,5 +1,7 @@
 #include "World/Level/Block/Circuit/CircuitSystem.h"
 
+#include <algorithm>
+
 BaseCircuitComponent *CircuitSystem::_create(const Vector3i &position, uint8_t direction,
                                              std::unique_ptr<BaseCircuitComponent> component) {
     component->setDirection(direction);
@@ -109,8 +111,15 @@ void CircuitSystem::updateBlocks(int32_t chunkX, int32_t chunkZ, const CircuitBl
     if (found == lists.end())
         return;
 
-    // the update may add or remove components: walk a copy
-    const std::vector<CircuitSceneGraph::ChunkEntry> entries = found->second.mEntries;
+    const auto &live = found->second.mEntries;
+    const auto first = std::find_if(live.begin(), live.end(), [](const CircuitSceneGraph::ChunkEntry &entry) {
+        return entry.mComponent != nullptr && !entry.mComponent->isRemoved() && entry.mComponent->needsBlockUpdate();
+    });
+    if (first == live.end())
+        return;
+
+    // the first callback can wake or remove any later component
+    const std::vector<CircuitSceneGraph::ChunkEntry> entries(first, live.end());
     std::vector<CircuitSceneGraph::ChunkEntry> secondary;
     const auto notify = [&](BaseCircuitComponent *component, const Vector3i &position) {
         const int strength = component->getStrength();

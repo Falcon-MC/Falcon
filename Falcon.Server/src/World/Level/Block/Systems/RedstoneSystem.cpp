@@ -1413,18 +1413,22 @@ void RedstoneSystem::tick(ServerNetworkHandler &owner, Level &level) {
                     ->setRearAnalogStrength(comparatorAnalogInput(level, position, *state));
     }
 
-    std::vector<int64_t> chunks;
-    for (const auto &chunk: circuit.getSceneGraph().getChunkLists())
-        chunks.push_back(chunk.first);
-    const CircuitBlockUpdate update = [&](const Vector3i &position, int strength, int previous, bool firstTime) {
-        (void) previous;
-        onComponentUpdate(owner, level, position, strength, firstTime);
-    };
-    for (const int64_t key: chunks) {
-        const auto chunkX = (int32_t) (key >> 32);
-        const auto chunkZ = (int32_t) (uint32_t) key;
-        if (level.isChunkResident(chunkX, chunkZ))
-            circuit.updateBlocks(chunkX, chunkZ, update);
+    if (circuit.hasBeenEvaluated()) {
+        const auto &lists = circuit.getSceneGraph().getChunkLists();
+        std::vector<int64_t> chunks;
+        chunks.reserve(lists.size());
+        for (const auto &chunk: lists)
+            chunks.push_back(chunk.first);
+        const CircuitBlockUpdate update = [&](const Vector3i &position, int strength, int previous, bool firstTime) {
+            (void) previous;
+            onComponentUpdate(owner, level, position, strength, firstTime);
+        };
+        for (const int64_t key: chunks) {
+            const auto chunkX = (int32_t) (key >> 32);
+            const auto chunkZ = (int32_t) (uint32_t) key;
+            if (level.isChunkResident(chunkX, chunkZ))
+                circuit.updateBlocks(chunkX, chunkZ, update);
+        }
     }
 
     circuit.updateDependencies(redstone.mSource.get());
