@@ -190,9 +190,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         std::vector<VirtualContainerOpenPacket> opens = sentOf<VirtualContainerOpenPacket>(owner, sent);
         require(opens.size() == 1, "the screen request was not sent once");
         require(opens[0].mSessionId == 1 && opens[0].mTitle == "Crate" && opens[0].mSlots.size() == 27
-                        && opens[0].mSlots[0].mCount == 3 && opens[0].mContainerId >= 1
+                        && opens[0].mSlots[0].isAir() && opens[0].mContainerId >= 1
                         && opens[0].mContainerId < 100,
                 "the open packet carries the wrong session, title, contents or window");
+        // the client refuses a screen that opens with items: they follow
+        const std::vector<InventoryContentPacket> shown = sentOf<InventoryContentPacket>(owner, sent);
+        require(shown.size() == 1 && shown[0].mContents.size() == 27 && shown[0].mContents[0].mCount == 3,
+                "the contents did not follow the screen");
 
         // the hooks the item stack requests feed: only the subscription naming the container hears it
         const std::shared_ptr<VirtualContainer> crate = inventory.getOpenVirtualContainer();
@@ -217,7 +221,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         require(inventory.getContainer() == nullptr, "a closing screen still takes item stack requests");
         clientCloses(owner, id, 2, VirtualContainerCloseKind::Closed, VirtualContainerCloseCause::UserClosed);
         require(inventory.getVirtualContainer() != nullptr, "the close of another session was taken");
+        sent.clear();
         clientCloses(owner, id, 1, VirtualContainerCloseKind::Closed, VirtualContainerCloseCause::UserClosed);
+        const std::vector<VirtualContainerClosePacket> confirmed = sentOf<VirtualContainerClosePacket>(owner, sent);
+        require(confirmed.size() == 1 && confirmed[0].mSessionId == 1
+                        && confirmed[0].mKind == VirtualContainerCloseKind::Confirmed,
+                "the client was not told its close was taken: it stays busy");
 
         // the device declines: UserBusy, then death, then leaving
         engine.emitScriptEvent("virtual:open", "");

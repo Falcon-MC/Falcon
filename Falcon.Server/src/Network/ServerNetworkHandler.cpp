@@ -2089,6 +2089,7 @@ const std::unordered_set<MinecraftPacketIds> &ServerNetworkHandler::_serverbound
             MinecraftPacketIds::CraftingEvent,
             MinecraftPacketIds::InventoryTransaction,
             MinecraftPacketIds::ContainerClose,
+            MinecraftPacketIds::VirtualContainerClose,
             MinecraftPacketIds::Interact,
             MinecraftPacketIds::PlayerAction,
             MinecraftPacketIds::Respawn,
