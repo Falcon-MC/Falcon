@@ -5,6 +5,7 @@
 #include "Core/Json/PackJson.h"
 #include "Core/Text/StringUtil.h"
 #include "Falcon/Plugin/PluginContentRegistry.h"
+#include "World/Item/CraftingRecipeTable.h"
 #include "World/Item/Item.h"
 #include "World/Item/SpawnEggItem.h"
 #include "World/Item/StringToItemParser.h"
@@ -553,6 +554,19 @@ const CustomItemDefinition *CustomContentRegistry::findItem(const std::string &i
             return &item;
     }
     return nullptr;
+}
+
+float CustomBlockDefinition::hardnessFor(const std::string &heldItem) const {
+    if (!heldItem.empty()) {
+        const std::vector<std::string> &tags = CraftingRecipeTable::getItemTags(heldItem);
+        for (const CustomBlockItemSpeed &speed: mItemSpeeds) {
+            if (speed.mItemTag.empty() ? qualify(speed.mItemName) == heldItem
+                                       : std::find(tags.begin(), tags.end(), speed.mItemTag) != tags.end())
+                return speed.mDestroySpeed;
+        }
+    }
+    // the value sent to the client for a block that declares none
+    return mHasDestroyTime ? mDestroyTime : 0.0f;
 }
 
 int32_t CustomContentRegistry::getDiggerSpeed(const std::string &itemId, const std::string &blockName,
