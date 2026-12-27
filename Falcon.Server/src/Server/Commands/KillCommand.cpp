@@ -1,6 +1,7 @@
 #include "Server/Commands/KillCommand.h"
 
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/ServerActor.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -36,10 +37,20 @@ bool KillCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
     if (!arguments.empty())
         actors = mHandler.resolveActorTargets(sender, arguments[0]);
 
-    if (targets.empty() && actors.empty()) {
+    // select before killing anything, leaving newly dropped loot alone
+    std::vector<ItemActor *> items;
+    if (!arguments.empty())
+        items = mHandler.resolveItemTargets(sender, arguments[0], targets.size() + actors.size());
+
+    if (targets.empty() && actors.empty() && items.empty()) {
         sender.sendTranslation("commands.generic.noTargetMatch", {});
         return false;
     }
+
+    for (ItemActor *item: items)
+        item->setRemoved(true);
+    if (!items.empty())
+        sender.sendTranslation("commands.kill.successful", {items.front()->getName()});
 
     for (ServerActor *actor: actors) {
         actor->kill(mHandler, nullptr, 0);

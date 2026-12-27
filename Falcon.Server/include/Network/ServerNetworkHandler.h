@@ -811,6 +811,9 @@ public:
     // non-player actors only: players come from resolveTargets; any-entity commands call both
     std::vector<ServerActor *> resolveActorTargets(CommandOrigin &sender, const std::string &selector);
 
+    std::vector<ItemActor *> resolveItemTargets(CommandOrigin &sender, const std::string &selector,
+                                                size_t alreadySelected);
+
     std::vector<std::string> getPlayerNames() const;
 
     void setPlayerGameMode(ServerPlayer &player, int gameMode);

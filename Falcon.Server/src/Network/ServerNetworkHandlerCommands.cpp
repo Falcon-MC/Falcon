@@ -4,6 +4,7 @@
 #include "Falcon/Plugin/PluginManager.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Server/Commands/AboutCommand.h"
@@ -648,6 +649,29 @@ std::vector<ServerActor *> ServerNetworkHandler::resolveActorTargets(CommandOrig
             break;
     }
 
+    return targets;
+}
+
+std::vector<ItemActor *> ServerNetworkHandler::resolveItemTargets(CommandOrigin &sender, const std::string &selector,
+                                                                  size_t alreadySelected) {
+    std::vector<ItemActor *> targets;
+    const SelectorFilter filter =
+            parseSelector(selector, sender.getCommandPermission() >= CommandPermission::GameDirectors);
+    if (!filter.mValid || filter.mKind != 'e' || !matchesType(filter, ItemActor::IDENTIFIER)
+        || (filter.mLimit && alreadySelected >= filter.mLimit))
+        return targets;
+
+    const Level *level = sender.getLevel();
+    if (!level)
+        level = &getLevel();
+    for (const auto &item: mItemEntities) {
+        if (item->isRemoved() || !item->isIn(*level) || !matchesScores(filter, mScoreboard, *item)
+            || (filter.mHasName && !matchesName(filter, item->getName())))
+            continue;
+        targets.push_back(item.get());
+        if (filter.mLimit && alreadySelected + targets.size() == filter.mLimit)
+            break;
+    }
     return targets;
 }
 

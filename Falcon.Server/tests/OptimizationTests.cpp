@@ -5,6 +5,7 @@
 #include "Server/ServerPaths.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/ChunkStreamHandler.h"
+#include "Server/Commands/KillCommand.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/Commands/ExecuteCommandOrigin.h"
 #include "Server/Commands/CommandMap.h"
@@ -616,6 +617,21 @@ int main() {
             require(store.findAll<TickProbe>().size() == 2 && store.find<TickProbe>(replaced)->mTicks == 3
                             && store.find<TickProbe>(added)->mTicks == 2,
                     "The next tick used stale actors");
+        });
+        check("kill dropped stacks", [&]() {
+            const ItemStack stack = handler.createItemStack("minecraft:stone", 5);
+            auto *first = handler.dropItem(level, Vector3f(1, 140, 1), stack, Vector3f(), 10);
+            auto *second = handler.dropItem(level, Vector3f(2, 140, 1), stack, Vector3f(), 10);
+            require(first && second, "could not drop selector items");
+            require(handler.resolveItemTargets(origin, "@e[type=!item]", 0).empty()
+                            && handler.resolveItemTargets(origin, "@e[c=1]", 1).empty(),
+                    "item selection ignored exclusions or a shared limit");
+            KillCommand kill(handler);
+            require(kill.execute(origin, {"@e[type=item,c=1]"}) && first->isRemoved() != second->isRemoved(),
+                    "limited kill did not remove one stack");
+            require(kill.execute(origin, {"@e[type=minecraft:item]"}) && first->isRemoved() && second->isRemoved()
+                            && !cow->isDead() && handler.resolveItemTargets(origin, "@e", 0).empty(),
+                    "item-only kill left a stack, killed a cow or matched a removed item");
         });
         check("shared selector count", [&]() {
             const auto players = handler.resolveTargets(origin, "@e[c=1]");
