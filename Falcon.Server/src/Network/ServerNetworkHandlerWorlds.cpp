@@ -34,6 +34,8 @@ World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, b
         overworld.saveGameRules();
     }
 
+    if (mPacksRegistered)
+        world.attachTickingAreas();
     if (starting)
         mStartingWorlds.emplace_back(world.getId(), newWorld);
     else

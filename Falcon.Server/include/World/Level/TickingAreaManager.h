@@ -64,7 +64,10 @@ public:
     // command's caps, ten areas of a hundred chunks
     static constexpr int64_t MAX_SCRIPT_CHUNKS = (int64_t) MAX_AREAS * MAX_CHUNKS;
 
+    // lists the stored areas; their chunks wait for attach
     void load(World &world);
+
+    void attach(World &world);
 
     void retryPendingLoads(World &world);
 
@@ -95,4 +98,5 @@ private:
     void _detach(World &world, const TickingArea &area);
 
     std::vector<TickingArea> mAreas;
+    bool mAttached = false;
 };

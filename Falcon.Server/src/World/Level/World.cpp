@@ -73,6 +73,10 @@ bool World::open(const std::string &worldsDirectory, size_t workerThreads, const
     return opened;
 }
 
+void World::attachTickingAreas() {
+    mTickingAreas.attach(*this);
+}
+
 void World::saveAll(bool wait) {
     for (Level *level: getLevels())
         level->saveAll(wait);

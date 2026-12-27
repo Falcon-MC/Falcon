@@ -754,6 +754,7 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     for (World *world: mWorlds.getWorlds())
         mWorlds.remove(world->getId());
     mStartingWorlds.clear();
+    mPacksRegistered = false;
     mBehaviorPacks.discover(ServerPaths::file("behavior_packs"));
     _validatePackDependencies();
     JigsawStructures::packStructures().loadPacks(mBehaviorPacks.getPacks());
@@ -848,9 +849,10 @@ bool ServerNetworkHandler::startServerListening(const ConnectionDefinition &defi
     }
 
     _updatePlayerCounts();
-    _queueSpawnWarmup();
     mNetworkHandler->startIoThread();
     _loadScripts();
+    // a chunk read before the packs loses their blocks and items
+    _queueSpawnWarmup();
     mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STARTED);
     return true;
 }
@@ -867,9 +869,17 @@ void ServerNetworkHandler::_validatePackDependencies() {
     }
 }
 
+void ServerNetworkHandler::_attachTickingAreas() {
+    mPacksRegistered = true;
+    for (World *world: mWorlds.getWorlds())
+        world->attachTickingAreas();
+}
+
 void ServerNetworkHandler::_loadScripts() {
-    if (!mScriptEngine.isReady())
+    if (!mScriptEngine.isReady()) {
+        _attachTickingAreas();
         return;
+    }
 
     mScriptEngine.bindHost(*this);
 
@@ -877,6 +887,7 @@ void ServerNetworkHandler::_loadScripts() {
             getLevel().hasExperiment("upcoming_creator_features"));
     CustomContentRegistry::getInstance().setVoxelShapes(getLevel().hasExperiment(VoxelShapeRegistry::EXPERIMENT));
     CustomContentRegistry::getInstance().load(mBehaviorPacks, mItemDefinitions, mBlockDefinitions);
+    _attachTickingAreas();
     mCreativeItems.clear();
     mCreativeSourceIndices.clear();
     mCreativeGroups.clear();

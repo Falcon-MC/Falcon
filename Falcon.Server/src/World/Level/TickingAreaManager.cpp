@@ -131,8 +131,15 @@ void TickingAreaManager::load(World &world) {
             continue;
         }
         mAreas.push_back(std::move(area));
-        _attach(world, mAreas.back());
     }
+}
+
+void TickingAreaManager::attach(World &world) {
+    if (mAttached)
+        return;
+    mAttached = true;
+    for (const TickingArea &area: mAreas)
+        _attach(world, area);
 }
 
 bool TickingAreaManager::hasName(const std::string &name) const {
@@ -153,7 +160,8 @@ const TickingArea &TickingAreaManager::add(World &world, TickingArea area) {
 
     const TickingArea &added = mAreas.back();
     world.getLevel(DimensionType::Overworld).saveTickingArea(added.mId, added.toNbt());
-    _attach(world, added);
+    if (mAttached)
+        _attach(world, added);
     return added;
 }
 
