@@ -5,6 +5,7 @@
 #include "Network/Handler/ChatHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Localization.h"
+#include "Server/MuteList.h"
 
 TellCommand::TellCommand(ServerNetworkHandler &handler)
         : Command("tell", "commands.tell.description", "/tell <target> <message>", {"msg", "w"}), mHandler(handler) {}
@@ -38,7 +39,7 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         return false;
     }
 
-    const std::vector<ServerPlayer *> targets = mHandler.resolveTargets(sender, arguments[0]);
+    std::vector<ServerPlayer *> targets = mHandler.resolveTargets(sender, arguments[0]);
     if (targets.empty()) {
         sender.sendTranslation("commands.generic.noTargetMatch", {});
         return false;
@@ -47,18 +48,31 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
     if (!sender.acceptsMessage(message) || !ChatHandler::canSend(mHandler, sender))
         return false;
 
+    MuteList &mutes = mHandler.getMuteList();
+    const auto filterRecipients = [&] {
+        std::erase_if(targets, [&](const ServerPlayer *target) { return mutes.find(*target) != nullptr; });
+        return !targets.empty();
+    };
+    if (!filterRecipients()) {
+        sender.sendTranslation("commands.generic.canceled", {});
+        return false;
+    }
+
     ServerPlayer *self = sender.asPlayer();
     const std::string senderName = sender.getSenderName();
 
     // a player's message goes through the chat event with its targets, and stops if cancelled
-    if (self != nullptr) {
+    if (self && mHandler.getEventBus().before().mChatSend.hasSubscribers()) {
         PlayerChatBeforeEvent before(*self, message);
         before.mTargets = &targets;
         mHandler.getEventBus().before().mChatSend.emit(before);
-        if (before.isCancelled()) {
+        // a chat listener can mute a participant before the whisper is delivered
+        if (before.isCancelled() || !filterRecipients()) {
             sender.sendTranslation("commands.generic.canceled", {});
             return false;
         }
+        if (!ChatHandler::canSend(mHandler, sender))
+            return false;
     }
 
     bool delivered = false;

@@ -1,8 +1,10 @@
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/CommandRequestPacket.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/PlayerCommandOrigin.h"
+#include "Server/MuteList.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
@@ -121,6 +123,41 @@ namespace {
         }
     }
 
+    void mutedRecipients(const std::filesystem::path &directory) {
+        MessageFixture fixture(directory, "max-chat-messages-per-second=20\n");
+        fixture.mSam->setOp(true);
+        ServerPlayer &steve = fixture.addPlayer("Steve", 4303);
+        MuteList &mutes = fixture.mOwner.getMuteList();
+        require(mutes.mute("Alex", 0, "", "Test"), "could not mute Alex");
+        fixture.mRead.clear();
+        fixture.type("/tell Alex hello");
+        fixture.type("/msg Alex hello");
+        fixture.type("/w Alex hello");
+        require(fixture.mRead.empty(), "a private message reached a muted recipient");
+
+        auto &events = fixture.mOwner.getEventBus();
+        bool before = false, after = false;
+        const auto onlySteve = [&](const auto &event) {
+            return event.mTargets && event.mTargets->size() == 1 && event.mTargets->front() == &steve;
+        };
+        const auto start = events.before().mChatSend.subscribe([&](PlayerChatBeforeEvent &event) {
+            before = onlySteve(event);
+        });
+        const auto end = events.after().mChatSend.subscribe([&](PlayerChatAfterEvent &event) {
+            after = onlySteve(event);
+        });
+        fixture.type("/tell @a[name=!Sam] hello");
+        events.before().mChatSend.unsubscribe(start);
+        events.after().mChatSend.unsubscribe(end);
+        require(before && after && fixture.mRead.empty(), "the selector did not skip just the muted recipient");
+
+        require(mutes.unmute("Alex"), "could not unmute Alex");
+        fixture.mRead.clear();
+        fixture.type("/w Alex welcome back");
+        require(fixture.mRead.size() == 1 && fixture.mRead.front().mMessage.find("welcome back") != std::string::npos,
+                "unmute did not restore incoming whispers");
+    }
+
     void disabledCommands(const std::filesystem::path &directory) {
         MessageFixture fixture(directory, "disabled-commands=me, w\n");
         fixture.type("/me waves");
@@ -146,6 +183,7 @@ int main() {
         sentAsPlainText(directory);
         limitedLikeTheChat(directory);
         disabledCommands(directory);
+        mutedRecipients(directory);
         std::cout << "player message checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

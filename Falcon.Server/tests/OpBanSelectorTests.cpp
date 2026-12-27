@@ -109,13 +109,15 @@ namespace {
         require(!ChatHandler::broadcastChat(owner, alex, "hello"), "public chat accepted a muted player");
         for (const char *line: {"/tell Steve hello", "/w Steve hello", "/msg Steve hello", "/me waves"})
             require(!commands.dispatch(speaker, line), "a muted player could send a message");
-        require(sent == 0, "a muted message reached the chat event");
-        require(commands.dispatch(other, "/tell Alex hello") && sent == 1, "a muted player could not receive a whisper");
+        for (const char *line: {"/tell Alex hello", "/w Alex hello", "/msg Alex hello"})
+            require(!commands.dispatch(other, line), "a muted player could receive a whisper");
+        require(sent == 0, "a blocked message reached the chat event");
         alex.setName("NewAlex");
         list.bindAccount(alex);
         require(list.find(alex) && list.find(alex)->mName == "NewAlex", "changing name removed the mute");
         require(commands.dispatch(console, "/unmute NewAlex") && commands.dispatch(speaker, "/msg Steve hello")
-                        && commands.dispatch(speaker, "/me waves") && sent == 2,
+                        && commands.dispatch(other, "/w NewAlex hello") && commands.dispatch(speaker, "/me waves")
+                        && sent == 2,
                 "unmute did not restore chat");
         chat.unsubscribe(subscription);
 
