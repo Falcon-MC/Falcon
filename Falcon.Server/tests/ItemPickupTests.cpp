@@ -1,6 +1,7 @@
 #include "Core/Event/EventBus.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -75,6 +76,28 @@ namespace {
         require(owner.getItemEntities().empty(), "the remaining items were not picked up when space opened");
         require(inventory.getItem(0).mCount == 64 && inventory.getItem(1).mCount == 3,
                 "partial pickup duplicated or lost items");
+
+        player.setGameType((int32_t) GameType::Creative);
+        inventory.setItem(1, owner.createItemStack("minecraft:dirt", 64));
+        dropped = owner.dropItem(level, Vector3f(0.5f, 101.0f, 0.5f), owner.createItemStack("minecraft:diamond", 4),
+                                 Vector3f(), 0);
+        require(dropped != nullptr, "no creative drop");
+        const auto cancelled = pickup.subscribe([&](PlayerPickupItemBeforeEvent &event) {
+            offeredCount = event.mItem.mCount;
+            event.cancel();
+        });
+        ItemActorHandler::tickItemActors(owner);
+        pickup.unsubscribe(cancelled);
+        require(offeredCount == 4 && owner.getItemEntities().size() == 1, "creative ignored pickup cancellation");
+        ItemActorHandler::tickItemActors(owner);
+        require(owner.getItemEntities().empty() && inventory.getItem(0).mCount == 64,
+                "a full creative inventory left a drop behind or overfilled a slot");
+        inventory.setItem(0, owner.createItemStack("minecraft:diamond", 63));
+        owner.dropItem(level, Vector3f(0.5f, 101.0f, 0.5f), owner.createItemStack("minecraft:diamond", 4),
+                       Vector3f(), 0);
+        ItemActorHandler::tickItemActors(owner);
+        require(owner.getItemEntities().empty() && inventory.getItem(0).mCount == 64,
+                "creative did not keep the one item that fit and consume the rest");
     }
 
     void restoredItemsKeepUniqueIds() {

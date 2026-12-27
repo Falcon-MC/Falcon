@@ -594,7 +594,9 @@ add.mMetadata.mEntries.push_back(flags3);
         const bool checkPickupHooks = pickup.hasSubscribers()
                                       || owner.getScriptEngine().hasSubscribers("before.entityItemPickup");
         const ItemStack &stack = actor.getItem();
-        const int pickupCount = checkPickupHooks ? std::min(freeSpaceFor(inventory, stack), stack.mCount) : stack.mCount;
+        const int pickupCount = checkPickupHooks && !player.isCreative()
+                                        ? std::min(freeSpaceFor(inventory, stack), stack.mCount)
+                                        : stack.mCount;
         if (pickupCount <= 0)
             return false;
 
@@ -622,7 +624,8 @@ add.mMetadata.mEntries.push_back(flags3);
 
         std::vector<int> touchedSlots;
         const int remaining = inventory.addItemPartial(pickedItem, touchedSlots);
-        const int collectedCount = pickedItem.mCount - remaining;
+        // creative keeps what fits and consumes the rest of the pickup
+        const int collectedCount = player.isCreative() ? pickedItem.mCount : pickedItem.mCount - remaining;
         if (collectedCount <= 0)
             return false;
         pickedItem.mCount = collectedCount;
