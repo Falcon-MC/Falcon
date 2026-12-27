@@ -370,6 +370,25 @@ bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3
     return true;
 }
 
+void FireSystem::igniteFromLightning(ServerNetworkHandler &owner, Level &level, const Vector3i &strike) {
+    if (owner.getProperties().getDifficulty() < Difficulty::Normal || !isFireTickEnabled(owner, level))
+        return;
+
+    const auto tryIgnite = [&](const Vector3i &at) {
+        if (!isChunkReady(level, at) || level.isSpawnProtected(at) || stateAt(level, at).mName != BlockNames::AIR)
+            return;
+        const BlockState *extra = level.peekBlockPtr(at.x, at.y, at.z, 1);
+        if ((extra && extra->mName != BlockNames::AIR) || !canSurviveAt(level, at))
+            return;
+        if (allowFire(level, owner.getEventBus().before().mFireSpread, at, strike))
+            ignite(owner, level, at);
+    };
+
+    tryIgnite(strike);
+    for (int attempt = 0; attempt < 4; ++attempt)
+        tryIgnite(relative(strike, nextInt(3) - 1, nextInt(3) - 1, nextInt(3) - 1));
+}
+
 void FireSystem::onNormalUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                 const BlockState &state) {
     if (level.isSpawnProtected(position))

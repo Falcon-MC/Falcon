@@ -11,6 +11,7 @@
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/Block/Systems/DetectorSystem.h"
 #include "World/Actor/Misc/FallingBlock.h"
+#include "World/Actor/Misc/LightningBoltActor.h"
 #include "World/Actor/Misc/PrimedTntActor.h"
 
 #include "World/Actor/Definition/KnockbackRules.h"
@@ -218,8 +219,14 @@ ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &i
     } else if (!spawnEvent.empty()) {
         EntityEvents::fire(*this, *result, spawnEvent);
     }
+    auto *bolt = mob == nullptr ? dynamic_cast<LightningBoltActor *>(result) : nullptr;
+    const int64_t id = result->getUniqueId();
     mScriptEngine.onEntitySpawn(*result, cause);
-    return result;
+    if (!bolt)
+        return result;
+    if (getActor(id) == bolt)
+        bolt->strike(*this);
+    return getActor(id);
 }
 
 ServerActor *ServerNetworkHandler::spawnBabyActor(Level &level, const std::string &identifier, Vector3f position,

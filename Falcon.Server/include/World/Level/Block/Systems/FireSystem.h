@@ -33,6 +33,8 @@ public:
     static bool ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                        bool canLightPortal = false, ServerPlayer *igniter = nullptr);
 
+    static void igniteFromLightning(ServerNetworkHandler &owner, Level &level, const Vector3i &strike);
+
     static void onNormalUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                const BlockState &state);
 

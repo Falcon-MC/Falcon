@@ -2,13 +2,10 @@
 #include "Network/ServerNetworkHandlerState.h"
 #include "World/Level/Block/LightningRodBlock.h"
 
-#include "World/Actor/ServerActor.h"
+#include "World/Actor/Misc/LightningBoltActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
-#include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
-#include "World/Level/Vibration/GameEvent.h"
 #include "Protocol/Packets/LevelEventPacket.h"
-#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
@@ -24,8 +21,6 @@ namespace {
     const int32_t THUNDER_MIN_DURATION = 3600;
     const int32_t THUNDER_SPAN = 12000;
     const int32_t LIGHTNING_CHANCE = 100000;
-    const int32_t LIGHTNING_DAMAGE = 5;
-    const float LIGHTNING_FIRE_TICKS = 8 * 20;
 
     std::mt19937 &weatherRandom() {
         static std::mt19937 generator{std::random_device{}()};
@@ -44,20 +39,6 @@ namespace {
         WeatherChangeBeforeEvent event(level, state);
         signal.emit(event);
         return !event.isCancelled();
-    }
-
-    // the block under the bolt, or the block a lightning rod there is attached to
-    Vector3f lightningStrikeCenter(Level &level, const Vector3f &position) {
-        const Vector3i at((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
-                          (int32_t) std::floor(position.z));
-        Vector3i struck = RedstoneFace::relative(at, RedstoneFace::DOWN);
-        const BlockState *rod = level.peekBlockPtr(at.x, at.y, at.z);
-        if (rod != nullptr && LightningRodBlock::matches(rod->mName)) {
-            const int facing = std::clamp((int) rod->mStates.getInt("facing_direction", RedstoneFace::UP), 0,
-                                          RedstoneFace::COUNT - 1);
-            struck = RedstoneFace::relative(at, RedstoneFace::opposite(facing));
-        }
-        return Vector3f((float) struck.x + 0.5f, (float) struck.y + 0.5f, (float) struck.z + 0.5f);
     }
 
     const char *weatherName(bool raining, bool thundering) {
@@ -172,52 +153,7 @@ void ServerNetworkHandler::setThundering(World &world, bool thundering) {
 }
 
 void ServerNetworkHandler::strikeLightning(Level &level, const Vector3f &position) {
-    ServerActor *bolt = spawnActor(level, "minecraft:lightning_bolt", position);
-    if (bolt != nullptr)
-        bolt->setProjectile(true);
-
-    playLevelSound(level, LevelSoundEvent::THUNDER, position);
-    playLevelSound(level, LevelSoundEvent::EXPLODE, position);
-    level.postGameEvent(GameEvents::LIGHTNING_STRIKE, lightningStrikeCenter(level, position), bolt);
-
-    for (auto &entry: mPlayers) {
-        ServerPlayer &player = entry.second;
-        if (!player.isSpawned() || player.isDead() || !player.isIn(level))
-            continue;
-
-        const Vector3f playerPosition = player.getPosition();
-        const float dx = playerPosition.x - position.x;
-        const float dy = playerPosition.y - position.y;
-        const float dz = playerPosition.z - position.z;
-        if (dx * dx + dy * dy + dz * dz > 9.0f)
-            continue;
-
-        hurt(player, (float) LIGHTNING_DAMAGE,
-             ActorDamageSource::environment("death.attack.lightningBolt", player.getName()));
-        player.setFireTicks((int) LIGHTNING_FIRE_TICKS);
-        player.setOnFire(true);
-    }
-
-    for (auto &entry: mActors) {
-        ServerActor &actor = *entry.second;
-        if (!actor.isAlive() || actor.isProjectile() || !actor.isIn(level))
-            continue;
-
-        const Vector3f actorPosition = actor.getPosition();
-        const float dx = actorPosition.x - position.x;
-        const float dy = actorPosition.y - position.y;
-        const float dz = actorPosition.z - position.z;
-        if (dx * dx + dy * dy + dz * dz > 9.0f)
-            continue;
-
-        actor.onStruckByLightning(*this);
-        damageActor(actor, (float) LIGHTNING_DAMAGE,
-                    ActorDamageSource::environment("death.attack.lightningBolt", actor.getName())
-                            .withDamager(bolt)
-                            .withoutKnockback());
-        actor.setFireTicks((int) LIGHTNING_FIRE_TICKS);
-        actor.setOnFire(true);
-    }
+    spawnActor(level, LightningBoltActor::IDENTIFIER, position);
 }
 
 void ServerNetworkHandler::tickWeather() {
@@ -269,7 +205,6 @@ void ServerNetworkHandler::_tickWeather(World &world) {
                 level, Vector3i(targetX, surfaceY + 1, targetZ));
         if (rod.has_value()) {
             strikeLightning(level, Vector3f((float) rod->x, (float) rod->y, (float) rod->z));
-            LightningRodBlock::onLightningHit(*this, level, *rod);
             continue;
         }
 

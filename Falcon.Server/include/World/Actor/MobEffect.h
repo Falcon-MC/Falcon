@@ -9,6 +9,7 @@
 #include <vector>
 
 class Actor;
+class Level;
 
 enum class MobEffectId : int32_t {
     Speed = 1,
@@ -183,11 +184,15 @@ public:
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 };
 
+class WeavingMobEffect final : public MobEffect {
+public:
+    static void onDeath(Level &level, const Actor &actor);
+};
+
 // game names kept for effects whose gameplay hooks aren't actor-local yet
 class AttackDamageMobEffect final : public MobEffect {};
 class InfestedMobEffect final : public MobEffect {};
 class OozingMobEffect final : public MobEffect {};
-class WeavingMobEffect final : public MobEffect {};
 class WindChargedMobEffect final : public MobEffect {};
 
 class MobEffectManager {

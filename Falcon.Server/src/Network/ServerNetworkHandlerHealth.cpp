@@ -28,6 +28,7 @@
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/TotemItem.h"
+#include "World/Actor/MobEffect.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/Handler/ItemActorHandler.h"
@@ -444,7 +445,11 @@ void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &d
     if (player.isRiding())
         RideSystem::dismount(*this, player, false);
     RideSystem::ejectAll(*this, player);
+    // death clears the effects before any block events may run
+    const bool weaving = player.hasEffect(MobEffectId::Weaving);
     player.kill();
+    if (weaving)
+        WeavingMobEffect::onDeath(getLevelFor(player), player);
     player.setOnFire(false);
     _sendEntityData(player);
 

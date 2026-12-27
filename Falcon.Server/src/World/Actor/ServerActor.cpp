@@ -22,6 +22,7 @@
 #include "Server/Profiler.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Storage/FalconDataVersion.h"
+#include "World/Actor/MobEffect.h"
 #include "World/Level/Level.h"
 #include "World/Level/LightSystem.h"
 #include "World/Level/Vibration/GameEvent.h"
@@ -455,6 +456,8 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.syncActorAttributes(*this);
     owner.broadcastActorEvent(*this, getDeathEvent());
     setDead(true);
+    if (hasEffect(MobEffectId::Weaving))
+        WeavingMobEffect::onDeath(owner.getLevelFor(*this), *this);
     if (!isKnockedBackOnDeath())
         setMotion(Vector3f(0.0f, 0.0f, 0.0f));
 

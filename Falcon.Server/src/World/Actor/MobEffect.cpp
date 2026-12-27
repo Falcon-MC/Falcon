@@ -5,10 +5,17 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Hostile/EnderDragon.h"
 #include "World/Item/ItemData.h"
+#include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
+#include "World/Level/Block/PlacementHelpers.h"
+#include "World/Level/Block/Systems/BlockChangeSystem.h"
+#include "World/Level/Block/Systems/RandomTickSystem.h"
+#include "World/Level/Level.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Event/EventBus.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -169,6 +176,45 @@ void InstantHealthMobEffect::tick(Actor &actor, const MobEffectInstance &instanc
 
 void InstantDamageMobEffect::tick(Actor &actor, const MobEffectInstance &instance) const {
     actor.reduceHealth(actor.resistDamage((float) (6 << std::min(instance.mAmplifier, 7))));
+}
+
+void WeavingMobEffect::onDeath(Level &level, const Actor &actor) {
+    if (!actor.isPlayer() && !level.getGameRules().getBool("mobgriefing"))
+        return;
+
+    const Vector3f feet = actor.getPosition();
+    const Vector3i center((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
+                          (int32_t) std::floor(feet.z));
+    std::array<Vector3i, 27> candidates;
+    int count = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            for (int dz = -1; dz <= 1; ++dz)
+                candidates[count++] = Vector3i(center.x + dx, center.y + dy, center.z + dz);
+        }
+    }
+
+    static const BlockState web(BlockNames::WEB);
+    int remaining = 2 + RandomTickSystem::nextInt(2);
+    while (count > 0 && remaining > 0) {
+        const int index = RandomTickSystem::nextInt(count);
+        const Vector3i at = candidates[index];
+        candidates[index] = candidates[--count];
+        if (at.y <= level.getMinY() || at.y > level.getMaxY() || level.isSpawnProtected(at))
+            continue;
+
+        const BlockState *target = level.peekBlockPtr(at.x, at.y, at.z);
+        if (!target || target->mName != BlockNames::AIR)
+            continue;
+        const BlockState *extra = level.peekBlockPtr(at.x, at.y, at.z, 1);
+        if (extra && extra->mName != BlockNames::AIR)
+            continue;
+        const BlockState *below = level.peekBlockPtr(at.x, at.y - 1, at.z);
+        if (!below || !PlacementHelpers::hasSolidFace(*below, PlacementOrientation::FACE_UP))
+            continue;
+        if (BlockChangeSystem::change(level, at, web, BlockChangeCause::Form, true))
+            --remaining;
+    }
 }
 
 void RaidOmenMobEffect::onAdd(Actor &actor, const MobEffectInstance &) const {

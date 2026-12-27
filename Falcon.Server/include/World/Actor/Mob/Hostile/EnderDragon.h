@@ -87,6 +87,10 @@ public:
         return 0;
     }
 
+    bool canBeAffected(MobEffectId id) const override {
+        return id != MobEffectId::Weaving && HostileActor::canBeAffected(id);
+    }
+
     bool hasGravity() const override {
         return false;
     }

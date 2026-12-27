@@ -9,8 +9,10 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Item/ItemProperties.h"
+#include "World/Item/PotionEffects.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/PortalBlock.h"
@@ -287,6 +289,98 @@ namespace {
                 "the blast did not respect the final protected block list");
     }
 
+    int countAround(Fixture &fixture, const Vector3i &center, const std::string &name) {
+        int count = 0;
+        for (int dx = -1; dx <= 1; ++dx) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dz = -1; dz <= 1; ++dz) {
+                    if (fixture.at(Vector3i(center.x + dx, center.y + dy, center.z + dz)) == name)
+                        ++count;
+                }
+            }
+        }
+        return count;
+    }
+
+    void weavingDeaths() {
+        Fixture fixture("spawn-protection=2\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(ABOVE);
+        level.getGameRules().setFromString("mobgriefing", "true");
+        const int potion = findPotionId("weaving");
+        const auto killPig = [&](int x, bool remove, float y = 64.0f) {
+            ServerActor *pig = fixture.mOwner.spawnActor(level, "minecraft:pig", Vector3f(x + 0.5f, y, 6.5f));
+            require(pig != nullptr, "no pig for weaving");
+            fixture.mOwner.applyPotionEffects(*pig, potion, 1.0f);
+            const MobEffectInstance *effect = pig->getEffect(MobEffectId::Weaving);
+            require(effect && effect->mDuration == 3600, "the potion did not apply three minutes of weaving");
+            if (remove)
+                pig->removeEffect(MobEffectId::Weaving);
+            pig->kill(fixture.mOwner);
+        };
+
+        killPig(8, false);
+        require(countAround(fixture, ABOVE, BlockNames::WEB) == 0, "weaving placed a web in spawn");
+        const Vector3i edge(10, 64, 6);
+        killPig(10, false);
+        const int webs = countAround(fixture, edge, BlockNames::WEB);
+        require(webs >= 2 && webs <= 3 && fixture.at(edge) == BlockNames::AIR
+                        && countAround(fixture, ABOVE, BlockNames::WEB) == 0,
+                "weaving ignored the spawn boundary or did not use the free spaces outside it");
+        const Vector3i away(3, 64, 6);
+        killPig(3, false, 70.0f);
+        require(countAround(fixture, Vector3i(3, 70, 6), BlockNames::WEB) == 0, "weaving made floating webs");
+        auto &form = fixture.mOwner.getEventBus().before().mBlockForm;
+        const auto id = form.subscribe([](BlockChangeBeforeEvent &event) { event.cancel(); });
+        killPig(3, false);
+        form.unsubscribe(id);
+        require(countAround(fixture, away, BlockNames::WEB) == 0, "weaving ignored a cancelled block formation");
+        killPig(3, true);
+        require(countAround(fixture, away, BlockNames::WEB) == 0, "a removed effect still made webs");
+        level.getGameRules().setFromString("mobgriefing", "false");
+        killPig(3, false);
+        require(countAround(fixture, away, BlockNames::WEB) == 0, "a mob ignored mobgriefing");
+
+        fixture.mPlayer->setPosition(Vector3f(3.5f, 64.0f, 6.5f));
+        fixture.mOwner.applyPotionEffects(*fixture.mPlayer, potion, 1.0f);
+        fixture.mOwner.killPlayer(*fixture.mPlayer, "death.attack.generic");
+        const int playerWebs = countAround(fixture, away, BlockNames::WEB);
+        require(playerWebs >= 2 && playerWebs <= 3, "mobgriefing stopped a player's weaving");
+    }
+
+    void lightningFire() {
+        Fixture fixture("spawn-protection=2\ndifficulty=normal\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(ABOVE);
+        level.setRainingState(false);
+        level.getGameRules().setFromString("dofiretick", "true");
+        fixture.mOwner.strikeLightning(level, Vector3f(8.5f, 64.0f, 6.5f));
+        require(countAround(fixture, ABOVE, BlockNames::FIRE) == 0, "lightning lit the protected spawn");
+
+        const Vector3i outside(11, 64, 6);
+        const Vector3f strike(11.5f, 64.0f, 6.5f);
+        level.getGameRules().setFromString("dofiretick", "false");
+        fixture.mOwner.strikeLightning(level, strike);
+        require(countAround(fixture, outside, BlockNames::FIRE) == 0, "lightning ignored dofiretick");
+        level.getGameRules().setFromString("dofiretick", "true");
+        auto &spread = fixture.mOwner.getEventBus().before().mFireSpread;
+        const auto id = spread.subscribe([](FireBeforeEvent &event) { event.cancel(); });
+        fixture.mOwner.strikeLightning(level, strike);
+        spread.unsubscribe(id);
+        require(countAround(fixture, outside, BlockNames::FIRE) == 0, "lightning ignored fire cancellation");
+        fixture.mOwner.spawnActor(level, "minecraft:lightning_bolt", strike);
+        require(fixture.at(outside) == BlockNames::FIRE && fixture.at(Vector3i(10, 64, 6)) == BlockNames::AIR,
+                "summoned lightning missed the open floor or lit the protected edge");
+    }
+
+    void easyLightning() {
+        Fixture fixture("difficulty=easy\n");
+        fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
+        fixture.mLevel.getGameRules().setFromString("dofiretick", "true");
+        fixture.mOwner.strikeLightning(fixture.mLevel, Vector3f(8.5f, 64.0f, 6.5f));
+        require(countAround(fixture, ABOVE, BlockNames::FIRE) == 0, "lightning lit a fire on easy");
+    }
+
     void visitorsOnlyLook() {
         Fixture fixture("default-player-permission-level=visitor\nspawn-protection=0\n");
         fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
@@ -318,6 +412,9 @@ int main() {
         indirectChanges();
         bedAcrossBoundary();
         blastAtTheEdge();
+        weavingDeaths();
+        lightningFire();
+        easyLightning();
         std::cout << "world protection checks passed\n";
         return 0;
     } catch (const std::exception &error) {

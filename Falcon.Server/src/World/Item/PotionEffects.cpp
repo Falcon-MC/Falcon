@@ -114,6 +114,8 @@ int32_t getPotionColor(int32_t potionId) {
             return (int32_t) 0xFF4E9331;
         case MobEffectId::Wither:
             return (int32_t) 0xFF352A27;
+        case MobEffectId::Weaving:
+            return (int32_t) 0xFF78695A;
         case MobEffectId::SlowFalling:
             return (int32_t) 0xFFF7F8E0;
         default:
@@ -197,6 +199,8 @@ std::vector<PotionEffect> getPotionEffects(int32_t potionId) {
             return {timed(MobEffectId::SlowFalling, 1800, 0)};
         case 41:
             return {timed(MobEffectId::SlowFalling, 4800, 0)};
+        case 44:
+            return {timed(MobEffectId::Weaving, 3600, 0)};
         case 47:
             return {timed(MobEffectId::Freezing, 900, 0)};
         case 48:
