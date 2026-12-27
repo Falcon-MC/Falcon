@@ -1308,9 +1308,15 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
 
                 if (block->isString()) {
                     definition.mDiggerBlockSpeeds[qualify(block->string())] = speed;
+                    definition.mDiggerSpeeds.push_back({qualify(block->string()), std::string(), speed});
                 } else if (block->isObject()) {
                     if (speed > definition.mDiggerToolSpeed)
                         definition.mDiggerToolSpeed = speed;
+
+                    const json::Value *name = block->get("name");
+                    const json::Value *tags = block->get("tags");
+                    definition.mDiggerSpeeds.push_back({name != nullptr ? qualify(name->string()) : std::string(),
+                                                        tags != nullptr ? tags->string() : std::string(), speed});
                 }
             }
         }
@@ -1545,6 +1551,27 @@ Tag CustomContentRegistry::_buildItemComponentData(const CustomItemDefinition &i
         wearable.putInt("protection", item.mProtection);
         wearable.putBool("hides_player_location", item.mHidesPlayerLocation);
         components.put("minecraft:wearable", wearable);
+    }
+
+    // the client times the break itself: without this it digs at the speed of an empty hand
+    if (item.mHasDigger) {
+        Tag destroySpeeds = Tag::ofList(Tag::Type::Compound);
+        for (const CustomDiggerSpeed &speed: item.mDiggerSpeeds) {
+            Tag block = Tag::ofCompound();
+            block.putString("name", speed.mBlock);
+            block.put("states", Tag::ofCompound());
+            block.putString("tags", speed.mTags);
+
+            Tag entry = Tag::ofCompound();
+            entry.put("block", block);
+            entry.putInt("speed", speed.mSpeed);
+            destroySpeeds.addToList(entry);
+        }
+
+        Tag digger = Tag::ofCompound();
+        digger.putBool("use_efficiency", item.mDiggerUseEfficiency);
+        digger.put("destroy_speeds", destroySpeeds);
+        components.put("minecraft:digger", digger);
     }
 
     if (item.mDamage != 0) {
