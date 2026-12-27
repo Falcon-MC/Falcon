@@ -20,6 +20,7 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -139,6 +140,34 @@ namespace {
                             && drops[0].mBlockDefinition->getState().getInt("huge_mushroom_bits") == bits,
                     state.mName + " is not covered on every face as an item");
         }
+    }
+
+    void duplicateDropEnchantments() {
+        Fixture fixture;
+        const BlockState ore(BlockNames::DIAMOND_ORE);
+        ItemStack tool = fixture.mOwner.createItemStack("minecraft:diamond_pickaxe", 1);
+        ItemEnchantments::write(tool, {{EnchantmentIds::FORTUNE, -1}, {EnchantmentIds::FORTUNE, 2},
+                                       {EnchantmentIds::FORTUNE, 3}, {EnchantmentIds::SILK_TOUCH, 0}});
+        const int32_t fortune = ItemEnchantments::getLevel(tool, EnchantmentIds::FORTUNE);
+        ItemStack reference = fixture.mOwner.createItemStack("minecraft:diamond_pickaxe", 1);
+        ItemEnchantments::write(reference, {{EnchantmentIds::FORTUNE, fortune}});
+
+        for (unsigned seed = 1; seed <= 16; ++seed) {
+            std::srand(seed);
+            const auto expected = BlockActionHandler::blockDrops(fixture.mOwner, &fixture.mLevel, AT, ore, reference);
+            const int next = std::rand();
+            std::srand(seed);
+            const auto drops = BlockActionHandler::blockDrops(fixture.mOwner, &fixture.mLevel, AT, ore, tool);
+            require(expected.size() == 1 && drops.size() == 1 && Fixture::name(drops[0]) == "minecraft:diamond"
+                            && drops[0].mCount == expected[0].mCount && std::rand() == next,
+                    "duplicate Fortune levels changed the yield or the next random draw");
+        }
+
+        ItemEnchantments::write(tool, {{EnchantmentIds::SILK_TOUCH, 0}, {EnchantmentIds::FORTUNE, 2},
+                                       {EnchantmentIds::SILK_TOUCH, 1}});
+        const auto drops = BlockActionHandler::blockDrops(fixture.mOwner, &fixture.mLevel, AT, ore, tool);
+        require(drops.size() == 1 && Fixture::name(drops[0]) == ore.mName && drops[0].mCount == 1,
+                "an invalid Silk Touch level hid a later valid one");
     }
 
     void cropToolsAndFlowers() {
@@ -344,6 +373,7 @@ int main() {
         bedColor();
         bannerPatterns();
         replacedBlockActors();
+        duplicateDropEnchantments();
         std::cout << "block drop checks passed\n";
         return 0;
     } catch (const std::exception &error) {

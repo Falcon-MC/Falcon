@@ -384,6 +384,37 @@ namespace {
         return furnaceDropIdentifier(identifier);
     }
 
+    struct DropEnchantments {
+        bool mSilkTouch = false;
+        int32_t mFortuneLevel = 0;
+    };
+
+    DropEnchantments readDropEnchantments(const ItemStack &tool) {
+        DropEnchantments result;
+        if (!tool.mTag.isCompound())
+            return result;
+        const Tag *list = tool.mTag.get(ItemEnchantments::TAG_ENCHANTMENTS);
+        if (list == nullptr || !list->isList())
+            return result;
+
+        // the first positive short level wins, as in ItemEnchantments::getLevel
+        for (const Tag &entry: list->getList()) {
+            if (!entry.isCompound())
+                continue;
+            const int32_t id = entry.getShort(ItemEnchantments::TAG_ENCHANTMENT_ID, -1);
+            if (id == EnchantmentIds::SILK_TOUCH && !result.mSilkTouch)
+                result.mSilkTouch = entry.getShort(ItemEnchantments::TAG_ENCHANTMENT_LEVEL, 0) > 0;
+            else if (id == EnchantmentIds::FORTUNE && result.mFortuneLevel == 0) {
+                const int32_t level = entry.getShort(ItemEnchantments::TAG_ENCHANTMENT_LEVEL, 0);
+                if (level > 0)
+                    result.mFortuneLevel = level;
+            }
+            if (result.mSilkTouch && result.mFortuneLevel > 0)
+                break;
+        }
+        return result;
+    }
+
     bool canHeldItemBreakBlocks(const ServerPlayer &player) {
         const ItemStack &held = player.getInventory().getItemInHand();
         if (held.isAir() || held.mDefinition == nullptr)
@@ -908,8 +939,7 @@ std::vector<ItemStack> BlockActionHandler::blockDrops(ServerNetworkHandler &owne
     const Block *brokenBlock = VanillaBlocks::fromIdentifier(brokenState.mName);
     if (brokenData == nullptr && brokenBlock == nullptr)
         return drops;
-    const bool silkTouch = ItemEnchantments::getLevel(tool, EnchantmentIds::SILK_TOUCH) > 0;
-    const int32_t fortuneLevel = ItemEnchantments::getLevel(tool, EnchantmentIds::FORTUNE);
+    const auto [silkTouch, fortuneLevel] = readDropEnchantments(tool);
 
     bool ownItem = false;
     auto addDrop = [&](const std::string &identifier, int32_t count) {
@@ -956,29 +986,23 @@ std::vector<ItemStack> BlockActionHandler::blockDrops(ServerNetworkHandler &owne
     if (brokenData == nullptr)
         return drops;
 
-    std::string dropIdentifier;
-    int32_t dropCount = 0;
     const std::string normalizedDropIdentifier = selfDropIdentifier(
             brokenBlock != nullptr ? brokenBlock->getResourceItem(brokenState) : brokenState.mName);
     const int32_t resourceCount = brokenBlock != nullptr ? brokenBlock->getResourceCount(brokenState) : 1;
 
-    if (silkTouch && brokenData->mSilkTouch) {
-        dropIdentifier = normalizedDropIdentifier;
-        dropCount = resourceCount;
-    } else if (brokenData->mDropKind == BlockDropKind::Self) {
-        dropIdentifier = normalizedDropIdentifier;
-        dropCount = resourceCount;
+    if ((silkTouch && brokenData->mSilkTouch) || brokenData->mDropKind == BlockDropKind::Self) {
+        ownItem = true;
+        addDrop(normalizedDropIdentifier, resourceCount);
     } else if (brokenData->mDropKind == BlockDropKind::Other && brokenData->mDropIdentifier != nullptr) {
-        dropIdentifier = brokenData->mDropIdentifier;
+        const std::string dropIdentifier = brokenData->mDropIdentifier;
         const int32_t range = (int32_t) brokenData->mDropMax - (int32_t) brokenData->mDropMin + 1;
-        dropCount = (int32_t) brokenData->mDropMin + (range > 0 ? rand() % range : 0);
+        int32_t dropCount = (int32_t) brokenData->mDropMin + (range > 0 ? rand() % range : 0);
 
         if (fortuneLevel > 0)
             dropCount += rand() % (fortuneLevel + 1);
+        ownItem = dropIdentifier == normalizedDropIdentifier;
+        addDrop(dropIdentifier, dropCount);
     }
-
-    ownItem = dropIdentifier == normalizedDropIdentifier;
-    addDrop(dropIdentifier, dropCount);
     return drops;
 }
 
