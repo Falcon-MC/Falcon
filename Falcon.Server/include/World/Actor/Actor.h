@@ -131,6 +131,8 @@ public:
     }
 
     void setPosition(const Vector3f &position) {
+        if (mSpatialIndexDirty != nullptr && (position.x != getPosition().x || position.z != getPosition().z))
+            *mSpatialIndexDirty = true;
         mStateVector->mPosition = position;
     }
 
@@ -678,6 +680,8 @@ protected:
 
     uint32_t mWorldId = 0;
     EventBus *mEventBus = nullptr;
+    // only indexed players, owned by the handler whose index tracks them
+    bool *mSpatialIndexDirty = nullptr;
     int64_t mSentVisibleEffects = 0;
     // data 140, defined at 64 for every actor
     float mNameplateRenderDistance = 64.0f;

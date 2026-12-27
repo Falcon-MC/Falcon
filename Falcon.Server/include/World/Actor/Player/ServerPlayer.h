@@ -442,6 +442,8 @@ public:
     }
 
     void setScale(float scale) {
+        if (mSpatialIndexDirty != nullptr)
+            *mSpatialIndexDirty = true;
         mScale = scale;
         mHasSimulatedBox = false;
     }

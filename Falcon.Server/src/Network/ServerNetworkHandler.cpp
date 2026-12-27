@@ -591,8 +591,12 @@ void ServerNetworkHandler::_refreshPlayerIndex() {
 
     // movement changes the chunk buckets much more often than the runtime ids
     bool rebuildIds = mPlayersByRuntimeId.size() != mPlayers.size();
+    mPlayerIndexBoundsChanged = false;
+    mPlayerIndexWidestBox = 0.0f;
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
+        player.mSpatialIndexDirty = &mPlayerIndexBoundsChanged;
+        mPlayerIndexWidestBox = std::max(mPlayerIndexWidestBox, player.getBodyWidth() * 0.5f);
         const Vector3f position = player.getPosition();
         mPlayerIndex[_actorIndexKey((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4)]
                 .push_back(&player);

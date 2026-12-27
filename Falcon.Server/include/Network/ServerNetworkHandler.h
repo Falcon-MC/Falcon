@@ -1584,6 +1584,8 @@ private:
     std::vector<ServerActor *> mCollidableActors;
     bool mPlayerViewersValid = false;
     bool mPlayerIndexDirty = true;
+    bool mPlayerIndexBoundsChanged = false;
+    float mPlayerIndexWidestBox = 0.0f;
     int32_t mPlayerIndexWalks = 0;
     uint64_t mActorSetSerial = 0;
     uint64_t mActorIndexSerial = 1;

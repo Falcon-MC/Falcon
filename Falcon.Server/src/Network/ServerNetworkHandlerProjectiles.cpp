@@ -46,6 +46,7 @@ namespace {
     // the player box grown by (1, 0.5, 1) picks up a planted projectile
     const float PICKUP_REACH_XZ = 1.0f;
     const float PICKUP_REACH_Y = 0.5f;
+    const float WORLD_LIMIT = 30'000'000.0f;
     const float OWNER_REACH = 1.0f;
     // ActorEvent shake, the ticks as its data: the arrow quivers where it lands
     const uint8_t ACTOR_EVENT_SHAKE = 39;
@@ -270,28 +271,50 @@ bool ServerNetworkHandler::tickPlantedProjectile(ServerActor &projectile, Level 
     if (++data.mStuckTicks >= STUCK_LIFETIME)
         return true;
 
-    for (auto &entry: mPlayers) {
-        ServerPlayer &player = entry.second;
-        if (!_isInPickupReach(projectile, player))
-            continue;
-
+    const auto take = [&](ServerPlayer &player) {
         // nothing to give outside creative: the arrow stays until it expires
         const bool creative = player.isCreative();
         if (!creative && (data.mPickupCreativeOnly || data.mPickupItem.isAir()))
-            continue;
+            return false;
 
         if (!creative) {
             std::vector<int> touched;
             if (!player.getInventory().addItem(data.mPickupItem, touched))
-                continue;
+                return false;
             for (int touchedSlot: touched)
                 player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, touchedSlot);
         }
 
         _sendProjectileTaken(projectile, player);
         return true;
+    };
+
+    // a teleport or scale change between projectiles can put a new player in reach
+    const Vector3f &position = projectile.getPosition();
+    if (mPlayerIndexWalks == 0 && std::abs(position.x) <= WORLD_LIMIT && std::abs(position.z) <= WORLD_LIMIT) {
+        if (mPlayerIndexBoundsChanged)
+            mPlayerIndexDirty = true;
+        _refreshPlayerIndex();
+        const float radius = PICKUP_REACH_XZ + mPlayerIndexWidestBox;
+        if (radius * 2.0f <= SWEEP_INDEX_SPAN) {
+            ServerPlayer *candidate = nullptr;
+            bool contested = false;
+            forEachPlayerNear(position, radius, [&](ServerPlayer &player) {
+                if (!contested && _isInPickupReach(projectile, player)) {
+                    contested = candidate != nullptr;
+                    candidate = &player;
+                }
+            });
+            if (!contested)
+                return candidate != nullptr && take(*candidate);
+        }
     }
 
+    // chunk order can differ from pickup order, including whose inventory fills first
+    for (auto &entry: mPlayers) {
+        if (_isInPickupReach(projectile, entry.second) && take(entry.second))
+            return true;
+    }
     return false;
 }
 
