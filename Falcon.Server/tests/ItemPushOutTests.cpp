@@ -53,6 +53,22 @@ namespace {
         }
     };
 
+    void waterLift() {
+        Arena arena;
+        arena.mLevel.setBlockState(8, 98, 8, block(BlockNames::STONE));
+        ItemActor &item = arena.drop(Vector3f(8.5f, 99.0f, 8.5f));
+        require(item.isOnGround(), "the dry item did not settle");
+        arena.fill(BlockNames::WATER);
+        for (int tick = 0; tick < 200; ++tick)
+            ItemActorHandler::tickItemActors(arena.mOwner);
+        require(!item.isOnGround() && item.getPosition().y > 101.0f && item.getPosition().y < 102.2f,
+                "a submerged item did not rise to the surface");
+        arena.fill(BlockNames::AIR);
+        for (int tick = 0; tick < 24; ++tick)
+            ItemActorHandler::tickItemActors(arena.mOwner);
+        require(item.isOnGround() && item.getPosition().y == 99.0f, "a drained item kept floating");
+    }
+
     // toward the open side nearest to the item's middle
     void nearestOpenSide() {
         Arena arena;
@@ -95,6 +111,7 @@ namespace {
 
 int main() {
     try {
+        waterLift();
         nearestOpenSide();
         upWhenClosed();
         iceBlocks();

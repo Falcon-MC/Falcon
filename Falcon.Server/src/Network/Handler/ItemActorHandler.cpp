@@ -2,6 +2,8 @@
 
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Movement/PreMoveTravelVelocitySystem.h"
+#include "World/Actor/Movement/Systems/BubbleColumnMovementSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
@@ -430,6 +432,33 @@ namespace {
         return true;
     }
 
+    bool applyWaterMotion(Level &level, const Vector3f &position, Vector3f &motion) {
+        const Vector3i at((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
+                          (int32_t) std::floor(position.z));
+        const LiquidInfo liquid = level.getLiquidInfo(at.x, at.y, at.z);
+        if (liquid.bubble) {
+            const AxisAlignedBB box(position.x - ITEM_HALF_WIDTH, position.y, position.z - ITEM_HALF_WIDTH,
+                                    position.x + ITEM_HALF_WIDTH, position.y + ITEM_HEIGHT, position.z + ITEM_HALF_WIDTH);
+            BubbleColumnMovementSystem::push(level, box, motion);
+            return true;
+        }
+
+        if (!liquid.water || position.y >= (float) at.y + 1.0f - (liquid.height - 0.1111111f))
+            return false;
+
+        const Vector3f flow = level.getLiquidFlowVector(at);
+        motion.x += flow.x * PreMoveTravelVelocitySystem::CURRENT_STRENGTH;
+        motion.y += flow.y * PreMoveTravelVelocitySystem::CURRENT_STRENGTH;
+        motion.z += flow.z * PreMoveTravelVelocitySystem::CURRENT_STRENGTH;
+
+        // water replaces gravity with a gradual lift, even for an item that has settled on the bottom
+        motion.y += 0.0005f;
+        motion.y += (0.06f - motion.y) * 0.01f;
+        motion.x *= 0.99f;
+        motion.z *= 0.99f;
+        return true;
+    }
+
     void moveItemActor(ServerNetworkHandler &owner, ItemActor &actor) {
         // the game moves an item at rest on the ground on one tick in four
         if (actor.isOnGround() && (actor.getAge() & RESTING_MOVE_MASK) != 0)
@@ -443,9 +472,13 @@ namespace {
         if (!level.isChunkResident(fromChunkX, fromChunkZ))
             return;
 
+        Vector3f motion = actor.getMotion();
+        const bool inWater = applyWaterMotion(level, position, motion);
+        if (!inWater)
+            motion.y -= ITEM_GRAVITY;
+
         // pushed out, the item passes through blocks for the tick
-        Vector3f pushed = actor.getMotion();
-        pushed.y -= ITEM_GRAVITY;
+        Vector3f pushed = motion;
         if (pushOutOfBlock(level, actor, pushed)) {
             actor.setOnGround(false);
             actor.setPosition(Vector3f(position.x + pushed.x, position.y + pushed.y, position.z + pushed.z));
@@ -458,7 +491,7 @@ namespace {
         }
 
         if (actor.isOnGround()) {
-            if (hasSupportBelow(owner, actor)) {
+            if (!inWater && hasSupportBelow(owner, actor)) {
                 liftOutOfLayer(owner, actor);
                 return;
             }
@@ -466,15 +499,12 @@ namespace {
             actor.setOnGround(false);
         }
 
-        Vector3f motion = actor.getMotion();
         const int32_t toChunkX = (int32_t) std::floor(position.x + motion.x) >> 4;
         const int32_t toChunkZ = (int32_t) std::floor(position.z + motion.z) >> 4;
         if ((toChunkX != fromChunkX || toChunkZ != fromChunkZ)
             && (!level.isChunkResident(toChunkX, fromChunkZ) || !level.isChunkResident(fromChunkX, toChunkZ)
                 || !level.isChunkResident(toChunkX, toChunkZ)))
             return;
-
-        motion.y -= ITEM_GRAVITY;
 
         // the block an item runs into may send it off itself, as a bell does
         const auto hits = [&](int32_t x, int32_t y, int32_t z) {
