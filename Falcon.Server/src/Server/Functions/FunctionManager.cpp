@@ -1,7 +1,7 @@
 #include "Server/Functions/FunctionManager.h"
 
 #include "Core/Debug/BedrockLog.h"
-#include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/Commands/CommandMap.h"
 
@@ -113,7 +113,7 @@ void FunctionManager::load(const std::vector<BehaviorPack> &packs, const Command
         std::string text;
         if (!readFile(root / TICK_FILE, text))
             continue;
-        const std::unique_ptr<json::Value> tick = json::parse(text);
+        const std::unique_ptr<json::Value> tick = json::parsePackFile(text);
         const json::Value *values = tick == nullptr ? nullptr : tick->get(TICK_FIELD);
         if (values == nullptr || !values->isArray()) {
             LOG_ERROR(LogAreaID::Server,

@@ -10,7 +10,7 @@
 #include "Server/Commands/Command.h"
 #include "Server/Commands/CommandMap.h"
 #include "Core/Debug/BedrockLog.h"
-#include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Core/NBT/NbtIo.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
@@ -1448,7 +1448,7 @@ namespace {
             if (!file)
                 continue;
             const std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            const auto document = json::parse(contents);
+            const auto document = json::parsePackFile(contents);
             const json::Value *catalog = document != nullptr ? document->get("minecraft:crafting_items_catalog") : nullptr;
             const json::Value *categories = catalog != nullptr ? catalog->get("categories") : nullptr;
             if (categories == nullptr || !categories->isArray()) {

@@ -1,6 +1,7 @@
 #include "World/Actor/Spawn/SpawnRules.h"
 
 #include "Core/Debug/BedrockLog.h"
+#include "Core/Json/PackJson.h"
 #include "EntityDespawnJson.h"
 #include "World/Level/Level.h"
 #include "World/Level/Storage/BlockStateUpgrades.h"
@@ -289,7 +290,7 @@ void SpawnRules::addPack(const std::string &packRoot) {
         std::ifstream file(path, std::ios::binary);
         std::stringstream contents;
         contents << file.rdbuf();
-        const std::unique_ptr<json::Value> document = json::parse(contents.str());
+        const std::unique_ptr<json::Value> document = json::parsePackFile(contents.str());
         const json::Value *entry = document != nullptr ? document->get("minecraft:spawn_rules") : nullptr;
         const json::Value *description = entry != nullptr ? entry->get("description") : nullptr;
         const json::Value *identifier = description != nullptr ? description->get("identifier") : nullptr;

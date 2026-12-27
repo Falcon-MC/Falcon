@@ -4,6 +4,7 @@
 
 
 #include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/ScriptStructureRegistry.h"
 #include "World/Level/Structure/McStructure.h"
@@ -548,7 +549,7 @@ void JigsawStructures::loadPacks(const std::vector<BehaviorPack> &packs) {
             for (const fs::path &path: paths) {
                 std::ifstream file(path, std::ios::binary);
                 const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                auto data = json::parse(bytes);
+                auto data = json::parsePackFile(bytes);
                 if (!data || !data->isObject())
                     continue;
                 const std::string type = folder == "jigsaw_structures" ? "structures" : folder;

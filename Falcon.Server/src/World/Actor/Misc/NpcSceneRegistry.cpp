@@ -1,6 +1,7 @@
 #include "World/Actor/Misc/NpcSceneRegistry.h"
 
 #include "Core/Json/Json.h"
+#include "Core/Json/PackJson.h"
 
 #include <filesystem>
 #include <fstream>
@@ -67,7 +68,7 @@ void NpcSceneRegistry::addPack(const std::string &packRoot) {
         return;
     for (fs::recursive_directory_iterator it(root, error), end; it != end && !error; it.increment(error)) {
         if (it->is_regular_file(error) && it->path().extension() == ".json")
-            addDefinition(readFile(it->path()));
+            addDefinition(json::stripComments(readFile(it->path())));
     }
 }
 
