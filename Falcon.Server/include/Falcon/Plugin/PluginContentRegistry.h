@@ -45,6 +45,8 @@ public:
     // for the items of a pack: no plugin to call
     void addItemType(const Item &base);
 
+    void removePackItemType(const std::string &identifier);
+
     void addBlock(const Block &base, const BlockEntry &entry);
 
     void addEntity(const std::string &identifier, const EntityEntry &entry);

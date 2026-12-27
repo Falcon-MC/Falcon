@@ -467,6 +467,8 @@ CustomContentRegistry &CustomContentRegistry::getInstance() {
 }
 
 void CustomContentRegistry::reset() {
+    for (const std::string &egg: mSpawnEggs)
+        PluginContentRegistry::getInstance().removePackItemType(egg);
     *this = CustomContentRegistry();
 }
 
@@ -589,7 +591,7 @@ bool CustomContentRegistry::hasIdentifier(const std::string &identifier) const {
         if (item.mIdentifier == identifier)
             return true;
     }
-    return isCustomBlock(identifier) || getActorDefinition(identifier) != nullptr;
+    return isSpawnEgg(identifier) || isCustomBlock(identifier) || getActorDefinition(identifier) != nullptr;
 }
 
 const CustomItemDefinition *CustomContentRegistry::registerItem(const CustomItemDefinition &item,

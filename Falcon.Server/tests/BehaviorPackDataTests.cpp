@@ -11,6 +11,8 @@
 #include "World/Actor/Spawn/SpawnRules.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/SpawnEggItem.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
@@ -691,6 +693,10 @@ namespace {
         require(countOf("example:unlisted_spawn_egg") == 1, "the egg of a spawnable entity was missing or duplicated");
         require(countOf("example:listed_spawn_egg") == 1, "an egg listed in the catalog was missing or duplicated");
         require(countOf("example:eggless_spawn_egg") == 0, "an entity that is not spawnable got an egg");
+        const std::string egg = "example:listed_spawn_egg";
+        require(CustomContentRegistry::getInstance().hasIdentifier(egg), "a pack egg left its identifier available");
+        require(dynamic_cast<const SpawnEggItem *>(VanillaItems::fromIdentifier(egg)) != nullptr,
+                "the pack egg did not get spawn egg behaviour");
         const CustomItemDefinition *newDart = CustomContentRegistry::getInstance().findItem("example:new_dart");
         const CustomItemDefinition *oldDart = CustomContentRegistry::getInstance().findItem("example:old_dart");
         require(newDart != nullptr && newDart->mMinimumCriticalPower == -1.0f,
@@ -828,6 +834,8 @@ namespace {
 
         std::filesystem::rename(pack, directory / "disabled-pack");
         require(host.start(options), "could not restart the server with the pack disabled");
+        require(VanillaItems::fromIdentifier(egg) == nullptr && !CustomContentRegistry::getInstance().hasIdentifier(egg),
+                "the previous world's spawn egg survived a restart without the pack");
         const auto &registry = host.getHandler().getBiomes();
         const auto &retiredBiomes = registry.getBiomes();
         const auto &strings = registry.getStrings();

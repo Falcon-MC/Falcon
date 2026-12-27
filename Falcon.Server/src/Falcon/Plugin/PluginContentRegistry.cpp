@@ -12,13 +12,17 @@ PluginContentRegistry &PluginContentRegistry::getInstance() {
 }
 
 void PluginContentRegistry::addItem(const Item &base, const ItemEntry &entry) {
-    const std::string &identifier = base.getIdentifier();
-    mItems[identifier] = entry;
-    mItemTypes[identifier] = ItemClassRegistry::create(base);
+    mItems[base.getIdentifier()] = entry;
+    addItemType(base);
 }
 
 void PluginContentRegistry::addItemType(const Item &base) {
     mItemTypes[base.getIdentifier()] = ItemClassRegistry::create(base);
+}
+
+void PluginContentRegistry::removePackItemType(const std::string &identifier) {
+    if (!mItems.contains(identifier))
+        mItemTypes.erase(identifier);
 }
 
 void PluginContentRegistry::addBlock(const Block &base, const BlockEntry &entry) {
