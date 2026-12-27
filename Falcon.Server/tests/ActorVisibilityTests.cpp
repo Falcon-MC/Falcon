@@ -233,7 +233,7 @@ namespace {
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
-    void visibilityTransitions() {
+    void visibilityTransitions(bool filtered) {
         ServerNetworkHandler owner("Visibility transitions", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
         level.setOwner(&owner);
@@ -253,10 +253,15 @@ namespace {
             player->setUuid(std::to_string(player->getRuntimeId()));
         }
         size_t packets = 0;
-        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &) {
-            ++packets;
-            return false;
-        });
+        if (filtered) {
+            owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &) {
+                ++packets;
+                return false;
+            });
+        } else {
+            owner.getNetworkHandler().addLocalSession(viewerId);
+            owner.getNetworkHandler().addLocalSession(targetId);
+        }
         const auto visible = [&]() { return viewer.getVisiblePlayers().count(101) != 0; };
         owner.updatePlayerVisibility();
         require(visible(), "nearby player was not spawned");
@@ -465,7 +470,8 @@ int main() {
     check("actor range floors negative positions", negativeCoordinates);
 
     check("movement batching preserves remote recipients and per-viewer hooks", movementRecipients);
-    check("visibility follows chunk, login, dimension and hide transitions", visibilityTransitions);
+    check("visibility follows chunk, login, dimension and hide transitions", [] { visibilityTransitions(false); });
+    check("visibility with outbound callbacks follows the same transitions", [] { visibilityTransitions(true); });
     check("a departure preserves cached visibility and pending refreshes", visibilityOnDeparture);
     check("item visibility follows item movement and changes to a stationary viewer's chunks", itemVisibilityTransitions);
     check("a player keeps its own packets after a same-tick teleport", selfDeliveryAfterTeleport);

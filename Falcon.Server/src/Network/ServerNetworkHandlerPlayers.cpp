@@ -188,6 +188,16 @@ void ServerNetworkHandler::updatePlayerVisibility() {
     if (!changed.empty() || !removed.empty())
         mPlayerIndexDirty = true;
 
+    // a send callback can move or disconnect a target during the pass
+    const bool live = mNetworkHandler != nullptr
+                      && (mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter());
+    static std::vector<const PlayerVisibilityState *> targets;
+    targets.clear();
+    if (!live) {
+        for (const uint64_t id: changed)
+            targets.push_back(&mPlayerVisibility.at(id));
+    }
+
     for (auto &entry: mPlayerVisibility) {
         PlayerVisibilityState &state = entry.second;
         if (!state.mRefresh && changed.empty() && removed.empty())
@@ -197,9 +207,17 @@ void ServerNetworkHandler::updatePlayerVisibility() {
         for (const uint64_t id: removed)
             visible.erase(id);
 
+        const auto canSee = [&](const PlayerVisibilityState &target) {
+            if (live)
+                return canPlayerSeePlayer(viewer, *target.mPlayer);
+            return state.mPlayer != target.mPlayer && state.mSpawned && target.mPopulated
+                   && state.mWorld == target.mWorld && state.mDimension == target.mDimension
+                   && ChunkStreamHandler::isInActorChunkRange(state.mChunkX, state.mChunkZ, target.mChunkX, target.mChunkZ)
+                   && !viewer.hidesPlayer(*target.mPlayer);
+        };
         const auto update = [&](const PlayerVisibilityState &target) {
             const uint64_t id = target.mPlayer->getRuntimeId();
-            if (canPlayerSeePlayer(viewer, *target.mPlayer)) {
+            if (canSee(target)) {
                 if (visible.insert(id).second) {
                     target.mPlayer->addViewer(&viewer);
                     _sendPlayerSpawn(viewer, *target.mPlayer);
@@ -215,7 +233,7 @@ void ServerNetworkHandler::updatePlayerVisibility() {
             gone.clear();
             for (const uint64_t id: visible) {
                 const auto target = mPlayerVisibility.find(id);
-                if (target == mPlayerVisibility.end() || !canPlayerSeePlayer(viewer, *target->second.mPlayer))
+                if (target == mPlayerVisibility.end() || !canSee(target->second))
                     gone.push_back(id);
             }
             for (const uint64_t id: gone) {
@@ -238,9 +256,12 @@ void ServerNetworkHandler::updatePlayerVisibility() {
                         spawnPlayerTo(viewer, target);
                 });
             }
-        } else {
+        } else if (live) {
             for (const uint64_t id: changed)
                 update(mPlayerVisibility.at(id));
+        } else {
+            for (const PlayerVisibilityState *target: targets)
+                update(*target);
         }
         state.mVisibleCount = visible.size();
     }

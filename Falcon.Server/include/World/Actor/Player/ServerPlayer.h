@@ -1544,7 +1544,7 @@ public:
 
     // the other players this client has spawned
     bool hidesPlayer(const ServerPlayer &target) const {
-        return mHiddenPlayers.count(target.getUuid()) != 0;
+        return !mHiddenPlayers.empty() && mHiddenPlayers.contains(target.getUuid());
     }
 
     void setPlayerHidden(const ServerPlayer &target, bool hidden) {

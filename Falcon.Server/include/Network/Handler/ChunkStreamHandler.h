@@ -122,6 +122,13 @@ public:
     // the offsets around the viewer chunk
     static bool isInActorRange(const Vector3f &viewer, const Vector3f &position);
 
+    static bool isInActorChunkRange(int32_t viewerX, int32_t viewerZ, int32_t targetX, int32_t targetZ) {
+        // the game table holds every offset with dx * dx + dz * dz <= 17
+        const int64_t dx = (int64_t) targetX - viewerX;
+        const int64_t dz = (int64_t) targetZ - viewerZ;
+        return dx * dx + dz * dz <= 17;
+    }
+
     // the streamed view covers the block, 46 blocks of margin
     //  against the publisher view of
     static bool isPositionRelevant(ServerPlayer &player, const Level &level, const Vector3i &position);
