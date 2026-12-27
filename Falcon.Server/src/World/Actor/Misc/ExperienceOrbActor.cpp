@@ -42,19 +42,14 @@ void ExperienceOrbActor::tick(ServerNetworkHandler &owner) {
     ServerPlayer *closest = nullptr;
     float closestDistanceSquared = ATTRACT_RANGE_SQUARED;
     owner.forEachPlayerNear(position, std::sqrt(ATTRACT_RANGE_SQUARED), [&](ServerPlayer &player) {
-        if (!player.isSpawned() || player.isDead())
-            return;
-        if (player.isSpectator())
-            return;
-        if (!player.sharesLevelWith(*this))
-            return;
-
         const Vector3f playerPosition = player.getPosition();
         const float dx = playerPosition.x - position.x;
         const float dy = playerPosition.y - position.y;
         const float dz = playerPosition.z - position.z;
         const float distanceSquared = dx * dx + dy * dy + dz * dz;
         if (distanceSquared < closestDistanceSquared) {
+            if (!player.isSpawned() || player.isDead() || player.isSpectator() || !player.sharesLevelWith(*this))
+                return;
             closest = &player;
             closestDistanceSquared = distanceSquared;
         }
