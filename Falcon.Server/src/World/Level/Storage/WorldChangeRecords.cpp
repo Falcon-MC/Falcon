@@ -1,5 +1,7 @@
 #include "World/Level/Storage/WorldChangeRecords.h"
 
+#include <cstring>
+
 #include <leveldb/slice.h>
 #include <leveldb/status.h>
 #include <leveldb/write_batch.h>
@@ -8,10 +10,14 @@ namespace {
     class RecordWriter : public leveldb::WriteBatch::Handler {
     public:
         RecordWriter(const std::string &world, leveldb::WriteBatch &records, leveldb::WriteBatch &cleanup)
-                : mPrefix("w" + world + '\0'), mRecords(records), mCleanup(cleanup) {}
+                : mKey("w" + world + '\0'), mPrefixSize(mKey.size()), mRecords(records), mCleanup(cleanup) {}
 
         void Put(const leveldb::Slice &key, const leveldb::Slice &value) override {
-            _record(key, "+" + value.ToString());
+            const size_t size = 1 + value.size();
+            if (mChange.size() < size)
+                mChange.resize(size);
+            std::memcpy(mChange.data() + 1, value.data(), value.size());
+            _record(key, leveldb::Slice(mChange.data(), size));
         }
 
         void Delete(const leveldb::Slice &key) override {
@@ -19,13 +25,19 @@ namespace {
         }
 
     private:
-        void _record(const leveldb::Slice &key, const std::string &change) {
-            const std::string record = mPrefix + key.ToString();
+        void _record(const leveldb::Slice &key, const leveldb::Slice &change) {
+            const size_t size = mPrefixSize + key.size();
+            if (mKey.size() < size)
+                mKey.resize(size);
+            std::memcpy(mKey.data() + mPrefixSize, key.data(), key.size());
+            const leveldb::Slice record(mKey.data(), size);
             mRecords.Put(record, change);
             mCleanup.Delete(record);
         }
 
-        std::string mPrefix;
+        std::string mKey;
+        const size_t mPrefixSize;
+        std::string mChange = "+";
         leveldb::WriteBatch &mRecords;
         leveldb::WriteBatch &mCleanup;
     };
