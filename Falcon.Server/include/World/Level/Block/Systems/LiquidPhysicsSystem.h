@@ -197,11 +197,6 @@ private:
     static constexpr int32_t SEARCH_RADIUS = 6;
     static constexpr int32_t SEARCH_SIDE = 2 * SEARCH_RADIUS + 1;
 
-    struct SearchSlot {
-        uint32_t mStamp = 0;
-        LiquidProperties mProperties;
-    };
-
     // passes start at 1 or depth - 3 and stop at 4
     static constexpr int SLOPE_PASSES = 6;
 
@@ -210,7 +205,18 @@ private:
         int16_t mCost = 0;
     };
 
-    enum class SlopeEdge : uint8_t { Unknown, Blocked, Flat, Drop };
+    enum class SlopeEdge : uint8_t { Blocked, Flat, Drop };
+
+    struct SlopeCell {
+        uint8_t blockedFaces;
+        uint8_t blockedEntryFaces;
+        bool lava;
+        bool blocksLava;
+        bool blocksDrop;
+        bool blocksLavaDrop;
+
+        SlopeEdge edgeTo(const SlopeCell &next, int face) const;
+    };
 
     struct SolidifyCheck {
         Vector3i position;
@@ -230,7 +236,10 @@ private:
     }
     LiquidProperties _propertiesAt(const Vector3i &position, int layer = 0);
     // the properties of what getLiquidBlock would answer
-    LiquidProperties _liquidPropertiesAt(const Vector3i &position);
+    LiquidProperties _liquidPropertiesAt(const Vector3i &position) {
+        return _liquidPropertiesAt(position, _propertiesAt(position));
+    }
+    LiquidProperties _liquidPropertiesAt(const Vector3i &position, const LiquidProperties &layer0);
     Liquid _liquidAt(const Vector3i &position);
     int _depth(const Vector3i &position, LiquidMaterial material);
     bool _isLoaded(const Vector3i &position);
@@ -257,6 +266,7 @@ private:
     void _tickLiquid(const Vector3i &position, LiquidMaterial self);
     bool _isLiquidBlocking(const Vector3i &target, const Vector3i &from, int face);
     void _trySpreadTo(LiquidMaterial self, const Vector3i &target, int depth, const Vector3i &from, int face);
+    const SlopeCell &_slopeCell(LiquidMaterial self, const Vector3i &position);
     int _slopeDistance(LiquidMaterial self, const Vector3i &position, int pass, int from);
     int _searchSlope(LiquidMaterial self, const Vector3i &position, int pass, int from);
     void _popResources(const Vector3i &position, const BlockState &state);
@@ -272,12 +282,11 @@ private:
     size_t mChunkCacheNext = 0;
     int mDepth = 0;
     const ShownBlocks *mShown = nullptr;
-    bool mSearching = false;
     Vector3i mSearchOrigin;
     uint32_t mSearchStamp = 0;
-    std::array<SearchSlot, 2 * SEARCH_SIDE * SEARCH_SIDE * 2> mSearchCache;
+    std::array<SlopeCell, SEARCH_SIDE * SEARCH_SIDE> mSlopeCells;
+    std::array<bool, SEARCH_SIDE * SEARCH_SIDE> mSlopeReady;
     std::array<SlopeSlot, SEARCH_SIDE * SEARCH_SIDE * SLOPE_PASSES * 4> mSlopeCache;
-    std::array<std::array<SlopeEdge, 4>, SEARCH_SIDE * SEARCH_SIDE> mSlopeEdges{};
     BlockTickingQueue mTicks;
     BlockTickingQueue mRandomTicks;
     std::vector<LiquidChange> mChanges;

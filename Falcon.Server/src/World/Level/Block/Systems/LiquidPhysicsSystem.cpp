@@ -99,27 +99,10 @@ void LiquidPhysicsSystem::_forgetChunks() {
 }
 
 LiquidProperties LiquidPhysicsSystem::_propertiesAt(const Vector3i &position, int layer) {
-    if (!mSearching)
-        return LiquidProperties::of(_stateAt(position, layer));
-
-    // the slope search reads the same few blocks hundreds of times and writes nothing
-    const int32_t dx = position.x - mSearchOrigin.x + SEARCH_RADIUS;
-    const int32_t dy = mSearchOrigin.y - position.y;
-    const int32_t dz = position.z - mSearchOrigin.z + SEARCH_RADIUS;
-    if (dx < 0 || dx >= SEARCH_SIDE || dz < 0 || dz >= SEARCH_SIDE || dy < 0 || dy > 1)
-        return LiquidProperties::of(_stateAt(position, layer));
-
-    const size_t index = ((size_t) (dy * SEARCH_SIDE + dx) * SEARCH_SIDE + (size_t) dz) * 2 + (size_t) layer;
-    SearchSlot &slot = mSearchCache[index];
-    if (slot.mStamp != mSearchStamp) {
-        slot.mProperties = LiquidProperties::of(_stateAt(position, layer));
-        slot.mStamp = mSearchStamp;
-    }
-    return slot.mProperties;
+    return LiquidProperties::of(_stateAt(position, layer));
 }
 
-LiquidProperties LiquidPhysicsSystem::_liquidPropertiesAt(const Vector3i &position) {
-    const LiquidProperties layer0 = _propertiesAt(position);
+LiquidProperties LiquidPhysicsSystem::_liquidPropertiesAt(const Vector3i &position, const LiquidProperties &layer0) {
     if (layer0.isLiquid() || layer0.air)
         return layer0;
     const LiquidProperties layer1 = _propertiesAt(position, 1);
@@ -481,6 +464,42 @@ void LiquidPhysicsSystem::_trySpreadTo(LiquidMaterial self, const Vector3i &targ
     }
 }
 
+const LiquidPhysicsSystem::SlopeCell &LiquidPhysicsSystem::_slopeCell(LiquidMaterial self, const Vector3i &position) {
+    constexpr uint8_t ALL_FACES = 0x3f;
+    const int32_t dx = position.x - mSearchOrigin.x + SEARCH_RADIUS;
+    const int32_t dz = position.z - mSearchOrigin.z + SEARCH_RADIUS;
+    const size_t index = (size_t) dx * SEARCH_SIDE + (size_t) dz;
+    SlopeCell &cell = mSlopeCells[index];
+    if (mSlopeReady[index])
+        return cell;
+
+    const LiquidProperties block = _propertiesAt(position);
+    const LiquidProperties liquid = _liquidPropertiesAt(position, block);
+    const LiquidProperties below = _propertiesAt(offset(position, 0, -1, 0));
+    // spawn protection covers the whole column, including the drop below
+    const bool closed = mLevel.isSpawnProtected(position) || (liquid.material == self && liquid.depth == 0);
+    cell.blockedFaces = block.blockedFaces;
+    cell.blockedEntryFaces = closed || block.reaction == LiquidReaction::Blocking ? ALL_FACES : block.blockedFaces;
+    cell.lava = liquid.material == LiquidMaterial::Lava;
+    cell.blocksLava = closed || block.lavaBlocking;
+    cell.blocksDrop = below.reaction == LiquidReaction::Blocking || (below.blockedFaces & (1 << LiquidFace::UP)) != 0;
+    cell.blocksLavaDrop = below.lavaBlocking;
+    mSlopeReady[index] = true;
+    return cell;
+}
+
+LiquidPhysicsSystem::SlopeEdge LiquidPhysicsSystem::SlopeCell::edgeTo(const SlopeCell &next, int face) const {
+    // both checks use the departing block, even for the drop under the next one
+    if (lava) {
+        if (next.blocksLava)
+            return SlopeEdge::Blocked;
+        return next.blocksLavaDrop ? SlopeEdge::Flat : SlopeEdge::Drop;
+    }
+    if ((next.blockedEntryFaces >> face & 1) != 0 || (blockedFaces >> LiquidFace::opposite(face) & 1) != 0)
+        return SlopeEdge::Blocked;
+    return next.blocksDrop || (blockedFaces & (1 << LiquidFace::DOWN)) != 0 ? SlopeEdge::Flat : SlopeEdge::Drop;
+}
+
 // `from` is the side index walked in, never walked back
 int LiquidPhysicsSystem::_slopeDistance(LiquidMaterial self, const Vector3i &position, int pass, int from) {
     // pure while the search runs: walks meeting at a block with the same pass and side share the answer
@@ -503,35 +522,32 @@ int LiquidPhysicsSystem::_slopeDistance(LiquidMaterial self, const Vector3i &pos
 }
 
 int LiquidPhysicsSystem::_searchSlope(LiquidMaterial self, const Vector3i &position, int pass, int from) {
-    // the recursion stays within the slope search radius
-    const int32_t dx = position.x - mSearchOrigin.x + SEARCH_RADIUS;
-    const int32_t dz = position.z - mSearchOrigin.z + SEARCH_RADIUS;
-    auto &edges = mSlopeEdges[(size_t) dx * SEARCH_SIDE + (size_t) dz];
-    const int maxPass = self == LiquidMaterial::Lava ? 2 : 4;
-    int cost = 1000;
+    const SlopeCell &origin = _slopeCell(self, position);
+    int flats = 0;
     for (int side = 0; side < 4; ++side) {
         if (side == (from ^ 1))
             continue;
 
-        const Vector3i next = offset(position, SPREAD_SIDES[side].x, 0, SPREAD_SIDES[side].z);
-        SlopeEdge &edge = edges[side];
-        if (edge == SlopeEdge::Unknown) {
-            edge = SlopeEdge::Blocked;
-            if (!_isLiquidBlocking(next, position, SPREAD_SIDES[side].face)) {
-                const LiquidProperties liquid = _liquidPropertiesAt(next);
-                if (liquid.material != self || liquid.depth != 0) {
-                    edge = _isLiquidBlocking(offset(next, 0, -1, 0), position, LiquidFace::UP)
-                                   ? SlopeEdge::Flat
-                                   : SlopeEdge::Drop;
-                }
-            }
-        }
-
+        const Side &direction = SPREAD_SIDES[side];
+        const Vector3i next = offset(position, direction.x, 0, direction.z);
+        const SlopeEdge edge = origin.edgeTo(_slopeCell(self, next), direction.face);
         if (edge == SlopeEdge::Drop)
             return pass;
+        if (edge == SlopeEdge::Flat)
+            flats |= 1 << side;
+    }
 
-        if (edge == SlopeEdge::Flat && pass < maxPass)
-            cost = std::min(cost, _slopeDistance(self, next, pass + 1, side));
+    if (pass >= (self == LiquidMaterial::Lava ? 2 : 4))
+        return 1000;
+
+    // after ruling out an immediate drop, no path can beat the next pass
+    int cost = 1000;
+    for (int side = 0; side < 4 && cost != pass + 1; ++side) {
+        if ((flats & (1 << side)) == 0)
+            continue;
+        const Side &direction = SPREAD_SIDES[side];
+        const Vector3i next = offset(position, direction.x, 0, direction.z);
+        cost = std::min(cost, _slopeDistance(self, next, pass + 1, side));
     }
     return cost;
 }
@@ -641,23 +657,18 @@ void LiquidPhysicsSystem::_tickLiquid(const Vector3i &position, LiquidMaterial s
         start = current.properties.depth - 3;
 
     int costs[4];
-    mSearching = true;
     mSearchOrigin = position;
     ++mSearchStamp;
-    mSlopeEdges.fill({});
+    mSlopeReady.fill(false);
+    const SlopeCell &origin = _slopeCell(self, position);
     for (int side = 0; side < 4; ++side) {
         costs[side] = 1000;
-        const Vector3i neighbor = offset(position, SPREAD_SIDES[side].x, 0, SPREAD_SIDES[side].z);
-        if (_isLiquidBlocking(neighbor, position, SPREAD_SIDES[side].face))
-            continue;
-        const LiquidProperties liquid = _liquidPropertiesAt(neighbor);
-        if (liquid.material == self && liquid.depth == 0)
-            continue;
-        costs[side] = _isLiquidBlocking(offset(neighbor, 0, -1, 0), position, LiquidFace::UP)
-                              ? _slopeDistance(self, neighbor, start, side)
-                              : 0;
+        const Side &direction = SPREAD_SIDES[side];
+        const Vector3i neighbor = offset(position, direction.x, 0, direction.z);
+        const SlopeEdge edge = origin.edgeTo(_slopeCell(self, neighbor), direction.face);
+        if (edge != SlopeEdge::Blocked)
+            costs[side] = edge == SlopeEdge::Drop ? 0 : _slopeDistance(self, neighbor, start, side);
     }
-    mSearching = false;
 
     const int spread = depth < 8 ? depth + dropOff : 1;
     if (spread > 7)
