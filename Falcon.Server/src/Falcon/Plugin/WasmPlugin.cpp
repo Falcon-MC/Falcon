@@ -42,6 +42,7 @@ namespace {
             {"on-entity-tick", "iI:"},
             {"on-entity-interact", "iII:i"},
             {"on-window-close", "iIi:"},
+            {"on-container-close", "iIi:"},
     };
 
     char typeLetter(const wasm_valtype_t *type) {
@@ -572,6 +573,22 @@ std::shared_ptr<WasmPlugin::WindowClose> WasmPlugin::addWindowClose(uint32_t han
 std::shared_ptr<WasmPlugin::WindowClose> WasmPlugin::takeWindowClose(WindowClose *close) {
     auto entry = mWindowCloses.extract(close);
     return entry.empty() ? nullptr : std::move(entry.mapped());
+}
+
+uint32_t WasmPlugin::addContainer(FalconContainer *container) {
+    if (mContainers.size() >= MAX_CONTAINERS)
+        return 0;
+    mContainers.emplace(++mLastContainer, container);
+    return mLastContainer;
+}
+
+FalconContainer *WasmPlugin::findContainer(uint32_t id) const {
+    const auto found = mContainers.find(id);
+    return found == mContainers.end() ? nullptr : found->second;
+}
+
+void WasmPlugin::forgetContainer(uint32_t id) {
+    mContainers.erase(id);
 }
 
 WasmPlugin::Binding &WasmPlugin::addBinding() {

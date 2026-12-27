@@ -12,7 +12,10 @@
 #include "Core/Event/EventBus.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Falcon/Plugin/PluginContainers.h"
 #include "Protocol/Packets/AvailableCommandsPacket.h"
+#include "Protocol/Packets/VirtualContainerClosePacket.h"
+#include "Protocol/Packets/VirtualContainerOpenPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Structure/McStructure.h"
@@ -22,7 +25,9 @@
 #include "Server/Commands/PlayerCommandOrigin.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Inventory/VirtualContainer.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -1100,6 +1105,111 @@ namespace {
                 "the namespace changed the id");
     }
 
+    void containerClosed(FalconPlayer *, FalconContainerCloseReason reason, void *userData) {
+        static_cast<std::vector<uint32_t> *>(userData)->push_back(reason);
+    }
+
+    void pluginContainers(const FalconServerApi &api, Fixture &fixture) {
+        LoadedPlugin owned;
+        owned.mDescription.mName = "Containers";
+        owned.mEnabled = true;
+        LoadedPlugin stranger;
+        stranger.mDescription.mName = "Stranger";
+        stranger.mEnabled = true;
+        FalconPlugin *handle = PluginManager::toHandle(owned);
+        FalconPlayer *viewer = fixture.playerHandle();
+        InventoryManager &inventories = fixture.player->getInventoryManager();
+        std::vector<uint32_t> closes;
+
+        require(api.containerCreate(handle, 0) == nullptr && api.containerCreate(handle, 55) == nullptr,
+                "a container of a refused size was made");
+        FalconContainer *container = api.containerCreate(handle, 54);
+        require(container != nullptr && api.containerSize(container) == 54, "the container was not made");
+
+        FalconItem *diamonds = api.itemCreate("minecraft:diamond", 5);
+        require(api.containerSetItem(container, 53, diamonds) == 1, "the slot was not set");
+        require(api.containerSetItem(container, 54, diamonds) == 0, "a slot past the size was set");
+        api.itemDestroy(diamonds);
+
+        const bool ready = fixture.player->hasSpawnChunksReady();
+        fixture.player->setSpawnChunksReady(false);
+        require(api.playerOpenContainer(handle, viewer, container, "Menu", &containerClosed, &closes)
+                        == FALCON_CONTAINER_PLAYER_NOT_READY,
+                "a player still loading got the screen");
+        fixture.player->setSpawnChunksReady(true);
+        require(api.playerOpenContainer(PluginManager::toHandle(stranger), viewer, container, "", nullptr, nullptr)
+                        == FALCON_CONTAINER_INVALID,
+                "another plugin opened the container");
+        require(api.playerOpenContainer(handle, viewer, container, std::string(257, 'x').c_str(), nullptr, nullptr)
+                        == FALCON_CONTAINER_INVALID,
+                "a title past the limit was taken");
+
+        std::vector<std::string> titles;
+        uint64_t session = 0;
+        fixture.owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            if (Packet::peekId(header, sender, client) == MinecraftPacketIds::VirtualContainerOpen) {
+                ReadOnlyBinaryStream stream(data);
+                VirtualContainerOpenPacket open;
+                open.readHeader(stream);
+                open.read(stream, fixture.owner.getCodecContext());
+                titles.push_back(open.mTitle);
+                session = open.mSessionId;
+            }
+            return false;
+        });
+        const auto open = [&] {
+            return api.playerOpenContainer(handle, viewer, container, "Menu", &containerClosed, &closes);
+        };
+        const auto answer = [&] {
+            inventories.onClientCloseVirtualContainer(session, VirtualContainerCloseCause::UserClosed);
+        };
+
+        require(open() == FALCON_CONTAINER_OPENED, "the container did not open");
+        require(titles == std::vector<std::string>{"Menu"}, "the screen has the wrong title");
+        require(inventories.getContainer() != nullptr
+                        && inventories.getContainer()->getContainerItem(53).mCount == 5,
+                "item stack requests do not reach the container");
+        require(open() == FALCON_CONTAINER_SCREEN_OPEN, "a second screen opened over the first");
+
+        require(api.playerCloseContainer(viewer, container) == 1, "the screen was not asked to close");
+        require(api.playerCloseContainer(viewer, container) == 0, "a closing screen was asked again");
+        require(closes.empty(), "the close handler ran before the client's answer");
+        require(open() == FALCON_CONTAINER_PREVIOUS_SCREEN_CLOSING, "a screen opened over a closing one");
+        answer();
+        require(closes == std::vector<uint32_t>{FALCON_CONTAINER_CLOSED_BY_SERVER}, "the close reason is wrong");
+        closes.clear();
+
+        require(open() == FALCON_CONTAINER_OPENED, "the container did not open again");
+        answer();
+        require(closes == std::vector<uint32_t>{FALCON_CONTAINER_CLOSED_BY_PLAYER}, "the player's close is wrong");
+        closes.clear();
+
+        // the same slots through a window
+        std::vector<uint32_t> windows;
+        const FalconWindowDescriptor chest{0, FalconBlockPos{2, 102, 2}, -1, 0, &windowClosed, &windows};
+        const uint32_t window = api.playerOpenContainerWindow(handle, viewer, container, &chest);
+        require(window != 0, "the container did not open as a window");
+        require(inventories.getContainer()->getContainerItem(53).mCount == 5, "the window shows other slots");
+        require(api.playerCloseContainer(viewer, container) == 1 && windows == std::vector<uint32_t>{window},
+                "the window did not close");
+        inventories.onClientRemoveWindow((int) window);
+
+        // the plugin stops before the client answers: its handler runs once and never after
+        require(open() == FALCON_CONTAINER_OPENED, "the container did not open a third time");
+        PluginContainers::getInstance().removePlugin(owned);
+        require(closes == std::vector<uint32_t>{FALCON_CONTAINER_CLOSED_BY_SERVER},
+                "the stopped plugin's handler did not run once");
+        require(api.containerSize(container) == 0 && api.containerItem(container, 53) == nullptr,
+                "the stopped plugin's container is still there");
+        answer();
+        require(closes.size() == 1, "the client's answer reached a stopped plugin");
+
+        fixture.owner.getNetworkHandler().setOutboundFilter(nullptr);
+        fixture.player->setSpawnChunksReady(ready);
+    }
+
     void wasmWindowsAndMetadata(Fixture &fixture) {
         constexpr char module[] = R"((module
           (import "falcon:plugin/server@1.0.6" "find-player" (func $find (param i32 i32 i32)))
@@ -1161,6 +1271,80 @@ namespace {
         require(fixture.player->getPluginNameTag() == "Window closed",
                 "Wasm did not receive the correct close callback before on-disable");
         inventories.onClientRemoveWindow(window);
+    }
+
+    void wasmContainers(Fixture &fixture) {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/server@1.1.3" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/players@1.1.3" "container-create" (func $create (param i32) (result i32)))
+          (import "falcon:plugin/players@1.1.3" "container-size" (func $size (param i32) (result i32)))
+          (import "falcon:plugin/players@1.1.3" "player-open-container"
+            (func $open (param i64 i32 i32 i32 i32 i32 i32) (result i32)))
+          (import "falcon:plugin/players@1.1.3" "player-set-name-tag"
+            (func $tag (param i64 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "Tester")
+          (data (i32.const 144) "Shop")
+          (data (i32.const 176) "Container closed")
+          (global $player (mut i64) (i64.const 0))
+          (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+            (i32.const 256))
+          (func (export "falcon:plugin/plugin@1.1.3#on-enable") (result i32)
+            (local $container i32)
+            (call $find (i32.const 128) (i32.const 6) (i32.const 0))
+            (global.set $player (i64.load (i32.const 8)))
+            (if (i32.ne (call $create (i32.const 55)) (i32.const 0))
+              (then (return (i32.const 0))))
+            (local.set $container (call $create (i32.const 27)))
+            (if (i32.ne (call $size (local.get $container)) (i32.const 27))
+              (then (return (i32.const 0))))
+            (if (i32.ne (call $size (i32.const 99)) (i32.const 0))
+              (then (return (i32.const 0))))
+            (i32.eqz (call $open (global.get $player) (local.get $container)
+              (i32.const 1) (i32.const 144) (i32.const 4) (i32.const 1) (i32.const 7))))
+          (func (export "falcon:plugin/plugin@1.1.3#on-container-close") (param $handler i32) (param $who i64) (param $reason i32)
+            (if (i32.and (i32.eq (local.get $handler) (i32.const 7))
+                  (i32.and (i64.eq (local.get $who) (global.get $player)) (i32.eqz (local.get $reason))))
+              (then (drop (call $tag (local.get $who) (i32.const 176) (i32.const 16))))))))";
+        const auto root = ServerPaths::getRoot() / "wasm-containers";
+        const auto directory = root / "WasmContainers";
+        std::filesystem::create_directories(directory);
+        std::ofstream(directory / "plugin.json")
+                << R"({"name":"WasmContainers","version":"1.0.0","main":"containers.wasm","runtime":"wasm"})";
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr,
+                "the container module did not assemble");
+        std::ofstream(directory / "containers.wasm", std::ios::binary).write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+
+        const bool ready = fixture.player->hasSpawnChunksReady();
+        fixture.player->setSpawnChunksReady(true);
+        uint64_t session = 0;
+        fixture.owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            if (Packet::peekId(header, sender, client) == MinecraftPacketIds::VirtualContainerOpen) {
+                ReadOnlyBinaryStream stream(data);
+                VirtualContainerOpenPacket open;
+                open.readHeader(stream);
+                open.read(stream, fixture.owner.getCodecContext());
+                require(open.mTitle == "Shop", "the Wasm title was lost");
+                session = open.mSessionId;
+            }
+            return false;
+        });
+
+        auto &plugins = fixture.owner.getPluginManager();
+        plugins.loadAll(root.string());
+        plugins.enableAll();
+        auto &inventories = fixture.player->getInventoryManager();
+        require(inventories.getVirtualContainer() != nullptr, "the Wasm plugin did not open its container");
+        inventories.onClientCloseVirtualContainer(session, VirtualContainerCloseCause::UserClosed);
+        require(fixture.player->getPluginNameTag() == "Container closed", "Wasm did not hear the screen close");
+
+        plugins.disableAll();
+        fixture.owner.getNetworkHandler().setOutboundFilter(nullptr);
+        fixture.player->setSpawnChunksReady(ready);
     }
 
     // functions of package 1.0.7, the level a simulated player spawn takes, and a trap dropping registrations
@@ -1967,7 +2151,9 @@ namespace {
         simulatedPlayers(api, fixture);
         uniqueId(api, fixture);
         pluginWindows(api, fixture);
+        pluginContainers(api, fixture);
         wasmWindowsAndMetadata(fixture);
+        wasmContainers(fixture);
         permissionGroups(api, fixture);
         playerCompatibility(api, fixture);
         pluginResourcePacks(api, fixture);

@@ -77,7 +77,8 @@ namespace {
 
     bool isBlockContainer(ContainerSlotType type) {
         return type == ContainerSlotType::LevelEntity || type == ContainerSlotType::Barrel
-               || type == ContainerSlotType::ShulkerBox || type == ContainerSlotType::CrafterBlockContainer;
+               || type == ContainerSlotType::ShulkerBox || type == ContainerSlotType::CrafterBlockContainer
+               || type == ContainerSlotType::VirtualContainer;
     }
 
     std::string containerName(ContainerSlotType type) {

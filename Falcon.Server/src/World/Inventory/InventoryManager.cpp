@@ -1630,7 +1630,8 @@ void InventoryManager::refreshPluginWindow() {
 }
 
 VirtualContainerOpenResult InventoryManager::openVirtualContainer(
-        std::shared_ptr<VirtualContainer> container, std::function<void(VirtualContainerCloseReason)> onClosed) {
+        std::shared_ptr<VirtualContainer> container, std::function<void(VirtualContainerCloseReason)> onClosed,
+        const std::optional<std::string> &title) {
     if (container == nullptr || mPlayer == nullptr || mSender == nullptr
         || mPlayer->getLoginState() != ServerPlayer::LoginState::Spawned || !mPlayer->hasSpawnChunksReady())
         return VirtualContainerOpenResult::PlayerNotReady;
@@ -1656,7 +1657,7 @@ VirtualContainerOpenResult InventoryManager::openVirtualContainer(
     VirtualContainerOpenPacket open;
     open.mContainerId = (uint8_t) mVirtualWindowId;
     open.mSessionId = mVirtualSessionId;
-    open.mTitle = mVirtualContainer->getTitle();
+    open.mTitle = title.value_or(mVirtualContainer->getTitle());
     open.mSlots.assign((size_t) mVirtualContainer->getContainerSize(), ItemStack::air());
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
     refreshVirtualContainer();

@@ -2,12 +2,14 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Falcon/Plugin/PluginContainers.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ContainerType.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/Container.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Inventory/VirtualContainer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/SignBlockActor.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
@@ -121,10 +123,8 @@ namespace {
 }
 
 namespace {
-    uint32_t playerOpenWindow(FalconPlugin *source, FalconPlayer *target, const FalconWindowDescriptor *descriptor) {
-        if (source == nullptr || target == nullptr || !plugin(source)->mEnabled || descriptor == nullptr || descriptor->size == 0
-            || descriptor->size > 255)
-            return 0;
+    uint32_t openWindow(FalconPlugin *source, FalconPlayer *target, std::shared_ptr<Container> container,
+                        const FalconWindowDescriptor *descriptor) {
         // the descriptor carries the id the protocol uses, not the server's enum
         const ContainerType type = containerTypeFromId((int32_t) descriptor->containerType);
         if (type == ContainerType::None || type == ContainerType::Inventory)
@@ -138,7 +138,7 @@ namespace {
         const FalconWindowCloseHandler onClose = descriptor->onClose;
         void *userData = descriptor->userData;
         const int opened = inventories.openPluginWindow(
-                std::make_shared<SimpleContainerInventory>((int) descriptor->size),
+                std::move(container),
                 type, toVector3i(descriptor->position), descriptor->actorUniqueId,
                 [&owner, playerId, target, onClose, userData](int windowId) {
                     owner.mWindowPlayers.erase(playerId);
@@ -157,6 +157,13 @@ namespace {
             return 0;
         }
         return (uint32_t) opened;
+    }
+
+    uint32_t playerOpenWindow(FalconPlugin *source, FalconPlayer *target, const FalconWindowDescriptor *descriptor) {
+        if (source == nullptr || target == nullptr || !plugin(source)->mEnabled || descriptor == nullptr || descriptor->size == 0
+            || descriptor->size > 255)
+            return 0;
+        return openWindow(source, target, std::make_shared<SimpleContainerInventory>((int) descriptor->size), descriptor);
     }
 
     FalconItem *playerWindowItem(FalconPlayer *target, uint32_t window, uint32_t slot) {
@@ -181,6 +188,56 @@ namespace {
         if (inventories.getPluginWindow((int) window) != nullptr)
             inventories.onCurrentWindowRemove();
     }
+
+    FalconContainer *containerCreate(FalconPlugin *source, uint32_t size) {
+        return PluginContainers::getInstance().create(*plugin(source), size);
+    }
+
+    int containerDestroy(FalconPlugin *source, FalconContainer *handle) {
+        return PluginContainers::getInstance().destroy(*plugin(source), handle) ? 1 : 0;
+    }
+
+    uint32_t containerSize(FalconContainer *handle) {
+        const std::shared_ptr<VirtualContainer> container = PluginContainers::getInstance().find(handle);
+        return container == nullptr ? 0 : (uint32_t) container->getContainerSize();
+    }
+
+    FalconItem *containerItem(FalconContainer *handle, uint32_t slot) {
+        const std::shared_ptr<VirtualContainer> container = PluginContainers::getInstance().find(handle);
+        if (container == nullptr || slot >= (uint32_t) container->getContainerSize())
+            return nullptr;
+        return copyOf(container->getContainerItem((int) slot));
+    }
+
+    int containerSetItem(FalconContainer *handle, uint32_t slot, FalconItem *stack) {
+        const std::shared_ptr<VirtualContainer> container = PluginContainers::getInstance().find(handle);
+        if (container == nullptr || slot >= (uint32_t) container->getContainerSize())
+            return 0;
+        container->setContainerItem((int) slot, valueOf(stack));
+        return 1;
+    }
+
+    int playerSupportsContainers(FalconPlayer *target) {
+        return PluginContainers::supports(*player(target)) ? 1 : 0;
+    }
+
+    uint32_t playerOpenContainer(FalconPlugin *source, FalconPlayer *target, FalconContainer *handle, const char *title,
+                                 FalconContainerCloseHandler onClose, void *userData) {
+        return PluginContainers::getInstance().open(*plugin(source), *player(target), handle, title, onClose, userData);
+    }
+
+    uint32_t playerOpenContainerWindow(FalconPlugin *source, FalconPlayer *target, FalconContainer *handle,
+                                       const FalconWindowDescriptor *descriptor) {
+        std::shared_ptr<Container> container = PluginContainers::getInstance().find(*plugin(source), handle);
+        if (container == nullptr || !plugin(source)->mEnabled || descriptor == nullptr)
+            return 0;
+        return openWindow(source, target, std::move(container), descriptor);
+    }
+
+    int playerCloseContainer(FalconPlayer *target, FalconContainer *handle) {
+        const std::shared_ptr<VirtualContainer> container = PluginContainers::getInstance().find(handle);
+        return container != nullptr && PluginContainers::close(*player(target), *container) ? 1 : 0;
+    }
 }
 
 void PluginServerApi::fillContainers(FalconServerApi &api) {
@@ -196,4 +253,13 @@ void PluginServerApi::fillContainers(FalconServerApi &api) {
     api.playerEnderChestSize = FALCON_API_GUARD(playerEnderChestSize);
     api.playerEnderChestItem = FALCON_API_GUARD(playerEnderChestItem);
     api.playerSetEnderChestItem = FALCON_API_GUARD(playerSetEnderChestItem);
+    api.containerCreate = FALCON_API_GUARD(containerCreate);
+    api.containerDestroy = FALCON_API_GUARD(containerDestroy);
+    api.containerSize = FALCON_API_GUARD(containerSize);
+    api.containerItem = FALCON_API_GUARD(containerItem);
+    api.containerSetItem = FALCON_API_GUARD(containerSetItem);
+    api.playerSupportsContainers = FALCON_API_GUARD(playerSupportsContainers);
+    api.playerOpenContainer = FALCON_API_GUARD_OR(playerOpenContainer, FALCON_CONTAINER_INVALID);
+    api.playerOpenContainerWindow = FALCON_API_GUARD(playerOpenContainerWindow);
+    api.playerCloseContainer = FALCON_API_GUARD(playerCloseContainer);
 }

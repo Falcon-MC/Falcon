@@ -14,6 +14,7 @@
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginBusEvents.h"
 #include "Falcon/Plugin/PluginCommand.h"
+#include "Falcon/Plugin/PluginContainers.h"
 #include "Falcon/Plugin/PluginContentRegistry.h"
 #include "Falcon/Plugin/PluginPackets.h"
 #include "Falcon/Plugin/PluginServerApi.h"
@@ -476,6 +477,7 @@ void PluginManager::_closeWindows(LoadedPlugin &plugin) {
         }
     }
     plugin.mWindowPlayers.clear();
+    PluginContainers::getInstance().closeScreens(plugin);
 }
 
 void PluginManager::_release(LoadedPlugin &plugin) {
@@ -486,6 +488,7 @@ void PluginManager::_release(LoadedPlugin &plugin) {
         return;
     }
     _closeWindows(plugin);
+    PluginContainers::getInstance().removePlugin(plugin);
 
     for (const std::string &command: plugin.mCommands)
         mOwner.getCommands().unregisterCommand(command);
