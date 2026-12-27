@@ -33,6 +33,31 @@ namespace {
         return palette.size();
     }
 
+    // 3-bit palettes use nibbles in memory, 5- and 6-bit palettes use bytes
+    template<int Bits, int SourceBits>
+    void putNarrowIndexWords(BinaryStream &stream, const std::vector<uint32_t> &words) {
+        constexpr int perWord = 32 / Bits;
+        constexpr int fullWords = SubChunk::BLOCK_COUNT / perWord;
+        constexpr int tail = SubChunk::BLOCK_COUNT % perWord;
+        const auto *bytes = reinterpret_cast<const unsigned char *>(words.data());
+        const auto pack = [&](int first, int count) {
+            uint32_t packed = 0;
+            for (int slot = 0; slot < count; ++slot) {
+                const int bit = (first + slot) * SourceBits;
+                const uint32_t index = (bytes[bit / 8] >> (bit % 8)) & ((1u << SourceBits) - 1u);
+                packed |= index << (slot * Bits);
+            }
+            return packed;
+        };
+
+        uint32_t packed[fullWords + (tail != 0)];
+        for (int word = 0; word < fullWords; ++word)
+            packed[word] = pack(word * perWord, perWord);
+        if constexpr (tail != 0)
+            packed[fullWords] = pack(fullWords * perWord, tail);
+        stream.put(packed, sizeof(packed));
+    }
+
     // one write: encoding runs on the main thread for every streamed chunk; byte by byte cost most of a tick
     // with many players loading terrain
     void putIndexWords(BinaryStream &stream, const PaletteIndices &indices, int bitsPerBlock) {
@@ -45,6 +70,14 @@ namespace {
             if (sameLayout) {
                 stream.put(words.data(), words.size() * sizeof(uint32_t));
                 return;
+            }
+            if (bitsPerBlock == 3 && indices.bitsPerIndex() == 4 && words.size() == SubChunk::BLOCK_COUNT / 8)
+                return putNarrowIndexWords<3, 4>(stream, words);
+            if (indices.bitsPerIndex() == 8 && words.size() == SubChunk::BLOCK_COUNT / 4) {
+                if (bitsPerBlock == 5)
+                    return putNarrowIndexWords<5, 8>(stream, words);
+                if (bitsPerBlock == 6)
+                    return putNarrowIndexWords<6, 8>(stream, words);
             }
         }
 
