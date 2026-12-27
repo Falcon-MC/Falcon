@@ -353,7 +353,7 @@ void MapItemSavedData::load(const Tag &tag) {
                 decoration.mKey.mPosition = Vector3i(key->getInt("blockX", 0), key->getInt("blockY", 0),
                                                      key->getInt("blockZ", 0));
             }
-            mDecorations.push_back(std::move(decoration));
+            _appendDecoration(std::move(decoration));
         }
     }
 
@@ -368,8 +368,18 @@ void MapItemSavedData::copyFrom(const MapItemSavedData &other) {
     Tag data = Tag::ofCompound();
     other.save(data);
     mDecorations.clear();
+    mEntityMarkers.clear();
     load(data);
     markDirty();
+}
+
+void MapItemSavedData::_appendDecoration(MapDecorationEntry entry) {
+    if (entry.mKey.mType == MapItemTrackedActorKey::Type::Entity) {
+        auto [slot, added] = mEntityMarkers.try_emplace(entry.mKey.mActorId, mDecorations.size());
+        if (!added)
+            slot->second = SIZE_MAX;
+    }
+    mDecorations.push_back(std::move(entry));
 }
 
 void MapItemSavedData::addDecoration(MapDecorationType type, const MapItemTrackedActorKey &key,
@@ -386,14 +396,32 @@ void MapItemSavedData::addDecoration(MapDecorationType type, const MapItemTracke
         return;
     }
 
+    const bool entity = key.mType == MapItemTrackedActorKey::Type::Entity;
+    const auto marker = entity ? mEntityMarkers.find(key.mActorId) : mEntityMarkers.end();
+    // duplicate saved keys use the last rotation but update the first entry
+    const bool scan = !entity || (marker != mEntityMarkers.end() && marker->second == SIZE_MAX);
+    MapDecorationEntry *current = nullptr;
+    if (!scan && marker != mEntityMarkers.end()) {
+        // erasing a marker can only move survivors towards the front
+        size_t &index = marker->second;
+        index = std::min(index, mDecorations.size() - 1);
+        while (index > 0 && !(mDecorations[index].mKey == key))
+            --index;
+        current = &mDecorations[index];
+    }
+
     int8_t rotation = FIXED_ROTATION;
     if (!isFixedRotationDecoration(type)) {
         rotation = toMapRotation(position.y);
         // the Nether spins the marker from where it last pointed
         if (mDimension == 1) {
-            for (const MapDecorationEntry &decoration: mDecorations) {
-                if (decoration.mKey == key)
-                    rotation = decoration.mRotation;
+            if (current != nullptr) {
+                rotation = current->mRotation;
+            } else if (scan) {
+                for (const MapDecorationEntry &decoration: mDecorations) {
+                    if (decoration.mKey == key)
+                        rotation = decoration.mRotation;
+                }
             }
             rotation = (int8_t) (rotation + rotationNoise);
         }
@@ -419,22 +447,31 @@ void MapItemSavedData::addDecoration(MapDecorationType type, const MapItemTracke
     entry.mLabel = label;
     std::memcpy(entry.mColor, color, sizeof(entry.mColor));
 
-    for (MapDecorationEntry &decoration: mDecorations) {
-        if (decoration.mKey == key) {
-            decoration = std::move(entry);
-            return;
+    if (current != nullptr) {
+        *current = std::move(entry);
+        return;
+    }
+    if (scan) {
+        for (MapDecorationEntry &decoration: mDecorations) {
+            if (decoration.mKey == key) {
+                decoration = std::move(entry);
+                return;
+            }
         }
     }
 
-    mDecorations.push_back(std::move(entry));
+    _appendDecoration(std::move(entry));
     if (isSavedDecoration(type))
         markDirty();
 }
 
 void MapItemSavedData::removeDecoration(const MapItemTrackedActorKey &key) {
+    if (key.mType == MapItemTrackedActorKey::Type::Entity && mEntityMarkers.erase(key.mActorId) == 0)
+        return;
+
     const auto removed = std::remove_if(
             mDecorations.begin(), mDecorations.end(),
-            [&key](const MapDecorationEntry &decoration) { return decoration.mKey == key; });
+            [key](const MapDecorationEntry &decoration) { return decoration.mKey == key; });
     if (removed == mDecorations.end())
         return;
 

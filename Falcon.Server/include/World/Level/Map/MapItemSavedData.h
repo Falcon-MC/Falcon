@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Tag;
@@ -267,6 +268,8 @@ public:
     static uint32_t colorToAbgr(const float color[4]);
 
 private:
+    void _appendDecoration(MapDecorationEntry entry);
+
     ClientboundMapItemDataPacket _buildPacket(int32_t x, int32_t y, int32_t width, int32_t height) const;
 
     int64_t mUpdateCounter = 0;
@@ -281,6 +284,7 @@ private:
     bool mUnlimitedTracking = false;
     bool mDirtyForSave = false;
     bool mLocked = false;
+    std::unordered_map<int64_t, size_t> mEntityMarkers;
     std::vector<MapDecorationEntry> mDecorations;
     std::vector<MapItemTrackingInfo> mTracked;
     bool mHasUnexploredPixels = false;

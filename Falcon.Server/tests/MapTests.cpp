@@ -272,6 +272,33 @@ namespace {
         frames.addDecoration(MapDecorationType::MarkerGreen, MapItemTrackedActorKey::block(Vector3i(500, 0, 0)),
                              Vector3f(500.0f, 0.0f, 0.0f), "", white, 0);
         require(frames.getDecorations().empty(), "a frame outside the map is not drawn");
+
+        const MapItemTrackedActorKey second = MapItemTrackedActorKey::entity(10);
+        map.addDecoration(MapDecorationType::MarkerGreen, second, Vector3f(0.0f, 90.0f, 0.0f), "", white, 0);
+        map.removeDecoration(player);
+        map.addDecoration(MapDecorationType::MarkerGreen, second, Vector3f(4.0f, 90.0f, 0.0f), "", white, 0);
+        require(map.getDecorations().size() == 2 && map.getDecorations()[1].mKey == second
+                        && map.getDecorations()[1].mX == 8,
+                "removing an earlier marker keeps later players in order");
+
+        Tag saved = Tag::ofCompound();
+        map.save(saved);
+        MapItemSavedData restored(3);
+        restored.setOrigin(Vector3f(0.0f, 0.0f, 0.0f), 0, 0);
+        restored.addDecoration(MapDecorationType::MarkerGreen, second, Vector3f(0.0f, 0.0f, 0.0f), "", white, 0);
+        restored.load(saved);
+        restored.setOrigin(Vector3f(0.0f, 0.0f, 0.0f), 0, 1);
+        restored.addDecoration(MapDecorationType::MarkerGreen, second, Vector3f(1.0f, 0.0f, 0.0f), "", white, 2);
+        require(restored.getDecorations().size() == 3 && restored.getDecorations()[0].mRotation == 6
+                        && restored.getDecorations()[2].mRotation == 4,
+                "duplicate Nether markers rotate from the last entry and update the first");
+        restored.removeDecoration(second);
+        require(restored.getDecorations().size() == 1, "removal drops all markers with the same key");
+
+        map.copyFrom(frames);
+        map.addDecoration(MapDecorationType::MarkerWhite, second, Vector3f(0.0f, 0.0f, 0.0f), "", white, 0);
+        require(map.getDecorations().size() == 1 && map.getDecorations()[0].mKey == second,
+                "copying an empty map discards the old markers");
     }
 
     void updatePackets() {
