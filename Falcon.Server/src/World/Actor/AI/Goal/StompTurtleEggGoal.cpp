@@ -2,6 +2,8 @@
 
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Block/TurtleEggBlock.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Math/VectorMath.h"
@@ -37,19 +39,33 @@ bool StompTurtleEggGoal::_isEgg(ServerNetworkHandler &owner, const MobActor &mob
 }
 
 bool StompTurtleEggGoal::_findEgg(ServerNetworkHandler &owner, const MobActor &mob, Vector3i &egg) const {
+    Level &level = owner.getLevelFor(mob);
     const Vector3f position = mob.getPosition();
     const int32_t originX = (int32_t) std::floor(position.x);
     const int32_t originY = (int32_t) std::floor(position.y);
     const int32_t originZ = (int32_t) std::floor(position.z);
+    const int32_t minY = std::max(originY - mSearchHeight, LevelChunk::MIN_Y);
+    const int32_t maxY = std::min(originY + mSearchHeight, LevelChunk::MAX_Y);
+    const int32_t maxZ = originZ + mSearchRange;
 
     float nearest = -1.0f;
     for (int32_t x = originX - mSearchRange; x <= originX + mSearchRange; ++x) {
-        for (int32_t y = originY - mSearchHeight; y <= originY + mSearchHeight; ++y) {
-            for (int32_t z = originZ - mSearchRange; z <= originZ + mSearchRange; ++z) {
-                const Vector3i candidate(x, y, z);
-                if (!_isEgg(owner, mob, candidate))
+        for (int32_t y = minY; y <= maxY; ++y) {
+            // keep x, y, z order for equally close eggs
+            const SubChunk *section = nullptr;
+            for (int32_t z = originZ - mSearchRange; z <= maxZ; ++z) {
+                if (section == nullptr || (z & 15) == 0) {
+                    const LevelChunk *chunk = level.peekChunkPtr(x >> 4, z >> 4);
+                    section = chunk == nullptr ? nullptr : &chunk->getSubChunk(LevelChunk::subChunkIndexFor(y));
+                    if (section == nullptr || section->isLayerEmpty(0)) {
+                        z = std::min(z | 15, maxZ);
+                        continue;
+                    }
+                }
+                if (!TurtleEggBlock::matches(section->getBlock(x & 15, y & 15, z & 15).mName))
                     continue;
 
+                const Vector3i candidate(x, y, z);
                 const Vector3f center = bottomCenterOf(candidate);
                 const float dx = center.x - position.x;
                 const float dy = center.y - position.y;
