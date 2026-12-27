@@ -216,6 +216,9 @@ struct CustomBlockDefinition : CustomBlockTraits {
         return found == mStateTraits.end() ? *this : found->second;
     }
 
+    // as the client counts it; an empty identifier for an empty hand
+    float hardnessFor(const std::string &heldItem) const;
+
     std::string mIdentifier;
     std::string mDisplayName;
     // the texture of every face while there is no material

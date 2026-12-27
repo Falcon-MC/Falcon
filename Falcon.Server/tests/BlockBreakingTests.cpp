@@ -2,8 +2,10 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Codec/ProtocolCodec.h"
 #include "Server/PropertiesSettings.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 
@@ -85,6 +87,43 @@ namespace {
         require(!finish(15, 0.5, false, false), "An airborne finish without enough progress was accepted");
         require(!finish(15, 0.5, true, true), "A finish in water without enough progress was accepted");
         require(!finish(5, 1.0, true, false), "A break finished before its fastest time was accepted");
+    }
+
+    // times measured on the 26.70 client: 1.5 times the hardness, the one of the held item when the block names it
+    void checkPackBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
+        CustomBlockDefinition ore;
+        ore.mIdentifier = "test:ore";
+        ore.mDestroyTime = 3.0f;
+        ore.mHasDestroyTime = true;
+        ore.mItemSpeeds.push_back({"minecraft:diamond_pickaxe", "", 0.5f});
+        ore.mItemSpeeds.push_back({"", "minecraft:is_shovel", 2.0f});
+        require(CustomContentRegistry::getInstance().registerBlock(ore, owner.getItemDefinitions(),
+                                                                   owner.getBlockDefinitions()) != nullptr,
+                "The pack block was not registered");
+        player.setOnGround(true);
+
+        const auto secondsWith = [&](const char *identifier) {
+            ItemStack held = ItemStack::air();
+            if (identifier != nullptr) {
+                held.mDefinition = owner.getItemDefinitions().getDefinition(identifier);
+                held.mCount = 1;
+            }
+            player.getInventory().setItemInHand(held);
+            owner.getLevelFor(player).setBlockState(block.x, block.y, block.z, BlockState("test:ore"));
+            BlockActionHandler::startBreakingBlock(owner, player, block, 0);
+            require(player.isBreakingBlock(), "Mining a pack block did not start");
+            const double seconds = 1.0 / (player.getBreakSpeed() * 20.0);
+            player.stopBreakingBlock();
+            return seconds;
+        };
+        require(std::abs(secondsWith(nullptr) - 4.5) < 1e-6, "The hardness of a pack block was ignored");
+        require(std::abs(secondsWith("minecraft:diamond_pickaxe") - 0.75) < 1e-6,
+                "The hardness for a named item was ignored");
+        require(std::abs(secondsWith("minecraft:iron_shovel") - 3.0) < 1e-6,
+                "The hardness for an item tag was ignored");
+        require(std::abs(secondsWith("minecraft:iron_pickaxe") - 4.5) < 1e-6,
+                "A tool the pack block does not name changed its hardness");
+        player.getInventory().setItemInHand(ItemStack::air());
     }
 
     void checkMiningEffects(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
@@ -190,6 +229,7 @@ namespace {
         }
 
         checkFinishState(owner, player, block);
+        checkPackBlock(owner, player, block);
         checkMiningEffects(owner, player, block);
     }
 }

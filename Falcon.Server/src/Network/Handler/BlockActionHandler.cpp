@@ -204,49 +204,56 @@ namespace {
     }
 
     // with a level, this tick's airborne and in-water slowdowns; without one the fastest the break can take
-    double calculateBreakSeconds(ServerPlayer &player, const BlockData *blockData, Level *level = nullptr) {
-        if (blockData == nullptr) {
+    double calculateBreakSeconds(ServerPlayer &player, const std::string &blockName, Level *level = nullptr) {
+        const BlockData *blockData = BlockDataTable::find(blockName.c_str());
+        const CustomBlockDefinition *customBlock =
+                blockData == nullptr ? CustomContentRegistry::getInstance().findBlock(blockName) : nullptr;
+        if (blockData == nullptr && customBlock == nullptr) {
             return 0.05;
         }
 
         if (player.isCreative())
             return 0.0;
 
-        if (blockData->mHardness < 0.0f)
+        const ItemStack &heldItem = player.getInventory().getItemInHand();
+        const std::string heldIdentifier = heldItem.isAir() || heldItem.mDefinition == nullptr
+                                                   ? std::string()
+                                                   : heldItem.mDefinition->getIdentifier();
+        const double blockHardness =
+                (double) (customBlock != nullptr ? customBlock->hardnessFor(heldIdentifier) : blockData->mHardness);
+        if (blockHardness < 0.0)
             return -1.0;
 
-        const double blockHardness = (double) blockData->mHardness;
-        const ItemStack &heldItem = player.getInventory().getItemInHand();
-        const ItemData *itemData = heldItem.isAir() || heldItem.mDefinition == nullptr
-                                           ? nullptr
-                                           : ItemDataTable::find(heldItem.mDefinition->getIdentifier());
+        const ItemData *itemData = heldIdentifier.empty() ? nullptr : ItemDataTable::find(heldIdentifier);
 
         bool customTool = false;
         int32_t customSpeed = 0;
         bool customUseEfficiency = false;
-        if (itemData == nullptr && !heldItem.isAir() && heldItem.mDefinition != nullptr) {
-            const bool standardTool = blockData->mToolType == BlockToolType::Pickaxe
-                                      || blockData->mToolType == BlockToolType::Shovel
-                                      || blockData->mToolType == BlockToolType::Axe
-                                      || blockData->mToolType == BlockToolType::Hoe;
+        if (itemData == nullptr && !heldIdentifier.empty()) {
+            const bool standardTool = blockData != nullptr
+                                      && (blockData->mToolType == BlockToolType::Pickaxe
+                                          || blockData->mToolType == BlockToolType::Shovel
+                                          || blockData->mToolType == BlockToolType::Axe
+                                          || blockData->mToolType == BlockToolType::Hoe);
             customSpeed = CustomContentRegistry::getInstance().getDiggerSpeed(
-                    heldItem.mDefinition->getIdentifier(), blockData->mName, standardTool, customUseEfficiency);
+                    heldIdentifier, blockData != nullptr ? blockData->mName : blockName, standardTool,
+                    customUseEfficiency);
             customTool = customSpeed > 0;
         }
 
-        const Item *heldType = itemData == nullptr
-                                       ? nullptr
-                                       : VanillaItems::fromIdentifier(heldItem.mDefinition->getIdentifier());
+        const Item *heldType = itemData == nullptr ? nullptr : VanillaItems::fromIdentifier(heldIdentifier);
         float itemSpeed = 1.0f;
-        const bool itemDefinesSpeed = heldType != nullptr
+        const bool itemDefinesSpeed = heldType != nullptr && blockData != nullptr
                                       && heldType->getDestroySpeed(blockData->mIdentifier, itemSpeed);
 
         const bool matchesTool = customTool
-                                 || (itemData != nullptr && blockData->mToolType != BlockToolType::None
+                                 || (itemData != nullptr && blockData != nullptr
+                                     && blockData->mToolType != BlockToolType::None
                                      && (int32_t) itemData->mToolType == (int32_t) blockData->mToolType
                                      && itemData->mToolTier >= (int32_t) blockData->mToolTier);
 
-        const bool canHarvest = BlockActionHandler::canHarvest(*blockData, heldItem);
+        // a pack block asks for no tool
+        const bool canHarvest = blockData == nullptr || BlockActionHandler::canHarvest(*blockData, heldItem);
 
         double seconds = canHarvest ? blockHardness * 1.5 : blockHardness * 5.0;
 
@@ -301,8 +308,8 @@ namespace {
         return seconds;
     }
 
-    double calculateBreakProgressPerTick(Level &level, ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData, &level);
+    double calculateBreakProgressPerTick(Level &level, ServerPlayer &player, const std::string &blockName) {
+        const double seconds = calculateBreakSeconds(player, blockName, &level);
         if (seconds < 0.0)
             return 0.0;
         if (seconds <= 0.0)
@@ -313,8 +320,8 @@ namespace {
 
     // the fastest the break can take: the state at the finish would hold a jump or a step into water on the last tick
     // to a 5x time; those slowdowns already count through the progress, added each tick at that tick's rate
-    int64_t expectedBreakTicks(ServerPlayer &player, const BlockData *blockData) {
-        const double seconds = calculateBreakSeconds(player, blockData);
+    int64_t expectedBreakTicks(ServerPlayer &player, const std::string &blockName) {
+        const double seconds = calculateBreakSeconds(player, blockName);
         if (seconds < 0.0)
             return std::numeric_limits<int64_t>::max();
 
@@ -322,12 +329,12 @@ namespace {
         return std::max<int64_t>(0, (int64_t) ticks);
     }
 
-    bool hasReachedBreakTime(ServerNetworkHandler &owner, ServerPlayer &player, const BlockData *blockData) {
+    bool hasReachedBreakTime(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &blockName) {
         if (!player.isBreakingBlock())
             return false;
 
         const int64_t elapsedTicks = owner.getCurrentTick() - player.getBreakStartTick();
-        return elapsedTicks + BREAK_TICK_TOLERANCE >= expectedBreakTicks(player, blockData);
+        return elapsedTicks + BREAK_TICK_TOLERANCE >= expectedBreakTicks(player, blockName);
     }
 
     bool finiteClickPosition(const Vector3f &clickPosition) {
@@ -1134,12 +1141,11 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
     if (punchedBlock != nullptr && punchedBlock->onPunch(owner, player, position, state))
         return;
 
-    const BlockData *blockData = BlockDataTable::find(state.mName.c_str());
     const bool creative = player.isCreative();
     if (!canHeldItemBreakBlocks(player) || (creative && !isBreakableInCreative(player, state.mName)))
         return;
 
-    const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(level, player, blockData);
+    const double breakSpeed = creative ? 1.0 : calculateBreakProgressPerTick(level, player, state.mName);
 
     if (breakSpeed <= 0.0) {
         return;
@@ -1192,8 +1198,7 @@ void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, Serv
         return;
     }
 
-    const BlockData *blockData = BlockDataTable::find(state.mName.c_str());
-    const double newBreakSpeed = calculateBreakProgressPerTick(level, player, blockData);
+    const double newBreakSpeed = calculateBreakProgressPerTick(level, player, state.mName);
 
     if (newBreakSpeed <= 0.0) {
         stopBreakingBlock(owner, player);
@@ -1233,7 +1238,7 @@ namespace {
     BlockActionHandler::BreakRejectionHook breakRejectionHook = nullptr;
 
     void reportBreakRejection(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
-                              const char *reason, const BlockState *state, const BlockData *blockData) {
+                              const char *reason, const BlockState *state) {
         if (breakRejectionHook == nullptr)
             return;
         BlockActionHandler::BreakRejection rejection;
@@ -1242,7 +1247,7 @@ namespace {
         rejection.mBreaking = player.isBreakingBlock();
         rejection.mBreakingPosition = player.getBreakingBlockPosition();
         rejection.mElapsedTicks = player.isBreakingBlock() ? owner.getCurrentTick() - player.getBreakStartTick() : 0;
-        rejection.mExpectedTicks = blockData != nullptr ? expectedBreakTicks(player, blockData) : 0;
+        rejection.mExpectedTicks = state != nullptr ? expectedBreakTicks(player, state->mName) : 0;
         rejection.mProgress = player.getBreakProgress();
         rejection.mSpeed = player.getBreakSpeed();
         breakRejectionHook(player, position, rejection);
@@ -1260,7 +1265,7 @@ void BlockActionHandler::completeBreakingBlock(ServerNetworkHandler &owner, Serv
         return;
 
     if (!canBreakBlock(owner, player, position) || !canHeldItemBreakBlocks(player)) {
-        reportBreakRejection(owner, player, position, "not allowed", nullptr, nullptr);
+        reportBreakRejection(owner, player, position, "not allowed", nullptr);
         sendCurrentBlockState(owner, player, position);
         return;
     }
@@ -1282,20 +1287,18 @@ void BlockActionHandler::completeBreakingBlock(ServerNetworkHandler &owner, Serv
 
         if (!player.isBreakingBlock() || player.getBreakingBlockPosition() != position) {
             reportBreakRejection(owner, player, position,
-                                 player.isBreakingBlock() ? "breaking another block" : "no break started", &state,
-                                 BlockDataTable::find(state.mName.c_str()));
+                                 player.isBreakingBlock() ? "breaking another block" : "no break started", &state);
             sendCurrentBlockState(owner, player, position);
             return;
         }
 
-        const BlockData *blockData = BlockDataTable::find(state.mName.c_str());
-        if (!hasReachedBreakTime(owner, player, blockData)
+        if (!hasReachedBreakTime(owner, player, state.mName)
             || player.getBreakProgress() + player.getBreakSpeed() * (double) BREAK_TICK_TOLERANCE
                                + BREAK_PROGRESS_EPSILON
                        < 1.0) {
             reportBreakRejection(owner, player, position,
-                                 !hasReachedBreakTime(owner, player, blockData) ? "too early" : "progress short",
-                                 &state, blockData);
+                                 !hasReachedBreakTime(owner, player, state.mName) ? "too early" : "progress short",
+                                 &state);
             sendCurrentBlockState(owner, player, position);
             return;
         }
