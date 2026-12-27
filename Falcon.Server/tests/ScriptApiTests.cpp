@@ -1484,7 +1484,16 @@ system.beforeEvents.startup.subscribe((event) => {
   "format_version": "1.21.90",
   "minecraft:item": {
     "description": { "identifier": "test:pick" },
-    "components": { "minecraft:enchantable": { "slot": "Pickaxe", "value": 14 } }
+    "components": {
+      "minecraft:enchantable": { "slot": "Pickaxe", "value": 14 },
+      "minecraft:digger": {
+        "use_efficiency": true,
+        "destroy_speeds": [
+          { "block": "cobblestone", "speed": 9 },
+          { "block": { "tags": "q.any_tag('stone', 'metal')" }, "speed": 6 }
+        ]
+      }
+    }
   }
 })JSON";
 
@@ -2196,6 +2205,18 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             require(enchantable != nullptr && enchantable->getString("slot") == "pickaxe"
                             && enchantable->getByte("value") == 14,
                     "the enchantable component was not sent");
+            const Tag *digger = components->get("minecraft:digger");
+            const Tag *destroySpeeds = digger == nullptr ? nullptr : digger->get("destroy_speeds");
+            require(destroySpeeds != nullptr && digger->getByte("use_efficiency") == 1
+                            && destroySpeeds->getList().size() == 2,
+                    "the digger component was not sent");
+            const Tag &named = destroySpeeds->getList().front();
+            const Tag &tagged = destroySpeeds->getList().back();
+            require(named.get("block")->getString("name") == "minecraft:cobblestone" && named.getInt("speed") == 9
+                            && tagged.get("block")->getString("name").empty()
+                            && tagged.get("block")->getString("tags") == "q.any_tag('stone', 'metal')"
+                            && tagged.getInt("speed") == 6,
+                    "the digger speeds were sent wrong");
             require(ItemEnchantments::getItemTargets("test:pick") == EnchantmentTargets::PICKAXE
                             && EnchantmentHelper::getEnchantability("test:pick") == 14,
                     "the enchantable item has no enchantment slot on the server");
@@ -2274,7 +2295,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && wandComponents->get("minecraft:tags") == nullptr
                             && wandComponents->get("minecraft:hand_equipped") == nullptr
                             && wandComponents->get("minecraft:fire_resistant") == nullptr
-                            && wandComponents->get("minecraft:damage") == nullptr,
+                            && wandComponents->get("minecraft:damage") == nullptr
+                            && wandComponents->get("minecraft:digger") == nullptr,
                     "an item without the components got them");
         }
         {

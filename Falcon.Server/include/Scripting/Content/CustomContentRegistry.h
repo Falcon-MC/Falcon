@@ -40,6 +40,13 @@ struct CustomComponentUse {
     std::string mParams;
 };
 
+// a minecraft:digger destroy_speeds entry: a block name, a tag expression or both
+struct CustomDiggerSpeed {
+    std::string mBlock;
+    std::string mTags;
+    int32_t mSpeed = 0;
+};
+
 struct CustomItemDefinition {
     std::string mIdentifier;
     std::string mDisplayName;
@@ -135,6 +142,7 @@ struct CustomItemDefinition {
     bool mDiggerUseEfficiency = false;
     int32_t mDiggerToolSpeed = 0;
     std::unordered_map<std::string, int32_t> mDiggerBlockSpeeds;
+    std::vector<CustomDiggerSpeed> mDiggerSpeeds;
     std::vector<CustomRepairEntry> mRepairItems;
     int32_t mNetworkId = 0;
 };
