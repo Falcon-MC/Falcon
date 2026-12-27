@@ -1200,6 +1200,12 @@ namespace {
         MovementInputProbe::step(owner, player, 10);
         require(!player.isFlying() && player.getMovementInputs().lastProcessedTick() == 104,
                 "Catch-up inputs did not apply both flight transitions in order");
+        player.getFlags().set(ActorFlag::Swimming, true);
+        player.setSimulatedSwimming(true);
+        require(MovementHandler::requestFlight(owner, id, player, true) && player.isFlying()
+                        && !player.getFlags().get(ActorFlag::Swimming) && !player.isSimulatedSwimming(),
+                "Starting flight kept the swimming pose");
+        require(MovementHandler::requestFlight(owner, id, player, false), "Could not stop creative flight");
         player.setGameType((int32_t) GameType::Survival);
         require(!MovementHandler::requestFlight(owner, id, player, true) && !player.isFlying(),
                 "Survival AuthInput flight bypassed the existing may-fly permission check");

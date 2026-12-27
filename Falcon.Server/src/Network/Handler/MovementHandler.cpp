@@ -479,6 +479,13 @@ bool MovementHandler::requestFlight(ServerNetworkHandler &owner, const NetworkId
     }
 
     player.setFlying(flying);
+    if (flying) {
+        player.setSimulatedSwimming(false);
+        if (player.getFlags().get(ActorFlag::Swimming)) {
+            player.getFlags().set(ActorFlag::Swimming, false);
+            owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
+        }
+    }
 
     if (!flying)
         player.setOnGround(MovementHandler::checkGroundState(owner.getLevelFor(player), player.getPosition(), &player));
@@ -709,7 +716,9 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         sneaking = player.isSimulatedSneaking();
     flags.set(ActorFlag::Sneaking, sneaking);
 
-    if (player.hasSimulatedVelocity()) {
+    if (player.isFlying()) {
+        flags.set(ActorFlag::Swimming, false);
+    } else if (player.hasSimulatedVelocity()) {
         flags.set(ActorFlag::Swimming, player.isSimulatedSwimming());
     } else {
         if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSwimming))
@@ -808,7 +817,7 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     }
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began
-    if (flagsChanged)
+    if (flagsChanged || (player.isFlying() && packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSwimming)))
         owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
 
     // the input flag and the player action carry the same key press: one swap per input
