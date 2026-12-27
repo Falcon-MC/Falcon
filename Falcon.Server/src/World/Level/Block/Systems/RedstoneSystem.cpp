@@ -224,6 +224,10 @@ namespace {
         return level.getBlockState(position.x, position.y, position.z);
     }
 
+    const BlockState *peekResidentState(Level &level, const Vector3i &position) {
+        return isChunkReady(level, position) ? level.peekBlockPtr(position.x, position.y, position.z) : nullptr;
+    }
+
     int stateInt(const BlockState &state, const std::string &key, int fallback) {
         const Tag *tag = state.mStates.get(key);
         if (tag == nullptr)
@@ -699,7 +703,14 @@ namespace {
             return block == nullptr ? -1 : block->getComparatorSignal(level, at, found);
         };
         const int signal = signalAt(front);
-        if (signal >= 0 || !RedstoneSystem::isNormalBlock(stateAt(level, front)))
+        if (signal >= 0)
+            return signal;
+
+        // the signal reader may have changed the block before this check
+        const BlockState *found = peekResidentState(level, front);
+        const bool normal = found != nullptr ? RedstoneSystem::isNormalBlock(*found)
+                                             : RedstoneSystem::isNormalBlock(BlockState(BlockNames::AIR));
+        if (!normal)
             return signal;
         return signalAt(RedstoneFace::relative(front, facing));
     }
@@ -1394,12 +1405,12 @@ void RedstoneSystem::tick(ServerNetworkHandler &owner, Level &level) {
     for (const auto &entry: circuit.getSceneGraph().getComparators()) {
         BaseCircuitComponent *comparator = entry.second;
         const Vector3i &position = comparator->getPosition();
-        if (comparator->isRemoved() || !isChunkReady(level, position))
+        if (comparator->isRemoved())
             continue;
-        const BlockState state = stateAt(level, position);
-        if (isA<RedstoneComparatorBlock>(state))
+        const BlockState *state = peekResidentState(level, position);
+        if (state != nullptr && isA<RedstoneComparatorBlock>(*state))
             static_cast<ComparatorCapacitor *>(comparator)
-                    ->setRearAnalogStrength(comparatorAnalogInput(level, position, state));
+                    ->setRearAnalogStrength(comparatorAnalogInput(level, position, *state));
     }
 
     std::vector<int64_t> chunks;
