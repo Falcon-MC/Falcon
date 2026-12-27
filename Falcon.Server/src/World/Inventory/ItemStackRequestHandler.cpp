@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -612,9 +613,6 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
     entry.mRequestId = request.mRequestId;
     entry.mResult = RESULT_OK;
 
-    // all-or-nothing: actions run on copies of the inventory, open container and bundle contents; nothing is written
-    // back unless all succeed and the end-of-request checks pass
-    PlayerInventory working = inventory;
     std::vector<TouchedSlot> touched;
     std::vector<ItemStack> localDroppedItems;
 
@@ -655,6 +653,13 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
                && isInventorySlot(action.mSource.mContainerName.mContainer)
                && isInventorySlot(action.mDestination.mContainerName.mContainer);
     };
+
+    // a single player-slot transfer validates before writing and has no later checks or events that can reject it
+    std::optional<PlayerInventory> snapshot;
+    if (request.mActions.size() != 1 || !withinInventory(request.mActions.front()))
+        snapshot.emplace(inventory);
+    PlayerInventory &working = snapshot ? *snapshot : inventory;
+
     if (openContainer != nullptr && !std::all_of(request.mActions.begin(), request.mActions.end(), withinInventory)) {
         const int containerSize = openContainer->getContainerSize();
         context.mContainerSlots.reserve((size_t) containerSize);
@@ -821,7 +826,8 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
             openContainer->setContainerItem((int) slot, context.mContainerSlots[slot]);
     }
 
-    inventory = std::move(working);
+    if (snapshot)
+        inventory = std::move(*snapshot);
     if (context.mEnchantActive)
         EnchantmentHelper::discardOptions({context.mEnchantOptionId});
     if (outDroppedItems != nullptr) {
