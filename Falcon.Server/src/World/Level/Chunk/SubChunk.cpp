@@ -399,21 +399,7 @@ bool SubChunk::readBiomes(ReadOnlyBinaryStream &stream, const SubChunk *previous
     if (bitsPerBlock > 16)
         return false;
 
-    const int blocksPerWord = 32 / bitsPerBlock;
-    const int wordCount = (BLOCK_COUNT + blocksPerWord - 1) / blocksPerWord;
-    const uint32_t mask = (1u << bitsPerBlock) - 1u;
-
-    mBiomes.assign(BLOCK_COUNT, 0);
-
-    int blockIndex = 0;
-    for (int word = 0; word < wordCount; word++) {
-        const uint32_t packed = stream.getLInt();
-        for (int slot = 0; slot < blocksPerWord && blockIndex < BLOCK_COUNT; slot++) {
-            mBiomes.set(blockIndex, (uint16_t) ((packed >> (slot * bitsPerBlock)) & mask));
-            blockIndex++;
-        }
-    }
-
+    const uint16_t largest = readIndexWords(stream, mBiomes, bitsPerBlock);
     const uint32_t paletteSize = stream.getLInt();
     if (paletteSize == 0 || paletteSize > BLOCK_COUNT)
         return false;
@@ -425,9 +411,11 @@ bool SubChunk::readBiomes(ReadOnlyBinaryStream &stream, const SubChunk *previous
         mBiomePalette.push_back(stream.getLInt());
 
     // words come before the palette: corrupt indices fall back to entry 0 once it is read
-    for (int i = 0; i < BLOCK_COUNT; i++) {
-        if (mBiomes[i] >= mBiomePalette.size())
-            mBiomes.set(i, 0);
+    if (largest >= paletteSize) {
+        for (int i = 0; i < BLOCK_COUNT; i++) {
+            if (mBiomes[i] >= paletteSize)
+                mBiomes.set(i, 0);
+        }
     }
 
     compactBiomes();
@@ -662,6 +650,62 @@ bool SubChunk::hasLightEmitter() const {
     }
 
     return false;
+}
+
+bool SubChunk::tryUpdateSkyHeights(std::array<int32_t, 256> &heights, int32_t baseY, int32_t minY,
+                                   size_t &remaining) const {
+    const auto &words = mBlocks.words();
+    const size_t count = words.empty() ? 1 : mPalette.size();
+    std::array<uint8_t, 256> stops;
+    // a few unresolved columns cost less to scan directly than a large palette
+    if (count > stops.size() || count > remaining * 4)
+        return false;
+
+    size_t blockers = 0;
+    for (size_t i = 0; i < count; ++i) {
+        stops[i] = BlockLightProperties::holdsSkyLight(BlockLightProperties::packed(*mPalette[i]));
+        blockers += stops[i];
+    }
+    if (blockers == 0)
+        return true;
+    if (blockers == count) {
+        for (int32_t &height: heights) {
+            if (height == minY)
+                height = baseY + 16;
+        }
+        remaining = 0;
+        return true;
+    }
+
+    // the highest set bit locates the top blocker only when zero alone passes skylight
+    const uint32_t width = mBlocks.bitsPerIndex();
+    if (width <= 2 && !stops[0] && blockers + 1 == count) {
+        for (size_t c = 0; c < heights.size(); ++c) {
+            if (heights[c] != minY)
+                continue;
+
+            const uint32_t column = width == 2 ? words[c] : (words[c / 2] >> ((c & 1) * 16)) & 0xffffu;
+            if (column != 0) {
+                heights[c] = baseY + 1 + (int) ((std::bit_width(column) - 1) / width);
+                --remaining;
+            }
+        }
+        return true;
+    }
+
+    for (size_t c = 0; c < heights.size(); ++c) {
+        if (heights[c] != minY)
+            continue;
+
+        for (int y = 15; y >= 0; --y) {
+            if (stops[mBlocks[c * 16 + y]]) {
+                heights[c] = baseY + y + 1;
+                --remaining;
+                break;
+            }
+        }
+    }
+    return true;
 }
 
 int SubChunk::getHighestBlockY(int x, int z, int minY, int maxY) const {

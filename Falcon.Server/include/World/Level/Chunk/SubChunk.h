@@ -46,6 +46,9 @@ public:
 
     bool isLayerEmpty(int layer) const;
 
+    // heights indexed by x * 16 + z, false leaves the section for a direct scan
+    bool tryUpdateSkyHeights(std::array<int32_t, 256> &heights, int32_t baseY, int32_t minY, size_t &remaining) const;
+
     int getHighestBlockY(int x, int z, int minY, int maxY) const;
 
     bool hasLightEmitter() const;

@@ -322,6 +322,9 @@ void LightSystem::computeHeightmap(LevelChunk &chunk) {
             continue;
 
         const int32_t baseY = LevelChunk::MIN_Y + index * 16;
+        if (section.tryUpdateSkyHeights(heights, baseY, LevelChunk::MIN_Y, remaining))
+            continue;
+
         for (int x = 0; x < 16; ++x) {
             for (int z = 0; z < 16; ++z) {
                 int32_t &height = heights[(size_t) (x * 16 + z)];
