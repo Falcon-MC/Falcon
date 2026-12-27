@@ -320,7 +320,7 @@ bool ResourcePackManager::_encrypt(std::string &data, const std::string &key) {
     return true;
 }
 
-void ResourcePackManager::_loadFolder(const std::string &path, const std::string &label, const std::string &keyPath) {
+void ResourcePackManager::_loadFolder(const std::string &path, const std::string &label, bool required) {
     std::error_code error;
     if (!std::filesystem::exists(std::filesystem::path(path) / "manifest.json", error))
         return;
@@ -329,7 +329,7 @@ void ResourcePackManager::_loadFolder(const std::string &path, const std::string
     const std::filesystem::path base(path);
 
     for (const std::filesystem::directory_entry &entry: std::filesystem::recursive_directory_iterator(base, error)) {
-        if (!entry.is_regular_file())
+        if (!entry.is_regular_file() || entry.path().extension() == ".key")
             continue;
 
         std::string content;
@@ -342,12 +342,30 @@ void ResourcePackManager::_loadFolder(const std::string &path, const std::string
 
     std::string data = writer.finish();
     std::string key;
-    if (_applyKeyFile(keyPath, label, data, key))
-        _loadPackBytes(std::move(data), label, key);
+    if (_applyKeyFile(path + ".key", label, data, key) && _loadPackBytes(std::move(data), label, key))
+        mPacks.back().mRequired = required;
 }
 
-void ResourcePackManager::loadFolder(const std::string &path, const std::string &label) {
-    _loadFolder(path, label, path + ".key");
+void ResourcePackManager::loadPluginFolder(const std::string &path, const std::string &label) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (!fs::is_directory(path, error))
+        return;
+
+    // A root manifest owns the whole tree, including its subpacks.
+    if (fs::exists(fs::path(path) / "manifest.json", error)) {
+        _loadFolder(path, label, true);
+        return;
+    }
+
+    std::vector<fs::path> folders;
+    for (fs::directory_iterator it(path, error), end; !error && it != end; it.increment(error)) {
+        if (it->is_directory(error))
+            folders.push_back(it->path());
+    }
+    std::sort(folders.begin(), folders.end());
+    for (const fs::path &folder: folders)
+        _loadFolder(folder.string(), label + "/" + folder.filename().string(), true);
 }
 
 void ResourcePackManager::loadBundledAddonsFrom(const std::string &directory) {
@@ -419,7 +437,7 @@ void ResourcePackManager::loadFromDirectory(const std::string &directory) {
 
     for (const std::filesystem::directory_entry &entry: std::filesystem::directory_iterator(directory, error)) {
         if (entry.is_directory()) {
-            _loadFolder(entry.path().string(), entry.path().filename().string(), entry.path().string() + ".key");
+            _loadFolder(entry.path().string(), entry.path().filename().string(), false);
             continue;
         }
 
@@ -524,9 +542,11 @@ bool ResourcePackManager::replacePluginPacks(const std::string &owner,
 }
 
 std::shared_ptr<const ResourcePackOffer> ResourcePackManager::getOffer(bool serverRequired) {
-    const bool required = serverRequired || std::any_of(mPluginStacks.begin(), mPluginStacks.end(), [](const auto &stack) {
-        return stack.second.mRequired;
-    });
+    // Bedrock has one acceptance flag for the entire offer.
+    const bool required = serverRequired
+                          || std::any_of(mPacks.begin(), mPacks.end(), [](const auto &pack) { return pack.mRequired; })
+                          || std::any_of(mPluginStacks.begin(), mPluginStacks.end(),
+                                         [](const auto &stack) { return stack.second.mRequired; });
     if (mCachedOffer != nullptr && mCachedOffer->mRequired == required)
         return mCachedOffer;
 
@@ -576,6 +596,7 @@ std::shared_ptr<const ResourcePackOffer> ResourcePackManager::replaceOffer(
         }
         if (offer->findById(pack.mUuidString) != nullptr)
             return nullptr;
+        offer->mRequired = offer->mRequired || pack.mRequired;
         offer->mPacks.push_back(std::move(pack));
     }
     return offer;

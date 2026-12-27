@@ -22,6 +22,7 @@ public:
     std::string mCdnUrl;
     uint64_t mSize = 0;
     std::vector<std::string> mDependencyUuids;
+    bool mRequired = false;
 };
 
 struct ResourcePackOffer {
@@ -39,8 +40,8 @@ public:
 
     bool loadCdnConfig(const std::string &path);
 
-    // the folder a plugin brings; its key is beside it, as for the packs of the server
-    void loadFolder(const std::string &path, const std::string &label);
+    // A plugin brings one pack at the root or one per immediate subfolder.
+    void loadPluginFolder(const std::string &path, const std::string &label);
 
     const std::vector<ResourcePack> &getPacks() const {
         return mPacks;
@@ -76,7 +77,7 @@ private:
 
     static bool _encrypt(std::string &data, const std::string &key);
 
-    void _loadFolder(const std::string &path, const std::string &label, const std::string &keyPath);
+    void _loadFolder(const std::string &path, const std::string &label, bool required);
 
     void _loadAddon(const std::string &data);
 

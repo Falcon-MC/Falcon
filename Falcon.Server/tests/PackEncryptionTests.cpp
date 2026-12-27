@@ -145,6 +145,42 @@ namespace {
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
 
+    void pluginFolders(const std::filesystem::path &directory) {
+        ResourcePackManager packs;
+        const auto root = directory / "plugins" / "NinjaSMP" / "resource_pack";
+        const std::string globalId = "9f1e2d4c-5b6a-4978-8f0e-1a2b3c4d5e6f";
+        const std::string uiId = "af1e2d4c-5b6a-4978-8f0e-1a2b3c4d5e6f";
+        auto manifest = [](const std::string &id) {
+            return std::string(MANIFEST).replace(MANIFEST.find(PACK_ID), PACK_ID.size(), id);
+        };
+        write(directory / "global" / "base" / "manifest.json", manifest(globalId));
+        packs.loadFromDirectory((directory / "global").string());
+        const auto before = packs.getOffer(false);
+        require(!before->mRequired && before->mPacks.size() == 1, "the server pack was not optional");
+        write(root / "ignored" / "texts" / "en_US.lang", "no manifest");
+        write(root / "Broken" / "manifest.json", MANIFEST);
+        write(root / "Broken.key", "short");
+        packs.loadPluginFolder(root.string(), "NinjaSMP");
+        require(packs.getOffer(false) == before, "invalid packs changed the offer");
+
+        write(root / "UI" / "manifest.json", manifest(uiId));
+        write(root / "UI" / "ui" / "hud.json", "{}");
+        write(root / "NinjaSMP" / "manifest.json", MANIFEST);
+        write(root / "NinjaSMP" / "texts" / "en_US.lang", "pack.name=NinjaSMP");
+        write(root / "NinjaSMP.key", KEY);
+        packs.loadPluginFolder(root.string(), "NinjaSMP");
+        const auto offer = packs.getOffer(false);
+        require(offer->mRequired && offer->mPacks.size() == 3 && offer->mPacks[0].mUuidString == globalId,
+                "plugin packs did not extend the existing offer or require acceptance");
+        const auto &ninja = offer->mPacks[1];
+        const auto &ui = offer->mPacks[2];
+        require(ninja.mUuidString == PACK_ID && ninja.mContentKey == KEY && PackEncryption::isEncrypted(ninja.mData),
+                "the nested pack did not use its sibling key");
+        require(ui.mUuidString == uiId && ui.mContentKey.empty() && filesOf(ui.mData).size() == 2,
+                "the second pack inherited files or a key");
+        require(!before->mRequired && before->mPacks.size() == 1, "a previous login offer changed");
+    }
+
     void keyFiles(const std::filesystem::path &directory) {
         const auto load = [&](ResourcePackManager &packs) { packs.loadFromDirectory(directory.string()); };
 
@@ -217,8 +253,9 @@ namespace {
         // the packs of plugins: a folder of theirs, or an archive they register
         {
             ResourcePackManager packs;
-            packs.loadFolder((directory / "folder").string(), "Plugin");
+            packs.loadPluginFolder((directory / "folder").string(), "Plugin");
             require(packs.count() == 1 && packs.getPacks()[0].mData == expected, "a plugin's folder is not encrypted");
+            require(packs.getOffer(false)->mRequired, "the plugin's root pack was optional");
         }
         {
             ResourcePackManager packs;
@@ -240,6 +277,7 @@ int main() {
         theGameReadsItBack();
         sameFilesSameArchive();
         keyFiles(directory);
+        pluginFolders(directory);
         std::cout << "pack encryption checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

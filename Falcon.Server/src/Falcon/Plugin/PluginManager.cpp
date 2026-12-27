@@ -202,8 +202,7 @@ void PluginManager::loadAll(const std::string &directory) {
 
     for (std::unique_ptr<LoadedPlugin> &plugin: mPlugins) {
         const fs::path resourcePack = fs::path(plugin->mDirectory) / "resource_pack";
-        if (fs::exists(resourcePack / "manifest.json", errorCode))
-            mOwner.getResourcePacks().loadFolder(resourcePack.string(), plugin->mDescription.mName);
+        mOwner.getResourcePacks().loadPluginFolder(resourcePack.string(), plugin->mDescription.mName);
     }
 
     for (auto it = mPlugins.begin(); it != mPlugins.end();) {
