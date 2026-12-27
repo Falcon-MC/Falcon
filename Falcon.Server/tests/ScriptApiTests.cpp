@@ -2242,9 +2242,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             Tag off = *states;
             off.putBool("test:lit", false);
             const BlockState unlit("test:stateful", off);
-            bool efficiency = false;
-            require(registry.getDiggerSpeed("test:pick", lit, efficiency) == 12 && efficiency
-                            && registry.getDiggerSpeed("test:pick", unlit, efficiency) == 0 && !efficiency,
+            bool useEfficiency = false;
+            require(registry.getDiggerSpeed("test:pick", lit, useEfficiency) == 12 && useEfficiency
+                            && registry.getDiggerSpeed("test:pick", unlit, useEfficiency) == 0 && !useEfficiency,
                     "the digger ignored the block state filter");
             require(lamp != nullptr && lamp->traitsOf(lit.getHash()).hardnessFor("minecraft:iron_shovel") == 1.0f
                             && lamp->traitsOf(lit.getHash()).hardnessFor("minecraft:iron_pickaxe") == 3.0f
