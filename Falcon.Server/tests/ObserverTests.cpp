@@ -20,7 +20,7 @@ namespace {
             throw std::runtime_error(message);
     }
 
-    // a cleared slab of the spawn chunk, stone at y 63, with its block actors loaded for the piston arm
+    // a cleared slab of the first chunk, stone at y 63, with its block actors loaded for the piston arm
     struct Fixture {
         ServerNetworkHandler mOwner{"Observers", "", 1};
         Level &mLevel = mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
@@ -29,6 +29,7 @@ namespace {
             // a running server binds its levels and ticks the columns players are near; a test without one does
             // both itself
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             mLevel.setActiveColumns({BlockTickingQueue::column(0, 0)});
             mLevel.getChunk(0, 0);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());
