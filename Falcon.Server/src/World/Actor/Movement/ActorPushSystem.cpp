@@ -41,15 +41,19 @@ namespace {
                              position.z + half);
     }
 
-    AxisAlignedBB serverActorBounds(const ServerActor &actor, bool painting, const Vector3f &position) {
-        if (painting)
-            return static_cast<const PaintingActor &>(actor).getPaintingBounds();
-        const ActorSize size = actor.getSize();
+    AxisAlignedBB scaledActorBounds(const ServerActor &actor, const Vector3f &position, ActorSize size) {
         const float scale = actor.getCollisionScale();
         const Vector3f stretch = actor.getBoxStretch();
         return boxAround(position, size.mWidth * scale, size.mHeight * scale)
                 .addCoord(stretch.x, stretch.y, stretch.z);
     }
+
+    AxisAlignedBB serverActorBounds(const ServerActor &actor, bool painting, const Vector3f &position) {
+        if (painting)
+            return static_cast<const PaintingActor &>(actor).getPaintingBounds();
+        return scaledActorBounds(actor, position, actor.getSize());
+    }
+
     ServerActor *resolveContact(ServerNetworkHandler &owner, int64_t uniqueId, const entt::registry *registry,
                                 entt::entity expected, DimensionType dimension) {
         auto *actor = owner.getActor(uniqueId);
@@ -302,20 +306,26 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
     const float searchRadius = std::min(PUSH_SEARCH_RADIUS,
                                         selfReach + owner.getWidestActorHalfWidth() + PUSH_SEARCH_MARGIN);
     owner.forEachActorNear(position, searchRadius, [&](const ServerActor &other) {
-        if (&other == &actor || other.isProjectile())
+        if (&other == &actor)
             return;
 
+        // paintings cannot push, so their wall-mounted bounds are never needed here
+        const ActorSize size = other.getSize();
+        const Vector3f &otherPosition = other.getPosition();
+        const AxisAlignedBB box = scaledActorBounds(other, otherPosition, size);
+        if (reach <= 0.0f) {
+            const bool outsideX = box.mMaxX <= expanded.mMinX || box.mMinX >= expanded.mMaxX;
+            const bool outsideZ = box.mMaxZ <= expanded.mMinZ || box.mMinZ >= expanded.mMaxZ;
+            if (outsideX || outsideZ)
+                return;
+        }
+        if (defaultMobPush && !expanded.intersectsWith(box, 0.0f))
+            return;
+
+        if (other.isProjectile())
+            return;
         const entt::const_handle candidate = other.getLevelEntity();
         if (!sharesLevel(other, candidate))
-            return;
-
-        const bool painting = registry != nullptr && candidate.registry() == registry
-                                      ? paintings != nullptr && paintings->contains(candidate.entity())
-                                      : other.hasKind<PaintingFlagComponent>();
-        // the actor's cached movement state points at the live registry payload
-        const Vector3f &otherPosition = other.getPosition();
-        const AxisAlignedBB box = serverActorBounds(other, painting, otherPosition);
-        if (defaultMobPush && !expanded.intersectsWith(box, 0.0f))
             return;
 
         if (defaultMobPush && candidate.registry() == registry && mobs != nullptr && mobs->contains(candidate.entity())
@@ -325,7 +335,7 @@ Vector3f ActorPushSystem::_computePush(ServerNetworkHandler &owner, ServerActor 
             return;
         }
 
-        const float width = other.getSize().mWidth;
+        const float width = size.mWidth;
         if (!inContact(otherPosition, box, width) || !other.isAlive() || !other.isPushable())
             return;
 
