@@ -994,17 +994,35 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
     return true;
 }
 
+namespace {
+    const TridentItem *riptideTrident(const ItemStack &held) {
+        if (held.isAir() || held.mDefinition == nullptr || ItemEnchantments::getLevel(held, EnchantmentIds::RIPTIDE) <= 0)
+            return nullptr;
+        return dynamic_cast<const TridentItem *>(VanillaItems::fromIdentifier(held.mDefinition->getIdentifier()));
+    }
+}
+
+// A standalone start has no use transaction. Only begin a Riptide draw, through the usual item-use checks.
+void InventoryHandler::startRiptideUse(ServerNetworkHandler &owner, ServerPlayer &player) {
+    if (!player.getFlags().get(ActorFlag::UsingItem) && riptideTrident(player.getInventory().getItemInHand()))
+        owner._useHeldItem(player);
+}
+
 // The spin input can arrive before an item release. Only finish an active, charged Riptide use once.
 void InventoryHandler::releaseRiptide(ServerNetworkHandler &owner, ServerPlayer &player) {
-    if (!player.getFlags().get(ActorFlag::UsingItem) || !owner._keepItemUse(player))
+    if (!player.getFlags().get(ActorFlag::UsingItem) || player.isDead() || player.isSpectator()
+        || player.isAwaitingDimensionAck())
+        return;
+    const ActiveHandScope hand(owner, player, player.isItemUseOffhand() ? HandSlot::OffHand : HandSlot::MainHand);
+    if (!owner._keepItemUse(player))
         return;
     const ItemStack held = player.getInventory().getItemInHand();
-    if (held.isAir() || held.mDefinition == nullptr || ItemEnchantments::getLevel(held, EnchantmentIds::RIPTIDE) <= 0)
+    const auto *trident = riptideTrident(held);
+    if (trident == nullptr)
         return;
-    const auto *trident = dynamic_cast<const TridentItem *>(VanillaItems::fromIdentifier(held.mDefinition->getIdentifier()));
     const int32_t elapsed = (int32_t) (owner.getCurrentTick() - player.getItemUseStartTick());
     const int32_t left = owner.getItemUseTicksLeft(player);
-    if (trident != nullptr && trident->onStopUsing(owner, player, held, elapsed)) {
+    if (trident->onStopUsing(owner, player, held, elapsed)) {
         owner._endItemUseFromClient(player);
         owner.getScriptEngine().onItemStopUse(player, held, left, true);
     }

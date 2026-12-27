@@ -2,6 +2,7 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/PlayerActionPacket.h"
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/PlayerAccess.h"
@@ -410,6 +411,46 @@ namespace {
         require(release(10), "Riptide with head exposed to rain");
     }
 
+    void standaloneRiptideActions() {
+        Fixture fixture;
+        auto &player = *fixture.mPlayer;
+        auto &chunk = fixture.mLevel.getChunk(0, 0);
+        chunk.setBiome((uint32_t) BiomeIds::PLAINS);
+        fixture.mLevel.setRainingState(true);
+        player.setPosition(Vector3f(8.5f, 64.5f, 6.5f));
+        PlayerActionPacket packet;
+        packet.mRuntimeActorId = player.getRuntimeId();
+        auto send = [&](PlayerActionType action) {
+            packet.mAction = action;
+            packet.handle(player.getNetworkIdentifier(), fixture.mOwner);
+        };
+        ItemStack held = fixture.mOwner.createItemStack("minecraft:trident", 1);
+        fixture.hold(held);
+        send(PlayerActionType::StartUsingItem);
+        require(!player.getFlags().get(ActorFlag::UsingItem), "standalone start used a plain trident");
+        ItemEnchantments::write(held, {{EnchantmentIds::RIPTIDE, 1}});
+        fixture.hold(held);
+        send(PlayerActionType::StartUsingItem);
+        require(player.getFlags().get(ActorFlag::UsingItem), "standalone draw was ignored");
+        const auto now = fixture.mOwner.getCurrentTick();
+        chunk.setHeight(8, 6, 65);
+        player.setItemUseStartTick(now - 9);
+        send(PlayerActionType::StartSpinAttack);
+        require(!player.getFlags().get(ActorFlag::SpinAttack), "early spin launched");
+        player.setItemUseStartTick(now - 10);
+        chunk.setHeight(8, 6, 68);
+        send(PlayerActionType::StartSpinAttack);
+        require(!player.getFlags().get(ActorFlag::SpinAttack), "spin launched under cover");
+        chunk.setHeight(8, 6, 65);
+        send(PlayerActionType::StartUsingItem);
+        send(PlayerActionType::StartSpinAttack);
+        require(player.getFlags().get(ActorFlag::SpinAttack) && !player.getFlags().get(ActorFlag::UsingItem),
+                "standalone spin did not finish the charged use in rain");
+        const Vector3f motion = player.getMotion();
+        send(PlayerActionType::StartSpinAttack);
+        require(player.getMotion() == motion, "duplicate spin applied a second impulse");
+    }
+
     void visitorsOnlyLook() {
         Fixture fixture("default-player-permission-level=visitor\nspawn-protection=0\n");
         fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
@@ -437,6 +478,7 @@ int main() {
         allowAndDenyBlocksDecide();
         lockedItemsStayInTheirSlot();
         rainExposure();
+        standaloneRiptideActions();
         visitorsOnlyLook();
         protectedColumns();
         indirectChanges();

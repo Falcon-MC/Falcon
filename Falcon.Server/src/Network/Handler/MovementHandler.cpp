@@ -814,10 +814,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     } else if (startsUsingItem) {
         owner._useHeldItem(player);
     }
-    if (startsSpin && player.getFlags().get(ActorFlag::UsingItem)) {
-        const ActiveHandScope hand(owner, player, player.isItemUseOffhand() ? HandSlot::OffHand : HandSlot::MainHand);
+    if (startsSpin)
         InventoryHandler::releaseRiptide(owner, player);
-    }
     if (hasItemUse && packet.mItemUseTransaction.mActionType == 3) {
         const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
         InventoryHandler::useItemAsAttack(owner, player);

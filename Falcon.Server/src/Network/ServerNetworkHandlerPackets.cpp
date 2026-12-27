@@ -230,6 +230,13 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerActio
         return;
 
     switch (packet.mAction) {
+        case PlayerActionType::StartUsingItem:
+            if (!player->isDead() && !player->isAwaitingDimensionAck())
+                InventoryHandler::startRiptideUse(*this, *player);
+            return;
+        case PlayerActionType::StartSpinAttack:
+            InventoryHandler::releaseRiptide(*this, *player);
+            return;
         case PlayerActionType::StartBreak:
         case PlayerActionType::BlockContinueDestroy:
             // a repeat on the block being broken keeps its progress; a ContinueBreak only marked a new block

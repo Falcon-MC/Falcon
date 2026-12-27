@@ -71,9 +71,10 @@ public:
     static void handleItemStackRequest(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player,
                                        const ItemStackRequestPacket &packet);
 
-    // the attack button with an item that attacks by itself, a spear
+    static void startRiptideUse(ServerNetworkHandler &owner, ServerPlayer &player);
     static void releaseRiptide(ServerNetworkHandler &owner, ServerPlayer &player);
 
+    // the attack button with an item that attacks by itself, a spear
     static void useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,
