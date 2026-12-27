@@ -589,13 +589,23 @@ void ServerNetworkHandler::_refreshPlayerIndex() {
         ++it;
     }
 
-    mPlayersByRuntimeId.clear();
+    // movement changes the chunk buckets much more often than the runtime ids
+    bool rebuildIds = mPlayersByRuntimeId.size() != mPlayers.size();
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
         const Vector3f position = player.getPosition();
         mPlayerIndex[_actorIndexKey((int32_t) std::floor(position.x) >> 4, (int32_t) std::floor(position.z) >> 4)]
                 .push_back(&player);
-        mPlayersByRuntimeId[player.getRuntimeId()] = &player;
+        if (!rebuildIds) {
+            const auto found = mPlayersByRuntimeId.find(player.getRuntimeId());
+            rebuildIds = found == mPlayersByRuntimeId.end() || found->second != &player;
+        }
+    }
+
+    if (rebuildIds) {
+        mPlayersByRuntimeId.clear();
+        for (auto &entry: mPlayers)
+            mPlayersByRuntimeId[entry.second.getRuntimeId()] = &entry.second;
     }
 }
 
