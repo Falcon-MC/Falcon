@@ -20,6 +20,7 @@ namespace {
 
     void checkDefaults() {
         PropertiesSettings defaults;
+        require(defaults.getPluginResourcePacksRequired(), "plugin packs are optional by default");
         require(defaults.getSignalingCertificate().empty(), "a certificate is set by default");
         require(defaults.getSignalingPrivateKey().empty(), "a private key is set by default");
         require(defaults.getSignalingExtraPort() == 0, "an extra signaling port is open by default");
@@ -62,6 +63,8 @@ namespace {
     }
 
     void checkValues(const std::filesystem::path &directory) {
+        require(!settings(directory, "plugin-resource-packs-required=false\n").getPluginResourcePacksRequired(),
+                "plugin packs cannot be made optional");
         auto configured = settings(directory, "signaling-certificate=certs/fullchain.pem\n"
                                               "signaling-private-key=/etc/falcon/privkey.pem\n"
                                               "signaling-extra-port=443\n");

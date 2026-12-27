@@ -6,6 +6,7 @@
 #include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Localization.h"
+#include "Server/PropertiesSettings.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/MessageChannels.h"
 #include "Falcon/Plugin/InternalPluginLoader.h"
@@ -202,7 +203,8 @@ void PluginManager::loadAll(const std::string &directory) {
 
     for (std::unique_ptr<LoadedPlugin> &plugin: mPlugins) {
         const fs::path resourcePack = fs::path(plugin->mDirectory) / "resource_pack";
-        mOwner.getResourcePacks().loadPluginFolder(resourcePack.string(), plugin->mDescription.mName);
+        mOwner.getResourcePacks().loadPluginFolder(resourcePack.string(), plugin->mDescription.mName,
+                                                  mOwner.getProperties().getPluginResourcePacksRequired());
     }
 
     for (auto it = mPlugins.begin(); it != mPlugins.end();) {

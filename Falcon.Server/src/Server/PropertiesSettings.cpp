@@ -122,6 +122,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "highest rank /op may grant"},
             {"texturepack-required", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, players must accept the server's resource packs to join"},
+            {"plugin-resource-packs-required", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "require the entire pack offer when a plugin bundles a resource pack. Off leaves texturepack-required in effect"},
             {"content-log-file-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, what the server's packs and scripts log is also written to a file of the logs folder"},
             {"content-log-console-output-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,

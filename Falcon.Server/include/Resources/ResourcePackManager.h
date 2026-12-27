@@ -41,7 +41,7 @@ public:
     bool loadCdnConfig(const std::string &path);
 
     // A plugin brings one pack at the root or one per immediate subfolder.
-    void loadPluginFolder(const std::string &path, const std::string &label);
+    void loadPluginFolder(const std::string &path, const std::string &label, bool required);
 
     const std::vector<ResourcePack> &getPacks() const {
         return mPacks;

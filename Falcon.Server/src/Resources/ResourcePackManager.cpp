@@ -346,7 +346,7 @@ void ResourcePackManager::_loadFolder(const std::string &path, const std::string
         mPacks.back().mRequired = required;
 }
 
-void ResourcePackManager::loadPluginFolder(const std::string &path, const std::string &label) {
+void ResourcePackManager::loadPluginFolder(const std::string &path, const std::string &label, bool required) {
     namespace fs = std::filesystem;
     std::error_code error;
     if (!fs::is_directory(path, error))
@@ -354,7 +354,7 @@ void ResourcePackManager::loadPluginFolder(const std::string &path, const std::s
 
     // A root manifest owns the whole tree, including its subpacks.
     if (fs::exists(fs::path(path) / "manifest.json", error)) {
-        _loadFolder(path, label, true);
+        _loadFolder(path, label, required);
         return;
     }
 
@@ -365,7 +365,7 @@ void ResourcePackManager::loadPluginFolder(const std::string &path, const std::s
     }
     std::sort(folders.begin(), folders.end());
     for (const fs::path &folder: folders)
-        _loadFolder(folder.string(), label + "/" + folder.filename().string(), true);
+        _loadFolder(folder.string(), label + "/" + folder.filename().string(), required);
 }
 
 void ResourcePackManager::loadBundledAddonsFrom(const std::string &directory) {

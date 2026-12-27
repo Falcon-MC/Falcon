@@ -160,7 +160,7 @@ namespace {
         write(root / "ignored" / "texts" / "en_US.lang", "no manifest");
         write(root / "Broken" / "manifest.json", MANIFEST);
         write(root / "Broken.key", "short");
-        packs.loadPluginFolder(root.string(), "NinjaSMP");
+        packs.loadPluginFolder(root.string(), "NinjaSMP", true);
         require(packs.getOffer(false) == before, "invalid packs changed the offer");
 
         write(root / "UI" / "manifest.json", manifest(uiId));
@@ -168,7 +168,7 @@ namespace {
         write(root / "NinjaSMP" / "manifest.json", MANIFEST);
         write(root / "NinjaSMP" / "texts" / "en_US.lang", "pack.name=NinjaSMP");
         write(root / "NinjaSMP.key", KEY);
-        packs.loadPluginFolder(root.string(), "NinjaSMP");
+        packs.loadPluginFolder(root.string(), "NinjaSMP", true);
         const auto offer = packs.getOffer(false);
         require(offer->mRequired && offer->mPacks.size() == 3 && offer->mPacks[0].mUuidString == globalId,
                 "plugin packs did not extend the existing offer or require acceptance");
@@ -179,6 +179,11 @@ namespace {
         require(ui.mUuidString == uiId && ui.mContentKey.empty() && filesOf(ui.mData).size() == 2,
                 "the second pack inherited files or a key");
         require(!before->mRequired && before->mPacks.size() == 1, "a previous login offer changed");
+
+        ResourcePackManager optional;
+        optional.loadPluginFolder(root.string(), "NinjaSMP", false);
+        require(optional.count() == 2 && !optional.getOffer(false)->mRequired, "optional plugin packs were forced");
+        require(optional.getOffer(true)->mRequired, "optional plugin packs overrode the server requirement");
     }
 
     void keyFiles(const std::filesystem::path &directory) {
@@ -253,7 +258,7 @@ namespace {
         // the packs of plugins: a folder of theirs, or an archive they register
         {
             ResourcePackManager packs;
-            packs.loadPluginFolder((directory / "folder").string(), "Plugin");
+            packs.loadPluginFolder((directory / "folder").string(), "Plugin", true);
             require(packs.count() == 1 && packs.getPacks()[0].mData == expected, "a plugin's folder is not encrypted");
             require(packs.getOffer(false)->mRequired, "the plugin's root pack was optional");
         }
