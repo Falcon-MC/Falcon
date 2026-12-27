@@ -36,7 +36,7 @@ namespace {
 
     // after the handler returns: the plugin may be iterating the players when it bans
     void kickBanned(const NetworkIdentifier &id, const ServerPlayer &target, const std::string &reason) {
-        const std::string message = reason.empty() ? target.localize("falcon.disconnect.banned")
+        const std::string message = reason.empty() ? ServerNetworkHandler::BANNED_MESSAGE
                                                    : target.localize("falcon.disconnect.bannedReason", {reason});
         owner().postToMainThread([id, message] { owner()._disconnect(id, DisconnectReason::Kicked, message); });
     }

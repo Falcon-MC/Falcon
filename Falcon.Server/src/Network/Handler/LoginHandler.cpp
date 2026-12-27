@@ -74,7 +74,6 @@
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/World.h"
 #include "Falcon/Plugin/PluginManager.h"
-#include "Server/Localization.h"
 #include "Server/PlayerAccess.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/AllowList.h"
@@ -468,12 +467,9 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
         ban = owner.getIpBanList().find(id.getAddress());
     if (ban != nullptr) {
         LOG_INFO(LogAreaID::Server, "Player %s is banned", player.getName().c_str());
-        const Localization &localization = Localization::getInstance();
         owner._disconnect(id, DisconnectReason::NotAllowed,
-                          ban->mReason.empty()
-                                  ? localization.translate(player.getLocale(), "falcon.disconnect.banned")
-                                  : localization.translate(player.getLocale(), "falcon.disconnect.bannedReason",
-                                                           {ban->mReason}));
+                          ban->mReason.empty() ? ServerNetworkHandler::BANNED_MESSAGE
+                                               : player.localize("falcon.disconnect.bannedReason", {ban->mReason}));
         owner.erasePlayer(id);
         return;
     }

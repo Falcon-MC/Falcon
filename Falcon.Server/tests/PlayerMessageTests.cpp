@@ -78,7 +78,24 @@ namespace {
         }
     };
 
-    // the client shows a message as it was typed: nothing in it is left for the client to look up
+    void clientTranslations(const std::filesystem::path &directory) {
+        MessageFixture fixture(directory);
+        fixture.mAlex->setLocale("fr_FR");
+        fixture.type("/tell Alex hello");
+        fixture.type("/me waves");
+        require(fixture.mRead.size() == 2, "the whisper or action did not reach Alex");
+        const auto &whisper = fixture.mRead[0];
+        require(whisper.mType == TextPacket::Type::Translation && whisper.mNeedsTranslation
+                        && whisper.mMessage == "commands.message.display.incoming"
+                        && whisper.mParameters == std::vector<std::string>{"Sam", "hello"},
+                "the recipient's resource pack could not translate the whisper");
+        const auto &action = fixture.mRead[1];
+        require(action.mType == TextPacket::Type::Translation && action.mNeedsTranslation
+                        && action.mMessage == "chat.type.emote"
+                        && action.mParameters == std::vector<std::string>{"Sam", "waves"},
+                "the recipient's resource pack could not translate the action");
+    }
+
     void sentAsPlainText(const std::filesystem::path &directory) {
         MessageFixture fixture(directory);
         fixture.type("/tell Alex hi %1$s %commands.tell.description");
@@ -91,9 +108,10 @@ namespace {
                 "the whisper changed on its way: " + whisper.mMessage);
 
         fixture.mRead.clear();
-        fixture.type("/me waves");
+        fixture.type("/me waves %commands.tell.description");
         require(fixture.mRead.size() == 1, "the action did not reach Alex");
-        require(fixture.mRead[0].mType == TextPacket::Type::Raw && fixture.mRead[0].mMessage == "* Sam waves",
+        require(fixture.mRead[0].mType == TextPacket::Type::Raw && !fixture.mRead[0].mNeedsTranslation
+                        && fixture.mRead[0].mMessage == "* Sam waves %commands.tell.description",
                 "the action changed on its way: " + fixture.mRead[0].mMessage);
     }
 
@@ -154,7 +172,8 @@ namespace {
         require(mutes.unmute("Alex"), "could not unmute Alex");
         fixture.mRead.clear();
         fixture.type("/w Alex welcome back");
-        require(fixture.mRead.size() == 1 && fixture.mRead.front().mMessage.find("welcome back") != std::string::npos,
+        require(fixture.mRead.size() == 1 && fixture.mRead.front().mMessage == "commands.message.display.incoming"
+                        && fixture.mRead.front().mParameters == std::vector<std::string>{"Sam", "welcome back"},
                 "unmute did not restore incoming whispers");
     }
 
@@ -180,6 +199,7 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
+        clientTranslations(directory);
         sentAsPlainText(directory);
         limitedLikeTheChat(directory);
         disabledCommands(directory);

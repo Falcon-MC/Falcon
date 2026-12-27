@@ -30,6 +30,11 @@ bool ChatHandler::canSend(ServerNetworkHandler &owner, CommandOrigin &sender) {
     return true;
 }
 
+bool ChatHandler::canTranslate(const std::string &name, const std::string &message) {
+    // the client expands %keys inside translation parameters, even when a player typed them
+    return name.find('%') == std::string::npos && message.find('%') == std::string::npos;
+}
+
 bool ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &message) {
     if (const auto *mute = owner.getMuteList().find(player)) {
         player.sendMessage(mute->notice(player));

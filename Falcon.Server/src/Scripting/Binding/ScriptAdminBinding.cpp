@@ -550,7 +550,7 @@ namespace {
             return JS_UNDEFINED;
         const std::string reason = stringArg(ctx, argc, argv, 1);
         api.host()._disconnect(player->getNetworkIdentifier(), DisconnectReason::Kicked,
-                               reason.empty() ? player->localize("falcon.disconnect.kicked") : reason);
+                               reason.empty() ? ServerNetworkHandler::KICKED_MESSAGE : reason);
         return JS_UNDEFINED;
     }
 

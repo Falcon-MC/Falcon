@@ -27,6 +27,6 @@ bool ListCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         joined += name;
     }
 
-    sender.sendMessage(joined);
+    sender.sendTranslation("commands.players.list.names", {joined});
     return true;
 }

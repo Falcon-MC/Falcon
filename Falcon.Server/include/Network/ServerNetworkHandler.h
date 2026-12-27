@@ -829,6 +829,8 @@ public:
     }
 
     static constexpr const char *NOT_ALLOW_LISTED_MESSAGE = "disconnectionScreen.notAllowed";
+    static constexpr const char *BANNED_MESSAGE = "disconnectionScreen.title.bannedByHost";
+    static constexpr const char *KICKED_MESSAGE = "disconnectionScreen.title.kickedFromWorld";
     static constexpr const char *IDLE_MESSAGE = "disconnectionScreen.body.idleTooLong";
     static constexpr int64_t TICKS_PER_MINUTE = 1200;
 

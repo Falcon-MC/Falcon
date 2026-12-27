@@ -939,9 +939,8 @@ void ServerNetworkHandler::stopServerListening() {
     });
     if (!mPlayers.empty()) {
         for (auto &entry: mPlayers) {
-            ServerPlayer &player = entry.second;
-            finish([this, &entry, &player]() {
-                _disconnect(entry.first, DisconnectReason::Shutdown, player.localize("falcon.disconnect.disconnected"));
+            finish([this, &entry]() {
+                _disconnect(entry.first, DisconnectReason::Shutdown, "disconnectionScreen.disconnected");
             });
         }
 

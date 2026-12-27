@@ -60,7 +60,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"server-name", "Falcon Server", PropertyKind::String, 0, 0, nullptr,
              "name shown in the server list"},
             {"language", "en_US", PropertyKind::String, 0, 0, nullptr,
-             "language of the server's messages"},
+             "language for server-side messages such as console replies. Players use their own game language"},
             {"gamemode", "survival", PropertyKind::Enum, 0, 0, "survival,creative,adventure,spectator",
              "game mode players start in"},
             {"force-gamemode", "false", PropertyKind::Bool, 0, 0, nullptr,

@@ -4,7 +4,6 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/Handler/ChatHandler.h"
 #include "Network/ServerNetworkHandler.h"
-#include "Server/Localization.h"
 #include "Server/MuteList.h"
 
 TellCommand::TellCommand(ServerNetworkHandler &handler)
@@ -75,6 +74,7 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
             return false;
     }
 
+    const bool translate = ChatHandler::canTranslate(senderName, message);
     bool delivered = false;
     for (ServerPlayer *target: targets) {
         if (self != nullptr && target == self) {
@@ -82,10 +82,14 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
             continue;
         }
 
-        // translated here: a client reads the parameters of a translation as more than plain text
-        target->sendMessage(Localization::getInstance().translate(
-                target->getLocale(), "commands.message.display.incoming", {senderName, message}));
-        sender.sendTranslation("commands.message.display.outgoing", {target->getName(), message});
+        if (translate)
+            target->sendTranslation("commands.message.display.incoming", {senderName, message});
+        else
+            target->sendMessage(target->localize("commands.message.display.incoming", {senderName, message}));
+        if (ChatHandler::canTranslate(target->getName(), message))
+            sender.sendTranslation("commands.message.display.outgoing", {target->getName(), message});
+        else
+            sender.sendLocalized("commands.message.display.outgoing", {target->getName(), message});
         delivered = true;
     }
 

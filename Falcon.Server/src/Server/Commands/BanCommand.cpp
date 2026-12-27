@@ -38,7 +38,7 @@ bool BanCommand::execute(CommandOrigin &sender, const std::vector<std::string> &
             const std::string reason = joinArguments(arguments, 1);
             mHandler.getBanList().add(name, reason, sender.getSenderName(), target->getXuid());
             mHandler._disconnect(target->getNetworkIdentifier(), DisconnectReason::Kicked,
-                                 reason.empty() ? target->localize("falcon.disconnect.banned")
+                                 reason.empty() ? ServerNetworkHandler::BANNED_MESSAGE
                                                 : target->localize("falcon.disconnect.bannedReason", {reason}));
             sender.sendTranslation("commands.ban.success", {name});
         }
@@ -53,7 +53,7 @@ bool BanCommand::execute(CommandOrigin &sender, const std::vector<std::string> &
 
     if (target != nullptr) {
         mHandler._disconnect(target->getNetworkIdentifier(), DisconnectReason::Kicked,
-                             reason.empty() ? target->localize("falcon.disconnect.banned")
+                             reason.empty() ? ServerNetworkHandler::BANNED_MESSAGE
                                             : target->localize("falcon.disconnect.bannedReason", {reason}));
     }
 

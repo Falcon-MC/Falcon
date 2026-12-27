@@ -116,7 +116,7 @@ void PlayerPredictionSystem::tick(PlayerMovementContext &context) {
     if (prediction.validator->noteInputAfterCorrection(input.getPacket().mTick, diverging, reported)
         >= MAX_IGNORED_CORRECTIONS) {
         context.owner._disconnect(context.id, DisconnectReason::KickedForExploit,
-                                  context.player.localize("falcon.disconnect.kicked"));
+                                  ServerNetworkHandler::KICKED_MESSAGE);
         return;
     }
     if (needsCorrection && diverging && prediction.validator->armCorrectionCheck(state.simulated, reported)) {

@@ -39,8 +39,10 @@ bool MeCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
 
     const std::string senderName = sender.getSenderName();
 
-    // the same in every language, and plain text: a client reads the parameters of a translation as more than that
-    mHandler.broadcastSystemMessage("* " + senderName + " " + action);
+    if (ChatHandler::canTranslate(senderName, action))
+        mHandler.broadcastTranslation("chat.type.emote", {senderName, action});
+    else
+        mHandler.broadcastSystemMessage("* " + senderName + " " + action);
 
     if (!sender.isPlayer())
         sender.sendTranslation("chat.type.emote", {senderName, action});

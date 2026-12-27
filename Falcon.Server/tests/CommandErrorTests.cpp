@@ -189,6 +189,16 @@ namespace {
         require(succeeded.mSuccessCount == 1 && !succeeded.mMessages.empty() && succeeded.mMessages[0].mInternal,
                 "a successful command was shown as an error");
 
+        const CommandOutputPacket list = request("/list");
+        require(list.mMessages.size() == 2 && list.mMessages[0].mMessageId == "commands.players.list"
+                        && list.mMessages[1].mMessageId == "commands.players.list.names"
+                        && list.mMessages[1].mParameters.size() == 1,
+                "the player list lost its client translation keys");
+        const CommandOutputPacket added = request("/allowlist add Robin");
+        require(added.mMessages.size() == 1 && added.mMessages[0].mMessageId == "commands.allowlist.add.success"
+                        && added.mMessages[0].mParameters == std::vector<std::string>{"Robin"},
+                "allowlist feedback lost its client translation key or name");
+
         // sendcommandfeedback false: nothing for a command that works, the error still for one that fails
         level.getGameRules().setFromString("sendcommandfeedback", "false");
         outputs.clear();

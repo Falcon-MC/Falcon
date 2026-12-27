@@ -43,13 +43,13 @@ bool AllowListCommand::execute(CommandOrigin &sender, const std::vector<std::str
 
     if (action == "on") {
         mHandler.setAllowListEnabled(true);
-        sender.sendLocalized("falcon.commands.allowlist.enabled");
+        sender.sendTranslation("commands.allowlist.enabled", {});
         return true;
     }
 
     if (action == "off") {
         mHandler.setAllowListEnabled(false);
-        sender.sendLocalized("falcon.commands.allowlist.disabled");
+        sender.sendTranslation("commands.allowlist.disabled", {});
         return true;
     }
 
@@ -61,6 +61,7 @@ bool AllowListCommand::execute(CommandOrigin &sender, const std::vector<std::str
             names += name;
         }
 
+        // the vanilla header also needs the number of players ever seen, which Falcon does not track
         sender.sendLocalized("falcon.commands.allowlist.list", {std::to_string(allowList.getNames().size()), names});
         return true;
     }
@@ -68,7 +69,7 @@ bool AllowListCommand::execute(CommandOrigin &sender, const std::vector<std::str
     if (action == "reload") {
         allowList.reload();
         mHandler.kickNotAllowListedPlayers();
-        sender.sendLocalized("falcon.commands.allowlist.reloaded");
+        sender.sendTranslation("commands.allowlist.reloaded", {});
         return true;
     }
 
@@ -79,22 +80,22 @@ bool AllowListCommand::execute(CommandOrigin &sender, const std::vector<std::str
 
     if (action == "add") {
         if (!allowList.add(arguments[1])) {
-            sender.sendLocalized("falcon.commands.allowlist.add.failed", {arguments[1]});
+            sender.sendTranslation("commands.allowlist.add.failed", {arguments[1]});
             return false;
         }
 
-        sender.sendLocalized("falcon.commands.allowlist.add.success", {arguments[1]});
+        sender.sendTranslation("commands.allowlist.add.success", {arguments[1]});
         return true;
     }
 
     if (action == "remove") {
         if (!allowList.remove(arguments[1])) {
-            sender.sendLocalized("falcon.commands.allowlist.remove.failed", {arguments[1]});
+            sender.sendTranslation("commands.allowlist.remove.failed", {arguments[1]});
             return false;
         }
 
         mHandler.kickNotAllowListedPlayers();
-        sender.sendLocalized("falcon.commands.allowlist.remove.success", {arguments[1]});
+        sender.sendTranslation("commands.allowlist.remove.success", {arguments[1]});
         return true;
     }
 

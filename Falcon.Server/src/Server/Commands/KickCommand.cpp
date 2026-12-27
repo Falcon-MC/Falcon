@@ -36,7 +36,7 @@ bool KickCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
     for (ServerPlayer *target: targets) {
         const std::string name = target->getName();
         mHandler._disconnect(target->getNetworkIdentifier(), DisconnectReason::Kicked,
-                             reason.empty() ? target->localize("falcon.disconnect.kicked") : reason);
+                             reason.empty() ? ServerNetworkHandler::KICKED_MESSAGE : reason);
 
         if (reason.empty())
             sender.sendTranslation("commands.kick.success", {name});
