@@ -326,6 +326,9 @@ void PluginServerApi::releasePlugin(LoadedPlugin &plugin) {
     if (recipesChanged)
         refreshRecipes();
 
+    for (auto &[id, viewer]: owner().getPlayers())
+        viewer.getPersonalScoreboard().remove(owner(), viewer, &plugin);
+
     // the players it spawned for itself: nothing else would remove them
     for (const uint64_t runtimeId: plugin.mSimulatedPlayers) {
         ServerPlayer *simulated = owner().getPlayerByRuntimeId(runtimeId);

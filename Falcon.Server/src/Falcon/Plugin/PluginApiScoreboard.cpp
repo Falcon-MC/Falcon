@@ -3,9 +3,13 @@
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Actor.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Scores/Scoreboard.h"
 
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace PluginApiHelpers;
 
@@ -68,6 +72,29 @@ namespace {
     int resetScore(const char *objective, int64_t identity) {
         ScoreboardObjective *found = objectiveNamed(objective);
         return found != nullptr && identity != 0 && scoreboard().resetScore(*found, identity) ? 1 : 0;
+    }
+
+    int playerSendScoreboard(FalconPlayer *target, const char *title, const char *const *lines, uint32_t count) {
+        ServerPlayer &viewer = *player(target);
+        if (!viewer.isSpawned() || viewer.isSimulated() || !owner().isTransportReady() || title == nullptr
+            || *title == '\0' || std::string_view(title).size() > FALCON_SCOREBOARD_MAX_TEXT_BYTES
+            || count > FALCON_SCOREBOARD_MAX_LINES || (count != 0 && lines == nullptr))
+            return 0;
+
+        std::vector<std::string> rows;
+        rows.reserve(count);
+        for (uint32_t index = 0; index < count; ++index) {
+            if (lines[index] == nullptr || std::string_view(lines[index]).size() > FALCON_SCOREBOARD_MAX_TEXT_BYTES)
+                return 0;
+            rows.emplace_back(lines[index]);
+        }
+        viewer.getPersonalScoreboard().show(owner(), viewer, PluginApiGuard::current(), title, std::move(rows));
+        return 1;
+    }
+
+    int playerRemoveScoreboard(FalconPlayer *target) {
+        ServerPlayer &viewer = *player(target);
+        return viewer.getPersonalScoreboard().remove(owner(), viewer, PluginApiGuard::current()) ? 1 : 0;
     }
 
     int scoreboardAddObjective(const char *name, const char *displayName) {
@@ -174,6 +201,8 @@ namespace {
 }
 
 void PluginServerApi::fillScoreboard(FalconServerApi &api) {
+    api.playerSendScoreboard = FALCON_API_GUARD(playerSendScoreboard);
+    api.playerRemoveScoreboard = FALCON_API_GUARD(playerRemoveScoreboard);
     api.scoreboardAddObjective = FALCON_API_GUARD(scoreboardAddObjective);
     api.scoreboardRemoveObjective = FALCON_API_GUARD(scoreboardRemoveObjective);
     api.scoreboardObjectiveCount = FALCON_API_GUARD(scoreboardObjectiveCount);

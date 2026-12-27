@@ -315,7 +315,7 @@ public:
     // pointer and length at index and index + 1
     bool string(size_t index, std::string &out);
 
-    bool stringList(uint32_t address, uint32_t count, std::vector<std::string> &out);
+    bool stringList(uint32_t address, uint32_t count, std::vector<std::string> &out, uint32_t maxBytes = UINT32_MAX);
 
     bool lower(const void *data, size_t size, uint32_t alignment, uint32_t &address);
 
@@ -342,7 +342,8 @@ private:
 
 namespace WasmImports {
     // newest first; a module built for an older version only misses the functions added since
-    inline constexpr const char *PACKAGE_VERSIONS[] = {"1.1.2", "1.1.1", "1.1.0", "1.0.8", "1.0.7", "1.0.6", "1.0.5"};
+    inline constexpr const char *PACKAGE_VERSIONS[] = {"1.1.3", "1.1.2", "1.1.1", "1.1.0",
+                                                       "1.0.8", "1.0.7", "1.0.6", "1.0.5"};
 
     struct Definition {
         const char *mInterface;

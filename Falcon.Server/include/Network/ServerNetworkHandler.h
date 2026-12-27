@@ -697,6 +697,8 @@ public:
     // the display slots, their scores and the player identities, for a player joining
     void sendScoreboard(ServerPlayer &player);
 
+    void restoreScoreboardSidebar(ServerPlayer &player);
+
     // a player's name, an entity's name tag or the fake player's own name; script: no offline placeholder
     std::string getScoreboardName(const ScoreboardIdentity &identity, bool script = false);
 

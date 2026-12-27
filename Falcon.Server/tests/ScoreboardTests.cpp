@@ -1,5 +1,8 @@
 #include "Core/NBT/NbtIo.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
+#include "Falcon/Plugin/LoadedPlugin.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
+#include "Falcon/Plugin/PluginServerApi.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/RemoveObjectivePacket.h"
 #include "Protocol/Packets/SetDisplayObjectivePacket.h"
@@ -172,6 +175,27 @@ namespace {
         require(loaded.createFakePlayer("new").mId == player + 1, "LastUniqueID was not restored");
         require(loaded.save() != saved, "the reloaded board did not change after a new identity");
 
+        Tag imported = saved;
+        Tag negative = Tag::ofCompound();
+        negative.putByte("IdentityType", (int8_t) ScoreboardIdentityType::FakePlayer);
+        negative.putLong("ScoreboardId", -2);
+        negative.putString("FakePlayerName", "Imported");
+        imported.get("Entries")->addToList(std::move(negative));
+        Tag extra = Tag::ofCompound();
+        extra.putString("Name", "imported");
+        Tag scores = Tag::ofList(Tag::Type::Compound);
+        Tag row = Tag::ofCompound();
+        row.putLong("ScoreboardId", -2);
+        row.putInt("Score", 1);
+        scores.addToList(std::move(row));
+        extra.put("Scores", std::move(scores));
+        imported.get("Objectives")->addToList(std::move(extra));
+        loaded.load(imported);
+        const Tag before = loaded.save();
+        require(loaded.findIdentity(-2) != nullptr && loaded.personalRowId(0) != -2
+                        && loaded.personalRowId(0) != loaded.personalRowId(1) && loaded.save() == before,
+                "private row ids collided with an imported participant or changed the save");
+
         // a broken entry is skipped, never thrown
         Tag broken = Tag::ofCompound();
         broken.putString("Objectives", "nope");
@@ -194,6 +218,130 @@ namespace {
             packets.push_back(value);
         }
         return packets;
+    }
+
+    void testPersonalSidebars() {
+        using Packets = std::vector<std::pair<MinecraftPacketIds, std::string>>;
+        Packets alexPackets, samPackets;
+        ServerNetworkHandler owner("Personal scoreboards", "", 2);
+        require(owner.isTransportReady(), "the test server has no network handler to observe");
+        const FalconServerApi &api = PluginServerApi::get();
+        const NetworkIdentifier alexId("Alex", 301), samId("Sam", 302);
+        const auto join = [&](const NetworkIdentifier &id, uint64_t runtime) {
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtime).first->second;
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            return reinterpret_cast<FalconPlayer *>(&player);
+        };
+        FalconPlayer *alex = join(alexId, 301);
+        FalconPlayer *sam = join(samId, 302);
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            auto &out = id == alexId ? alexPackets : samPackets;
+            out.emplace_back(Packet::peekId(header, sender, client), data);
+            return false;
+        });
+        const auto displays = [&](const Packets &packets) {
+            return decoded<SetDisplayObjectivePacket>(owner, packets, MinecraftPacketIds::SetDisplayObjective);
+        };
+        const auto scores = [&](const Packets &packets) {
+            return decoded<SetScorePacket>(owner, packets, MinecraftPacketIds::SetScore);
+        };
+
+        LoadedPlugin profile, other;
+        const PluginApiGuard::CallScope scope(&profile);
+        const char *lines[FALCON_SCOREBOARD_MAX_LINES + 1] = {"Alex", "Coins 5", "", ""};
+        const std::string tooLong(FALCON_SCOREBOARD_MAX_TEXT_BYTES + 1, 'a');
+        const char *invalid[] = {nullptr, tooLong.c_str()};
+        require(!api.playerSendScoreboard(alex, "", lines, 4)
+                        && !api.playerSendScoreboard(alex, "Stats", nullptr, 1)
+                        && !api.playerSendScoreboard(alex, "Stats", invalid, 1)
+                        && !api.playerSendScoreboard(alex, "Stats", invalid + 1, 1)
+                        && !api.playerSendScoreboard(alex, "Stats", lines, FALCON_SCOREBOARD_MAX_LINES + 1)
+                        && !api.playerSendScoreboard(alex, tooLong.c_str(), lines, 4) && alexPackets.empty(),
+                "invalid personal sidebar sent packets");
+        require(api.playerSendScoreboard(alex, "Stats", lines, 4) && samPackets.empty(),
+                "Alex's private data reached another player");
+        const auto shown = displays(alexPackets);
+        const auto rows = scores(alexPackets);
+        require(shown.size() == 1 && shown[0].mDisplayName == "Stats" && shown[0].mDisplaySlot == "sidebar"
+                        && shown[0].mSortOrder == (int32_t) ObjectiveSortOrder::Ascending
+                        && rows.size() == 1 && rows[0].mInfos.size() == 4,
+                "personal display or rows missing");
+        const auto &first = rows[0].mInfos;
+        require(first[0].mName == "Alex" && first[0].mScore < first[1].mScore && first[1].mName == "Coins 5"
+                        && first[2].mScoreboardId != first[3].mScoreboardId
+                        && first[0].mObjectiveId == shown[0].mObjectiveId && api.scoreboardObjectiveCount() == 0
+                        && owner.getScoreboard().getIdentities().empty() && owner.getScoreboard().getDisplays().empty(),
+                "private lines collided or entered the saved scoreboard");
+
+        alexPackets.clear();
+        require(api.playerSendScoreboard(alex, "Stats", lines, 4) && alexPackets.empty(),
+                "unchanged rows were resent");
+        lines[1] = "Coins 6";
+        require(api.playerSendScoreboard(alex, "Stats", lines, 2) && samPackets.empty(),
+                "personal update leaked to another player");
+        const auto update = scores(alexPackets);
+        require(displays(alexPackets).empty() && update.size() == 2 && update[0].mInfos.size() == 3
+                        && update[0].mInfos[0].mType == ScorerType::Invalid && update[1].mInfos.size() == 1
+                        && update[1].mInfos[0].mScoreboardId == first[1].mScoreboardId
+                        && update[1].mInfos[0].mName == "Coins 6", "replaced or deleted rows went stale");
+
+        alexPackets.clear();
+        require(api.scoreboardAddObjective("global", "Global") && api.scoreboardSetFakePlayerScore("global", "Top", 7)
+                        && api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_SIDEBAR, "global", 0)
+                        && api.scoreboardSetFakePlayerScore("global", "Top", 8)
+                        && alexPackets.empty() && displays(samPackets).size() == 1 && scores(samPackets).size() == 2,
+                "global sidebar overrode a personal one or stopped updating another player");
+        samPackets.clear();
+        const char *samLines[] = {"Sam"};
+        require(api.playerSendScoreboard(sam, "Profile", samLines, 1) && alexPackets.empty(),
+                "a second personal sidebar changed the first");
+        samPackets.clear();
+        require(api.playerRemoveScoreboard(alex) && !api.playerRemoveScoreboard(alex) && samPackets.empty(),
+                "clearing Alex's sidebar changed Sam's");
+        const auto restored = displays(alexPackets);
+        const auto restoredRows = scores(alexPackets);
+        const auto removed = decoded<RemoveObjectivePacket>(owner, alexPackets, MinecraftPacketIds::RemoveObjective);
+        require(removed.size() == 1 && removed[0].mObjectiveId == shown[0].mObjectiveId
+                        && restored.size() == 1 && restored[0].mObjectiveId == "global"
+                        && restoredRows.size() == 1 && restoredRows[0].mInfos.size() == 1
+                        && restoredRows[0].mInfos[0].mScore == 8, "latest global sidebar was not restored");
+
+        require(api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_LIST, "global", 0) && displays(samPackets).size() == 1,
+                "a personal sidebar hid the list");
+        samPackets.clear();
+        require(api.scoreboardSetFakePlayerScore("global", "Top", 9) && scores(samPackets).size() == 1,
+                "a shared objective no longer updated in the list");
+        samPackets.clear();
+        const std::string wireName = shown[0].mObjectiveId;
+        require(api.scoreboardAddObjective(wireName.c_str(), "Names")
+                        && api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_BELOW_NAME, wireName.c_str(), 0),
+                "a private sidebar reserved a shared objective name");
+        const auto moved = displays(samPackets);
+        require(moved.size() == 2 && moved[0].mDisplayName == "Profile" && moved[0].mObjectiveId != wireName
+                        && moved[1].mDisplaySlot == Scoreboard::SLOT_BELOW_NAME && moved[1].mObjectiveId == wireName,
+                "a new shared objective collided with the private sidebar");
+        samPackets.clear();
+        require(api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_SIDEBAR, nullptr, 0) && samPackets.empty(),
+                "clearing the global sidebar hid a personal one");
+        {
+            const PluginApiGuard::CallScope next(&other);
+            require(!api.playerRemoveScoreboard(sam) && api.playerSendScoreboard(sam, "New", samLines, 1),
+                    "another plugin removed the sidebar or could not replace it");
+        }
+        samPackets.clear();
+        PluginServerApi::releasePlugin(profile);
+        require(samPackets.empty(), "the previous plugin took back its replacement's sidebar");
+        PluginServerApi::releasePlugin(other);
+        const auto cleared = displays(samPackets);
+        require(cleared.size() == 1 && cleared[0].mObjectiveId.empty(), "plugin shutdown left a private sidebar");
+
+        require(api.playerSendScoreboard(alex, "Stats", lines, 2), "sidebar before disconnect failed");
+        owner.erasePlayer(alexId);
+        alex = join(alexId, 303);
+        require(!api.playerRemoveScoreboard(alex), "reconnecting inherited a previous session's sidebar");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
     void testServer() {
@@ -382,6 +530,7 @@ int main() {
         testModel();
         testPersistence(directory / "worlds");
         testServer();
+        testPersonalSidebars();
     } catch (const std::exception &error) {
         std::clog << "Scoreboard regression failed: " << error.what() << '\n';
         result = 1;

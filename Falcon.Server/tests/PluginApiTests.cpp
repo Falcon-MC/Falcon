@@ -338,6 +338,47 @@ namespace {
                 "the objective was not removed");
     }
 
+    void wasmPersonalScoreboard(Fixture &fixture) {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/server@1.1.3" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/players@1.1.3" "player-send-scoreboard"
+            (func $show (param i64 i32 i32 i32 i32) (result i32)))
+          (import "falcon:plugin/players@1.1.3" "player-remove-scoreboard" (func $remove (param i64) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "Tester")
+          (data (i32.const 144) "Stats")
+          (func (export "falcon:plugin/plugin@1.1.3#on-enable") (result i32)
+            (local $viewer i64)
+            (call $find (i32.const 128) (i32.const 6) (i32.const 0))
+            (local.set $viewer (i64.load (i32.const 8)))
+            (i32.store (i32.const 16) (i32.const 128))
+            (i32.store (i32.const 20) (i32.const 6))
+            (if (i32.eqz (call $show (local.get $viewer) (i32.const 144) (i32.const 5) (i32.const 16) (i32.const 1)))
+              (then (return (i32.const 0))))
+            (if (i32.eqz (call $remove (local.get $viewer))) (then (return (i32.const 0))))
+            (call $show (local.get $viewer) (i32.const 144) (i32.const 5) (i32.const 16) (i32.const 1)))))";
+        LoadedPlugin plugin;
+        plugin.mDescription.mName = "WasmScoreboard";
+        plugin.mDescription.mVersion = "1.0.0";
+        plugin.mDescription.mMain = "scoreboard.wasm";
+        const auto directory = ServerPaths::getRoot() / "plugins" / "WasmScoreboard";
+        plugin.mDirectory = directory.string();
+        plugin.mDataFolder = (directory / "data").string();
+        std::filesystem::create_directories(plugin.mDataFolder);
+
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the scoreboard module did not assemble");
+        std::ofstream(directory / plugin.mDescription.mMain, std::ios::binary)
+                .write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+        require(WasmHost::load(plugin), "the 1.1.3 scoreboard imports did not link");
+        const PluginApiGuard::CallScope scope(&plugin);
+        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1
+                        && fixture.player->getPersonalScoreboard().active(), "Wasm did not send a personal sidebar");
+        PluginServerApi::releasePlugin(plugin);
+        require(!fixture.player->getPersonalScoreboard().active(), "Wasm left its sidebar behind");
+    }
+
     void containers(const FalconServerApi &api, Fixture &fixture) {
         const Vector3i chestAt(4, 100, 4);
         fixture.level->setBlock(chestAt, VanillaBlocks::fromIdentifier("minecraft:chest")->toBlockState(), false);
@@ -1954,6 +1995,7 @@ namespace {
         effects(api, fixture);
         soundsAndParticles(api, fixture);
         scoreboard(api, fixture);
+        wasmPersonalScoreboard(fixture);
         containers(api, fixture);
         persistentData(api, fixture);
         commands(api, fixture);

@@ -207,6 +207,25 @@ bool Scoreboard::isDisplayed(const std::string &objective) const {
     return false;
 }
 
+bool Scoreboard::isDisplayedOutsideSidebar(const std::string &objective) const {
+    for (const ScoreboardDisplay &display: mDisplays) {
+        if (display.mSlot != SLOT_SIDEBAR && display.mObjective == objective)
+            return true;
+    }
+    return false;
+}
+
+int64_t Scoreboard::personalRowId(std::size_t index) {
+    // clients can reuse the same ids, new world ids grow from 1 but imports can already use negative ids
+    while (mPersonalRowIds.size() <= index) {
+        int64_t next = mPersonalRowIds.empty() ? -2 : mPersonalRowIds.back() - 1;
+        while (findIdentity(next) != nullptr)
+            --next;
+        mPersonalRowIds.push_back(next);
+    }
+    return mPersonalRowIds[index];
+}
+
 // the layout the game loads: under the "scoreboard" key itself, IdentityType and SortOrder as bytes
 Tag Scoreboard::save() const {
     Tag objectives = Tag::ofList(Tag::Type::Compound);
@@ -339,5 +358,6 @@ void Scoreboard::clear() {
     mObjectives.clear();
     mIdentities.clear();
     mDisplays.clear();
+    mPersonalRowIds.clear();
     mLastUniqueId = 0;
 }

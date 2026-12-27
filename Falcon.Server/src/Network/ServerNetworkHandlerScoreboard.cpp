@@ -55,28 +55,34 @@ namespace {
 }
 
 void ServerNetworkHandler::_bindScoreboard() {
-    const auto broadcast = [this](const Packet &packet) {
+    const auto broadcast = [this](const Packet &packet, auto accepts) {
         if (mNetworkHandler == nullptr)
             return;
-        for (auto &entry: mPlayers) {
-            if (entry.second.isSpawned())
-                mNetworkHandler->send(entry.first, packet, mCodecContext);
+        for (auto &[id, player]: mPlayers) {
+            if (player.isSpawned() && accepts(player))
+                mNetworkHandler->send(id, packet, mCodecContext);
         }
+    };
+    const auto broadcastScore = [this, broadcast](const Packet &packet, const std::string &objective) {
+        const bool sidebarOnly = !mScoreboard.isDisplayedOutsideSidebar(objective);
+        broadcast(packet, [sidebarOnly](ServerPlayer &player) {
+            return !sidebarOnly || !player.getPersonalScoreboard().active();
+        });
     };
 
     Scoreboard::Listener listener;
     // clients only track the objectives shown in a slot
-    listener.mScoreChanged = [this, broadcast](const ScoreboardObjective &objective, const ScoreboardIdentity &identity,
-                                               int32_t score) {
+    listener.mScoreChanged = [this, broadcastScore](const ScoreboardObjective &objective,
+                                                    const ScoreboardIdentity &identity, int32_t score) {
         if (!mScoreboard.isDisplayed(objective.mName))
             return;
         SetScorePacket packet;
         packet.mAction = SetScorePacket::Action::Change;
         packet.mInfos.push_back(scoreEntry(objective, identity, score, identity.mFakeName));
-        broadcast(packet);
+        broadcastScore(packet, objective.mName);
     };
-    listener.mScoreRemoved = [this, broadcast](const ScoreboardObjective &objective,
-                                               const ScoreboardIdentity &identity) {
+    listener.mScoreRemoved = [this, broadcastScore](const ScoreboardObjective &objective,
+                                                    const ScoreboardIdentity &identity) {
         if (!mScoreboard.isDisplayed(objective.mName))
             return;
         ScoreInfoEntry info;
@@ -86,18 +92,31 @@ void ServerNetworkHandler::_bindScoreboard() {
         SetScorePacket packet;
         packet.mAction = SetScorePacket::Action::Remove;
         packet.mInfos.push_back(info);
-        broadcast(packet);
+        broadcastScore(packet, objective.mName);
     };
     listener.mObjectiveRemoved = [broadcast](const std::string &objective) {
         RemoveObjectivePacket packet;
         packet.mObjectiveId = objective;
-        broadcast(packet);
+        broadcast(packet, [&objective](ServerPlayer &player) {
+            return player.getPersonalScoreboard().objective() != objective;
+        });
     };
     listener.mDisplayChanged = [this, broadcast](const std::string &slot, const ScoreboardObjective *objective,
                                                  ObjectiveSortOrder order) {
-        broadcast(displayPacket(slot, objective, order));
+        const bool sidebar = slot == Scoreboard::SLOT_SIDEBAR;
+        const auto visible = [sidebar](ServerPlayer &player) {
+            return !sidebar || !player.getPersonalScoreboard().active();
+        };
+        broadcast(displayPacket(slot, objective, order), [&](ServerPlayer &player) {
+            if (!visible(player))
+                return false;
+            PlayerScoreboard &personal = player.getPersonalScoreboard();
+            if (personal.active() && objective != nullptr && personal.objective() == objective->mName)
+                personal.sync(*this, player);
+            return true;
+        });
         if (objective != nullptr && !objective->mScores.empty())
-            broadcast(scoresPacket(*this, *objective));
+            broadcast(scoresPacket(*this, *objective), visible);
     };
     listener.mIdentityChanged = [broadcast](const ScoreboardIdentity &identity, bool added) {
         if (identity.mType != ScoreboardIdentityType::Player)
@@ -108,7 +127,7 @@ void ServerNetworkHandler::_bindScoreboard() {
         entry.mScoreboardId = identity.mId;
         entry.mPlayerId = identity.mActorId;
         packet.mEntries.push_back(entry);
-        broadcast(packet);
+        broadcast(packet, [](ServerPlayer &) { return true; });
     };
     mScoreboard.setListener(std::move(listener));
 }
@@ -160,7 +179,12 @@ void ServerNetworkHandler::sendScoreboard(ServerPlayer &player) {
     if (!identities.mEntries.empty())
         mNetworkHandler->send(player.getNetworkIdentifier(), identities, mCodecContext);
 
+    PlayerScoreboard &personal = player.getPersonalScoreboard();
+    if (personal.active())
+        personal.sync(*this, player);
     for (const ScoreboardDisplay &display: mScoreboard.getDisplays()) {
+        if (personal.active() && display.mSlot == Scoreboard::SLOT_SIDEBAR)
+            continue;
         const ScoreboardObjective *objective = mScoreboard.getObjective(display.mObjective);
         if (objective == nullptr)
             continue;
@@ -169,6 +193,15 @@ void ServerNetworkHandler::sendScoreboard(ServerPlayer &player) {
         if (!objective->mScores.empty())
             mNetworkHandler->send(player.getNetworkIdentifier(), scoresPacket(*this, *objective), mCodecContext);
     }
+}
+
+void ServerNetworkHandler::restoreScoreboardSidebar(ServerPlayer &player) {
+    const ScoreboardDisplay *display = mScoreboard.getDisplay(Scoreboard::SLOT_SIDEBAR);
+    const ScoreboardObjective *objective = display == nullptr ? nullptr : mScoreboard.getObjective(display->mObjective);
+    const auto order = display == nullptr ? ObjectiveSortOrder::Descending : display->mSortOrder;
+    sendPacketTo(player.getNetworkIdentifier(), displayPacket(Scoreboard::SLOT_SIDEBAR, objective, order));
+    if (objective != nullptr && !objective->mScores.empty())
+        sendPacketTo(player.getNetworkIdentifier(), scoresPacket(*this, *objective));
 }
 
 std::string ServerNetworkHandler::getScoreboardName(const ScoreboardIdentity &identity, bool script) {

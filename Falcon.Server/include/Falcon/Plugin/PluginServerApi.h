@@ -9,7 +9,7 @@ public:
     static const FalconServerApi &get();
 
     // what the plugin made through the api and nothing else undoes: its recipes, the vanilla recipes it turned
-    // off and its simulated players
+    // off, personal sidebars and its simulated players
     static void releasePlugin(LoadedPlugin &plugin);
 
     static void fillCore(FalconServerApi &api);

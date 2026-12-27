@@ -776,7 +776,7 @@ bool WasmCall::string(size_t index, std::string &out) {
     return readString(u32(index), u32(index + 1), out);
 }
 
-bool WasmCall::stringList(uint32_t address, uint32_t count, std::vector<std::string> &out) {
+bool WasmCall::stringList(uint32_t address, uint32_t count, std::vector<std::string> &out, uint32_t maxBytes) {
     size_t memorySize = 0;
     mPlugin.memoryData(memorySize);
     if ((uint64_t) address + (uint64_t) count * 8 > memorySize) {
@@ -789,7 +789,8 @@ bool WasmCall::stringList(uint32_t address, uint32_t count, std::vector<std::str
     for (uint32_t index = 0; index < count; index++) {
         uint32_t element[2];
         std::string text;
-        if (!read(address + index * 8, element, 8) || !readString(element[0], element[1], text))
+        if (!read(address + index * 8, element, 8) || element[1] > maxBytes
+            || !readString(element[0], element[1], text))
             return false;
         out.push_back(std::move(text));
     }

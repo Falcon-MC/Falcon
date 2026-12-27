@@ -2,6 +2,7 @@
 
 #include "Core/NBT/Tag.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -116,6 +117,10 @@ public:
 
     bool isDisplayed(const std::string &objective) const;
 
+    bool isDisplayedOutsideSidebar(const std::string &objective) const;
+
+    int64_t personalRowId(std::size_t index);
+
     Tag save() const;
 
     void load(const Tag &saved);
@@ -128,6 +133,7 @@ private:
     std::vector<std::unique_ptr<ScoreboardObjective>> mObjectives;
     std::vector<ScoreboardIdentity> mIdentities;
     std::vector<ScoreboardDisplay> mDisplays;
+    std::vector<int64_t> mPersonalRowIds;
     int64_t mLastUniqueId = 0;
     uint64_t mNextSerial = 1;
     Listener mListener;

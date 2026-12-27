@@ -910,6 +910,36 @@ namespace {
                     if (call.string(1, message) && target != nullptr)
                         api().playerSendActionBar(target, message.c_str());
                 }},
+                {"players", "player-send-scoreboard", "Iiiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    if (target == nullptr || call.u32(2) > FALCON_SCOREBOARD_MAX_TEXT_BYTES
+                        || call.u32(4) > FALCON_SCOREBOARD_MAX_LINES) {
+                        call.resultS32(0);
+                        return;
+                    }
+                    std::string title;
+                    std::vector<std::string> lines;
+                    if (!call.string(1, title) || title.find('\0') != std::string::npos
+                        || !call.stringList(call.u32(3), call.u32(4), lines, FALCON_SCOREBOARD_MAX_TEXT_BYTES)) {
+                        call.resultS32(0);
+                        return;
+                    }
+                    std::vector<const char *> pointers;
+                    pointers.reserve(lines.size());
+                    for (const std::string &line: lines) {
+                        if (line.find('\0') != std::string::npos) {
+                            call.resultS32(0);
+                            return;
+                        }
+                        pointers.push_back(line.c_str());
+                    }
+                    call.resultS32(api().playerSendScoreboard(target, title.c_str(), pointers.data(),
+                                                              (uint32_t) pointers.size()) != 0);
+                }},
+                {"players", "player-remove-scoreboard", "I:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerRemoveScoreboard(target) != 0);
+                }},
                 {"players", "player-food", "I:f", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
                     call.resultF32(target == nullptr ? 0.0f : api().playerFood(target));
