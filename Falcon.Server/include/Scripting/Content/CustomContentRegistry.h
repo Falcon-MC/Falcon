@@ -316,6 +316,12 @@ public:
         return mBlocks;
     }
 
+    const std::vector<std::string> &getSpawnEggs() const {
+        return mSpawnEggs;
+    }
+
+    bool isSpawnEgg(const std::string &identifier) const;
+
     const std::vector<CustomActorDefinition> &getActors() const {
         return mActors;
     }
@@ -420,6 +426,7 @@ private:
     void _loadPackRecipes(const std::string &packPath);
 
     void _registerItem(const CustomItemDefinition &item, ItemDefinitionRegistry &items);
+    void _registerSpawnEgg(const CustomActorDefinition &actor, ItemDefinitionRegistry &items);
 
     void _registerBlock(const CustomBlockDefinition &block, ItemDefinitionRegistry &items,
                         BlockDefinitionRegistry &blocks);
@@ -433,6 +440,7 @@ private:
     std::vector<CustomItemDefinition> mItems;
     std::vector<CustomBlockDefinition> mBlocks;
     std::vector<CustomActorDefinition> mActors;
+    std::vector<std::string> mSpawnEggs;
     std::vector<CustomRecipe> mRecipes;
     std::unordered_set<std::string> mDisabledRecipes;
     std::vector<BlockPropertyData> mBlockProperties;

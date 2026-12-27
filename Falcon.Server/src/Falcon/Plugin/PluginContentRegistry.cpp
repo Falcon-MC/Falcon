@@ -17,6 +17,10 @@ void PluginContentRegistry::addItem(const Item &base, const ItemEntry &entry) {
     mItemTypes[identifier] = ItemClassRegistry::create(base);
 }
 
+void PluginContentRegistry::addItemType(const Item &base) {
+    mItemTypes[base.getIdentifier()] = ItemClassRegistry::create(base);
+}
+
 void PluginContentRegistry::addBlock(const Block &base, const BlockEntry &entry) {
     const std::string &identifier = base.getIdentifier();
     mBlocks[identifier] = entry;

@@ -4,7 +4,9 @@
 #include "Core/Json/Json.h"
 #include "Core/Json/PackJson.h"
 #include "Core/Text/StringUtil.h"
+#include "Falcon/Plugin/PluginContentRegistry.h"
 #include "World/Item/Item.h"
+#include "World/Item/SpawnEggItem.h"
 #include "World/Item/StringToItemParser.h"
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Types/BlockDefinition.h"
@@ -626,6 +628,8 @@ void CustomContentRegistry::load(const BehaviorPackManager &packs, ItemDefinitio
         _loadPackActors(pack.mPath);
         _loadPackRecipes(pack.mPath);
     }
+    for (const CustomActorDefinition &actor: mActors)
+        _registerSpawnEgg(actor, items);
 }
 
 namespace {
@@ -1309,6 +1313,28 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
             }
         }
     }
+}
+
+bool CustomContentRegistry::isSpawnEgg(const std::string &identifier) const {
+    return std::find(mSpawnEggs.begin(), mSpawnEggs.end(), identifier) != mSpawnEggs.end();
+}
+
+void CustomContentRegistry::_registerSpawnEgg(const CustomActorDefinition &actor, ItemDefinitionRegistry &items) {
+    if (!actor.mIsSpawnable)
+        return;
+
+    const std::string identifier = SpawnEggItem::eggOf(actor.mIdentifier);
+    if (hasIdentifier(identifier) || items.getDefinition(identifier) != nullptr)
+        return;
+
+    const int32_t networkId = mNextItemNetworkId++;
+    // no components: the client takes the egg's look from the actor's resource pack
+    items.registerDefinition(std::make_shared<ItemDefinition>(identifier, networkId, false, Tag::ofCompound()));
+    const std::string name = prettify(identifier);
+    StringToItemParser::getInstance().registerItem(
+            identifier, [networkId, identifier, name]() { return Item(networkId, identifier, name, 64); });
+    PluginContentRegistry::getInstance().addItemType(Item(networkId, identifier, name, 64));
+    mSpawnEggs.push_back(identifier);
 }
 
 void CustomContentRegistry::_registerItem(const CustomItemDefinition &item, ItemDefinitionRegistry &items) {

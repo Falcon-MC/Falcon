@@ -1027,7 +1027,10 @@ void LoginHandler::sendItemComponents(ServerNetworkHandler &owner, ServerPlayer 
                         entry.mItemVersion = 1;
                     else
                         entry.mItemVersion =
-                                CustomContentRegistry::getInstance().findBlock(entry.mIdentifier) != nullptr ? 2 : 0;
+                                CustomContentRegistry::getInstance().findBlock(entry.mIdentifier) != nullptr
+                                                || CustomContentRegistry::getInstance().isSpawnEgg(entry.mIdentifier)
+                                        ? 2
+                                        : 0;
 
                     entry.mComponentData = definition->getComponentData();
                     components.mEntries.push_back(entry);
@@ -1611,6 +1614,22 @@ void LoginHandler::buildCreativeContent(ServerNetworkHandler &owner) {
         owner.getCreativeSourceIndicesMutable().push_back(-1);
     }
 
+    for (const std::string &egg: content.getSpawnEggs()) {
+        if (catalogItems.contains(egg))
+            continue;
+        std::shared_ptr<ItemDefinition> definition = owner.getItemDefinitions().getDefinition(egg);
+        if (definition == nullptr)
+            continue;
+
+        CreativeItemData entry;
+        entry.mNetId = netId++;
+        entry.mGroupIndex = resolveGroupIndex("nature", "", definition, nullptr);
+        entry.mItem.mDefinition = definition;
+        entry.mItem.mCount = 1;
+        owner.getCreativeItemsMutable().push_back(entry);
+        owner.getCreativeSourceIndicesMutable().push_back(-1);
+    }
+
     for (const CustomBlockDefinition &block: content.getBlocks()) {
         if (catalogItems.contains(block.mIdentifier))
             continue;
@@ -1639,7 +1658,8 @@ void LoginHandler::buildCreativeContent(ServerNetworkHandler &owner) {
     }
 
     for (const CatalogItem &item: catalog) {
-        if (content.findItem(item.mIdentifier) == nullptr && content.findBlock(item.mIdentifier) == nullptr)
+        if (content.findItem(item.mIdentifier) == nullptr && content.findBlock(item.mIdentifier) == nullptr
+            && !content.isSpawnEgg(item.mIdentifier))
             continue;
         const auto definition = owner.getItemDefinitions().getDefinition(item.mIdentifier);
         if (definition == nullptr)
