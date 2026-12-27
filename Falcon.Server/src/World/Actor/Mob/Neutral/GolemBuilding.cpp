@@ -103,6 +103,8 @@ namespace {
         for (int32_t column = 0; column < width; ++column) {
             for (int32_t row = 0; row < shape.mRowCount; ++row) {
                 const Vector3i cell = cellAt(origin, row, column, forwards, up);
+                if (level.isSpawnProtected(cell))
+                    return false;
                 const BlockState *state = level.peekBlockPtr(cell.x, cell.y, cell.z);
                 if (state == nullptr || !cellMatches(shape.mRows[row][column], shape, *state))
                     return false;

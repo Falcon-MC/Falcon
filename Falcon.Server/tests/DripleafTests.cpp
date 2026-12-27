@@ -159,6 +159,7 @@ int main() {
         ServerNetworkHandler server("Dripleaf", "", 1);
         Level &level = server.getWorlds().getDefault().getOverworld();
         level.setOwner(&server);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.insertChunk(LevelChunk(0, 0));
         const auto *big = VanillaBlocks::getAs<BigDripleafBlock>(BigDripleafBlock::IDENTIFIER);
         const auto *small = VanillaBlocks::getAs<SmallDripleafBlock>("minecraft:small_dripleaf_block");

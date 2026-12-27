@@ -20,5 +20,6 @@ public:
         return true;
     }
 
-    static bool tryCompletePortal(Level &level, const Vector3i &framePosition, ServerNetworkHandler *owner);
+    static bool tryCompletePortal(Level &level, const Vector3i &framePosition, ServerNetworkHandler *owner,
+                                  const ServerPlayer *player = nullptr);
 };

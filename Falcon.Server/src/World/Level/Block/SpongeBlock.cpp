@@ -104,7 +104,8 @@ bool SpongeBlock::_absorb(LiquidPhysicsSystem &ticks, const Vector3i &origin) {
         }
 
         for (const Vector3i &next: faces) {
-            if (next.y < level.getMinY() || next.y > level.getMaxY() || !ticks.isLoaded(next))
+            if (next.y < level.getMinY() || next.y > level.getMaxY() || !ticks.isLoaded(next)
+                || level.isSpawnProtected(next))
                 continue;
 
             // a column is not of water material: its water goes with it

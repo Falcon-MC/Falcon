@@ -718,7 +718,7 @@ namespace {
             OpenableBlock::onRedstoneUpdate(owner, level, position, state);
         } else if (dynamic_cast<const TntBlock *>(block) != nullptr) {
             // the game rule every TNT ignition reads also stops a powered one
-            if (strength > 0 && level.getGameRules().getBool("tntexplodes"))
+            if (strength > 0 && !level.isSpawnProtected(position) && level.getGameRules().getBool("tntexplodes"))
                 TntBlock::prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE);
         } else if (dynamic_cast<const DispenserBlock *>(block) != nullptr) {
             DispenserBlock::onRedstoneUpdate(owner, level, position, state);

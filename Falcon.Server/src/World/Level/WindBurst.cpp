@@ -207,6 +207,8 @@ void WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f 
 
     static std::mt19937 random(std::random_device{}());
     for (const Vector3i &position: reachedBlocks(level, center, settings, random)) {
+        if (level.isSpawnProtected(position))
+            continue;
         const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
         if (state == nullptr)
             continue;

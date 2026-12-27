@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
@@ -12,6 +13,11 @@
 #include "World/Item/ItemProperties.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/PortalBlock.h"
+#include "World/Level/Block/Systems/BlockChangeSystem.h"
+#include "World/Level/Block/Systems/FallingBlockSystem.h"
+#include "World/Level/Block/Systems/FireSystem.h"
+#include "World/Level/Explosion.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -191,6 +197,96 @@ namespace {
         require(!fixture.mPlayer->getInventory().getOffhand().isAir(), "a free shield did not go to the off hand");
     }
 
+    void protectedColumns() {
+        Fixture fixture("spawn-protection=5\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(Vector3i(5, 65, 2));
+        require(level.isSpawnProtected(Vector3i(8, level.getMinY(), 6))
+                        && level.isSpawnProtected(Vector3i(8, level.getMaxY(), 6))
+                        && !level.isSpawnProtected(Vector3i(9, 64, 6)),
+                "spawn must include the circular boundary at every height");
+        fixture.mPlayer->setOp(false);
+        require(!BlockActionHandler::mayChangeBlock(fixture.mOwner, *fixture.mPlayer, ABOVE),
+                "a player could build on the protected edge");
+        fixture.mPlayer->setOp(true);
+        require(BlockActionHandler::mayChangeBlock(fixture.mOwner, *fixture.mPlayer, ABOVE),
+                "an operator could not build on the protected edge");
+        level.setSpawnPosition(Vector3i(100, 64, 100));
+        require(!level.isSpawnProtected(ABOVE), "the old spawn stayed protected");
+        require(level.isWithinSpawnRadius(Vector3i(50100, 0, 100), 50000)
+                        && !level.isWithinSpawnRadius(Vector3i(50101, 0, 100), 50000),
+                "squaring a large spawn radius overflowed");
+    }
+
+    void indirectChanges() {
+        Fixture fixture("spawn-protection=0\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(ABOVE);
+        const Vector3i outside(9, 64, 6);
+        require(level.isSpawnProtected(GROUND) && !level.isSpawnProtected(outside),
+                "radius zero did not protect exactly the spawn column");
+        for (const char *name: {"minecraft:water", "minecraft:lava"}) {
+            require(!BlockChangeSystem::allowsFlow(level, outside, ABOVE, BlockState(name))
+                            && BlockChangeSystem::allowsFlow(level, outside, Vector3i(10, 64, 6), BlockState(name)),
+                    "fluid crossed the boundary or stopped outside it");
+        }
+        for (const char *name: {"minecraft:web", "minecraft:snow_layer", "minecraft:fire", "minecraft:obsidian"})
+            require(!BlockChangeSystem::change(level, ABOVE, BlockState(name), BlockChangeCause::Form, true),
+                    "a block formed in the protected column");
+        require(!FireSystem::ignite(fixture.mOwner, level, ABOVE) && fixture.at(ABOVE) == BlockNames::AIR,
+                "fire was lit in the protected column");
+        const BlockState log("minecraft:oak_log");
+        BlockChangeSystem::StructureBlocks tree{{outside, log}, {ABOVE, log}};
+        require(!BlockChangeSystem::prepareStructure(level, outside, tree),
+                "a tree could grow across the protected boundary");
+        tree.pop_back();
+        require(BlockChangeSystem::prepareStructure(level, outside, tree), "a tree outside spawn was blocked");
+        for (const char *name: {"minecraft:sand", "minecraft:snow_layer"}) {
+            const BlockState falling(name);
+            level.setBlockState(ABOVE.x, ABOVE.y, ABOVE.z, falling);
+            FallingBlockSystem::spawnFallingBlock(fixture.mOwner, level, ABOVE, falling);
+            require(fixture.at(ABOVE) == name, "a protected block started falling");
+        }
+        require(!PortalBlock::spawnPortal(level, Vector3i(10, 64, 6), &fixture.mOwner)
+                        && fixture.at(ABOVE) == "minecraft:snow_layer" && fixture.at(outside) == BlockNames::AIR,
+                "an automatic portal cleared part of the protected spawn");
+    }
+
+    void bedAcrossBoundary() {
+        Fixture fixture("spawn-protection=0\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(ABOVE);
+        const Vector3i outside(9, 64, 6);
+        Tag states = Tag::ofCompound();
+        states.putInt("direction", 1);
+        states.putByte("head_piece_bit", 1);
+        level.setBlockState(ABOVE.x, ABOVE.y, ABOVE.z, BlockState(BlockNames::BED, states));
+        states.putByte("head_piece_bit", 0);
+        const BlockState foot(BlockNames::BED, states);
+        level.setBlockState(outside.x, outside.y, outside.z, foot);
+        fixture.mPlayer->setOp(false);
+        BlockActionHandler::breakBlock(fixture.mOwner, *fixture.mPlayer, outside);
+        BlockActionHandler::destroyBlock(fixture.mOwner, level, outside, foot, false, ItemStack::air());
+        require(fixture.at(ABOVE) == BlockNames::BED && fixture.at(outside) == BlockNames::BED,
+                "breaking the exposed half of a bed removed part of a protected bed");
+    }
+
+    void blastAtTheEdge() {
+        Fixture fixture("spawn-protection=0\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(GROUND);
+        const Vector3i outside(9, 63, 6);
+        auto &blasts = fixture.mOwner.getEventBus().before().mExplosion;
+        const auto id = blasts.subscribe([&](ExplosionBeforeEvent &event) {
+            event.mBlocks = {GROUND, outside};
+        });
+        Explosion blast(fixture.mOwner, level, Vector3f(9.5f, 64.5f, 6.5f), 1.0, nullptr, true);
+        require(blast.explodeWithoutBlocks(), "the blast was cancelled entirely");
+        blasts.unsubscribe(id);
+        require(fixture.at(GROUND) == BlockNames::STONE && fixture.at(outside) == BlockNames::AIR,
+                "the blast did not respect the final protected block list");
+    }
+
     void visitorsOnlyLook() {
         Fixture fixture("default-player-permission-level=visitor\nspawn-protection=0\n");
         fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
@@ -218,6 +314,10 @@ int main() {
         allowAndDenyBlocksDecide();
         lockedItemsStayInTheirSlot();
         visitorsOnlyLook();
+        protectedColumns();
+        indirectChanges();
+        bedAcrossBoundary();
+        blastAtTheEdge();
         std::cout << "world protection checks passed\n";
         return 0;
     } catch (const std::exception &error) {

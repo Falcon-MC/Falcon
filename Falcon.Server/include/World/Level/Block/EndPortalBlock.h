@@ -33,5 +33,5 @@ public:
     void onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
                        const BlockState &state) const override;
 
-    static void spawnObsidianPlatform(Level &level, const Vector3i &position, ServerNetworkHandler *owner);
+    static bool spawnObsidianPlatform(Level &level, const Vector3i &position, ServerNetworkHandler *owner);
 };

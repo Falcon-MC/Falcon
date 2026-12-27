@@ -67,7 +67,7 @@ bool HarvestFarmBlockGoal::plantSeed(ServerNetworkHandler &owner, MobActor &mob,
 bool HarvestFarmBlockGoal::isValidTarget(ServerNetworkHandler &owner, MobActor &mob, const Vector3i &position) {
     Level &level = owner.getLevelFor(mob);
     const BlockState *ground = level.peekBlockPtr(position.x, position.y, position.z);
-    if (ground == nullptr || !FarmlandBlock::matches(ground->mName))
+    if (ground == nullptr || !FarmlandBlock::matches(ground->mName) || level.isSpawnProtected(position))
         return false;
 
     const BlockState *space = above(level, position);
@@ -125,6 +125,10 @@ void HarvestFarmBlockGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         return;
 
     Level &level = owner.getLevelFor(mob);
+    if (level.isSpawnProtected(target)) {
+        mTask = Task::None;
+        return;
+    }
     if (mTask == Task::Harvest) {
         const Vector3i crop(target.x, target.y + 1, target.z);
         const BlockState *state = above(level, target);

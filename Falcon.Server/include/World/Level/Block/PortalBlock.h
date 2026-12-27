@@ -31,7 +31,7 @@ public:
     void onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
                        const BlockState &state) const override;
 
-    static void spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner);
+    static bool spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner);
 
     static std::optional<Vector3i> findPortalInChunk(const LevelChunk &chunk, const Vector3i &origin,
                                                      int32_t minY, int32_t maxY);

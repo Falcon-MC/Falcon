@@ -50,6 +50,7 @@ namespace {
         // `chunks` loaded chunks in a row along x from chunk 0, 0, all ticking
         explicit RedstoneFixture(int chunks = 1) : mLevel(mWorld.getLevel(DimensionType::Overworld)) {
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             std::vector<int64_t> columns;
             for (int chunk = 0; chunk < chunks; ++chunk) {
                 columns.push_back(BlockTickingQueue::column(chunk, 0));

@@ -67,6 +67,7 @@ int main() {
     try {
         ServerNetworkHandler server("Inactive player", "", 1);
         Level &level = server.getWorlds().getDefault().getOverworld();
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.insertChunk(LevelChunk(0, 0));
         const NetworkIdentifier id;
         ServerPlayer &player = server.getPlayers().try_emplace(id, id, 4107).first->second;

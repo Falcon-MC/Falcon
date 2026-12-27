@@ -181,7 +181,7 @@ void BedBlock::setOccupied(ServerNetworkHandler &owner, Level &level, const Vect
 
 void BedBlock::breakStrawBed(ServerNetworkHandler &owner, Level &level, const Vector3i &head, ServerPlayer &sleeper) {
     const BlockState state = level.getBlockState(head.x, head.y, head.z);
-    if (state.mName != BlockNames::STRAW_BED)
+    if (state.mName != BlockNames::STRAW_BED || level.isSpawnProtected(head, state))
         return;
 
     const Vector3f corner((float) head.x, (float) head.y, (float) head.z);
@@ -198,6 +198,8 @@ void BedBlock::breakStrawBed(ServerNetworkHandler &owner, Level &level, const Ve
 bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                    const BlockState &state) {
     Level &level = owner.getLevelFor(player);
+    if (!player.isOp() && level.isSpawnProtected(position, state))
+        return true;
     const bool shouldExplode = player.getDimension() != DimensionType::Overworld;
     const bool willExplode = shouldExplode && level.getGameRules().getBool("respawnblocksexplode");
 

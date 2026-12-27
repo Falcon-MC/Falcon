@@ -32,7 +32,7 @@ bool BlockChangeSystem::allows(Level &level, const Vector3i &position, const Blo
     if (owner == nullptr)
         return true;
     // bone meal grows blocks around the one it was used on
-    if (player != nullptr && !BlockActionHandler::mayChangeBlock(*owner, *player, position))
+    if (player ? !BlockActionHandler::mayChangeBlock(*owner, *player, position) : level.isSpawnProtected(position))
         return false;
     EventSignal<BlockChangeBeforeEvent> &signal = signalOf(owner->getEventBus().before(), cause);
     if (!signal.hasSubscribers())
@@ -59,9 +59,11 @@ bool BlockChangeSystem::prepareStructure(Level &level, const Vector3i &origin, S
     if (owner == nullptr)
         return true;
     // a whole tree or none
-    if (player != nullptr && !std::all_of(blocks.begin(), blocks.end(), [&](const auto &block) {
-            return BlockActionHandler::mayChangeBlock(*owner, *player, block.first);
-        }))
+    const auto allowed = [&](const auto &block) {
+        return player ? BlockActionHandler::mayChangeBlock(*owner, *player, block.first)
+                      : !level.isSpawnProtected(block.first);
+    };
+    if (!std::all_of(blocks.begin(), blocks.end(), allowed))
         return false;
     EventSignal<StructureGrowBeforeEvent> &structureGrow = owner->getEventBus().before().mStructureGrow;
     if (!structureGrow.hasSubscribers())
@@ -71,7 +73,7 @@ bool BlockChangeSystem::prepareStructure(Level &level, const Vector3i &origin, S
     structureGrow.emit(event);
     if (event.isCancelled())
         return false;
-    return !blocks.empty();
+    return !blocks.empty() && std::all_of(blocks.begin(), blocks.end(), allowed);
 }
 
 void BlockChangeSystem::applyStructure(Level &level, const StructureBlocks &blocks, bool update) {
@@ -84,6 +86,8 @@ bool BlockChangeSystem::allowsFlow(Level &level, const Vector3i &source, const V
     ServerNetworkHandler *owner = level.getOwner();
     if (owner == nullptr)
         return true;
+    if (level.isSpawnProtected(position))
+        return false;
     EventSignal<LiquidFlowBeforeEvent> &liquidFlow = owner->getEventBus().before().mLiquidFlow;
     if (!liquidFlow.hasSubscribers())
         return true;

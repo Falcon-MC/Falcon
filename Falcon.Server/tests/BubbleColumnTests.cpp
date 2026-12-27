@@ -39,6 +39,7 @@ namespace {
         ServerNetworkHandler owner("Bubble columns", "", 1);
         Level level("bubble-columns", 4, 1);
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         std::vector<int64_t> columns;
         for (int32_t chunkX = 0; chunkX <= 2; ++chunkX) {
             for (int32_t chunkZ = 0; chunkZ <= 2; ++chunkZ) {

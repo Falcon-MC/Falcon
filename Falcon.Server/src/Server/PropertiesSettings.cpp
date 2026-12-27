@@ -166,7 +166,8 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "seconds a player waits between two skin changes"},
             {"spawn-protection", "16", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "blocks around the spawn where only operators build; 0 still protects the column of the spawn itself"},
+             "radius protected from non-operators and indirect block changes including blasts, fire, fluids and pistons. "
+             "0 protects only the spawn column"},
             {"movement-simulation", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, the server replays player movement and corrects the clients that diverge"},
             // former name of movement-simulation: still read, no longer generated

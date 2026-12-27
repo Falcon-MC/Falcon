@@ -356,6 +356,7 @@ namespace {
     void placedPowered() {
         Fixture fixture;
         fixture.mLevel.setOwner(&fixture.mOwner);
+        fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
         fixture.load("minecraft:arrow", 2);
         const auto triggered = [&]() {
             return fixture.mLevel.getBlockState(AT.x, AT.y, AT.z).mStates.getByte("triggered_bit", 0) != 0;

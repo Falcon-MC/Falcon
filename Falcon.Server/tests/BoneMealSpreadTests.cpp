@@ -37,6 +37,7 @@ namespace {
 
         Arena() {
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             mLevel.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         }
 

@@ -51,6 +51,7 @@ namespace {
         ServerNetworkHandler owner("Multiface", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         const Vector3i position(8, 70, 8);
         const Vector3i floor(8, 69, 8);
@@ -89,6 +90,7 @@ namespace {
         ServerNetworkHandler owner("Vines", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         const Vector3i position(8, 70, 8);
         const Vector3i lower = relativePosition(position, FACE_DOWN);

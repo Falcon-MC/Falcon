@@ -134,6 +134,8 @@ namespace {
                     continue;
 
                 const Vector3i position(x, y, z);
+                if (level.isSpawnProtected(position))
+                    continue;
                 level.setBlock(position, target, false);
                 if (target.mName == FrostedIceBlock::IDENTIFIER)
                     level.scheduleUpdate(position, FrostedIceBlock::nextMeltDelay());

@@ -281,8 +281,8 @@ namespace {
         const BlockState broken = level.getBlockState(position.x, position.y, position.z);
         if (broken.mName == "minecraft:air")
             return JS_UNDEFINED;
-        BlockActionHandler::destroyBlock(api->host(), level, position, broken, JS_ToBool(ctx, argv[4]) == 1,
-                                         ItemStack::air());
+        BlockActionHandler::destroyBlockByServer(api->host(), level, position, broken, JS_ToBool(ctx, argv[4]) == 1,
+                                                 ItemStack::air());
         return JS_UNDEFINED;
     }
 

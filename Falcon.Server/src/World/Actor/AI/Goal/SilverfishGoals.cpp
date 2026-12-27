@@ -65,6 +65,8 @@ bool SilverfishMergeWithStoneGoal::canContinueToUse(ServerNetworkHandler &owner,
 }
 
 void SilverfishMergeWithStoneGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
+    if (owner.getLevelFor(mob).isSpawnProtected(mPosition))
+        return;
     owner.getLevelFor(mob).setBlock(mPosition, mInfestedState, true);
     mob.despawn();
 }
@@ -112,7 +114,7 @@ void SilverfishWakeUpFriendsGoal::_wakeFriends(ServerNetworkHandler &owner, MobA
                 const BlockState *state = level.peekBlockPtr(blockPosition.x, blockPosition.y, blockPosition.z);
                 const InfestedBlock *infested = state == nullptr ? nullptr
                                                                  : VanillaBlocks::getAs<InfestedBlock>(state->mName);
-                if (infested == nullptr)
+                if (infested == nullptr || level.isSpawnProtected(blockPosition))
                     continue;
 
                 if (griefing)

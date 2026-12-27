@@ -238,6 +238,8 @@ void RandomTickSystem::tick(ServerNetworkHandler &owner, Level &level) {
     // replaced it
     for (const Candidate &candidate: candidates) {
         const Vector3i &position = candidate.mPosition;
+        if (level.isSpawnProtected(position))
+            continue;
         const BlockState *before = level.peekBlockPtr(position.x, position.y, position.z);
         if (before == nullptr || VanillaBlocks::fromState(*before) != candidate.mBlock)
             continue;

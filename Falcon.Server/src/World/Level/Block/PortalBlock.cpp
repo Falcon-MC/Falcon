@@ -214,7 +214,11 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     } else {
         if (!requestPortalSite(destination, landing))
             return;
-        spawnPortal(destination, landing, &owner);
+        if (!spawnPortal(destination, landing, &owner)) {
+            search.reset();
+            actor.restartPortalCooldown();
+            return;
+        }
         arrival = Vector3f((float) landing.x + 1.0f, (float) landing.y + 1.0f, (float) landing.z + 0.5f);
     }
 
@@ -223,7 +227,15 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     owner.changeActorLevel(actor, destination, arrival, DimensionChangeCause::Portal);
 }
 
-void PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {
+bool PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {
+    // the cleared space is larger than the frame and must be checked before the first block is removed
+    for (int dx = -2; dx <= 4; ++dx) {
+        for (int dz = -1; dz <= 1; ++dz) {
+            if (level.isSpawnProtected(Vector3i(position.x + dx, position.y, position.z + dz)))
+                return false;
+        }
+    }
+
     int32_t x = position.x;
     int32_t y = position.y;
     int32_t z = position.z;
@@ -279,6 +291,7 @@ void PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetw
     writeBlock(level, Vector3i(x + 1, y, z), obsidian, owner);
     writeBlock(level, Vector3i(x + 2, y, z), obsidian, owner);
     writeBlock(level, Vector3i(x + 3, y, z), obsidian, owner);
+    return true;
 }
 
 std::optional<Vector3i> PortalBlock::findPortalInChunk(const LevelChunk &chunk, const Vector3i &origin,

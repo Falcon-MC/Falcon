@@ -265,6 +265,7 @@ namespace {
         ServerNetworkHandler owner("Fluid parity", "", 1);
         Level level("fluid-parity", 4, 1, dimension);
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
 
         // the ticking area of the BDS world: chunks 0 to 2 on both axes
         std::vector<int64_t> columns;

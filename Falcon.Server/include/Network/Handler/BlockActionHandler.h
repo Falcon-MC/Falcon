@@ -80,6 +80,12 @@ public:
                              const Actor *entitySource = nullptr, const Vector3i *blockSource = nullptr,
                              const BlockState *remains = nullptr, bool withEffects = true);
 
+    // only after checking all affected blocks or for explicit command, plugin and script edits
+    static void destroyBlockByServer(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                     const BlockState &brokenState, bool dropItems, const ItemStack &tool,
+                                     const Actor *entitySource = nullptr, const Vector3i *blockSource = nullptr,
+                                     const BlockState *remains = nullptr, bool withEffects = true);
+
     static void spawnBlockDrops(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                 const BlockState &brokenState, const ItemStack &tool);
 

@@ -109,7 +109,8 @@ void FarmlandBlock::onFallOn(ServerNetworkHandler &owner, Actor &actor, const Ve
     (void) state;
 
     Level &level = owner.getLevelFor(actor);
-    if (nextFloat() >= fallDistance - TRAMPLE_FALL_OFFSET || !canTrample(level, actor))
+    if (level.isSpawnProtected(position) || nextFloat() >= fallDistance - TRAMPLE_FALL_OFFSET
+        || !canTrample(level, actor))
         return;
 
     EventSignal<FarmlandTrampleBeforeEvent> &trample = owner.getEventBus().before().mFarmlandTrample;

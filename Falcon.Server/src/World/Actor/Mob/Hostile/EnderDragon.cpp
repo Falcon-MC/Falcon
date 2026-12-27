@@ -645,7 +645,7 @@ bool EnderDragon::_breakBlocks(ServerNetworkHandler &owner, Level &level, const 
                 if (state == nullptr || passesThrough(state->mName))
                     continue;
 
-                if (!griefing || isImmune(state->mName)) {
+                if (!griefing || isImmune(state->mName) || level.isSpawnProtected(Vector3i(x, y, z))) {
                     wall = true;
                     continue;
                 }

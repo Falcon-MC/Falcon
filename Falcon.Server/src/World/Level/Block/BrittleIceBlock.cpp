@@ -53,6 +53,8 @@ void BrittleIceBlock::onStepOn(ServerNetworkHandler &owner, Actor &actor, const 
         return;
 
     const int32_t age = state.mStates.getInt(AGE, 0);
+    if (level.isSpawnProtected(position))
+        return;
     crack(owner, level, position, state, true);
 
     const bool broken = !matches(level.getBlockState(position.x, position.y, position.z).mName);
@@ -96,6 +98,8 @@ void BrittleIceBlock::crack(ServerNetworkHandler &owner, Level &level, const Vec
                               Vector3i(position.x - 1, position.y, position.z),
                               Vector3i(position.x + 1, position.y, position.z)};
     for (const Vector3i &side: sides) {
+        if (level.isSpawnProtected(side))
+            continue;
         const BlockState neighbour = level.getBlockState(side.x, side.y, side.z);
         if (!matches(neighbour.mName))
             continue;

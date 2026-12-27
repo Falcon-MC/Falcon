@@ -344,6 +344,15 @@ public:
 
     Vector3i getSpawnPosition() const;
 
+    bool isWithinSpawnRadius(const Vector3i &position, int radius) const;
+
+    bool isSpawnProtected(const Vector3i &position) const {
+        return isWithinSpawnRadius(position, mSpawnProtectionRadius);
+    }
+
+    // before removing or replacing a block, check all its parts
+    bool isSpawnProtected(const Vector3i &position, const BlockState &state);
+
     void setSpawnPosition(const Vector3i &position);
 
     Vector3f getSpawnPositionForPlayer();
@@ -615,9 +624,7 @@ public:
 
     void scheduleBlockUpdate(const Vector3i &position, int64_t delay = 1);
 
-    void setOwner(ServerNetworkHandler *owner) {
-        mOwner = owner;
-    }
+    void setOwner(ServerNetworkHandler *owner);
 
     ServerNetworkHandler *getOwner() const {
         return mOwner;
@@ -803,6 +810,7 @@ private:
     }
 
     ServerNetworkHandler *mOwner = nullptr;
+    int mSpawnProtectionRadius = -1;
     Vector3i mSpawnPosition;
     Vector3i mDefaultSpawnPosition;
     bool mHasDefaultSpawnPosition = false;

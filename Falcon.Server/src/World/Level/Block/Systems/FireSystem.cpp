@@ -217,6 +217,8 @@ namespace {
 
     bool allowFire(Level &level, EventSignal<FireBeforeEvent> &signal, const Vector3i &position,
                    const Vector3i &source) {
+        if (level.isSpawnProtected(position))
+            return false;
         if (!signal.hasSubscribers())
             return true;
 
@@ -231,7 +233,7 @@ namespace {
         const BlockState state = stateAt(level, position);
         const int burnAbility = FireSystem::getBurnAbility(state.mName);
 
-        if (nextInt(bound) >= burnAbility)
+        if (nextInt(bound) >= burnAbility || level.isSpawnProtected(position, state))
             return;
 
         if (!allowFire(level, owner.getEventBus().before().mBlockBurn, position, source))
@@ -343,13 +345,16 @@ bool FireSystem::canSurviveAt(Level &level, const Vector3i &position) {
 
 bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool canLightPortal,
                         ServerPlayer *igniter) {
+    if ((!igniter || !igniter->isOp()) && level.isSpawnProtected(position))
+        return false;
+
     if (!isChunkReady(level, position))
         return false;
 
     if (stateAt(level, position).mName != BlockNames::AIR)
         return false;
 
-    if (canLightPortal && ObsidianBlock::tryLightPortal(level, position, &owner)) {
+    if (canLightPortal && ObsidianBlock::tryLightPortal(level, position, &owner, igniter)) {
         owner.getScriptEngine().onPortalActivate(level, position, igniter);
         return true;
     }
@@ -367,6 +372,8 @@ bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3
 
 void FireSystem::onNormalUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                 const BlockState &state) {
+    if (level.isSpawnProtected(position))
+        return;
     if (!matches(state.mName))
         return;
 
@@ -391,6 +398,8 @@ void FireSystem::onNormalUpdate(ServerNetworkHandler &owner, Level &level, const
 
 void FireSystem::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                    const BlockState &state) {
+    if (level.isSpawnProtected(position))
+        return;
     if (!matches(state.mName) || !isFireTickEnabled(owner, level))
         return;
 

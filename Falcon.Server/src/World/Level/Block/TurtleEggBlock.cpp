@@ -80,6 +80,8 @@ void TurtleEggBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, con
 
 void TurtleEggBlock::breakEgg(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                               const BlockState &state) {
+    if (level.isSpawnProtected(position))
+        return;
     owner.playNamedSound(level, PlaySoundName::TURTLE_EGG_CRACK, centerOf(position), CRACK_VOLUME,
                          EggHelpers::soundPitch());
 

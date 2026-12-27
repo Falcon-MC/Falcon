@@ -315,8 +315,8 @@ namespace {
         if (existing.mName == BlockNames::AIR)
             return 0;
 
-        BlockActionHandler::destroyBlock(owner(), *value, toVector3i(position), existing, dropItems != 0,
-                                         ItemStack::air());
+        BlockActionHandler::destroyBlockByServer(owner(), *value, toVector3i(position), existing, dropItems != 0,
+                                                 ItemStack::air());
         return 1;
     }
 

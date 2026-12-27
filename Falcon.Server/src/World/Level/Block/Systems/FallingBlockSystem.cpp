@@ -174,6 +174,8 @@ void FallingBlockSystem::spawnDestroyParticle(ServerNetworkHandler &owner, Level
 
 void FallingBlockSystem::spawnFallingBlock(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                            const BlockState &state) {
+    if (level.isSpawnProtected(position))
+        return;
     if (!isChunkReady(level, position))
         return;
 

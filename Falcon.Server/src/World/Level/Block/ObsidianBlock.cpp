@@ -5,6 +5,7 @@
 #include "World/Level/Block/PortalBlock.h"
 #include "World/Level/Block/PortalHelpers.h"
 #include "World/Level/Level.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Core/Event/EventBus.h"
@@ -21,8 +22,13 @@ namespace {
         return identifierAt(level, x, y, z) == OBSIDIAN_IDENTIFIER;
     }
 
-    // false when a handler refuses the portal the frame would fill
-    bool allowedByPlugins(Level &level, const std::vector<Vector3i> &blocks) {
+    bool canFillPortal(Level &level, const std::vector<Vector3i> &blocks, const ServerPlayer *igniter) {
+        if (!igniter || !igniter->isOp()) {
+            for (const Vector3i &block: blocks) {
+                if (level.isSpawnProtected(block))
+                    return false;
+            }
+        }
         ServerNetworkHandler *owner = level.getOwner();
         if (owner == nullptr)
             return true;
@@ -40,11 +46,12 @@ bool ObsidianBlock::matches(const std::string &identifier) {
     return identifier == OBSIDIAN_IDENTIFIER;
 }
 
-bool ObsidianBlock::tryLightPortal(Level &level, const Vector3i &firePosition, ServerNetworkHandler *owner) {
+bool ObsidianBlock::tryLightPortal(Level &level, const Vector3i &firePosition, ServerNetworkHandler *owner,
+                                   const ServerPlayer *igniter) {
     if (level.getDimensionType() == DimensionType::TheEnd)
         return false;
 
-    if (lightPortalAtBase(level, firePosition, owner))
+    if (lightPortalAtBase(level, firePosition, owner, igniter))
         return true;
 
     for (int32_t offset = 0; offset < PortalBlock::MAX_PORTAL_SIZE; ++offset) {
@@ -52,7 +59,7 @@ bool ObsidianBlock::tryLightPortal(Level &level, const Vector3i &firePosition, S
         const std::string identifier = identifierAt(level, below.x, below.y, below.z);
 
         if (identifier == OBSIDIAN_IDENTIFIER)
-            return lightPortalAtBase(level, below, owner);
+            return lightPortalAtBase(level, below, owner, igniter);
 
         if (identifier != AIR_IDENTIFIER)
             return false;
@@ -61,7 +68,8 @@ bool ObsidianBlock::tryLightPortal(Level &level, const Vector3i &firePosition, S
     return false;
 }
 
-bool ObsidianBlock::lightPortalAtBase(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {
+bool ObsidianBlock::lightPortalAtBase(Level &level, const Vector3i &position, ServerNetworkHandler *owner,
+                                      const ServerPlayer *igniter) {
     const int32_t targetX = position.x;
     const int32_t targetY = position.y;
     const int32_t targetZ = position.z;
@@ -188,7 +196,7 @@ bool ObsidianBlock::lightPortalAtBase(Level &level, const Vector3i &position, Se
             for (int32_t width = 0; width < innerWidth; ++width)
                 blocks.emplace_back(scanX - width, scanY + height, scanZ);
         }
-        if (!allowedByPlugins(level, blocks))
+        if (!canFillPortal(level, blocks, igniter))
             return false;
 
         const BlockState portal = makePortalState("x");
@@ -277,7 +285,7 @@ bool ObsidianBlock::lightPortalAtBase(Level &level, const Vector3i &position, Se
             for (int32_t width = 0; width < innerWidth; ++width)
                 blocks.emplace_back(scanX, scanY + height, scanZ - width);
         }
-        if (!allowedByPlugins(level, blocks))
+        if (!canFillPortal(level, blocks, igniter))
             return false;
 
         const BlockState portal = makePortalState("z");

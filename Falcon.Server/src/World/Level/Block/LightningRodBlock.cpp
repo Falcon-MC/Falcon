@@ -73,6 +73,8 @@ void LightningRodBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &le
 
 // LightningRodBlock::onLightningHit; the weathering rods first lose one oxidation stage
 void LightningRodBlock::onLightningHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+    if (level.isSpawnProtected(position))
+        return;
     BlockState state = level.getBlockState(position.x, position.y, position.z);
     if (!matches(state.mName))
         return;

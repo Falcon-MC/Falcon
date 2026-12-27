@@ -52,7 +52,8 @@ void DragonEggBlock::teleport(ServerNetworkHandler &owner, Level &level, const V
                                    position.y + nextInt(0, TELEPORT_VERTICAL_RANGE),
                                    position.z + nextInt(-TELEPORT_HORIZONTAL_RANGE, TELEPORT_HORIZONTAL_RANGE));
 
-        if (destination.y < level.getMinY() || destination.y > level.getMaxY())
+        if (destination.y < level.getMinY() || destination.y > level.getMaxY()
+            || level.isSpawnProtected(destination))
             continue;
 
         if (level.getBlockState(destination.x, destination.y, destination.z).mName != BlockNames::AIR)
@@ -65,6 +66,8 @@ void DragonEggBlock::teleport(ServerNetworkHandler &owner, Level &level, const V
             if (event.isCancelled())
                 return;
             destination = event.mDestination;
+            if (level.isSpawnProtected(destination))
+                return;
         }
 
         const int32_t diffX = position.x - destination.x;

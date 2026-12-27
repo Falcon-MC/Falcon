@@ -395,7 +395,7 @@ namespace {
 
         const auto putOut = [&level](const Vector3i &at) {
             const BlockState *state = level.peekBlockPtr(at.x, at.y, at.z);
-            if (state != nullptr && FireSystem::matches(state->mName))
+            if (state != nullptr && FireSystem::matches(state->mName) && !level.isSpawnProtected(at))
                 level.setBlock(at, BlockState(BlockNames::AIR), true);
         };
         const Vector3i face = PlacementOrientation::faceOffset(block.mFace);
@@ -427,7 +427,8 @@ namespace {
                                                                  && std::fabs(dz) <= size;
                     // water and flowing water only: a waterlogged block keeps its water
                     const std::string &name = level.getBlockState(x, y, z).mName;
-                    if (inside && (name == "minecraft:water" || name == "minecraft:flowing_water"))
+                    if (inside && (name == "minecraft:water" || name == "minecraft:flowing_water")
+                        && !level.isSpawnProtected(Vector3i(x, y, z)))
                         level.setBlock(Vector3i(x, y, z), ICE, true);
                 }
             }

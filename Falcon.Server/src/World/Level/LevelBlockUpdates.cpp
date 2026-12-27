@@ -101,6 +101,9 @@ void Level::updateAt(const Vector3i &position, BlockUpdateType type, const Vecto
     if (mOwner == nullptr || !isChunkReady(*this, position))
         return;
 
+    if (changed && isSpawnProtected(position) && !isSpawnProtected(*changed))
+        return;
+
     EventSignal<BlockUpdateBeforeEvent> &blockUpdate = mOwner->getEventBus().before().mBlockUpdate;
     const bool notify = type == BlockUpdateType::Normal && changed != nullptr && blockUpdate.hasSubscribers();
     if (!notify && type != BlockUpdateType::Scheduled) {

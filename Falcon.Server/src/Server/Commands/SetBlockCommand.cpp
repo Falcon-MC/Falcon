@@ -89,7 +89,7 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
         return false;
 
     if (mode == "destroy" && existing.mName != BlockNames::AIR) {
-        BlockActionHandler::destroyBlock(handler, level, position, existing, true, ItemStack::air());
+        BlockActionHandler::destroyBlockByServer(handler, level, position, existing, true, ItemStack::air());
     } else {
         level.onBlockBroken(position, existing);
     }

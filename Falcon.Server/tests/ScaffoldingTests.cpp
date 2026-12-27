@@ -33,6 +33,7 @@ namespace {
         ServerNetworkHandler owner("Scaffolding", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.setActiveColumns({BlockTickingQueue::column(0, 0)});
         level.getChunk(0, 0);
         for (int x = 0; x < 16; ++x) {

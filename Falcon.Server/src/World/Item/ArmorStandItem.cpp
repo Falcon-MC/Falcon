@@ -10,6 +10,7 @@
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 
@@ -109,7 +110,7 @@ bool ArmorStandItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &pla
             level.getBlockState(blockPosition.x, blockPosition.y, blockPosition.z));
     const Vector3i target = replacesClicked ? blockPosition : offsetByFace(blockPosition, face);
     const Vector3i above(target.x, target.y + 1, target.z);
-    if (above.y > level.getMaxY())
+    if (above.y > level.getMaxY() || !BlockActionHandler::mayChangeBlock(owner, player, target))
         return false;
 
     if (!BlockSupport::isReplaceable(level.getBlockState(target.x, target.y, target.z))

@@ -36,6 +36,7 @@ namespace {
 
         Fixture() {
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             mLevel.setActiveColumns({BlockTickingQueue::column(0, 0)});
             mLevel.getChunk(0, 0);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());
@@ -63,7 +64,7 @@ namespace {
         }
     };
 
-    void run() {
+    void run(bool protectedLanding) {
         Fixture fixture;
         Level &level = fixture.mLevel;
 
@@ -71,6 +72,8 @@ namespace {
         const Vector3i kept(2, 64, 4);
         const Vector3i pushed(3, 64, 4);
         const Vector3i landing(3, 64, 5);
+        if (protectedLanding)
+            level.setSpawnPosition(Vector3i(3, 64, landing.z + 16));
         const Vector3i beside(4, 64, 5);
         ChestBlockActor &stays = fixture.chest(kept);
         fixture.chest(pushed);
@@ -95,6 +98,13 @@ namespace {
         // the circuit takes the new blocks, gives the power, and the piston answers two ticks later
         for (int tick = 0; tick < 10 && level.getBlockActors().find(pushed) != nullptr; ++tick)
             fixture.step();
+
+        if (protectedLanding) {
+            require(level.getBlockActors().find(pushed) && !level.getBlockActors().find(landing)
+                            && stays.isPaired() && stays.getViewerCount() == 1,
+                    "an outside piston detached a chest before checking the protected destination");
+            return;
+        }
 
         require(level.getBlockActors().find(pushed) == nullptr, "the piston did not lift the chest");
         require(!stays.isPaired() && stays.getViewerCount() == 0,
@@ -126,7 +136,8 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
-        run();
+        run(false);
+        run(true);
         std::cout << "chest piston checks passed\n";
     } catch (const std::exception &error) {
         std::clog << "Chest piston regression failed: " << error.what() << '\n';

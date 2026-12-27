@@ -592,6 +592,8 @@ void WitherActor::_breakBlocks(ServerNetworkHandler &owner, Level &level, const 
     for (int32_t x = (int32_t) area.mMinX - inflate; x <= (int32_t) area.mMaxX + inflate; ++x) {
         for (int32_t z = (int32_t) area.mMinZ - inflate; z <= (int32_t) area.mMaxZ + inflate; ++z) {
             for (int32_t y = (int32_t) area.mMinY - inflate; y <= (int32_t) area.mMaxY + inflate; ++y) {
+                if (level.isSpawnProtected(Vector3i(x, y, z)))
+                    continue;
                 const BlockState *state = level.peekBlockPtr(x, y, z);
                 if (state == nullptr || state->mName == BlockNames::AIR)
                     continue;
@@ -897,7 +899,7 @@ void WitherActor::leaveWitherRose(ServerNetworkHandler &owner, const Actor &vict
     const BlockState rose = VanillaBlocks::WITHER_ROSE().toBlockState();
     const Block *roseBlock = VanillaBlocks::fromIdentifier(BlockNames::WITHER_ROSE);
     const BlockState *current = level.peekBlockPtr(feet.x, feet.y, feet.z);
-    if (current != nullptr && current->mName == BlockNames::AIR && roseBlock != nullptr
+    if (!level.isSpawnProtected(feet) && current != nullptr && current->mName == BlockNames::AIR && roseBlock != nullptr
         && roseBlock->canSurvive(level, feet, rose) && level.getGameRules().getBool(GRIEFING_RULE)) {
         level.setBlock(feet, rose, true);
         return;
@@ -924,6 +926,8 @@ namespace {
     };
 
     bool cellMatches(Level &level, char cell, const Vector3i &at) {
+        if (level.isSpawnProtected(at))
+            return false;
         const BlockState *state = level.peekBlockPtr(at.x, at.y, at.z);
         if (state == nullptr)
             return false;

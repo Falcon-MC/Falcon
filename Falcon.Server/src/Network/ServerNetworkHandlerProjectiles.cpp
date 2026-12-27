@@ -408,10 +408,11 @@ bool ServerNetworkHandler::_strikeBlock(ServerActor &projectile, Level &level, c
     // from where the projectile is, with the block it hit: wool takes it in
     level.postGameEvent(GameEvents::PROJECTILE_LAND, blockHit.mPosition, &projectile, &struck);
     const bool arrowLike = dynamic_cast<const ArrowActor *>(&projectile) != nullptr;
-    if (DetectorSystem::isTarget(struck))
+    if (!level.isSpawnProtected(block) && DetectorSystem::isTarget(struck))
         DetectorSystem::onTargetHit(*this, level, block, blockHit.mPosition, from, projectile, arrowLike);
     const Block *behavior = VanillaBlocks::fromIdentifier(struck.mName);
-    if (behavior != nullptr && behavior->onProjectileHit(*this, level, block, struck, projectile))
+    if (behavior != nullptr && !level.isSpawnProtected(block)
+        && behavior->onProjectileHit(*this, level, block, struck, projectile))
         return true;
 
     mScriptEngine.onProjectileHitBlock(projectile, block.x, block.y, block.z, from, blockHit.mPosition);

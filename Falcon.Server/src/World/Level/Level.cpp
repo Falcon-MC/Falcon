@@ -9,6 +9,7 @@
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Particle/Particle.h"
 #include "World/Level/LightSystem.h"
+#include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
@@ -265,6 +266,8 @@ Level &Level::operator=(Level &&other) noexcept {
     mWorldId = other.mWorldId;
     mSpawnPosition = other.mSpawnPosition;
     mHasSpawnPosition = other.mHasSpawnPosition;
+    mDefaultSpawnPosition = other.mDefaultSpawnPosition;
+    mHasDefaultSpawnPosition = other.mHasDefaultSpawnPosition;
     mGenerator = std::move(other.mGenerator);
     mTerrainCache = other.mTerrainCache;
     mStorage = std::move(other.mStorage);
@@ -651,7 +654,42 @@ Vector3i Level::getSpawnPosition() const {
     return Vector3i(0, mGenerator->getSpawnY(), 0);
 }
 
+void Level::setOwner(ServerNetworkHandler *owner) {
+    mOwner = owner;
+    mSpawnProtectionRadius = owner ? owner->getProperties().getSpawnProtection() : -1;
+}
+
+bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
+    if (radius < 0)
+        return false;
+    const Vector3i spawn = mHasSpawnPosition ? mSpawnPosition
+                           : mHasDefaultSpawnPosition ? mDefaultSpawnPosition : Vector3i(0, 0, 0);
+    const int64_t dx = (int64_t) position.x - spawn.x;
+    const int64_t dz = (int64_t) position.z - spawn.z;
+    // reject distant columns before squaring, including coordinates at opposite integer limits
+    const int64_t r = radius;
+    return dx >= -r && dx <= r && dz >= -r && dz <= r && dx * dx + dz * dz <= r * r;
+}
+
+bool Level::isSpawnProtected(const Vector3i &position, const BlockState &state) {
+    if (mSpawnProtectionRadius < 0)
+        return false;
+    if (isSpawnProtected(position))
+        return true;
+    const Block *block = VanillaBlocks::fromState(state);
+    if (!block)
+        return false;
+    for (const Vector3i &part: block->getAffectedBlocks(*this, position, state)) {
+        if (isSpawnProtected(part))
+            return true;
+    }
+    return false;
+}
+
 void Level::setSpawnPosition(const Vector3i &position) {
+    // settle blocks already in transit before moving the protected boundary
+    if (mOwner != nullptr)
+        PistonSystem::finishMoves(*mOwner, *this);
     mSpawnPosition = position;
     mHasSpawnPosition = true;
 }

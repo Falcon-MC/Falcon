@@ -460,6 +460,7 @@ bool Explosion::explodeA() {
 }
 
 bool Explosion::_allowByPlugins() {
+    std::erase_if(mAffectedBlocks, [this](const Vector3i &block) { return mLevel.isSpawnProtected(block); });
     EventSignal<ExplosionBeforeEvent> &explosion = mOwner.getEventBus().before().mExplosion;
     if (!explosion.hasSubscribers())
         return _allowByScripts();
@@ -1053,8 +1054,9 @@ void Explosion::_destroyBlocks() {
     const ItemStack noTool;
 
     for (const Vector3i &position: mAffectedBlocks) {
+        // a listener can replace the affected list
         const BlockState *inPlace = mLevel.peekBlockPtr(position.x, position.y, position.z);
-        if (inPlace == nullptr || isAir(*inPlace))
+        if (inPlace == nullptr || isAir(*inPlace) || mLevel.isSpawnProtected(position, *inPlace))
             continue;
         // the state the chunk holds lives as long as the process: no copy is made of it
         const BlockState &state = *inPlace;
@@ -1083,8 +1085,9 @@ void Explosion::_destroyBlocks() {
             mLevel.setBlockStateAtLayer(position.x, position.y, position.z, 1, BlockState());
 
         const bool keepsContents = (kind->second & KEEPS_CONTENTS) != 0;
-        BlockActionHandler::destroyBlock(mOwner, mLevel, position, state, keepsContents || nextDouble() * 100.0 < yield,
-                                         noTool, mSourceActor, nullptr, nullptr, false);
+        const bool drop = keepsContents || nextDouble() * 100.0 < yield;
+        BlockActionHandler::destroyBlockByServer(mOwner, mLevel, position, state, drop, noTool, mSourceActor,
+                                                 nullptr, nullptr, false);
         mDestroyed.push_back(position);
         mOwner.getScriptEngine().onBlockExplode(mLevel, position, state, mSourceActor);
     }
@@ -1092,6 +1095,8 @@ void Explosion::_destroyBlocks() {
 
 void Explosion::_ignite() {
     for (const Vector3i &position: mFireIgnitions) {
+        if (mLevel.isSpawnProtected(position))
+            continue;
         const BlockState state = mLevel.getBlockState(position.x, position.y, position.z);
         const BlockData *below = BlockDataTable::find(
                 mLevel.getBlockState(position.x, position.y - 1, position.z).mName.c_str());

@@ -153,6 +153,8 @@ bool PlaceBlockGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob
 
 void PlaceBlockGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     Level &level = owner.getLevelFor(mob);
+    if (level.isSpawnProtected(mPosition))
+        return;
     level.setBlock(mPosition, mState, true);
 
     if (mOnPlace == nullptr)

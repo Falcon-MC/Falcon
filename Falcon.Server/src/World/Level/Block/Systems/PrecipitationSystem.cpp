@@ -119,6 +119,8 @@ int PrecipitationSystem::getSnowAccumulationMaximum(Level &level, const Vector3i
 }
 
 void PrecipitationSystem::tickColumn(Level &level, const LevelChunk &chunk, int32_t x, int32_t z) {
+    if (level.isSpawnProtected(Vector3i(x, 0, z)))
+        return;
     const int32_t minY = level.getMinY();
     const int first = chunk.getFirstNetworkSubChunk();
     const int count = chunk.getNetworkSubChunkCount();

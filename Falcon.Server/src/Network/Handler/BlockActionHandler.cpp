@@ -521,14 +521,7 @@ namespace {
 
     bool isInSpawnProtection(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
                              const Vector3i &position) {
-        const int radius = owner.getProperties().getSpawnProtection();
-        if (radius < 0 || player.isOp())
-            return false;
-
-        const Vector3i spawn = level.getSpawnPosition();
-        const float dx = (float) position.x - (float) spawn.x;
-        const float dz = (float) position.z - (float) spawn.z;
-        return dx * dx + dz * dz <= (float) (radius * radius);
+        return !player.isOp() && level.isWithinSpawnRadius(position, owner.getProperties().getSpawnProtection());
     }
 
     bool isChunkReady(Level &level, const Vector3i &position) {
@@ -765,7 +758,7 @@ bool BlockActionHandler::canBreakBlock(ServerNetworkHandler &owner, ServerPlayer
     }
 
     // a deny block forbids breaking as much as placing: else breaking bypasses it
-    return isBlockChangeAllowed(level, position, player);
+    return mayChangeBlock(owner, player, position);
 }
 
 void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position) {
@@ -775,6 +768,11 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
             level.getChunk(position.x >> 4, position.z >> 4).getBlock(position.x & 15, position.y, position.z & 15);
 
     if (brokenState.mName == BlockNames::AIR) {
+        return;
+    }
+
+    if (!player.isOp() && level.isSpawnProtected(position, brokenState)) {
+        sendCurrentBlockState(owner, player, position);
         return;
     }
 
@@ -821,8 +819,8 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
     level.postGameEvent(GameEvents::BLOCK_DESTROY,
                         Vector3f((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f),
                         &player, &brokenState);
-    destroyBlock(owner, level, position, brokenState, !listening && !creative && harvested, heldItem, &player, nullptr,
-                 &remains);
+    destroyBlockByServer(owner, level, position, brokenState, !listening && !creative && harvested, heldItem,
+                         &player, nullptr, &remains);
     if (listening) {
         const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
         for (const ItemStack &drop: drops)
@@ -1009,6 +1007,16 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
                                       const BlockState &brokenState, bool dropItems, const ItemStack &tool,
                                       const Actor *entitySource, const Vector3i *blockSource,
                                       const BlockState *remains, bool withEffects) {
+    if (level.isSpawnProtected(position, brokenState))
+        return;
+    destroyBlockByServer(owner, level, position, brokenState, dropItems, tool, entitySource, blockSource, remains,
+                         withEffects);
+}
+
+void BlockActionHandler::destroyBlockByServer(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                              const BlockState &brokenState, bool dropItems, const ItemStack &tool,
+                                              const Actor *entitySource, const Vector3i *blockSource,
+                                              const BlockState *remains, bool withEffects) {
     // the hash a state keeps once asked, its class the one kept on the state: an explosion breaks
     // thousands of blocks a tick
     const int32_t brokenHash = brokenState.getHash();
@@ -1027,8 +1035,8 @@ void BlockActionHandler::destroyBlock(ServerNetworkHandler &owner, Level &level,
             if (affectedState.mName == BlockNames::AIR)
                 continue;
 
-            destroyBlock(owner, level, affected, affectedState, false, ItemStack::air(), nullptr, nullptr, nullptr,
-                         withEffects);
+            destroyBlockByServer(owner, level, affected, affectedState, false, ItemStack::air(), nullptr, nullptr,
+                                 nullptr, withEffects);
         }
     }
 
@@ -1079,11 +1087,6 @@ void BlockActionHandler::startBreakingBlock(ServerNetworkHandler &owner, ServerP
 
     if (player.isBreakingBlock())
         stopBreakingBlock(owner, player);
-
-    if (isInSpawnProtection(owner, player, level, position)) {
-        sendCurrentBlockState(owner, player, position);
-        return;
-    }
 
     const BlockState state =
             level.getChunk(position.x >> 4, position.z >> 4).getBlock(position.x & 15, position.y, position.z & 15);
@@ -1227,8 +1230,7 @@ void BlockActionHandler::completeBreakingBlock(ServerNetworkHandler &owner, Serv
     if (position.y < playerLevel.getMinY() || position.y > playerLevel.getMaxY())
         return;
 
-    if (!canBreakBlock(owner, player, position) || !canHeldItemBreakBlocks(player)
-        || isInSpawnProtection(owner, player, playerLevel, position)) {
+    if (!canBreakBlock(owner, player, position) || !canHeldItemBreakBlocks(player)) {
         reportBreakRejection(owner, player, position, "not allowed", nullptr, nullptr);
         sendCurrentBlockState(owner, player, position);
         return;

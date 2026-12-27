@@ -385,6 +385,7 @@ namespace {
         flood(fixture);
         // placed blocks reach their placement hooks through the level's server
         fixture.mLevel.setOwner(&fixture.mOwner);
+        fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
         cold.setPosition(Vector3f(0.5f, 64.0f, 0.5f));
         cold.setOnGround(true);
         MobTrail trail;

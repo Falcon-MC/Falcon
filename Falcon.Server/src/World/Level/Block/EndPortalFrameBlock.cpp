@@ -93,11 +93,12 @@ bool EndPortalFrameBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
     }
 
-    tryCompletePortal(level, position, &owner);
+    tryCompletePortal(level, position, &owner, &player);
     return true;
 }
 
-bool EndPortalFrameBlock::tryCompletePortal(Level &level, const Vector3i &framePosition, ServerNetworkHandler *owner) {
+bool EndPortalFrameBlock::tryCompletePortal(Level &level, const Vector3i &framePosition, ServerNetworkHandler *owner,
+                                            const ServerPlayer *player) {
     int32_t minX = 0;
     int32_t minZ = 0;
     bool hasFrame = false;
@@ -130,10 +131,13 @@ bool EndPortalFrameBlock::tryCompletePortal(Level &level, const Vector3i &frameP
             if ((x == -2 || x == 2) && (z == -2 || z == 2))
                 continue;
 
-            if (x != -2 && x != 2 && z != -2 && z != 2)
-                continue;
-
             const Vector3i target(center.x + x, center.y, center.z + z);
+            if (x != -2 && x != 2 && z != -2 && z != 2) {
+                if ((!player || !player->isOp()) && level.isSpawnProtected(target))
+                    return false;
+                continue;
+            }
+
             if (!isInsideLevel(level, target))
                 return false;
 

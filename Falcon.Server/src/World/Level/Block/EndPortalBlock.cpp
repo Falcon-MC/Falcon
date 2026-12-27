@@ -69,7 +69,10 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
     World &world = owner.getWorldOf(level);
     if (current != DimensionType::TheEnd) {
         Level &end = world.getLevel(DimensionType::TheEnd);
-        spawnObsidianPlatform(end, Vector3i(END_PLATFORM_X, END_PLATFORM_Y, END_PLATFORM_Z), &owner);
+        if (!spawnObsidianPlatform(end, Vector3i(END_PLATFORM_X, END_PLATFORM_Y, END_PLATFORM_Z), &owner)) {
+            actor.restartPortalCooldown();
+            return;
+        }
 
         actor.restartPortalCooldown();
         owner.changeActorLevel(
@@ -89,7 +92,14 @@ void EndPortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, co
     owner.changeActorLevel(actor, overworld, overworld.getSpawnPositionForPlayer(), DimensionChangeCause::Portal);
 }
 
-void EndPortalBlock::spawnObsidianPlatform(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {
+bool EndPortalBlock::spawnObsidianPlatform(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {
+    for (int dx = -2; dx <= 2; ++dx) {
+        for (int dz = -2; dz <= 2; ++dz) {
+            if (level.isSpawnProtected(Vector3i(position.x + dx, position.y, position.z + dz)))
+                return false;
+        }
+    }
+
     const BlockState air((std::string(AIR_IDENTIFIER)));
     const BlockState obsidian((std::string(OBSIDIAN_IDENTIFIER)));
 
@@ -102,4 +112,5 @@ void EndPortalBlock::spawnObsidianPlatform(Level &level, const Vector3i &positio
             }
         }
     }
+    return true;
 }

@@ -142,6 +142,8 @@ void DispenserBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
     // a composter in front takes the item as a player gives it; one it refuses is dispensed as usual
     const Vector3i front(position.x + FACE_OFFSETS[facing][0], position.y + FACE_OFFSETS[facing][1],
                          position.z + FACE_OFFSETS[facing][2]);
+    if (level.isSpawnProtected(position) || level.isSpawnProtected(front))
+        return;
     const BlockState *frontState = level.peekBlockPtr(front.x, front.y, front.z);
     ItemStack composted = inventory.getContainerItem(slot);
     if (frontState != nullptr && ComposterBlock::matches(frontState->mName)

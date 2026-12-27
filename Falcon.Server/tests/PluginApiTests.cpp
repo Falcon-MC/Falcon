@@ -92,6 +92,7 @@ namespace {
             level = &owner.getWorlds().getDefault().getOverworld();
             // the world is never opened here: give the level the server open() would, so its actors reach the bus
             level->setOwner(&owner);
+            level->setSpawnPosition(Vector3i(500, 64, 500));
             level->insertChunk(LevelChunk(0, 0));
             NetworkIdentifier id;
             player = &owner.getPlayers().try_emplace(id, id, 7001).first->second;

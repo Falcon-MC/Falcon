@@ -243,6 +243,8 @@ void LiquidPhysicsSystem::_updateNeighbors(const Vector3i &position) {
 
 // the block, then the one on layer 1
 void LiquidPhysicsSystem::_neighborChanged(const Vector3i &position, const Vector3i &changed) {
+    if (mLevel.isSpawnProtected(position))
+        return;
     if (position.y < mLevel.getMinY() || position.y > mLevel.getMaxY() || !_isLoaded(position))
         return;
 
@@ -385,6 +387,8 @@ void LiquidPhysicsSystem::tick(int64_t levelTick, const std::vector<int64_t> &co
 
 // the tick fires for the block it was queued with, on either layer
 void LiquidPhysicsSystem::_onTick(const Vector3i &position, const Block *block) {
+    if (mLevel.isSpawnProtected(position))
+        return;
     for (int layer = 0; layer < 2; ++layer) {
         const BlockState &state = _stateAt(position, layer);
         if (_blockOf(state) != block)
@@ -404,6 +408,8 @@ void LiquidPhysicsSystem::_onTick(const Vector3i &position, const Block *block) 
 
 // `face` is the one liquid enters `target` through
 bool LiquidPhysicsSystem::_isLiquidBlocking(const Vector3i &target, const Vector3i &from, int face) {
+    if (mLevel.isSpawnProtected(target))
+        return true;
     const LiquidProperties blocker = _propertiesAt(target);
     if (_liquidPropertiesAt(from).material == LiquidMaterial::Lava)
         return blocker.lavaBlocking;
@@ -441,6 +447,8 @@ void LiquidPhysicsSystem::_trySpreadTo(LiquidMaterial self, const Vector3i &targ
     const BlockState &layer0 = _stateAt(target);
     const LiquidProperties replaced = LiquidProperties::of(layer0);
     if (!replaced.air) {
+        if (mLevel.isSpawnProtected(target, layer0))
+            return;
         if (self == LiquidMaterial::Lava)
             _fizz(target);
         else if (replaced.reaction == LiquidReaction::Popped)
@@ -456,8 +464,10 @@ void LiquidPhysicsSystem::_trySpreadTo(LiquidMaterial self, const Vector3i &targ
         // the other half of a tall plant goes with this one, before it hears of it and drops a second time
         const Block *washed = waterlog ? nullptr : _blockOf(layer0);
         if (washed != nullptr) {
-            for (const Vector3i &half: washed->getAffectedBlocks(mLevel, target, layer0))
-                _write(half, 0, air(), true);
+            for (const Vector3i &half: washed->getAffectedBlocks(mLevel, target, layer0)) {
+                if (!mLevel.isSpawnProtected(half))
+                    _write(half, 0, air(), true);
+            }
         }
     }
 

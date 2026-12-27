@@ -25,6 +25,8 @@ namespace {
 
     // melts with the destroy particles and no break sound
     void melt(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state) {
+        if (level.isSpawnProtected(position))
+            return;
         level.setBlock(position, BlockState(BlockNames::AIR), true);
         owner.broadcastLevelEvent(level, LEVEL_EVENT_DESTROY_NO_SOUND,
                                   Vector3f((float) position.x, (float) position.y, (float) position.z),

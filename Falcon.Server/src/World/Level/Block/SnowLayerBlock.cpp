@@ -113,7 +113,7 @@ namespace {
 
     void fallIfUnsupported(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                            const BlockState &state, const BlockState &support) {
-        if (!isLostSupport(support))
+        if (level.isSpawnProtected(position) || !isLostSupport(support))
             return;
 
         // the plant the layer covers breaks with its drops; the layer falls alone

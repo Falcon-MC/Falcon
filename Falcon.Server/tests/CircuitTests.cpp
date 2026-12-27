@@ -44,6 +44,7 @@ namespace {
 
         Fixture() {
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             mLevel.setActiveColumns({BlockTickingQueue::column(0, 0)});
             mLevel.getChunk(0, 0);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());

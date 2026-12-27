@@ -310,7 +310,7 @@ void PistonSystem::onBlockBroken(ServerNetworkHandler &owner, Level &level, cons
     const Vector3i armPosition = relative(position, face);
     const BlockState arm = stateAt(level, armPosition);
 
-    if (isArmCollision(arm.mName) && getPistonFace(arm) == face)
+    if (!level.isSpawnProtected(armPosition) && isArmCollision(arm.mName) && getPistonFace(arm) == face)
         level.setBlock(armPosition, BlockState(AIR), false);
 }
 
@@ -377,6 +377,19 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
             toMove.clear();
             toDestroy.clear();
         }
+    }
+
+    // a protected move is settled until the next power change, without retrying every tick
+    if (level.isSpawnProtected(position) || level.isSpawnProtected(armPosition))
+        return true;
+    for (const Vector3i &source: toMove) {
+        if (level.isSpawnProtected(source, stateAt(level, source))
+            || level.isSpawnProtected(relative(source, moveDirection)))
+            return true;
+    }
+    for (const Vector3i &broken: toDestroy) {
+        if (level.isSpawnProtected(broken, stateAt(level, broken)))
+            return true;
     }
 
     BeforeEvents &before = owner.getEventBus().before();

@@ -76,6 +76,8 @@ bool TakeBlockGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob)
 
 void TakeBlockGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     Level &level = owner.getLevelFor(mob);
+    if (level.isSpawnProtected(mPosition))
+        return;
     const BlockState taken = level.getBlockState(mPosition.x, mPosition.y, mPosition.z);
     level.setBlock(mPosition, BlockState(BlockNames::AIR), true);
     mob.setCarriedBlock(owner, taken);

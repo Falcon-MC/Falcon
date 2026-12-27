@@ -148,6 +148,7 @@ namespace {
         ServerNetworkHandler owner("Brittle ice items", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.dropChunk(0, 0);
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         const Vector3i source(11, 100, 12);
@@ -230,6 +231,7 @@ namespace {
         ServerNetworkHandler owner("Ice caves test", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(500, 64, 500));
         level.dropChunk(0, 0);
         LevelChunk &chunk = level.insertChunk(LevelChunk(0, 0));
 
@@ -358,6 +360,7 @@ namespace {
 
         explicit IceArena(const char *name) : mOwner(name, "", 1) {
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             mLevel.dropChunk(0, 0);
             mLevel.insertChunk(LevelChunk(0, 0));
             mLevel.getGameRules().setFromString("randomtickspeed", "0");

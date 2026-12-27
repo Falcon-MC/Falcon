@@ -202,6 +202,11 @@ void FallingBlock::_land(ServerNetworkHandler &owner, const Vector3i &position) 
 
     Level &level = owner.getLevelFor(*this);
 
+    if (level.isSpawnProtected(position)) {
+        _dropItem(owner);
+        return;
+    }
+
     Vector3i target = position;
     while (target.y < level.getMaxY()) {
         const BlockState existing = level.getBlockState(target.x, target.y, target.z);
@@ -218,6 +223,8 @@ void FallingBlock::_land(ServerNetworkHandler &owner, const Vector3i &position) 
 
     // listeners may cancel each block the landing sets
     const auto allows = [&](const Vector3i &changed, BlockState &state) {
+        if (level.isSpawnProtected(changed))
+            return false;
         EventSignal<ActorBlockChangeBeforeEvent> &blockChange = owner.getEventBus().before().mActorBlockChange;
         if (!blockChange.hasSubscribers())
             return true;

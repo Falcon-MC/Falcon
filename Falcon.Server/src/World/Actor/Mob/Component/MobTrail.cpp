@@ -128,7 +128,7 @@ void MobTrail::_place(ServerNetworkHandler &owner, MobActor &mob, const Trail &t
 
     std::vector<Vector3i> placed;
     for (const Vector3i &position: positionsOf(trail, mob.getPosition(), mob.getRotation())) {
-        if (position.y < level.getMinY() || position.y > level.getMaxY())
+        if (position.y < level.getMinY() || position.y > level.getMaxY() || level.isSpawnProtected(position))
             continue;
         if (!meetsConditions(level, trail, position) || !passesChecks(owner, level, mob, trail, position, state))
             continue;

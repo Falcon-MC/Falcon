@@ -427,6 +427,7 @@ namespace {
 
         PistonFixture() {
             mLevel.setOwner(&mOwner);
+            mLevel.setSpawnPosition(Vector3i(500, 64, 500));
             mLevel.getChunk(0, 0);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());
             for (int x = 0; x < 16; ++x)
@@ -566,6 +567,7 @@ namespace {
             PistonFixture fixture;
             Level other("Other", 4, 1);
             other.setOwner(&fixture.mOwner);
+            other.setSpawnPosition(Vector3i(500, 64, 500));
             other.getChunk(0, 0);
             for (int y = 95; y <= 120; ++y)
                 other.setBlockState(8, y, 8, BlockState("minecraft:air"));
