@@ -8,6 +8,7 @@
 #include "Protocol/Packets/SetScoreboardIdentityPacket.h"
 
 #include <stdexcept>
+#include <unordered_map>
 
 namespace {
     SetDisplayObjectivePacket displayPacket(const std::string &slot, const ScoreboardObjective *objective,
@@ -45,8 +46,27 @@ namespace {
     SetScorePacket scoresPacket(ServerNetworkHandler &owner, const ScoreboardObjective &objective) {
         SetScorePacket packet;
         packet.mAction = SetScorePacket::Action::Change;
+        packet.mInfos.reserve(objective.mScores.size());
+
+        const Scoreboard &scoreboard = owner.getScoreboard();
+        const auto &identities = scoreboard.getIdentities();
+        // small objectives cost less to scan than to index
+        std::unordered_map<int64_t, const ScoreboardIdentity *> byId;
+        if (objective.mScores.size() >= 64 && identities.size() >= 64) {
+            byId.reserve(identities.size());
+            for (const ScoreboardIdentity &identity: identities)
+                byId.try_emplace(identity.mId, &identity);
+        }
+
         for (const auto &score: objective.mScores) {
-            const ScoreboardIdentity *identity = owner.getScoreboard().findIdentity(score.first);
+            const ScoreboardIdentity *identity = nullptr;
+            if (byId.empty()) {
+                identity = scoreboard.findIdentity(score.first);
+            } else {
+                const auto found = byId.find(score.first);
+                if (found != byId.end())
+                    identity = found->second;
+            }
             if (identity != nullptr)
                 packet.mInfos.push_back(scoreEntry(objective, *identity, score.second, identity->mFakeName));
         }
