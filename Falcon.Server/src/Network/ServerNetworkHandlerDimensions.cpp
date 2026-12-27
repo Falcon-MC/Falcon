@@ -5,6 +5,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/RideSystem.h"
+#include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -19,10 +20,67 @@
 #include "Protocol/Packets/UpdateBlockPacket.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+namespace {
+    void appendPlayerTickColumns(const std::vector<int64_t> &centers, int tickDistance,
+                                 std::vector<int64_t> &columns) {
+        // adjacent centers are a cheap density sample: skip the row table for scattered players
+        size_t nearby = 0;
+        for (size_t i = 1; i < centers.size(); ++i) {
+            const int64_t from = centers[i - 1];
+            const int64_t to = centers[i];
+            const int32_t dx = ChunkStreamHandler::unpackChunkX(to) - ChunkStreamHandler::unpackChunkX(from);
+            const int32_t dz = ChunkStreamHandler::unpackChunkZ(to) - ChunkStreamHandler::unpackChunkZ(from);
+            if (std::abs(dx) <= tickDistance && std::abs(dz) <= tickDistance)
+                ++nearby;
+        }
+        if (nearby * 8 < centers.size()) {
+            const size_t span = (size_t) (2 * tickDistance + 1);
+            columns.reserve(centers.size() * span * span);
+            for (const int64_t center: centers) {
+                const int32_t centerX = ChunkStreamHandler::unpackChunkX(center);
+                const int32_t centerZ = ChunkStreamHandler::unpackChunkZ(center);
+                for (int32_t dx = -tickDistance; dx <= tickDistance; ++dx) {
+                    for (int32_t dz = -tickDistance; dz <= tickDistance; ++dz)
+                        columns.push_back(BlockTickingQueue::column(centerX + dx, centerZ + dz));
+                }
+            }
+            return;
+        }
+
+        // one bit per z in each 64-column row segment, keeping first activation order
+        std::unordered_map<int64_t, uint64_t> covered;
+        for (const int64_t center: centers) {
+            const int32_t centerX = ChunkStreamHandler::unpackChunkX(center);
+            const int32_t centerZ = ChunkStreamHandler::unpackChunkZ(center);
+            const int32_t lastZ = centerZ + tickDistance;
+
+            for (int32_t x = centerX - tickDistance; x <= centerX + tickDistance; ++x) {
+                for (int32_t z = centerZ - tickDistance; z <= lastZ;) {
+                    const int32_t offset = z & 63;
+                    const int32_t count = std::min(lastZ - z + 1, 64 - offset);
+                    const uint64_t mask = (UINT64_MAX >> (64 - count)) << offset;
+                    uint64_t &row = covered[BlockTickingQueue::column(x, z >> 6)];
+                    uint64_t fresh = mask & ~row;
+                    row |= mask;
+                    const int32_t rowZ = z - offset;
+
+                    while (fresh != 0) {
+                        columns.push_back(BlockTickingQueue::column(x, rowZ + std::countr_zero(fresh)));
+                        fresh &= fresh - 1;
+                    }
+                    z += count;
+                }
+            }
+        }
+    }
+}
 
 Level &ServerNetworkHandler::getDimension(DimensionType dimension) {
     return mWorlds.getDefault().getLevel(dimension);
@@ -99,20 +157,8 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
         world.mActiveCenters = centers;
         world.mActiveTickDistance = tickDistance;
 
-        const size_t span = (size_t) (2 * tickDistance + 1);
         std::vector<int64_t> activeColumns;
-        activeColumns.reserve(centers.size() * span * span);
-
-        for (const int64_t center: centers) {
-            const int32_t centerX = (int32_t) (center >> 32);
-            const int32_t centerZ = (int32_t) (center & 0xffffffff);
-
-            for (int32_t dx = -tickDistance; dx <= tickDistance; ++dx) {
-                for (int32_t dz = -tickDistance; dz <= tickDistance; ++dz)
-                    activeColumns.push_back(((int64_t) (centerX + dx) << 32) | (uint32_t) (centerZ + dz));
-            }
-        }
-
+        appendPlayerTickColumns(centers, tickDistance, activeColumns);
         world.getTickingAreas().appendColumns(DimensionType::Overworld, activeColumns);
         level.setActiveColumns(std::move(activeColumns));
     }
@@ -195,7 +241,7 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
     }
 
     const int tickDistance = mProperties.getTickDistance();
-    std::vector<int64_t> activeColumns;
+    std::vector<int64_t> centers;
     for (auto &entry: mPlayers) {
         ServerPlayer &player = entry.second;
         if (!player.isSpawned() || !player.isIn(level))
@@ -203,13 +249,11 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
 
         const int32_t centerX = (int32_t) std::floor(player.getPosition().x) >> 4;
         const int32_t centerZ = (int32_t) std::floor(player.getPosition().z) >> 4;
-
-        for (int32_t dx = -tickDistance; dx <= tickDistance; ++dx) {
-            for (int32_t dz = -tickDistance; dz <= tickDistance; ++dz)
-                activeColumns.push_back(((int64_t) (centerX + dx) << 32) | (uint32_t) (centerZ + dz));
-        }
+        centers.push_back(ChunkStreamHandler::packChunk(centerX, centerZ));
     }
 
+    std::vector<int64_t> activeColumns;
+    appendPlayerTickColumns(centers, tickDistance, activeColumns);
     world.getTickingAreas().appendColumns(level.getDimensionType(), activeColumns);
     level.setActiveColumns(std::move(activeColumns));
     syncActorPersistence(level, level.getActiveColumnOrder());
