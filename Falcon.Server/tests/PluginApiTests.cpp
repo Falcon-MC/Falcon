@@ -13,6 +13,8 @@
 #include "Protocol/Packets/AvailableCommandsPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "World/Level/Structure/McStructure.h"
+#include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/ExecuteCommandOrigin.h"
 #include "Server/Commands/PlayerCommandOrigin.h"
@@ -1720,6 +1722,29 @@ namespace {
         require(listed, "the structure is not listed");
         require(api.structureDelete("test:moved") == 1 && api.structureDelete("test:moved") == 0,
                 "the structure was not deleted once");
+
+        McStructure imported(Vector3i(1, 1, 1));
+        const BlockState importedStone("minecraft:stone");
+        imported.setBlock(Vector3i(), &importedStone);
+        const auto file = imported.serialize();
+        const auto *data = reinterpret_cast<const uint8_t *>(file.data());
+        const auto length = (uint32_t) file.size();
+        require(!api.levelImportStructure(level, "test:import", data, 1, 0)
+                && !api.levelImportStructure(level, "bad:name:id", data, length, 0)
+                && !api.levelImportStructure(level, "test:import", nullptr, length, 0),
+                "invalid structure input was accepted");
+        require(api.levelImportStructure(level, "test:import", data, length, 0)
+                && !api.levelImportStructure(level, "test:import", data, length, 0),
+                "the plugin could not import a file exactly once");
+        ServerCommandOrigin origin(&fixture.owner);
+        require(fixture.owner.getCommands().dispatch(origin, "structure load test:import 8 110 8")
+                && api.levelGetBlocks(level, low, low, &stone, nullptr, 0) == 1,
+                "the command could not place the plugin template");
+        require(api.levelPlaceStructure(level, "test:import", high, 0, 0, 0, 1.0f)
+                && api.levelGetBlocks(level, high, high, &stone, nullptr, 0) == 1
+                && api.levelDeleteStructure(level, "test:import")
+                && !api.levelPlaceStructure(level, "test:import", high, 0, 0, 0, 1.0f),
+                "the imported structure could not be placed and removed");
 
         FalconItem *rolled[64] = {};
         const uint32_t count = api.lootFromTable("chests/simple_dungeon", nullptr, rolled, 64);

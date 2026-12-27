@@ -3463,6 +3463,24 @@ namespace {
                                                      : api().levelLightLevel(target, blockPos(call, 1),
                                                                              call.flag(4) ? 1 : 0));
                 }},
+                {"levels", "level-import-structure", "iiiiii:i", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    std::string identifier;
+                    std::vector<uint8_t> data;
+                    if (target == nullptr || call.u32(4) > 64u * 1024 * 1024) {
+                        call.resultS32(0);
+                        return;
+                    }
+                    if (!call.string(1, identifier) || !bytes(call, call.u32(3), call.u32(4), data))
+                        return;
+                    call.resultS32(api().levelImportStructure(target, identifier.c_str(), data.data(), call.u32(4),
+                                                             call.flag(5) ? 1 : 0));
+                }},
+                {"levels", "level-delete-structure", "iii:i", [](Call &call) {
+                    std::string identifier;
+                    if (call.string(1, identifier))
+                        call.resultS32(api().levelDeleteStructure(level(call, 0), identifier.c_str()));
+                }},
                 {"levels", "structure-save", "iiiiiiiiiii:i", [](Call &call) {
                     std::string identifier;
                     if (!call.string(0, identifier))

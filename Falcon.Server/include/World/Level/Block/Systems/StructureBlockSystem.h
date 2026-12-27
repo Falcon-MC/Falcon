@@ -3,6 +3,7 @@
 #include "World/Level/Structure/McStructure.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 class ScriptStructureRegistry;
@@ -22,8 +23,16 @@ public:
 
     void request(ServerNetworkHandler &owner, ServerPlayer &player, const StructureTemplateDataRequestPacket &packet);
 
-    void activate(ServerNetworkHandler &owner, Level &level, const StructureBlockActor &actor, bool saveToDisk,
-                  bool waterlogged = false);
+    static constexpr int32_t MAX_HEIGHT = 257;
+    static constexpr float MAX_ANIMATION_SECONDS = 300.0f;
+
+    static bool validName(const std::string &name);
+
+    ScriptStructureRegistry &registry(ServerNetworkHandler &owner, Level &level);
+    std::shared_ptr<McStructure> find(ServerNetworkHandler &owner, Level &level, const std::string &name);
+
+    bool activate(ServerNetworkHandler &owner, Level &level, const StructureBlockActor &actor, bool saveToDisk,
+                  std::optional<uint32_t> seed = std::nullopt);
 
     void tick(ServerNetworkHandler &owner, Level &level);
 
@@ -40,9 +49,6 @@ private:
         std::vector<Vector3i> mPendingBlockUpdates;
         std::vector<int32_t> mCellOrder;
     };
-
-    ScriptStructureRegistry &_registry(ServerNetworkHandler &owner, Level &level);
-    std::shared_ptr<McStructure> _find(ServerNetworkHandler &owner, Level &level, const std::string &name);
 
     std::unique_ptr<ScriptStructureRegistry> mRegistry;
     std::vector<Placement> mPending;

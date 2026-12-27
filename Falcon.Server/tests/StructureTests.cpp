@@ -5,6 +5,8 @@
 #include "Protocol/Packets/StructureBlockUpdatePacket.h"
 #include "Protocol/Packets/StructureTemplateDataRequestPacket.h"
 #include "Protocol/Packets/StructureTemplateDataResponsePacket.h"
+#include "Server/Commands/CommandMap.h"
+#include "Server/Commands/ServerCommandOrigin.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
@@ -309,6 +311,7 @@ namespace {
         edit.mEditorData.mSettings.mOffset = Vector3i(keepTarget.x - editor.x, keepTarget.y - editor.y,
                                                       keepTarget.z - editor.z);
         edit.mEditorData.mSettings.mAnimationMode = StructureAnimationMode::None;
+        edit.mWaterlogged = true;
         edit.mKeepStructureVoid = true;
         edit.mTrigger = true;
         edit.handle(id, server);
@@ -322,6 +325,42 @@ namespace {
         StructureBlockActor reloaded;
         reloaded.loadNbt(keeper->saveNbt(), server.getCodecContext());
         require(reloaded.mKeepStructureVoid, "the keep structure void option did not survive a save");
+        require(reloaded.mWaterlogged && reloaded.mSize == Vector3i(3, 1, 1),
+                "the editor lost the loaded template dimensions or waterlogging setting");
+
+        ServerCommandOrigin console(&server);
+        const auto run = [&](const std::string &line) { return server.getCommands().dispatch(console, line); };
+        require(run("structure load editor_test 1 224 1") && stateAt(Vector3i(1, 224, 1)).mName == structureBlock.mName,
+                "a command could not load an editor save");
+        set(Vector3i(5, 226, 5), stone);
+        set(Vector3i(6, 226, 5), BlockState(BlockNames::AIR));
+        require(run("structure save test:pair 6 226 5 5 226 5 false memory true"),
+                "a command failed to capture reversed corners");
+        query.mName = "test:pair";
+        query.handle(id, server);
+        require(server.mResponse.mSave && server.mResponse.mName == "test:pair",
+                "the editor could not find a command save");
+        require(run("structure load test:pair 5 228 5 90_degrees none layer_by_layer 0.1 false true false 100 demo"),
+                "the animated load was refused");
+        world.getStructureBlocks().tick(server, level);
+        world.getStructureBlocks().tick(server, level);
+        require(stateAt(Vector3i(5, 228, 5)).mName == BlockNames::STONE
+                && stateAt(Vector3i(5, 228, 6)).mName == BlockNames::AIR, "the rotation was not applied");
+        require(!run("structure load test:pair 5 229 5 0_degrees none true true false 101")
+                && !run("structure load test:pair 5 229 5 0_degrees none false false")
+                && !run("structure save bad:name:id 1 1 1 1 1 1")
+                && !run("structure save huge 0 0 0 64 0 0")
+                && !run("structure save empty 1 1 1 1 1 1 false disk false"),
+                "the command accepted invalid structure settings");
+        require(run("structure delete test:pair") && !run("structure load test:pair 5 228 5"),
+                "the deleted memory template was still available");
+        const auto diskKey = std::string(ScriptStructureRegistry::WORLD_PREFIX) + "mystructure:persist";
+        require(run("structure save persist 5 226 5 5 226 5 disk") && level.hasSavedData(diskKey),
+                "the command did not save to disk");
+        server.getScriptEngine().structures().clear();
+        require(run("structure load persist 7 230 7") && stateAt(Vector3i(7, 230, 7)).mName == BlockNames::STONE
+                && run("structure delete persist") && !level.hasSavedData(diskKey),
+                "a persisted command save could not be loaded and deleted");
     }
 
     std::vector<const StructureProcessors::Rule *> rules(const std::string &name) {

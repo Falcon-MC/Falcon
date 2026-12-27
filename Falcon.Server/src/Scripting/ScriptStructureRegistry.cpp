@@ -129,15 +129,12 @@ bool ScriptStructureRegistry::saveToWorld(const std::string &identifier) {
 
 bool ScriptStructureRegistry::remove(const std::string &identifier) {
     const std::string id = normalize(identifier);
+    const bool persisted = mStorage != nullptr && mStorage->hasSavedData(WORLD_PREFIX + id);
+    if (persisted && !mStorage->eraseSavedData(WORLD_PREFIX + id))
+        return false;
     const bool inMemory = mMemory.erase(id) > 0;
-    bool inWorld = mWorld.erase(id) > 0;
-    if (mStorage != nullptr) {
-        Tag saved;
-        inWorld = mStorage->loadSavedData(WORLD_PREFIX + id, saved, false) || inWorld;
-        if (inWorld)
-            mStorage->eraseSavedData(WORLD_PREFIX + id);
-    }
-    return inMemory || inWorld;
+    const bool inWorld = mWorld.erase(id) > 0;
+    return inMemory || inWorld || persisted;
 }
 
 std::vector<std::string> ScriptStructureRegistry::packIds() const {

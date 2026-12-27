@@ -51,6 +51,8 @@ public:
 
     McStructure() = default;
 
+    static bool readIntegritySeed(const std::string &text, uint32_t &seed);
+
     // every cell void; a size without a valid volume gives an empty structure
     explicit McStructure(const Vector3i &size);
 

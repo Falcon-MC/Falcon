@@ -10,6 +10,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/StructureBlockActor.h"
 #include "World/Level/Block/StructureBlock.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/WorldManager.h"
 
@@ -21,18 +22,10 @@
 
 namespace {
     constexpr int32_t MAX_HORIZONTAL = McStructure::MAX_HORIZONTAL_SIZE;
-    constexpr int32_t MAX_HEIGHT = 257;
+    constexpr int32_t MAX_HEIGHT = StructureBlockSystem::MAX_HEIGHT;
     constexpr int32_t WORLD_LIMIT = 30000000;
-    constexpr float MAX_ANIMATION_SECONDS = 300.0f;
+    constexpr float MAX_ANIMATION_SECONDS = StructureBlockSystem::MAX_ANIMATION_SECONDS;
     constexpr std::array<const char *, 6> MODES{"data", "save", "load", "corner", "invalid", "export"};
-
-    bool validName(const std::string &name) {
-        return name.size() <= 128 && ScriptStructureRegistry::isValidIdentifier(name)
-               && std::all_of(name.begin(), name.end(), [](char c) {
-                      return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ':'
-                             || c == '/' || c == '.';
-                  });
-    }
 
     bool validSettings(const StructureSettings &settings) {
         const auto &size = settings.mSize;
@@ -104,13 +97,22 @@ namespace {
 StructureBlockSystem::StructureBlockSystem() = default;
 StructureBlockSystem::~StructureBlockSystem() = default;
 
+bool StructureBlockSystem::validName(const std::string &name) {
+    return name.size() <= 128 && ScriptStructureRegistry::isValidIdentifier(name)
+           && ScriptStructureRegistry::normalize(name).size() <= 128
+           && std::all_of(name.begin(), name.end(), [](char c) {
+                  return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ':'
+                         || c == '/' || c == '.';
+              });
+}
+
 bool StructureBlockSystem::canEdit(ServerPlayer &player, const Vector3i &position) {
     return player.isSpawned() && !player.isDead() && player.isCreative() && player.isOp()
            && position.x >= -WORLD_LIMIT && position.x <= WORLD_LIMIT && position.z >= -WORLD_LIMIT
            && position.z <= WORLD_LIMIT && BlockActionHandler::canInteractWithBlock(player, position);
 }
 
-ScriptStructureRegistry &StructureBlockSystem::_registry(ServerNetworkHandler &owner, Level &level) {
+ScriptStructureRegistry &StructureBlockSystem::registry(ServerNetworkHandler &owner, Level &level) {
     World &world = owner.getWorldOf(level);
     if (&world == &owner.getWorlds().getDefault()) {
         auto &registry = owner.getScriptEngine().structures();
@@ -124,9 +126,9 @@ ScriptStructureRegistry &StructureBlockSystem::_registry(ServerNetworkHandler &o
     return *mRegistry;
 }
 
-std::shared_ptr<McStructure> StructureBlockSystem::_find(ServerNetworkHandler &owner, Level &level,
+std::shared_ptr<McStructure> StructureBlockSystem::find(ServerNetworkHandler &owner, Level &level,
                                                         const std::string &name) {
-    auto structure = _registry(owner, level).find(name);
+    auto structure = registry(owner, level).find(name);
     return structure != nullptr ? structure : owner.getScriptEngine().structures().findPack(name);
 }
 
@@ -162,6 +164,7 @@ void StructureBlockSystem::update(ServerNetworkHandler &owner, ServerPlayer &pla
     actor.mIgnoreEntities = settings.mIgnoringEntities;
     actor.mRemoveBlocks = settings.mIgnoringBlocks;
     actor.mKeepStructureVoid = packet.mKeepStructureVoid;
+    actor.mWaterlogged = packet.mWaterlogged;
     actor.mRedstoneSaveMode = (int32_t) edit.mRedstoneSaveMode;
     actor.mRotation = (uint8_t) settings.mRotation;
     actor.mMirror = (uint8_t) settings.mMirror;
@@ -174,6 +177,11 @@ void StructureBlockSystem::update(ServerNetworkHandler &owner, ServerPlayer &pla
         && (actor.mSize.x == 0 || actor.mSize.y == 0 || actor.mSize.z == 0))
         detectCorners(level, actor);
 
+    if (actor.mMode == StructureBlockActor::Mode::Load && !actor.mStructureName.empty()) {
+        if (const auto structure = find(owner, level, actor.mStructureName))
+            actor.mSize = structure->getSize();
+    }
+    level.getChunk(at.x >> 4, at.z >> 4).markDirty();
     BlockState state = level.getBlockState(at.x, at.y, at.z);
     if (state.mStates.getString("structure_block_type") != MODES[mode]) {
         state.mStates.putString("structure_block_type", MODES[mode]);
@@ -184,7 +192,7 @@ void StructureBlockSystem::update(ServerNetworkHandler &owner, ServerPlayer &pla
         return;
     BlockActionHandler::broadcastBlockActorData(owner, level, *current);
     if (packet.mTrigger)
-        activate(owner, level, *current, true, packet.mWaterlogged);
+        activate(owner, level, *current, true);
 }
 
 void StructureBlockSystem::request(ServerNetworkHandler &owner, ServerPlayer &player,
@@ -202,7 +210,7 @@ void StructureBlockSystem::request(ServerNetworkHandler &owner, ServerPlayer &pl
     response.mName = packet.mName;
     if (packet.mOperation == Operation::QuerySavedStructure || packet.mOperation == Operation::ExportFromLoadMode) {
         response.mType = packet.mOperation == Operation::QuerySavedStructure ? Response::Type::Query : Response::Type::Export;
-        if (auto structure = _find(owner, level, packet.mName); structure != nullptr) {
+        if (auto structure = find(owner, level, packet.mName); structure != nullptr) {
             response.mTag = structure->toNbt();
             response.mSave = true;
         }
@@ -223,39 +231,41 @@ void StructureBlockSystem::request(ServerNetworkHandler &owner, ServerPlayer &pl
     sendData(owner, player, response);
 }
 
-void StructureBlockSystem::activate(ServerNetworkHandler &owner, Level &level, const StructureBlockActor &actor,
-                                    bool saveToDisk, bool waterlogged) {
-    if (!validName(actor.mStructureName))
-        return;
+bool StructureBlockSystem::activate(ServerNetworkHandler &owner, Level &level, const StructureBlockActor &actor,
+                                    bool saveToDisk, std::optional<uint32_t> seed) {
+    if (!validName(actor.mStructureName) || (actor.mRemoveBlocks && actor.mIgnoreEntities))
+        return false;
     const auto at = actor.getPosition();
     Vector3i from;
     if (actor.mMode == StructureBlockActor::Mode::Save) {
         if (!bounds(level, at, actor.mOffset, actor.mSize, from))
-            return;
+            return false;
         const Vector3i to(from.x + actor.mSize.x - 1, from.y + actor.mSize.y - 1, from.z + actor.mSize.z - 1);
         auto structure = std::make_shared<McStructure>(McStructure::capture(owner, level, from, to,
                                                                              !actor.mRemoveBlocks, !actor.mIgnoreEntities));
-        _registry(owner, level).store(actor.mStructureName, std::move(structure), saveToDisk);
-        return;
+        return registry(owner, level).store(actor.mStructureName, std::move(structure), saveToDisk);
     }
     if (actor.mMode != StructureBlockActor::Mode::Load || actor.mRotation > 3 || actor.mMirror > 3)
-        return;
-    auto structure = _find(owner, level, actor.mStructureName);
+        return false;
+    auto structure = find(owner, level, actor.mStructureName);
     if (structure == nullptr || !bounds(level, at, actor.mOffset, structure->rotatedSize(actor.mRotation), from))
-        return;
+        return false;
     McStructure::PlaceOptions options;
     options.mBlocks = !actor.mRemoveBlocks;
     options.mEntities = !actor.mIgnoreEntities;
-    options.mWaterlogged = waterlogged;
+    options.mWaterlogged = actor.mWaterlogged;
     options.mKeepStructureVoid = actor.mKeepStructureVoid;
     options.mRotation = actor.mRotation;
     options.mMirror = (McStructure::Mirror) actor.mMirror;
     options.mIntegrity = actor.mIntegrity / 100.0f;
-    options.mSeed = actor.mSeed == 0 ? std::random_device{}() : (uint32_t) actor.mSeed;
+    if (seed.has_value())
+        options.mSeed = *seed;
+    else
+        options.mSeed = actor.mSeed == 0 ? std::random_device{}() : (uint32_t) actor.mSeed;
     if (!options.mBlocks || actor.mAnimationMode == 0 || actor.mAnimationMode > 2
         || !std::isfinite(actor.mAnimationSeconds) || actor.mAnimationSeconds <= 0) {
         structure->place(owner, level, from, options);
-        return;
+        return true;
     }
     const int64_t ticks = (int64_t) std::ceil(std::min(actor.mAnimationSeconds, MAX_ANIMATION_SECONDS) * 20.0f);
     const auto &size = structure->getSize();
@@ -270,6 +280,7 @@ void StructureBlockSystem::activate(ServerNetworkHandler &owner, Level &level, c
         std::shuffle(job.mCellOrder.begin(), job.mCellOrder.end(), random);
     }
     mPending.push_back(std::move(job));
+    return true;
 }
 
 void StructureBlockSystem::tick(ServerNetworkHandler &owner, Level &level) {

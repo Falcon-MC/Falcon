@@ -58,6 +58,7 @@
 #include "Server/Commands/FunctionCommand.h"
 #include "Server/Commands/PlayAnimationCommand.h"
 #include "Server/Commands/SetBlockCommand.h"
+#include "Server/Commands/StructureCommand.h"
 #include "Server/Commands/SetMaxPlayersCommand.h"
 #include "Server/Commands/SetWorldSpawnCommand.h"
 #include "Server/Commands/SpawnPointCommand.h"
@@ -400,6 +401,7 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<EffectCommand>(*this));
     mCommands.registerCommand(std::make_shared<KillCommand>(*this));
     mCommands.registerCommand(std::make_shared<SetBlockCommand>(*this));
+    mCommands.registerCommand(std::make_shared<StructureCommand>(*this));
     mCommands.registerCommand(std::make_shared<FillCommand>(*this));
     mCommands.registerCommand(std::make_shared<SummonCommand>(*this));
     mCommands.registerCommand(std::make_shared<ExecuteCommand>(*this));

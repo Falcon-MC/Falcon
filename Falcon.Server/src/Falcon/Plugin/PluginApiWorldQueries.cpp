@@ -9,6 +9,7 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Level/Block/Systems/StructureBlockSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/GameRules.h"
 #include "World/Level/Level.h"
@@ -233,14 +234,41 @@ namespace {
         return (uint32_t) found.size();
     }
 
+    int levelImportStructure(FalconLevel *handle, const char *identifier, const uint8_t *data, uint32_t length,
+                             int saveToWorld) {
+        if (handle == nullptr || identifier == nullptr || !StructureBlockSystem::validName(identifier)
+            || data == nullptr || length == 0 || length > 64u * 1024 * 1024)
+            return 0;
+        Level &target = *level(handle);
+        auto &system = owner().getWorldOf(target).getStructureBlocks();
+        if (system.find(owner(), target, identifier) != nullptr)
+            return 0;
+        auto structure = std::make_shared<McStructure>();
+        if (!McStructure::parse(std::string(reinterpret_cast<const char *>(data), length), *structure))
+            return 0;
+        const auto size = structure->getSize();
+        if (size.x <= 0 || size.x > McStructure::MAX_HORIZONTAL_SIZE || size.z <= 0
+            || size.z > McStructure::MAX_HORIZONTAL_SIZE || size.y <= 0 || size.y > StructureBlockSystem::MAX_HEIGHT)
+            return 0;
+        return system.registry(owner(), target).store(identifier, std::move(structure), saveToWorld != 0) ? 1 : 0;
+    }
+
+    int levelDeleteStructure(FalconLevel *handle, const char *identifier) {
+        if (handle == nullptr || identifier == nullptr || !ScriptStructureRegistry::isValidIdentifier(identifier))
+            return 0;
+        Level &target = *level(handle);
+        auto &system = owner().getWorldOf(target).getStructureBlocks();
+        return system.registry(owner(), target).remove(identifier) ? 1 : 0;
+    }
+
     int levelPlaceStructure(FalconLevel *handle, const char *structure, FalconBlockPos position, uint32_t rotation,
                             FalconMirror mirror, int includeEntities, float integrity) {
-        if (structure == nullptr || !ScriptStructureRegistry::isValidIdentifier(structure) || rotation > 3
+        if (handle == nullptr || structure == nullptr || !ScriptStructureRegistry::isValidIdentifier(structure) || rotation > 3
             || mirror > FALCON_MIRROR_XZ || !(integrity >= 0.0f && integrity <= 1.0f))
             return 0;
 
-        std::shared_ptr<McStructure> found =
-                owner().getScriptEngine().structures().find(ScriptStructureRegistry::normalize(structure));
+        Level &target = *level(handle);
+        auto found = owner().getWorldOf(target).getStructureBlocks().find(owner(), target, structure);
         if (found == nullptr)
             return 0;
 
@@ -250,9 +278,10 @@ namespace {
         options.mEntities = includeEntities != 0;
         options.mIntegrity = integrity;
 
-        Level &target = *level(handle);
         const Vector3i size = found->rotatedSize(options.mRotation);
-        if (position.y < target.getMinY() || position.y + size.y - 1 > target.getMaxY())
+        if (position.y < target.getMinY() || (int64_t) position.y + size.y - 1 > target.getMaxY()
+            || position.x < -30000000 || (int64_t) position.x + size.x - 1 > 30000000
+            || position.z < -30000000 || (int64_t) position.z + size.z - 1 > 30000000)
             return 0;
 
         found->place(owner(), target, Vector3i(position.x, position.y, position.z), options);
@@ -340,14 +369,14 @@ namespace {
             }
         }
 
-        ScriptStructureRegistry &registry = owner().getScriptEngine().structures();
+        auto &system = owner().getWorldOf(target).getStructureBlocks();
         const std::string id = ScriptStructureRegistry::normalize(identifier);
-        if (registry.exists(id))
+        if (system.find(owner(), target, id) != nullptr)
             return 0;
         auto structure = std::make_shared<McStructure>(McStructure::capture(
                 owner(), target, Vector3i(from.x, from.y, from.z), Vector3i(to.x, to.y, to.z), true,
                 includeEntities != 0));
-        return registry.add(id, structure, saveToWorld != 0) ? 1 : 0;
+        return system.registry(owner(), target).store(id, std::move(structure), saveToWorld != 0) ? 1 : 0;
     }
 
     int structureDelete(const char *identifier) {
@@ -451,6 +480,8 @@ void PluginServerApi::fillWorldQueries(FalconServerApi &api) {
     api.levelRaycastEntity = FALCON_API_GUARD(levelRaycastEntity);
     api.levelEntitiesInBox = FALCON_API_GUARD(levelEntitiesInBox);
     api.levelCollisionBoxes = FALCON_API_GUARD(levelCollisionBoxes);
+    api.levelImportStructure = FALCON_API_GUARD(levelImportStructure);
+    api.levelDeleteStructure = FALCON_API_GUARD(levelDeleteStructure);
     api.levelPlaceStructure = FALCON_API_GUARD(levelPlaceStructure);
     api.levelAddTickingArea = FALCON_API_GUARD(levelAddTickingArea);
     api.levelRemoveTickingArea = FALCON_API_GUARD(levelRemoveTickingArea);

@@ -37,6 +37,7 @@ public:
     bool mIncludePlayers = false;
     bool mRemoveBlocks = false;
     bool mKeepStructureVoid = false;
+    bool mWaterlogged = false;
     int64_t mLastTouchedPlayerId = 0;
     bool mShowBoundingBox = true;
     uint8_t mRotation = 0;

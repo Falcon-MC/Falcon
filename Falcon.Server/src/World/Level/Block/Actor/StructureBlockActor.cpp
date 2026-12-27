@@ -58,6 +58,7 @@ void StructureBlockActor::_putFields(Tag &data) const {
     data.putByte("includePlayers", mIncludePlayers ? 1 : 0);
     data.putByte("removeBlocks", mRemoveBlocks ? 1 : 0);
     data.putByte("keepStructureVoid", mKeepStructureVoid ? 1 : 0);
+    data.putByte("waterlogged", mWaterlogged ? 1 : 0);
     data.putLong("lastTouchedPlayerId", mLastTouchedPlayerId);
     // corner blocks never draw their box
     data.putByte("showBoundingBox", mShowBoundingBox && mMode != Mode::Corner ? 1 : 0);
@@ -84,6 +85,7 @@ void StructureBlockActor::loadNbt(const Tag &data, const PacketCodecContext &con
     mIncludePlayers = byteOf(data, "includePlayers") != 0;
     mRemoveBlocks = byteOf(data, "removeBlocks") != 0;
     mKeepStructureVoid = byteOf(data, "keepStructureVoid") != 0;
+    mWaterlogged = byteOf(data, "waterlogged") != 0;
     mLastTouchedPlayerId = longOf(data, "lastTouchedPlayerId");
     mShowBoundingBox = byteOf(data, "showBoundingBox") != 0 && mMode != Mode::Corner;
     mRotation = byteOf(data, "rotation");

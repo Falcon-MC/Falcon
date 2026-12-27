@@ -8,6 +8,7 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/Systems/StructureBlockSystem.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/World.h"
 
 FALCON_REGISTER_BLOCK(StructureBlock, 30);
@@ -49,8 +50,10 @@ void StructureBlock::onRedstonePower(ServerNetworkHandler &owner, Level &level, 
                                      const BlockState &state) const {
     auto &actor = level.getBlockActors().getOrCreate<StructureBlockActor>(position);
     const bool powered = RedstoneSystem::getStrength(level, position) > 0;
-    const bool rising = powered && !actor.mPowered;
+    if (powered == actor.mPowered)
+        return;
+    level.getChunk(position.x >> 4, position.z >> 4).markDirty();
     actor.mPowered = powered;
-    if (rising)
+    if (powered)
         owner.getWorldOf(level).getStructureBlocks().activate(owner, level, actor, actor.mRedstoneSaveMode == 1);
 }
