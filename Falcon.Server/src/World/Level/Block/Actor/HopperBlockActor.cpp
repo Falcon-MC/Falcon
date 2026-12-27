@@ -394,9 +394,12 @@ bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, fl
     // the events fire once the scan is over: a script spawning items would move the list under it
     std::vector<ItemStack> picked;
 
+    // only a successful pickup can change the space left during the scan
+    bool checkCapacity = true;
     for (const std::unique_ptr<ItemActor> &entry: owner.getItemEntities()) {
-        if (isFull(target))
+        if (checkCapacity && isFull(target))
             break;
+        checkCapacity = false;
 
         ItemActor &actor = *entry;
         if (actor.isRemoved() || !actor.isIn(level))
@@ -426,6 +429,7 @@ bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, fl
             actor.setItem(remaining);
 
         pickedUp = true;
+        checkCapacity = true;
     }
 
     // only what moved, a whole stack as much as part of one
