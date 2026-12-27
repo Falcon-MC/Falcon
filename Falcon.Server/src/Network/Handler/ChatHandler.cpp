@@ -7,10 +7,34 @@
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/TextPacket.h"
+#include "Server/Commands/CommandOrigin.h"
 #include "Server/Localization.h"
 #include "Server/MessageChannels.h"
+#include "Server/MuteList.h"
 
-void ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &message) {
+bool ChatHandler::canSend(ServerNetworkHandler &owner, CommandOrigin &sender) {
+    ServerPlayer *author = sender.permissionPlayer();
+    ServerPlayer *speaker = sender.asPlayer();
+    MuteList &list = owner.getMuteList();
+    if (author) {
+        if (const auto *mute = list.find(*author)) {
+            sender.sendMessage(mute->notice(*author));
+            return false;
+        }
+    }
+    // /execute as can give the command a different speaker
+    if (speaker && speaker != author && list.find(*speaker)) {
+        sender.sendTranslation("commands.generic.canceled", {});
+        return false;
+    }
+    return true;
+}
+
+bool ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &message) {
+    if (const auto *mute = owner.getMuteList().find(player)) {
+        player.sendMessage(mute->notice(player));
+        return false;
+    }
     MessageChannels &channels = owner.getChannels();
     const std::string channel = channels.chatOf(player);
     std::vector<ServerPlayer *> audience;
@@ -19,7 +43,7 @@ void ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &playe
             channels.setChat(player, "");
             player.sendMessage(Localization::getInstance().translate(player.getLocale(), "falcon.chat.channelClosed",
                                                                      {channel}));
-            return;
+            return false;
         }
         audience = channels.audience(channel);
     }
@@ -29,7 +53,7 @@ void ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &playe
     before.mChannel = channel;
     owner.getEventBus().before().mChatSend.emit(before);
     if (before.isCancelled())
-        return;
+        return true;
 
     const std::string &finalMessage = before.mMessage;
 
@@ -67,4 +91,5 @@ void ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &playe
     after.mTargets = channel.empty() ? nullptr : &audience;
     after.mChannel = channel;
     owner.getEventBus().after().mChatSend.emit(after);
+    return true;
 }

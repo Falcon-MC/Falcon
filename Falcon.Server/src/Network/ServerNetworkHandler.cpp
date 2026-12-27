@@ -448,7 +448,11 @@ ServerNetworkHandler::State::State(ServerNetworkHandler &owner)
         : mCodecContext(mBlockDefinitions, mItemDefinitions), mPlayerData(ServerPaths::file("players")),
           mOps(ServerPaths::file("ops.txt")), mAllowList(ServerPaths::file("allowlist.json")),
           mBanList(ServerPaths::file("banned-players.json")), mIpBanList(ServerPaths::file("banned-ips.json")),
-          mChannels(owner) {}
+          mMuteList(owner, ServerPaths::file("muted-players.json")), mChannels(owner) {}
+
+MuteList &ServerNetworkHandler::getMuteList() {
+    return mState->mMuteList;
+}
 
 ServerNetworkHandler::ServerNetworkHandler(const std::string &serverName, const std::string &subName, int maxPlayers,
                                            TransportLayer transport)

@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Waktu habis: klien berhenti merespons.
 
 falcon.chat.channelClosed=Kamu tidak bisa lagi mengobrol di %1$s. Pesanmu tidak terkirim dan obrolanmu kembali publik.
 
+falcon.mute.permanent=permanen
+falcon.mute.notice=Kamu tidak dapat mengirim pesan (%1$s).
+falcon.mute.restored=Kamu bisa mengobrol lagi.
+falcon.mute.duration=Durasi tidak valid. Coba 30m, 2h, atau 7d.
+falcon.mute.inactive=%1$s tidak dibisukan.
+falcon.mute.failed=Pengaturan obrolan untuk %1$s tidak dapat disimpan.
+falcon.mute.removed=%1$s bisa mengobrol lagi.
+falcon.mute.added=%1$s dibisukan (%2$s).
+falcon.mute.list=Pemain yang dibisukan (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (puncak %3$s)
 falcon.commands.status.players=Pemain online: %1$s/%2$s
 

@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Időtúllépés: a kliens nem válaszolt.
 
 falcon.chat.channelClosed=Már nem írhatsz ide: %1$s. Az üzeneted nem lett elküldve, és a csevegésed ismét nyilvános.
 
+falcon.mute.permanent=végleges
+falcon.mute.notice=Nem küldhetsz üzenetet (%1$s).
+falcon.mute.restored=Újra írhatsz a csevegésbe.
+falcon.mute.duration=Érvénytelen időtartam. Próbáld így: 30m, 2h vagy 7d.
+falcon.mute.inactive=%1$s nincs elnémítva.
+falcon.mute.failed=%1$s csevegési beállítása nem menthető.
+falcon.mute.removed=%1$s újra írhat a csevegésbe.
+falcon.mute.added=%1$s elnémítva (%2$s).
+falcon.mute.list=Elnémított játékosok (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (csúcs %3$s)
 falcon.commands.status.players=Online játékosok: %1$s/%2$s
 

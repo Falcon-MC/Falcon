@@ -640,6 +640,18 @@ namespace {
                         && chat.message == "hello",
                 "a chat line for the player did not go through the chat event, one line only");
         require(api.playerChat(fixture.playerHandle(), "   ") == 0 && chat.calls == 1, "a blank chat line was said");
+        const std::string speaker = fixture.player->getName();
+        require(api.serverMute(speaker.c_str(), 90, "spam", "Test") && api.serverIsMuted(speaker.c_str()),
+                "the plugin could not mute the player");
+        require(api.playerChat(fixture.playerHandle(), "quiet") == 0 && chat.calls == 1,
+                "the plugin could speak for a muted player");
+        bool listed = false;
+        for (uint32_t index = 0; index < api.serverMuteCount(); ++index)
+            listed = listed || api.serverMutedName(index) == speaker;
+        require(listed && api.serverMutedName(api.serverMuteCount()) == nullptr, "wrong mute list");
+        require(api.serverUnmute(speaker.c_str()) && !api.serverIsMuted(speaker.c_str())
+                        && api.playerChat(fixture.playerHandle(), "back") && chat.calls == 2,
+                "the plugin could not restore chat");
         api.unsubscribe(chatId);
     }
 

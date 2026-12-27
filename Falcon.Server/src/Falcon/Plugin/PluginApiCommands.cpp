@@ -186,8 +186,7 @@ namespace {
         line = line.substr(0, line.find('\n'));
         if (line.find_first_not_of(" \t\r") == std::string::npos)
             return 0;
-        ChatHandler::broadcastChat(owner(), *speaker, line);
-        return 1;
+        return ChatHandler::broadcastChat(owner(), *speaker, line) ? 1 : 0;
     }
 
     bool knownItem(const char *identifier) {

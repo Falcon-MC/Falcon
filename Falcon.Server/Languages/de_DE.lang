@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Zeitüberschreitung: Der Client hat nicht geantwortet
 
 falcon.chat.channelClosed=Du kannst nicht mehr in %1$s schreiben. Deine Nachricht wurde nicht gesendet und dein Chat ist wieder öffentlich.
 
+falcon.mute.permanent=dauerhaft
+falcon.mute.notice=Du bist stummgeschaltet (%1$s).
+falcon.mute.restored=Du kannst wieder chatten.
+falcon.mute.duration=Ungültige Dauer. Probiere 30m, 2h oder 7d.
+falcon.mute.inactive=%1$s ist nicht stummgeschaltet.
+falcon.mute.failed=Die Chateinstellung für %1$s konnte nicht gespeichert werden.
+falcon.mute.removed=%1$s kann wieder chatten.
+falcon.mute.added=%1$s wurde stummgeschaltet (%2$s).
+falcon.mute.list=Stummgeschaltete Spieler (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (Spitze %3$s)
 falcon.commands.status.players=Spieler online: %1$s/%2$s
 

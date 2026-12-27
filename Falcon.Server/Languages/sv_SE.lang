@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Tidsgränsen överskreds: klienten slutade svara.
 
 falcon.chat.channelClosed=Du kan inte längre chatta i %1$s. Ditt meddelande skickades inte och din chatt är offentlig igen.
 
+falcon.mute.permanent=permanent
+falcon.mute.notice=Du kan inte skicka meddelanden (%1$s).
+falcon.mute.restored=Du kan chatta igen.
+falcon.mute.duration=Ogiltig tid. Prova 30m, 2h eller 7d.
+falcon.mute.inactive=%1$s är inte tystad.
+falcon.mute.failed=Det gick inte att spara chattinställningen för %1$s.
+falcon.mute.removed=%1$s kan chatta igen.
+falcon.mute.added=%1$s har tystats (%2$s).
+falcon.mute.list=Tystade spelare (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (topp %3$s)
 falcon.commands.status.players=Spelare online: %1$s/%2$s
 

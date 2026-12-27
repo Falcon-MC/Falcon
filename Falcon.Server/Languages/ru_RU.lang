@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Время ожидания истекло: клие�
 
 falcon.chat.channelClosed=Вы больше не можете писать в %1$s. Сообщение не отправлено, ваш чат снова общий.
 
+falcon.mute.permanent=бессрочно
+falcon.mute.notice=Вы не можете отправлять сообщения (%1$s).
+falcon.mute.restored=Вы снова можете писать в чат.
+falcon.mute.duration=Неверный срок. Пример — 30m, 2h или 7d.
+falcon.mute.inactive=У игрока %1$s нет запрета на чат.
+falcon.mute.failed=Не удалось сохранить настройки чата для %1$s.
+falcon.mute.removed=Игрок %1$s снова может писать в чат.
+falcon.mute.added=Игроку %1$s запрещено писать в чат (%2$s).
+falcon.mute.list=Игроки с запретом на чат (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (пик %3$s)
 falcon.commands.status.players=Игроков в сети: %1$s/%2$s
 

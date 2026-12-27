@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Aikakatkaisu: asiakas lakkasi vastaamasta.
 
 falcon.chat.channelClosed=Et voi enää keskustella kanavalla %1$s. Viestiäsi ei lähetetty, ja keskustelusi on taas julkinen.
 
+falcon.mute.permanent=pysyvä
+falcon.mute.notice=Et voi lähettää viestejä (%1$s).
+falcon.mute.restored=Voit taas kirjoittaa chattiin.
+falcon.mute.duration=Virheellinen kesto. Kokeile 30m, 2h tai 7d.
+falcon.mute.inactive=Pelaajaa %1$s ei ole mykistetty.
+falcon.mute.failed=Pelaajan %1$s chat-asetusta ei voitu tallentaa.
+falcon.mute.removed=Pelaaja %1$s voi taas kirjoittaa chattiin.
+falcon.mute.added=Pelaaja %1$s mykistettiin (%2$s).
+falcon.mute.list=Mykistetyt pelaajat (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (huippu %3$s)
 falcon.commands.status.players=Pelaajia paikalla: %1$s/%2$s
 

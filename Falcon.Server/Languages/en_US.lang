@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Timed out: the client stopped responding.
 
 falcon.chat.channelClosed=You can no longer chat in %1$s. Your message was not sent, and your chat is public again.
 
+falcon.mute.permanent=permanent
+falcon.mute.notice=You are muted (%1$s).
+falcon.mute.restored=You can chat again.
+falcon.mute.duration=Invalid duration. Try 30m, 2h or 7d.
+falcon.mute.inactive=%1$s is not muted.
+falcon.mute.failed=Could not save the mute settings for %1$s.
+falcon.mute.removed=Unmuted %1$s.
+falcon.mute.added=Muted %1$s (%2$s).
+falcon.mute.list=Active mutes (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (peak %3$s)
 falcon.commands.status.players=Players online: %1$s/%2$s
 

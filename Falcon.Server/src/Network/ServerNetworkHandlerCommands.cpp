@@ -36,6 +36,7 @@
 #include "Server/Commands/ListCommand.h"
 #include "Server/Commands/LocateCommand.h"
 #include "Server/Commands/MeCommand.h"
+#include "Server/Commands/MuteCommand.h"
 #include "Server/Commands/MusicCommand.h"
 #include "Server/Commands/OpCommand.h"
 #include "Server/Commands/PardonCommand.h"
@@ -430,6 +431,9 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<AllowListCommand>(*this));
     mCommands.registerCommand(std::make_shared<TeleportCommand>(*this));
     mCommands.registerCommand(std::make_shared<KickCommand>(*this));
+    mCommands.registerCommand(std::make_shared<MuteCommand>(*this));
+    mCommands.registerCommand(std::make_shared<MuteCommand>(*this, true));
+    mCommands.registerCommand(std::make_shared<MuteListCommand>(*this));
     mCommands.registerCommand(std::make_shared<BanCommand>(*this));
     mCommands.registerCommand(std::make_shared<PardonCommand>(*this));
     mCommands.registerCommand(std::make_shared<BanIpCommand>(*this));

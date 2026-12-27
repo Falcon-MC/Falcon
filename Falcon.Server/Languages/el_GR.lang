@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Λήξη χρόνου: ο πελάτης δεν απ�
 
 falcon.chat.channelClosed=Δεν μπορείτε πλέον να γράψετε στο %1$s. Το μήνυμά σας δεν στάλθηκε και η συνομιλία σας είναι ξανά δημόσια.
 
+falcon.mute.permanent=μόνιμα
+falcon.mute.notice=Δεν μπορείς να στείλεις μηνύματα (%1$s).
+falcon.mute.restored=Μπορείς να γράψεις ξανά στη συνομιλία.
+falcon.mute.duration=Μη έγκυρη διάρκεια. Δοκίμασε 30m, 2h ή 7d.
+falcon.mute.inactive=Ο παίκτης %1$s δεν είναι σε σίγαση.
+falcon.mute.failed=Αποτυχία αποθήκευσης των ρυθμίσεων συνομιλίας για %1$s.
+falcon.mute.removed=Άρθηκε η σίγαση για %1$s.
+falcon.mute.added=Ο παίκτης %1$s τέθηκε σε σίγαση (%2$s).
+falcon.mute.list=Παίκτες σε σίγαση (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (μέγιστο %3$s)
 falcon.commands.status.players=Συνδεδεμένοι παίκτες: %1$s/%2$s
 

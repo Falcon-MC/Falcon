@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=タイムアウト: クライアントが応答しな
 
 falcon.chat.channelClosed=%1$s ではチャットできなくなりました。メッセージは送信されず、チャットは全体向けに戻りました。
 
+falcon.mute.permanent=無期限
+falcon.mute.notice=メッセージを送信できません（%1$s）。
+falcon.mute.restored=チャットが再び使えるようになりました。
+falcon.mute.duration=期間が無効です。30m、2h、7d のように指定してください。
+falcon.mute.inactive=%1$s はミュートされていません。
+falcon.mute.failed=%1$s のチャット設定を保存できませんでした。
+falcon.mute.removed=%1$s のミュートを解除しました。
+falcon.mute.added=%1$s をミュートしました（%2$s）。
+falcon.mute.list=ミュート中のプレイヤー（%1$s）
+
 falcon.commands.status.performance=TPS: %1$s、MSPT: %2$s (ピーク %3$s)
 falcon.commands.status.players=オンラインのプレイヤー: %1$s/%2$s
 

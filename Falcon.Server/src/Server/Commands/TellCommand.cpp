@@ -2,6 +2,7 @@
 
 #include "Core/Event/EventBus.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "Network/Handler/ChatHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Localization.h"
 
@@ -43,7 +44,7 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         return false;
     }
 
-    if (!sender.acceptsMessage(message))
+    if (!sender.acceptsMessage(message) || !ChatHandler::canSend(mHandler, sender))
         return false;
 
     ServerPlayer *self = sender.asPlayer();

@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Délai dépassé : le client ne répond plus.
 
 falcon.chat.channelClosed=Vous ne pouvez plus écrire dans %1$s. Votre message n'a pas été envoyé et votre clavardage est de nouveau public.
 
+falcon.mute.permanent=permanent
+falcon.mute.notice=Vous ne pouvez pas envoyer de messages (%1$s).
+falcon.mute.restored=Vous pouvez à nouveau écrire dans le chat.
+falcon.mute.duration=Durée invalide. Essayez 30m, 2h ou 7d.
+falcon.mute.inactive=%1$s peut déjà écrire dans le chat.
+falcon.mute.failed=Impossible d’enregistrer le réglage du chat pour %1$s.
+falcon.mute.removed=%1$s peut à nouveau écrire dans le chat.
+falcon.mute.added=%1$s ne peut plus écrire dans le chat (%2$s).
+falcon.mute.list=Joueurs réduits au silence (%1$s)
+
 falcon.commands.status.performance=TPS : %1$s, MSPT : %2$s (pic %3$s)
 falcon.commands.status.players=Joueurs en ligne : %1$s/%2$s
 

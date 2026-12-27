@@ -70,6 +70,7 @@ class Level;
 class LoginPacket;
 class MessageChannels;
 class MobActor;
+class MuteList;
 class NaturalSpawner;
 class NetherNetInstance;
 class OpList;
@@ -834,6 +835,8 @@ public:
     AllowList &getAllowList() {
         return mAllowList;
     }
+
+    MuteList &getMuteList();
 
     BanList &getBanList() {
         return mBanList;

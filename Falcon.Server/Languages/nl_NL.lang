@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Time-out: de client reageert niet meer.
 
 falcon.chat.channelClosed=Je kunt niet meer chatten in %1$s. Je bericht is niet verzonden en je chat is weer openbaar.
 
+falcon.mute.permanent=permanent
+falcon.mute.notice=Je kunt geen berichten sturen (%1$s).
+falcon.mute.restored=Je kunt weer chatten.
+falcon.mute.duration=Ongeldige duur. Probeer 30m, 2h of 7d.
+falcon.mute.inactive=%1$s is niet gedempt.
+falcon.mute.failed=Kan de chatinstelling voor %1$s niet opslaan.
+falcon.mute.removed=%1$s kan weer chatten.
+falcon.mute.added=%1$s is gedempt (%2$s).
+falcon.mute.list=Gedempte spelers (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (piek %3$s)
 falcon.commands.status.players=Spelers online: %1$s/%2$s
 

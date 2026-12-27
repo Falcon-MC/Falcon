@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Час очікування вичерпано: кл�
 
 falcon.chat.channelClosed=Ви більше не можете писати в %1$s. Повідомлення не надіслано, ваш чат знову загальний.
 
+falcon.mute.permanent=безстроково
+falcon.mute.notice=Ви не можете надсилати повідомлення (%1$s).
+falcon.mute.restored=Ви знову можете писати в чат.
+falcon.mute.duration=Хибна тривалість. Спробуйте 30m, 2h або 7d.
+falcon.mute.inactive=Гравець %1$s вже може писати в чат.
+falcon.mute.failed=Не вдалося зберегти налаштування чату для %1$s.
+falcon.mute.removed=Гравець %1$s знову може писати в чат.
+falcon.mute.added=Гравцю %1$s заборонено писати в чат (%2$s).
+falcon.mute.list=Гравці із забороною чату (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (пік %3$s)
 falcon.commands.status.players=Гравців онлайн: %1$s/%2$s
 

@@ -1,5 +1,6 @@
 #include "Server/Commands/MeCommand.h"
 
+#include "Network/Handler/ChatHandler.h"
 #include "Network/ServerNetworkHandler.h"
 
 MeCommand::MeCommand(ServerNetworkHandler &handler)
@@ -33,7 +34,7 @@ bool MeCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
         return false;
     }
 
-    if (!sender.acceptsMessage(action))
+    if (!sender.acceptsMessage(action) || !ChatHandler::canSend(mHandler, sender))
         return false;
 
     const std::string senderName = sender.getSenderName();

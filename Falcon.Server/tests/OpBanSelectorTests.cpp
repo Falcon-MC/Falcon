@@ -1,9 +1,15 @@
+#include "Core/Event/EventBus.h"
+#include "Network/Handler/ChatHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/BanList.h"
 #include "Server/Commands/BanCommand.h"
+#include "Server/Commands/CommandMap.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/Commands/DeopCommand.h"
 #include "Server/Commands/OpCommand.h"
+#include "Server/Commands/PlayerCommandOrigin.h"
+#include "Server/Commands/ServerCommandOrigin.h"
+#include "Server/MuteList.h"
 #include "Server/OpList.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
@@ -14,6 +20,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -60,6 +67,80 @@ namespace {
         RecordingOrigin origin;
         command.execute(origin, arguments);
         return origin.mLast;
+    }
+
+    void playerMutes(ServerNetworkHandler &owner) {
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        auto join = [&](const std::string &name, int id) -> ServerPlayer & {
+            const NetworkIdentifier network(name, id);
+            auto &player = owner.getPlayers().try_emplace(network, network, id).first->second;
+            player.setName(name);
+            player.setXuid(std::to_string(id));
+            player.moveToLevel(level);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            return player;
+        };
+        ServerPlayer &alex = join("Alex", 100);
+        ServerPlayer &steve = join("Steve", 101);
+        PlayerCommandOrigin speaker(owner, alex, {});
+        PlayerCommandOrigin other(owner, steve, {});
+        ServerCommandOrigin console(&owner);
+        CommandMap &commands = owner.getCommands();
+        MuteList &list = owner.getMuteList();
+        require(!commands.dispatch(speaker, "/mute Steve") && !commands.dispatch(speaker, "/mutelist")
+                        && !commands.dispatch(speaker, "/unmute Alex"),
+                "a player could manage mutes");
+        for (const char *bad: {"0m", "-5s", "20x", "99999999999d", "30", "1.5h"})
+            require(!commands.dispatch(console, std::string("/mute Alex ") + bad), "invalid time accepted");
+        require(list.active().empty(), "a bad duration left a permanent mute");
+
+        require(commands.dispatch(console, "/mute alex 30m chat spam"), "mute failed");
+        const auto *mute = list.find(alex);
+        require(mute && mute->mReason == "chat spam" && mute->mXuid == "100" && mute->mExpiresAt > 0,
+                "the temporary mute lost its reason, account or expiry");
+        require(commands.dispatch(console, "/mutelist"), "could not list mutes");
+        MuteList restored(owner, ServerPaths::file("muted-players.json"));
+        require(restored.find(alex) && restored.find(alex)->mExpiresAt == mute->mExpiresAt,
+                "a restart changed the expiry");
+
+        int sent = 0;
+        auto &chat = owner.getEventBus().before().mChatSend;
+        const auto subscription = chat.subscribe([&](PlayerChatBeforeEvent &) { ++sent; });
+        require(!ChatHandler::broadcastChat(owner, alex, "hello"), "public chat accepted a muted player");
+        for (const char *line: {"/tell Steve hello", "/w Steve hello", "/msg Steve hello", "/me waves"})
+            require(!commands.dispatch(speaker, line), "a muted player could send a message");
+        require(sent == 0, "a muted message reached the chat event");
+        require(commands.dispatch(other, "/tell Alex hello") && sent == 1, "a muted player could not receive a whisper");
+        alex.setName("NewAlex");
+        list.bindAccount(alex);
+        require(list.find(alex) && list.find(alex)->mName == "NewAlex", "changing name removed the mute");
+        require(commands.dispatch(console, "/unmute NewAlex") && commands.dispatch(speaker, "/msg Steve hello")
+                        && commands.dispatch(speaker, "/me waves") && sent == 2,
+                "unmute did not restore chat");
+        chat.unsubscribe(subscription);
+
+        require(commands.dispatch(console, "/mute @a repeated spam") && list.active().size() == 2
+                        && list.find(steve) && list.find(steve)->mExpiresAt == 0,
+                "a selector did not give each player a permanent mute");
+        require(commands.dispatch(console, "/unmute @a") && list.active().empty(), "selector unmute failed");
+        require(commands.dispatch(console, "/mute Offline 7d") && list.find("offline"), "offline mute failed");
+        ServerPlayer &late = join("Offline", 102);
+        list.bindAccount(late);
+        require(list.find(late) && list.find(late)->mXuid == "102", "offline mute did not bind on join");
+        require(commands.dispatch(console, "/unmute Offline"), "offline mute remained after unmute");
+        require(MuteList(owner, ServerPaths::file("muted-players.json")).active().empty(), "unmute was not saved");
+
+        require(list.mute("NewAlex", 0, "spam", "Test") && list.mute("NewAlex", 7200, "new reason", "Test")
+                        && list.active().size() == 1 && list.find(alex) && list.find(alex)->mExpiresAt > 0
+                        && list.find(alex)->mReason == "new reason",
+                "a replacement mute did not replace the duration and reason");
+        require(list.unmute("NewAlex"), "could not remove the replacement mute");
+
+        const std::string path = ServerPaths::file("expired.json");
+        std::ofstream(path) << R"([{"name":"Alex","expiresAt":1},{"name":"Steve","expiresAt":0}])";
+        MuteList expired(owner, path);
+        require(!expired.find("Alex") && expired.find(steve) && expired.active().size() == 1,
+                "expired mutes reappeared after a restart");
     }
 
     // op, deop and ban take a selector as the players it picks, as the game does, never as a name "@a"
@@ -202,6 +283,10 @@ int main() {
             namesGoToTheirAccount(owner);
             deopAdvertisesASelector(owner);
             banSelectorBansEveryone(owner);
+        }
+        {
+            ServerNetworkHandler owner("Player mutes", "", 4);
+            playerMutes(owner);
         }
         namesAreEnoughWithoutOnlineMode();
         std::cout << "op and ban selector checks passed\n";

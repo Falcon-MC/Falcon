@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Tidsavbrudd: klienten sluttet å svare.
 
 falcon.chat.channelClosed=Du kan ikke lenger chatte i %1$s. Meldingen din ble ikke sendt, og chatten din er offentlig igjen.
 
+falcon.mute.permanent=permanent
+falcon.mute.notice=Du kan ikke sende meldinger (%1$s).
+falcon.mute.restored=Du kan chatte igjen.
+falcon.mute.duration=Ugyldig varighet. Prøv 30m, 2h eller 7d.
+falcon.mute.inactive=%1$s har allerede tilgang til chatten.
+falcon.mute.failed=Kunne ikke lagre chatteinnstillingen for %1$s.
+falcon.mute.removed=%1$s kan chatte igjen.
+falcon.mute.added=Chatten er slått av for %1$s (%2$s).
+falcon.mute.list=Spillere med deaktivert chat (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (topp %3$s)
 falcon.commands.status.players=Spillere pålogget: %1$s/%2$s
 

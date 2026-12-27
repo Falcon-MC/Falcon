@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=逾時：用戶端已停止回應。
 
 falcon.chat.channelClosed=你無法再在 %1$s 中聊天。你的訊息未送出，聊天已恢復為公開。
 
+falcon.mute.permanent=永久
+falcon.mute.notice=你已被禁言（%1$s）。
+falcon.mute.restored=你可以重新發言了。
+falcon.mute.duration=時間長度無效。請嘗試 30m、2h 或 7d。
+falcon.mute.inactive=%1$s 未被禁言。
+falcon.mute.failed=無法儲存 %1$s 的禁言設定。
+falcon.mute.removed=已解除 %1$s 的禁言。
+falcon.mute.added=已將 %1$s 禁言（%2$s）。
+falcon.mute.list=已禁言的玩家（%1$s）
+
 falcon.commands.status.performance=TPS：%1$s，MSPT：%2$s（峰值 %3$s）
 falcon.commands.status.players=線上玩家：%1$s/%2$s
 

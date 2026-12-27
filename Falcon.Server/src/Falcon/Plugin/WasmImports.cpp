@@ -659,6 +659,25 @@ namespace {
                 {"server", "server-banned-name", "ii:", [](Call &call) {
                     call.returnOptionalString(1, api().serverBannedName(call.u32(0)));
                 }},
+                {"server", "server-mute", "iiiiiii:i", [](Call &call) {
+                    std::string name, reason, source;
+                    const bool read = call.string(0, name) && call.string(3, reason) && call.string(5, source);
+                    call.resultS32(read && api().serverMute(name.c_str(), call.u32(2), reason.c_str(), source.c_str()));
+                }},
+                {"server", "server-unmute", "ii:i", [](Call &call) {
+                    std::string name;
+                    call.resultS32(call.string(0, name) && api().serverUnmute(name.c_str()));
+                }},
+                {"server", "server-is-muted", "ii:i", [](Call &call) {
+                    std::string name;
+                    call.resultS32(call.string(0, name) && api().serverIsMuted(name.c_str()));
+                }},
+                {"server", "server-mute-count", ":i", [](Call &call) {
+                    call.resultS32((int32_t) api().serverMuteCount());
+                }},
+                {"server", "server-muted-name", "ii:", [](Call &call) {
+                    call.returnOptionalString(1, api().serverMutedName(call.u32(0)));
+                }},
                 {"server", "server-ban-ip", "iiiiii:i", [](Call &call) {
                     std::string target;
                     std::string reason;

@@ -22,6 +22,7 @@
 #include "Server/Commands/CommandMap.h"
 #include "Server/Functions/FunctionManager.h"
 #include "Server/MessageChannels.h"
+#include "Server/MuteList.h"
 #include "Server/OpList.h"
 #include "Server/Profiler.h"
 #include "Server/PropertiesSettings.h"
@@ -138,6 +139,7 @@ struct ServerNetworkHandler::State {
     AllowList mAllowList;
     BanList mBanList;
     BanList mIpBanList;
+    MuteList mMuteList;
     ResourcePackManager mResourcePacks;
     CommandMap mCommands;
     std::unordered_map<NetworkIdentifier, ServerPlayer, NetworkIdentifier::Hasher> mPlayers;

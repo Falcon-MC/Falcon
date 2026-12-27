@@ -6,6 +6,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/AllowList.h"
 #include "Server/BanList.h"
+#include "Server/MuteList.h"
 #include "Server/PropertiesSettings.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
@@ -66,6 +67,27 @@ namespace {
 
     const char *serverBannedName(uint32_t index) {
         return nameAt(owner().getBanList().getNames(), index);
+    }
+
+    int serverMute(const char *name, uint32_t seconds, const char *reason, const char *source) {
+        return hasText(name) && owner().getMuteList().mute(name, seconds, textOf(reason), textOf(source)) ? 1 : 0;
+    }
+
+    int serverUnmute(const char *name) {
+        return hasText(name) && owner().getMuteList().unmute(name) ? 1 : 0;
+    }
+
+    int serverIsMuted(const char *name) {
+        return hasText(name) && owner().getMuteList().find(name) != nullptr ? 1 : 0;
+    }
+
+    uint32_t serverMuteCount() {
+        return (uint32_t) owner().getMuteList().active().size();
+    }
+
+    const char *serverMutedName(uint32_t index) {
+        const auto &entries = owner().getMuteList().active();
+        return index < entries.size() ? hold(entries[index].mName) : nullptr;
     }
 
     int serverBanIp(const char *address, const char *reason, const char *source) {
@@ -202,6 +224,11 @@ void PluginServerApi::fillAdmin(FalconServerApi &api) {
     api.serverIsBanned = FALCON_API_GUARD(serverIsBanned);
     api.serverBanCount = FALCON_API_GUARD(serverBanCount);
     api.serverBannedName = FALCON_API_GUARD(serverBannedName);
+    api.serverMute = FALCON_API_GUARD(serverMute);
+    api.serverUnmute = FALCON_API_GUARD(serverUnmute);
+    api.serverIsMuted = FALCON_API_GUARD(serverIsMuted);
+    api.serverMuteCount = FALCON_API_GUARD(serverMuteCount);
+    api.serverMutedName = FALCON_API_GUARD(serverMutedName);
     api.serverBanIp = FALCON_API_GUARD(serverBanIp);
     api.serverPardonIp = FALCON_API_GUARD(serverPardonIp);
     api.serverIsIpBanned = FALCON_API_GUARD(serverIsIpBanned);

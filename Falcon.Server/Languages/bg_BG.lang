@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Времето за отговор на клиент�
 
 falcon.chat.channelClosed=Вече не можете да пишете в %1$s. Съобщението ви не беше изпратено и чатът ви отново е публичен.
 
+falcon.mute.permanent=безсрочно
+falcon.mute.notice=Не можеш да изпращаш съобщения (%1$s).
+falcon.mute.restored=Отново можеш да пишеш в чата.
+falcon.mute.duration=Невалиден срок. Опитай 30m, 2h или 7d.
+falcon.mute.inactive=Играчът %1$s не е заглушен.
+falcon.mute.failed=Настройките на чата за %1$s не бяха запазени.
+falcon.mute.removed=Играчът %1$s отново може да пише в чата.
+falcon.mute.added=Играчът %1$s е заглушен (%2$s).
+falcon.mute.list=Заглушени играчи (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (пик %3$s)
 falcon.commands.status.players=Играчи онлайн: %1$s/%2$s
 

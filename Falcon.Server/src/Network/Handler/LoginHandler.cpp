@@ -80,6 +80,7 @@
 #include "Server/AllowList.h"
 #include "Server/BanList.h"
 #include "Server/MessageChannels.h"
+#include "Server/MuteList.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Resources/ResourcePackManager.h"
@@ -460,6 +461,7 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
     player.setUuid(pending->mUuid);
     player.setXuid(pending->mXuid);
 
+    owner.getMuteList().bindAccount(player);
     owner.getBanList().bindXuid(player.getName(), player.getXuid());
     const BanEntry *ban = owner.getBanList().find(player.getName(), player.getXuid());
     if (ban == nullptr)

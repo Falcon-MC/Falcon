@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Vypršel časový limit odpovědi klienta.
 
 falcon.chat.channelClosed=V kanálu %1$s už nemůžeš psát. Tvá zpráva nebyla odeslána a tvůj chat je opět veřejný.
 
+falcon.mute.permanent=trvale
+falcon.mute.notice=Nemůžeš posílat zprávy (%1$s).
+falcon.mute.restored=Zase můžeš psát do chatu.
+falcon.mute.duration=Neplatná doba. Zkus 30m, 2h nebo 7d.
+falcon.mute.inactive=Hráč %1$s není ztlumen.
+falcon.mute.failed=Nastavení chatu hráče %1$s nelze uložit.
+falcon.mute.removed=Hráč %1$s zase může psát do chatu.
+falcon.mute.added=Hráč %1$s byl ztlumen (%2$s).
+falcon.mute.list=Ztlumení hráči (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (špička %3$s)
 falcon.commands.status.players=Hráči online: %1$s/%2$s
 

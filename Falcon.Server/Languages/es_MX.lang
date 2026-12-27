@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Tiempo de espera agotado: el cliente dejó de respond
 
 falcon.chat.channelClosed=Ya no puedes escribir en %1$s. Tu mensaje no se envió y tu chat vuelve a ser público.
 
+falcon.mute.permanent=permanente
+falcon.mute.notice=No puedes enviar mensajes (%1$s).
+falcon.mute.restored=Ya puedes volver a chatear.
+falcon.mute.duration=Duración no válida. Prueba con 30m, 2h o 7d.
+falcon.mute.inactive=%1$s no está silenciado.
+falcon.mute.failed=No se pudo guardar la configuración del chat de %1$s.
+falcon.mute.removed=%1$s ya puede chatear.
+falcon.mute.added=Se ha silenciado a %1$s (%2$s).
+falcon.mute.list=Jugadores silenciados (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (máximo %3$s)
 falcon.commands.status.players=Jugadores conectados: %1$s/%2$s
 

@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=Przekroczono limit czasu: klient przestał odpowiada�
 
 falcon.chat.channelClosed=Nie możesz już pisać na kanale %1$s. Twoja wiadomość nie została wysłana, a twój czat jest znów publiczny.
 
+falcon.mute.permanent=na stałe
+falcon.mute.notice=Nie możesz wysyłać wiadomości (%1$s).
+falcon.mute.restored=Możesz znów pisać na czacie.
+falcon.mute.duration=Nieprawidłowy czas. Spróbuj 30m, 2h lub 7d.
+falcon.mute.inactive=Gracz %1$s nie jest wyciszony.
+falcon.mute.failed=Nie udało się zapisać ustawień czatu gracza %1$s.
+falcon.mute.removed=Gracz %1$s znów może pisać na czacie.
+falcon.mute.added=Wyciszono gracza %1$s (%2$s).
+falcon.mute.list=Wyciszeni gracze (%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s (szczyt %3$s)
 falcon.commands.status.players=Gracze online: %1$s/%2$s
 

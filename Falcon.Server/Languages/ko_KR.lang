@@ -46,6 +46,16 @@ falcon.disconnect.timedOut=시간 초과: 클라이언트가 응답하지 않습
 
 falcon.chat.channelClosed=더 이상 %1$s에서 채팅할 수 없습니다. 메시지가 전송되지 않았으며 채팅이 다시 전체 공개로 바뀌었습니다.
 
+falcon.mute.permanent=영구
+falcon.mute.notice=메시지를 보낼 수 없습니다(%1$s).
+falcon.mute.restored=다시 채팅할 수 있습니다.
+falcon.mute.duration=기간이 잘못되었습니다. 30m, 2h 또는 7d를 사용하세요.
+falcon.mute.inactive=%1$s 님은 채팅이 차단되지 않았습니다.
+falcon.mute.failed=%1$s 님의 채팅 설정을 저장하지 못했습니다.
+falcon.mute.removed=%1$s 님의 채팅 차단을 해제했습니다.
+falcon.mute.added=%1$s 님의 채팅을 차단했습니다(%2$s).
+falcon.mute.list=채팅이 차단된 플레이어(%1$s)
+
 falcon.commands.status.performance=TPS: %1$s, MSPT: %2$s(최대 %3$s)
 falcon.commands.status.players=접속 중인 플레이어: %1$s/%2$s
 
