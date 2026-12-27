@@ -72,11 +72,24 @@ namespace {
     }
 
     void writeSpawnData(BinaryStream &stream, const Tag &blockActor) {
-        Tag spawnData = blockActor;
-        spawnData.remove("Items");
-        spawnData.remove("LootTable");
-        spawnData.remove("LootTableSeed");
-        NbtIo::writeTag(stream, spawnData, NbtVariant::Network);
+        const auto &keys = blockActor.getKeys();
+        const auto &values = blockActor.getValues();
+        stream.putByte((unsigned char) Tag::Type::Compound);
+        stream.putUnsignedVarInt(0);
+        // match remove() on the root only, without copying stored inventories
+        bool items = false, lootTable = false, lootTableSeed = false;
+        for (size_t i = 0; i < keys.size(); ++i) {
+            const std::string &key = keys[i];
+            if ((key == "Items" && !std::exchange(items, true))
+                || (key == "LootTable" && !std::exchange(lootTable, true))
+                || (key == "LootTableSeed" && !std::exchange(lootTableSeed, true)))
+                continue;
+
+            stream.putByte((unsigned char) values[i].getType());
+            stream.putString(key);
+            NbtIo::writeValue(stream, values[i], NbtVariant::Network, NbtIo::MAX_DEPTH - 1);
+        }
+        stream.putByte((unsigned char) Tag::Type::End);
     }
 }
 
