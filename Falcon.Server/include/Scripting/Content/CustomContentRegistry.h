@@ -14,6 +14,7 @@
 #include <vector>
 
 class BehaviorPackManager;
+class BlockState;
 class ItemDefinitionRegistry;
 class BlockDefinitionRegistry;
 namespace json {
@@ -45,6 +46,7 @@ struct CustomDiggerSpeed {
     std::string mBlock;
     std::string mTags;
     int32_t mSpeed = 0;
+    Tag mStates = Tag::ofCompound();
 };
 
 struct CustomItemDefinition {
@@ -140,8 +142,6 @@ struct CustomItemDefinition {
     std::vector<CustomComponentUse> mCustomComponents;
     bool mHasDigger = false;
     bool mDiggerUseEfficiency = false;
-    int32_t mDiggerToolSpeed = 0;
-    std::unordered_map<std::string, int32_t> mDiggerBlockSpeeds;
     std::vector<CustomDiggerSpeed> mDiggerSpeeds;
     std::vector<CustomRepairEntry> mRepairItems;
     int32_t mNetworkId = 0;
@@ -181,20 +181,26 @@ struct CustomBlockTransformation {
     float mRotationPivot[3] = {0.0f, 0.0f, 0.0f};
 };
 
-// what the server itself reads of a block's look, which a permutation may change
+// an item_specific_speeds entry of minecraft:destructible_by_mining: the hardness the client uses while the player
+// holds a matching item, by name or tag expression
+struct CustomBlockItemSpeed {
+    std::string mItemName;
+    std::string mItemTag;
+    float mDestroySpeed = 0.0f;
+    std::string mTagExpression = {};
+};
+
+// what the server itself reads of a block, which a permutation may change
 struct CustomBlockTraits {
     CustomBlockBox mCollision;
     CustomBlockTransformation mTransformation;
     int32_t mLightEmission = 0;
     int32_t mLightDampening = 15;
-};
+    float mDestroyTime = 0.5f;
+    bool mHasDestroyTime = false;
+    std::vector<CustomBlockItemSpeed> mItemSpeeds;
 
-// an item_specific_speeds entry of minecraft:destructible_by_mining: the hardness the client uses while the player
-// holds a matching item, the item named or found by one item tag
-struct CustomBlockItemSpeed {
-    std::string mItemName;
-    std::string mItemTag;
-    float mDestroySpeed = 0.0f;
+    float hardnessFor(const std::string &heldItem) const;
 };
 
 // a minecraft:material_instances entry: "*", a face, or a name the geometry's faces ask for
@@ -216,9 +222,6 @@ struct CustomBlockDefinition : CustomBlockTraits {
         return found == mStateTraits.end() ? *this : found->second;
     }
 
-    // as the client counts it; an empty identifier for an empty hand
-    float hardnessFor(const std::string &heldItem) const;
-
     std::string mIdentifier;
     std::string mDisplayName;
     // the texture of every face while there is no material
@@ -231,13 +234,10 @@ struct CustomBlockDefinition : CustomBlockTraits {
     std::string mCreativeGroup;
     int32_t mNetworkHash = 0;
     int32_t mVanillaBlockId = 0;
-    float mDestroyTime = 0.5f;
     float mExplosionResistance = 1.0f;
     float mFriction = 0.6f;
-    bool mHasDestroyTime = false;
     bool mHasExplosionResistance = false;
     bool mHasFriction = false;
-    std::vector<CustomBlockItemSpeed> mItemSpeeds;
     CustomBlockBox mSelection;
     // format 1.26.70 or later under the Voxel Shapes experiment: minecraft:collision_box may name a voxel shape
     bool mVoxelShapeCollision = false;
@@ -357,8 +357,7 @@ public:
 
     const CustomItemDefinition *findItem(const std::string &identifier) const;
 
-    int32_t getDiggerSpeed(const std::string &itemId, const std::string &blockName, bool blockNeedsStandardTool,
-                           bool &useEfficiency) const;
+    int32_t getDiggerSpeed(const std::string &itemId, const BlockState &block, bool &useEfficiency) const;
 
     bool isCustomBlock(const std::string &identifier) const;
 

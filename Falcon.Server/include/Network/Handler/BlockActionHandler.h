@@ -94,7 +94,7 @@ public:
                                              const BlockState &brokenState, const ItemStack &tool);
 
     // the tool is right for the block, or the block needs none
-    static bool canHarvest(const BlockData &block, const ItemStack &tool);
+    static bool canHarvest(const BlockData &block, const ItemStack &tool, const BlockState &state);
 
     static void startBreakingBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                                    int32_t face);

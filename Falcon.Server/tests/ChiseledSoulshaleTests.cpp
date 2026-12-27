@@ -68,11 +68,11 @@ namespace {
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
         level.getChunk(0, 0);
 
+        const BlockState state = VanillaBlocks::fromIdentifier(BlockNames::CHISELED_SOULSHALE)->toBlockState();
         const BlockData *data = BlockDataTable::find(BlockNames::CHISELED_SOULSHALE);
-        require(data != nullptr && BlockActionHandler::canHarvest(*data, ItemStack::air()),
+        require(data != nullptr && BlockActionHandler::canHarvest(*data, ItemStack::air(), state),
                 "chiseled soulshale still needs a pickaxe");
 
-        const BlockState state = VanillaBlocks::fromIdentifier(BlockNames::CHISELED_SOULSHALE)->toBlockState();
         level.setBlockState(AT.x, AT.y, AT.z, state);
         const std::vector<ItemStack> drops = BlockActionHandler::blockDrops(owner, &level, AT, state,
                                                                             ItemStack::air());

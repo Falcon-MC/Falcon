@@ -153,7 +153,7 @@ std::vector<ItemStack> LootItems::roll(ServerNetworkHandler &owner, const LootTa
 bool LootItems::blockLoot(ServerNetworkHandler &owner, Level *level, const Vector3i &position, const BlockState &state,
                           const ItemStack &tool, std::vector<ItemStack> &items) {
     const BlockData *data = BlockDataTable::find(state.mName.c_str());
-    if (data != nullptr && !BlockActionHandler::canHarvest(*data, tool))
+    if (data != nullptr && !BlockActionHandler::canHarvest(*data, tool, state))
         return false;
     for (ItemStack &stack: BlockActionHandler::blockDrops(owner, level, position, state, tool)) {
         if (!stack.isAir() && stack.mCount > 0)

@@ -1490,6 +1490,7 @@ system.beforeEvents.startup.subscribe((event) => {
         "use_efficiency": true,
         "destroy_speeds": [
           { "block": "cobblestone", "speed": 9 },
+          { "block": { "name": "test:stateful", "states": { "test:lit": true, "test:level": 1 } }, "speed": 12 },
           { "block": { "tags": "q.any_tag('stone', 'metal')" }, "speed": 6 }
         ]
       }
@@ -1698,6 +1699,13 @@ system.beforeEvents.startup.subscribe((event) => {
                           "glass": { "texture": "lit_glass", "isotropic": true }, "up": "glass" },
                         "minecraft:collision_box": { "origin": [-8, 0, -8], "size": [16, 16, 8] },
                         "minecraft:transformation": { "rotation": [0, 90, 0], "translation": [0, 0.5, 0] },
+                        "minecraft:destructible_by_mining": {
+                          "base_time_to_destroy": 3,
+                          "item_specific_speeds": [
+                            { "item": { "tags": "q.any_tag('test:unused', 'minecraft:is_shovel')" }, "destroy_speed": 1 },
+                            { "item": "iron_shovel", "destroy_speed": 2 }
+                          ]
+                        },
                         "minecraft:light_emission": 7, "minecraft:light_dampening": 3 } }
     ]
   }
@@ -2138,6 +2146,14 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             require(permutations != nullptr && permutations->getList().size() == 1, "permutations not sent");
             const Tag &first = permutations->getList().front();
             const Tag *components = first.get("components");
+            const Tag *mining = components == nullptr ? nullptr : components->get("minecraft:destructible_by_mining");
+            const Tag *speeds = mining == nullptr ? nullptr : mining->get("item_specific_speeds");
+            require(speeds != nullptr && speeds->getList().size() == 2, "missing mining rules on a permutation");
+            const Tag *query = speeds->getList().front().get("item");
+            require(query != nullptr && query->getString("Tags") == "q.any_tag('test:unused', 'minecraft:is_shovel')"
+                            && query->getShort("MolangVersion") == 12
+                            && speeds->getList().back().get("item")->getString("Name") == "minecraft:iron_shovel",
+                    "the client received different item filters");
             require(components != nullptr && components->get("test:lit_hook") == nullptr,
                     "a custom component reached the client");
             const Tag *geometry = components->get("minecraft:geometry");
@@ -2208,7 +2224,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             const Tag *digger = components->get("minecraft:digger");
             const Tag *destroySpeeds = digger == nullptr ? nullptr : digger->get("destroy_speeds");
             require(destroySpeeds != nullptr && digger->getByte("use_efficiency") == 1
-                            && destroySpeeds->getList().size() == 2,
+                            && destroySpeeds->getList().size() == 3,
                     "the digger component was not sent");
             const Tag &named = destroySpeeds->getList().front();
             const Tag &tagged = destroySpeeds->getList().back();
@@ -2217,6 +2233,23 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && tagged.get("block")->getString("tags") == "q.any_tag('stone', 'metal')"
                             && tagged.getInt("speed") == 6,
                     "the digger speeds were sent wrong");
+            const Tag *states = destroySpeeds->getList()[1].get("block")->get("states");
+            require(states != nullptr && states->getByte("test:lit") == 1 && states->getInt("test:level") == 1,
+                    "the digger lost the block state filter");
+            const auto &registry = CustomContentRegistry::getInstance();
+            const CustomBlockDefinition *lamp = registry.findBlock("test:stateful");
+            const BlockState lit("test:stateful", *states);
+            Tag off = *states;
+            off.putBool("test:lit", false);
+            const BlockState unlit("test:stateful", off);
+            bool efficiency = false;
+            require(registry.getDiggerSpeed("test:pick", lit, efficiency) == 12 && efficiency
+                            && registry.getDiggerSpeed("test:pick", unlit, efficiency) == 0 && !efficiency,
+                    "the digger ignored the block state filter");
+            require(lamp != nullptr && lamp->traitsOf(lit.getHash()).hardnessFor("minecraft:iron_shovel") == 1.0f
+                            && lamp->traitsOf(lit.getHash()).hardnessFor("minecraft:iron_pickaxe") == 3.0f
+                            && lamp->traitsOf(unlit.getHash()).hardnessFor("minecraft:iron_shovel") == 0.0f,
+                    "mining did not use the first matching item rule on the active permutation");
             require(ItemEnchantments::getItemTargets("test:pick") == EnchantmentTargets::PICKAXE
                             && EnchantmentHelper::getEnchantability("test:pick") == 14,
                     "the enchantable item has no enchantment slot on the server");

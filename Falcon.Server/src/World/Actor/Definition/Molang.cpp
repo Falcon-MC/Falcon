@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <numbers>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -396,6 +397,14 @@ namespace {
 
             if (query == "block_state")
                 return _blockState(argument);
+            if (mContext.mHasTag && (query == "any_tag" || query == "all_tags")) {
+                const bool all = query == "all_tags";
+                for (const MolangValue &tag: arguments) {
+                    if ((tag.mIsString && mContext.mHasTag(tag.mString)) != all)
+                        return MolangValue::ofNumber(!all);
+                }
+                return MolangValue::ofNumber(all && !arguments.empty());
+            }
             if (mActor == nullptr)
                 return MolangValue::ofNumber(0.0);
 
@@ -545,6 +554,12 @@ MolangValue Molang::evaluate(const std::string &expression, const Actor &actor) 
 MolangValue Molang::evaluate(const std::string &expression, const Actor &actor, const MolangContext &context) {
     Parser parser(expression, &actor, context);
     return parser.parse();
+}
+
+bool Molang::matchesTags(const std::string &expression, std::function<bool(const std::string &)> hasTag) {
+    MolangContext context;
+    context.mHasTag = std::move(hasTag);
+    return Parser(expression, nullptr, context).parse().isTrue();
 }
 
 MolangValue Molang::evaluateForBlock(const std::string &expression, const Tag &states) {

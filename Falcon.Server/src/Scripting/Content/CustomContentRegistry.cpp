@@ -18,6 +18,8 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/Molang.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
+#include "World/Level/Block/BlockState.h"
+#include "World/Level/Block/BlockTags.h"
 #include "World/Level/Block/NoteBlock.h"
 #include "World/Level/Block/VoxelShapeRegistry.h"
 
@@ -178,7 +180,7 @@ namespace {
         readVec3(value->get("size"), box.mSize);
     }
 
-    // an item_specific_speeds item: a name, {"name": ...}, or {"tags": "q.any_tag('one:tag')"} with a single tag
+    // keep the compact ItemTag descriptor for a single tag
     bool readItemSpeedItem(const json::Value *item, CustomBlockItemSpeed &speed) {
         if (item == nullptr)
             return false;
@@ -193,13 +195,14 @@ namespace {
             return !speed.mItemName.empty();
         }
         const json::Value *tags = item->get("tags");
-        if (tags == nullptr || tags->mType != json::Value::Type::String)
+        if (tags == nullptr || !tags->isString() || tags->mString.empty())
             return false;
         static const std::regex SINGLE_TAG(R"(^\s*(?:q|query)\.any_tag\(\s*'([^']+)'\s*\)\s*$)");
         std::smatch match;
-        if (!std::regex_match(tags->mString, match, SINGLE_TAG))
-            return false;
-        speed.mItemTag = match[1].str();
+        if (std::regex_match(tags->mString, match, SINGLE_TAG))
+            speed.mItemTag = match[1].str();
+        else
+            speed.mTagExpression = tags->mString;
         return true;
     }
 
@@ -219,7 +222,36 @@ namespace {
         return transformation;
     }
 
-    void applyBlockTraits(const json::Value &components, bool voxelShapes, CustomBlockTraits &traits) {
+    void applyBlockTraits(const json::Value &components, const std::string &identifier, bool voxelShapes,
+                          CustomBlockTraits &traits) {
+        const json::Value *destructible = components.get("minecraft:destructible_by_mining");
+        if (destructible != nullptr && destructible->isObject()) {
+            // seconds_to_destroy is the name before format 1.26.70
+            const json::Value *time = destructible->get("base_time_to_destroy");
+            if (time == nullptr)
+                time = destructible->get("seconds_to_destroy");
+            if (time != nullptr) {
+                traits.mDestroyTime = (float) time->number(0.5);
+                traits.mHasDestroyTime = true;
+            }
+            const json::Value *speeds = destructible->get("item_specific_speeds");
+            if (speeds != nullptr && speeds->mType == json::Value::Type::Array) {
+                traits.mItemSpeeds.clear();
+                for (const auto &entry: speeds->mArray) {
+                    CustomBlockItemSpeed speed;
+                    if (entry == nullptr || !entry->isObject() || !readItemSpeedItem(entry->get("item"), speed)) {
+                        LOG_ERROR(LogAreaID::Script,
+                                  "Skipping item_specific_speeds entry of %s without an item name or tags",
+                                  identifier.c_str());
+                        continue;
+                    }
+                    if (const json::Value *destroySpeed = entry->get("destroy_speed"); destroySpeed != nullptr)
+                        speed.mDestroySpeed = (float) destroySpeed->number(0.0);
+                    traits.mItemSpeeds.push_back(std::move(speed));
+                }
+            }
+        }
+
         parseBox(components.get("minecraft:collision_box"), traits.mCollision, voxelShapes);
 
         const json::Value *transformation = components.get("minecraft:transformation");
@@ -236,7 +268,8 @@ namespace {
     }
 
     bool changesTraits(const json::Value &components) {
-        return components.get("minecraft:collision_box") != nullptr
+        return components.get("minecraft:destructible_by_mining") != nullptr
+               || components.get("minecraft:collision_box") != nullptr
                || components.get("minecraft:transformation") != nullptr
                || components.get("minecraft:light_emission") != nullptr
                || components.get("minecraft:light_dampening") != nullptr;
@@ -258,7 +291,7 @@ namespace {
             CustomBlockTraits traits = block;
             for (const auto &[condition, components]: changes) {
                 if (Molang::evaluateForBlock(condition, states).isTrue())
-                    applyBlockTraits(*components, block.mVoxelShapeCollision, traits);
+                    applyBlockTraits(*components, block.mIdentifier, block.mVoxelShapeCollision, traits);
             }
             block.mStateTraits.emplace(BlockStateHasher::hash(block.mIdentifier, states), std::move(traits));
         }
@@ -302,42 +335,13 @@ namespace {
 
     // the components the client draws and collides with; the block's own, then each permutation's over them
     void applyBlockComponents(const json::Value &components, CustomBlockDefinition &definition) {
-        const json::Value *destructible = components.get("minecraft:destructible_by_mining");
-        if (destructible != nullptr && destructible->isObject()) {
-            // seconds_to_destroy is the name before format 1.26.70
-            const json::Value *time = destructible->get("base_time_to_destroy");
-            if (time == nullptr)
-                time = destructible->get("seconds_to_destroy");
-            if (time != nullptr) {
-                definition.mDestroyTime = (float) time->number(0.5);
-                definition.mHasDestroyTime = true;
-            }
-            const json::Value *speeds = destructible->get("item_specific_speeds");
-            if (speeds != nullptr && speeds->mType == json::Value::Type::Array) {
-                definition.mItemSpeeds.clear();
-                for (const auto &entry: speeds->mArray) {
-                    CustomBlockItemSpeed speed;
-                    if (entry == nullptr || !entry->isObject() || !readItemSpeedItem(entry->get("item"), speed)) {
-                        LOG_ERROR(LogAreaID::Script,
-                                  "An item_specific_speeds entry of \"%s\" needs an item name, or tags with a single "
-                                  "q.any_tag, the entry is skipped",
-                                  definition.mIdentifier.c_str());
-                        continue;
-                    }
-                    if (const json::Value *destroySpeed = entry->get("destroy_speed"); destroySpeed != nullptr)
-                        speed.mDestroySpeed = (float) destroySpeed->number(0.0);
-                    definition.mItemSpeeds.push_back(std::move(speed));
-                }
-            }
-        }
-
         const json::Value *explosion = components.get("minecraft:destructible_by_explosion");
         if (explosion != nullptr && explosion->isObject() && explosion->get("explosion_resistance") != nullptr) {
             definition.mExplosionResistance = (float) explosion->get("explosion_resistance")->number(1.0);
             definition.mHasExplosionResistance = true;
         }
 
-        applyBlockTraits(components, definition.mVoxelShapeCollision, definition);
+        applyBlockTraits(components, definition.mIdentifier, definition.mVoxelShapeCollision, definition);
 
         const json::Value *friction = components.get("minecraft:friction");
         if (friction != nullptr) {
@@ -556,38 +560,43 @@ const CustomItemDefinition *CustomContentRegistry::findItem(const std::string &i
     return nullptr;
 }
 
-float CustomBlockDefinition::hardnessFor(const std::string &heldItem) const {
+float CustomBlockTraits::hardnessFor(const std::string &heldItem) const {
     if (!heldItem.empty()) {
-        const std::vector<std::string> &tags = CraftingRecipeTable::getItemTags(heldItem);
+        const auto hasTag = [&](const std::string &tag) {
+            const auto &tags = CraftingRecipeTable::getItemTags(heldItem);
+            return std::find(tags.begin(), tags.end(), tag) != tags.end();
+        };
         for (const CustomBlockItemSpeed &speed: mItemSpeeds) {
-            if (speed.mItemTag.empty() ? qualify(speed.mItemName) == heldItem
-                                       : std::find(tags.begin(), tags.end(), speed.mItemTag) != tags.end())
+            if ((!speed.mItemName.empty() && qualify(speed.mItemName) == heldItem)
+                || (!speed.mItemTag.empty() && hasTag(speed.mItemTag))
+                || (!speed.mTagExpression.empty() && Molang::matchesTags(speed.mTagExpression, hasTag)))
                 return speed.mDestroySpeed;
         }
     }
-    // the value sent to the client for a block that declares none
     return mHasDestroyTime ? mDestroyTime : 0.0f;
 }
 
-int32_t CustomContentRegistry::getDiggerSpeed(const std::string &itemId, const std::string &blockName,
-                                              bool blockNeedsStandardTool, bool &useEfficiency) const {
-    for (const CustomItemDefinition &item: mItems) {
-        if (item.mIdentifier != itemId)
-            continue;
-
-        if (!item.mHasDigger)
-            return 0;
-
-        useEfficiency = item.mDiggerUseEfficiency;
-
-        const auto it = item.mDiggerBlockSpeeds.find(blockName);
-        if (it != item.mDiggerBlockSpeeds.end())
-            return it->second;
-
-        if (blockNeedsStandardTool)
-            return item.mDiggerToolSpeed;
-
+int32_t CustomContentRegistry::getDiggerSpeed(const std::string &itemId, const BlockState &block,
+                                              bool &useEfficiency) const {
+    useEfficiency = false;
+    const CustomItemDefinition *item = findItem(itemId);
+    if (item == nullptr || !item->mHasDigger)
         return 0;
+
+    const auto hasTag = [&](const std::string &tag) { return BlockTags::has(block, tag); };
+    for (const CustomDiggerSpeed &speed: item->mDiggerSpeeds) {
+        if (!speed.mBlock.empty() && speed.mBlock != block.mName)
+            continue;
+        if (!speed.mTags.empty() && !Molang::matchesTags(speed.mTags, hasTag))
+            continue;
+        const auto &keys = speed.mStates.getKeys();
+        if (!std::all_of(keys.begin(), keys.end(), [&](const std::string &key) {
+                const Tag *actual = block.mStates.get(key);
+                return actual != nullptr && *actual == *speed.mStates.get(key);
+            }))
+            continue;
+        useEfficiency = item->mDiggerUseEfficiency;
+        return speed.mSpeed;
     }
     return 0;
 }
@@ -1320,18 +1329,33 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
                 if (block == nullptr)
                     continue;
 
-                if (block->isString()) {
-                    definition.mDiggerBlockSpeeds[qualify(block->string())] = speed;
-                    definition.mDiggerSpeeds.push_back({qualify(block->string()), std::string(), speed});
-                } else if (block->isObject()) {
-                    if (speed > definition.mDiggerToolSpeed)
-                        definition.mDiggerToolSpeed = speed;
+                CustomDiggerSpeed rule;
+                rule.mSpeed = speed;
+                const json::Value *name = block->isString() ? block : block->get("name");
+                const json::Value *tags = block->get("tags");
+                if (name != nullptr && !name->string().empty())
+                    rule.mBlock = qualify(name->string());
+                if (tags != nullptr)
+                    rule.mTags = tags->string();
+                if (rule.mBlock.empty() && rule.mTags.empty())
+                    continue;
 
-                    const json::Value *name = block->get("name");
-                    const json::Value *tags = block->get("tags");
-                    definition.mDiggerSpeeds.push_back({name != nullptr ? qualify(name->string()) : std::string(),
-                                                        tags != nullptr ? tags->string() : std::string(), speed});
+                if (const json::Value *states = block->get("states"); states != nullptr) {
+                    if (!states->isObject())
+                        continue;
+                    for (const auto &key: states->mKeys) {
+                        const json::Value *value = states->get(key);
+                        if (value->isString())
+                            rule.mStates.putString(key, value->mString);
+                        else if (value->isNumber())
+                            rule.mStates.putInt(key, value->integer(0));
+                        else if (value->mType == json::Value::Type::Boolean)
+                            rule.mStates.putBool(key, value->mBoolean);
+                    }
+                    if (rule.mStates.getKeys().size() != states->mKeys.size())
+                        continue;
                 }
+                definition.mDiggerSpeeds.push_back(std::move(rule));
             }
         }
     }
@@ -1573,7 +1597,7 @@ Tag CustomContentRegistry::_buildItemComponentData(const CustomItemDefinition &i
         for (const CustomDiggerSpeed &speed: item.mDiggerSpeeds) {
             Tag block = Tag::ofCompound();
             block.putString("name", speed.mBlock);
-            block.put("states", Tag::ofCompound());
+            block.put("states", speed.mStates);
             block.putString("tags", speed.mTags);
 
             Tag entry = Tag::ofCompound();
@@ -2095,10 +2119,14 @@ namespace {
             Tag speeds = Tag::ofList(Tag::Type::Compound);
             for (const CustomBlockItemSpeed &speed: block.mItemSpeeds) {
                 Tag item = Tag::ofCompound();
-                if (speed.mItemTag.empty())
-                    item.putString("Name", speed.mItemName);
-                else
+                if (!speed.mTagExpression.empty()) {
+                    item.putString("Tags", speed.mTagExpression);
+                    item.putShort("MolangVersion", MOLANG_VERSION_LATEST);
+                } else if (!speed.mItemTag.empty()) {
                     item.putString("ItemTag", speed.mItemTag);
+                } else {
+                    item.putString("Name", qualify(speed.mItemName));
+                }
                 Tag entry = Tag::ofCompound();
                 entry.put("item", item);
                 entry.putFloat("destroy_speed", speed.mDestroySpeed);

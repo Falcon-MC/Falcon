@@ -6,6 +6,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 
@@ -126,6 +127,39 @@ namespace {
         player.getInventory().setItemInHand(ItemStack::air());
     }
 
+    void checkPackTool(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
+        CustomItemDefinition pick;
+        pick.mIdentifier = "test:pick";
+        pick.mHasDigger = true;
+        pick.mDiggerSpeeds.push_back({"minecraft:stone", "", 20});
+        pick.mDiggerSpeeds.push_back({"", "q.all_tags('stone', 'minecraft:is_pickaxe_item_destructible')", 6});
+        require(CustomContentRegistry::getInstance().registerItem(pick, owner.getItemDefinitions()) != nullptr,
+                "The pack tool was not registered");
+        ItemStack held = ItemStack::air();
+        held.mDefinition = owner.getItemDefinitions().getDefinition(pick.mIdentifier);
+        held.mCount = 1;
+        player.getInventory().setItemInHand(held);
+        player.setOnGround(true);
+
+        const auto check = [&](const char *name, bool harvest, double speed) {
+            const BlockState state(name);
+            const BlockData *data = BlockDataTable::find(name);
+            require(data != nullptr && BlockActionHandler::canHarvest(*data, held, state) == harvest,
+                    "The pack tool gave the wrong harvest result");
+            owner.getLevelFor(player).setBlockState(block.x, block.y, block.z, state);
+            BlockActionHandler::startBreakingBlock(owner, player, block, 0);
+            const double progress = speed / data->mHardness / (harvest ? 30.0 : 100.0);
+            require(player.isBreakingBlock() && std::abs(player.getBreakSpeed() - progress) < 1e-6,
+                    "The pack tool gave the wrong break progress");
+            player.stopBreakingBlock();
+        };
+        check("minecraft:stone", true, 20.0);
+        check("minecraft:cobblestone", true, 6.0);
+        check("minecraft:obsidian", false, 1.0);
+        check("minecraft:dirt", true, 1.0);
+        player.getInventory().setItemInHand(ItemStack::air());
+    }
+
     void checkMiningEffects(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
         owner.getLevelFor(player).setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
         player.setOnGround(true);
@@ -230,6 +264,7 @@ namespace {
 
         checkFinishState(owner, player, block);
         checkPackBlock(owner, player, block);
+        checkPackTool(owner, player, block);
         checkMiningEffects(owner, player, block);
     }
 }
