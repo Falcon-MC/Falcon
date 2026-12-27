@@ -1,5 +1,7 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/InventoryTransactionPacket.h"
 #include "Protocol/Types/ItemStack.h"
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
@@ -343,6 +345,48 @@ namespace {
         arena.take(wall);
         require(arena.at(placed).mName == "minecraft:oak_hanging_sign", "a hanging sign fell from its bracket");
     }
+
+    void heldPlacement(Arena &arena) {
+        ServerPlayer &player = *arena.mPlayer;
+        auto &inventory = player.getInventory();
+        player.setPosition(Vector3f(36.5f, 100.0f, 4.5f));
+        player.setRotation(Vector3f(0, 0, 0));
+        inventory.setItemInHand(arena.mOwner.createItemStack("minecraft:oak_planks", 4));
+        arena.set(Vector3i(36, 99, 8), arena.block("minecraft:stone"));
+
+        InventoryTransactionPacket packet;
+        packet.mTransactionType = InventoryTransactionType::ItemUse;
+        packet.mBlockFace = FACE_UP;
+        packet.mHotbarSlot = inventory.getSelectedSlot();
+        packet.mPlayerPosition = player.getEyePosition();
+        packet.mClickPosition = Vector3f(0.5f, 1.0f, 0.5f);
+        auto send = [&](int32_t y, ItemUseTriggerType trigger, ItemUsePredictedResult prediction) {
+            packet.mBlockPosition = Vector3i(36, y, 8);
+            packet.mItemInHand = inventory.getItemInHand();
+            packet.mTriggerType = trigger;
+            packet.mClientInteractPrediction = prediction;
+            packet.handle(player.getNetworkIdentifier(), arena.mOwner);
+        };
+
+        send(99, ItemUseTriggerType::PlayerInput, ItemUsePredictedResult::Success);
+        require(arena.at(Vector3i(36, 100, 8)).mName == "minecraft:oak_planks", "the first press did not build");
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Failure);
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Failure);
+        require(arena.at(Vector3i(36, 101, 8)).mName == "minecraft:air" && inventory.getItemInHand().mCount == 3,
+                "a failed repeat placed or consumed a block");
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Success);
+        require(arena.at(Vector3i(36, 101, 8)).mName == "minecraft:oak_planks", "a successful retry was dropped");
+        auto &interact = arena.mOwner.getEventBus().before().mPlayerInteractBlock;
+        int repeated = 0;
+        const auto id = interact.subscribe([&](PlayerInteractBlockBeforeEvent &) { ++repeated; });
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Success);
+        interact.unsubscribe(id);
+        require(repeated == 0, "a duplicate success fired a second interaction");
+        send(101, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Success);
+        require(arena.at(Vector3i(36, 102, 8)).mName == "minecraft:oak_planks" && inventory.getItemInHand().mCount == 1,
+                "the held line lost its next support or consumed a duplicate");
+    }
+
     // a block put on either half of tall seagrass takes its place, and the other half goes with it
     void placedInSeagrass(Arena &arena) {
         int32_t x = 42;
@@ -386,6 +430,7 @@ int main() {
         stacks(arena);
         placedOnWalls(arena);
         placedInSeagrass(arena);
+        heldPlacement(arena);
     } catch (const std::exception &error) {
         std::cout << "Block support regression failed: " << error.what() << '\n';
         result = 1;

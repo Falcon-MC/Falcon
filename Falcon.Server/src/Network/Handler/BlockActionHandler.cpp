@@ -352,9 +352,14 @@ namespace {
                                && distanceSquared(player.getLastRightClickPosition(), transaction.mClickPosition)
                                           < 0.00001f;
 
+        // The client can retry the same face on the next pick after a failed held placement.
+        const bool retry = player.canRetryHeldPlacement()
+                           && transaction.mTriggerType == ItemUseTriggerType::SimulationTick
+                           && transaction.mClientInteractPrediction == ItemUsePredictedResult::Success;
+        const bool ignored = duplicate && !retry;
         player.recordRightClick(transaction.mBlockPosition, transaction.mBlockFace, transaction.mPlayerPosition,
-                                transaction.mClickPosition, now);
-        return duplicate;
+                                transaction.mClickPosition, now, ignored);
+        return ignored;
     }
 
     std::string furnaceDropIdentifier(const std::string &identifier) {
@@ -1645,8 +1650,14 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     const bool evaporatingWater = level.getDimensionType() == DimensionType::Nether
                                   && BucketItem::getContent(heldItem) == BucketItem::Content::Water;
     if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
-        && !evaporatingWater)
+        && !evaporatingWater) {
+        // Only a no-op can be retried. A handled interaction or a cancelled use must stay deduplicated.
+        if (!player.isSimulated() && !onCooldown && heldItem.mBlockDefinition != nullptr
+            && transaction.mTriggerType == ItemUseTriggerType::SimulationTick
+            && transaction.mClientInteractPrediction == ItemUsePredictedResult::Failure)
+            player.allowHeldPlacementRetry();
         return true;
+    }
 
     // a pack item with minecraft:block_placer places that block, on the blocks it lists when it lists any
     std::shared_ptr<BlockDefinition> placerDefinition;

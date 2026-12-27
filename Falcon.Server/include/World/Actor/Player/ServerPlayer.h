@@ -1336,9 +1336,19 @@ public:
         return mLastRightClickTimeMicros;
     }
 
+    bool canRetryHeldPlacement() const {
+        return mCanRetryHeldPlacement;
+    }
+
+    void allowHeldPlacementRetry() {
+        mCanRetryHeldPlacement = true;
+    }
+
     void recordRightClick(const Vector3i &blockPosition, int32_t face, const Vector3f &playerPosition,
-                          const Vector3f &clickPosition, uint64_t timeMicros) {
+                          const Vector3f &clickPosition, uint64_t timeMicros, bool duplicate) {
         mHasLastRightClick = true;
+        if (!duplicate)
+            mCanRetryHeldPlacement = false;
         mLastRightClickBlockPosition = blockPosition;
         mLastRightClickFace = face;
         mLastRightClickPlayerPosition = playerPosition;
@@ -1749,6 +1759,7 @@ private:
     bool mArmorHidden = false;
     int64_t mArmorRevealEndTick = 0;
     bool mHasLastRightClick = false;
+    bool mCanRetryHeldPlacement = false;
     Vector3i mLastRightClickBlockPosition;
     int32_t mLastRightClickFace = 0;
     Vector3f mLastRightClickPlayerPosition;
