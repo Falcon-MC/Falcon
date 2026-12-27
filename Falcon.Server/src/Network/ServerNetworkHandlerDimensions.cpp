@@ -80,6 +80,21 @@ namespace {
             }
         }
     }
+
+    bool updateActiveColumns(World &world, Level &level, std::vector<int64_t> centers, int tickDistance) {
+        World::ActiveView &view = world.mActiveViews[level.getDimensionId()];
+        if (view.mTickDistance == tickDistance && view.mCenters == centers)
+            return false;
+
+        // preserve each dimension's player order for resuming deferred block updates
+        view.mTickDistance = tickDistance;
+        view.mCenters = std::move(centers);
+        std::vector<int64_t> activeColumns;
+        appendPlayerTickColumns(view.mCenters, tickDistance, activeColumns);
+        world.getTickingAreas().appendColumns(level.getDimensionType(), activeColumns);
+        level.setActiveColumns(std::move(activeColumns));
+        return true;
+    }
 }
 
 Level &ServerNetworkHandler::getDimension(DimensionType dimension) {
@@ -109,8 +124,6 @@ std::vector<Level *> ServerNetworkHandler::getLevels() {
     return levels;
 }
 
-// unlike other dimensions: every column within `tick-distance` of a player;
-// the set is rebuilt only when player chunk centres change
 void ServerNetworkHandler::_tickOverworld(World &world) {
     Level &level = world.getOverworld();
 
@@ -150,18 +163,7 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
     std::sort(centers.begin(), centers.end());
     centers.erase(std::unique(centers.begin(), centers.end()), centers.end());
 
-    const bool viewMoved = world.mActiveColumnsStale || tickDistance != world.mActiveTickDistance
-                           || centers != world.mActiveCenters;
-    if (viewMoved) {
-        world.mActiveColumnsStale = false;
-        world.mActiveCenters = centers;
-        world.mActiveTickDistance = tickDistance;
-
-        std::vector<int64_t> activeColumns;
-        appendPlayerTickColumns(centers, tickDistance, activeColumns);
-        world.getTickingAreas().appendColumns(DimensionType::Overworld, activeColumns);
-        level.setActiveColumns(std::move(activeColumns));
-    }
+    const bool viewMoved = updateActiveColumns(world, level, std::move(centers), tickDistance);
 
     // square simulation corners may never enter a player's view; retry when terrain actually arrives
     const std::vector<int64_t> residentColumns = level.takeNewlyResidentActiveColumns();
@@ -252,10 +254,7 @@ void ServerNetworkHandler::_tickDimension(World &world, Level &level) {
         centers.push_back(ChunkStreamHandler::packChunk(centerX, centerZ));
     }
 
-    std::vector<int64_t> activeColumns;
-    appendPlayerTickColumns(centers, tickDistance, activeColumns);
-    world.getTickingAreas().appendColumns(level.getDimensionType(), activeColumns);
-    level.setActiveColumns(std::move(activeColumns));
+    updateActiveColumns(world, level, std::move(centers), tickDistance);
     syncActorPersistence(level, level.getActiveColumnOrder());
     level.tick();
     if (level.getDimensionType() == DimensionType::TheEnd)

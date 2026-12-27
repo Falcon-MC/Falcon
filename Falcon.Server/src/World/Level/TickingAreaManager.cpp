@@ -123,6 +123,7 @@ void TickingAreaManager::load(World &world) {
         mAttached = false;
     }
     mAreas.clear();
+    world.mActiveViews.clear();
 
     for (const std::pair<std::string, Tag> &entry: world.getLevel(DimensionType::Overworld).loadTickingAreas()) {
         TickingArea area = TickingArea::fromNbt(entry.first, entry.second);
@@ -252,7 +253,7 @@ void TickingAreaManager::_attach(World &world, const std::string &id) {
     const uint64_t loader = _loaderId(*area);
     const bool preload = area->mPreload;
     const auto columns = area->getColumns();
-    world.mActiveColumnsStale = true;
+    world.mActiveViews.clear();
     for (const int64_t column: columns) {
         const int32_t chunkX = (int32_t) (column >> 32);
         const int32_t chunkZ = (int32_t) (column & 0xffffffff);
@@ -274,5 +275,5 @@ void TickingAreaManager::_detach(World &world, const TickingArea &area) {
     for (const int64_t column: area.getColumns())
         level.unregisterChunkLoader(loader, (int32_t) (column >> 32), (int32_t) (column & 0xffffffff));
 
-    world.mActiveColumnsStale = true;
+    world.mActiveViews.clear();
 }

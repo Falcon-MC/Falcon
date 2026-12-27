@@ -29,6 +29,7 @@
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LightSystem.h"
+#include "World/Level/TickingAreaManager.h"
 #include "World/Level/WorldManager.h"
 
 #include <algorithm>
@@ -149,6 +150,10 @@ class ServerTickProbe {
 public:
     static void tickOverworld(ServerNetworkHandler &owner, World &world) {
         owner._tickOverworld(world);
+    }
+
+    static void tickDimension(ServerNetworkHandler &owner, World &world, Level &level) {
+        owner._tickDimension(world, level);
     }
 
     static void runMainThreadTasks(ServerNetworkHandler &owner) {
@@ -709,6 +714,27 @@ int main() {
             player.setPosition(previous);
             ServerTickProbe::tickOverworld(handler, world);
             require(loaded.count(column) == 0, "The column stayed loaded after the view moved away");
+        });
+        check("ticking area changes refresh an empty Nether view", [&]() {
+            World &world = handler.getWorldOf(level);
+            Level &nether = world.getLevel(DimensionType::Nether);
+            ServerTickProbe::tickDimension(handler, world, nether);
+            const Vector3i block(-32, 70, 48);
+            require(!nether.isColumnActive(-2, 3), "The empty Nether has an active test column");
+
+            TickingArea area = TickingArea::box(block, block);
+            area.mDimension = DimensionType::Nether;
+            area.mName = "regression-nether";
+            auto &areas = world.getTickingAreas();
+            const auto added = areas.add(world, area);
+            ServerTickProbe::tickDimension(handler, world, nether);
+            require(nether.isColumnActive(-2, 3), "Adding a ticking area left the Nether view empty");
+            ServerTickProbe::tickDimension(handler, world, nether);
+            require(nether.isColumnActive(-2, 3), "An unchanged Nether view lost its ticking area");
+
+            areas.remove(world, [&](const TickingArea &entry) { return entry.mId == added.mId; });
+            ServerTickProbe::tickDimension(handler, world, nether);
+            require(!nether.isColumnActive(-2, 3), "The removed ticking area stayed active in the Nether");
         });
         check("a decoration that lands on a loaded chunk joins its loaded actors", [&]() {
             const int64_t column = ((int64_t) 41 << 32) | (uint32_t) 41;

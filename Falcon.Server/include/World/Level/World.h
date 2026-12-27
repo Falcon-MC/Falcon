@@ -95,10 +95,13 @@ public:
         return mActorLoadedChunks[Dimension::toId(dimension)];
     }
 
-    std::vector<int64_t> mActiveCenters;
-    int mActiveTickDistance = -1;
-    // a ticking area came or went: the columns are built again even with every player where it was
-    bool mActiveColumnsStale = true;
+    struct ActiveView {
+        std::vector<int64_t> mCenters;
+        int mTickDistance = -1;
+    };
+
+    // a ticking area change invalidates the views even when no player changed chunks
+    std::unordered_map<int32_t, ActiveView> mActiveViews;
     bool mEnoughPlayersSleeping = false;
 
 private:
