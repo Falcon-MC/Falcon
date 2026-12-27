@@ -1521,14 +1521,19 @@ bool ServerNetworkHandler::broadcastActorMove(ServerActor &actor, bool teleporte
 
 void ServerNetworkHandler::_sendToViewers(const ServerActor &actor, const Packet &packet, const ServerPlayer *except,
                                           const std::function<bool(ServerPlayer &)> &accept) {
-    // kept between calls: a crowd sends one packet an actor a tick
-    static std::vector<NetworkIdentifier> viewers;
+    // sendToMany snapshots the identifiers before any hook or filter can change the viewers
+    static std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
     viewers.clear();
-    for (ServerPlayer *player: actor.getViewers()) {
-        if (!player->isSpawned() || player == except)
-            continue;
-        if (!accept || accept(*player))
-            viewers.push_back(player->getNetworkIdentifier());
+    if (accept) {
+        for (ServerPlayer *player: actor.getViewers()) {
+            if (player->isSpawned() && player != except && accept(*player))
+                viewers.emplace_back(player->getNetworkIdentifier());
+        }
+    } else {
+        for (ServerPlayer *player: actor.getViewers()) {
+            if (player->isSpawned() && player != except)
+                viewers.emplace_back(player->getNetworkIdentifier());
+        }
     }
     mNetworkHandler->sendToMany(viewers, packet, mCodecContext);
 }
