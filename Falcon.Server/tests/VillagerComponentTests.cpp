@@ -49,6 +49,7 @@ namespace {
             std::ofstream(path) << "difficulty=normal\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+            mLevel->setSpawnPosition(Vector3i(500, 64, 500));
             for (int32_t x = -2; x <= 2; x++) {
                 for (int32_t z = -2; z <= 2; z++) {
                     // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
@@ -140,6 +141,7 @@ namespace {
         settleCircuit(arena.mOwner, *arena.mLevel);
         for (int tick = 0; tick < 2; ++tick)
             PistonSystem::tick(arena.mOwner, *arena.mLevel);
+        require(PistonSystem::isExtended(*arena.mLevel, piston, state), "the powered piston did not extend");
         require(villager.getPosition().y == 66.0f, "the extending piston did not push the villager up");
     }
 

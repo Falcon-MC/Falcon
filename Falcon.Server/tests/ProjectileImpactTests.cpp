@@ -40,6 +40,7 @@ namespace {
             std::ofstream(path) << "difficulty=normal\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+            mLevel->setSpawnPosition(Vector3i(500, 64, 500));
             // wide: a homing bullet's random legs can carry it 100 blocks off, and a chunk it reads out of memory
             // would be generated with terrain
             for (int32_t x = -8; x <= 8; x++) {

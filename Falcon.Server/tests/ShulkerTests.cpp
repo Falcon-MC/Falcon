@@ -36,7 +36,6 @@ namespace {
         return a.x == b.x && a.y == b.y && a.z == b.z;
     }
 
-    // the spawn chunk keeps its generated terrain: every case stays in the empty chunks around it
     struct Arena {
         ServerNetworkHandler mOwner{"Shulkers", "", 1};
         Level *mLevel = nullptr;
@@ -46,6 +45,7 @@ namespace {
             std::ofstream(path) << "difficulty=normal\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+            mLevel->setSpawnPosition(Vector3i(500, 64, 500));
             for (int32_t x = -4; x <= 4; x++) {
                 for (int32_t z = -4; z <= 4; z++) {
                     // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins

@@ -44,6 +44,7 @@ namespace {
             std::ofstream(path) << "difficulty=normal\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+            mLevel->setSpawnPosition(Vector3i(500, 64, 500));
             for (int32_t x = -3; x <= 3; x++) {
                 for (int32_t z = -3; z <= 3; z++) {
                     // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins
