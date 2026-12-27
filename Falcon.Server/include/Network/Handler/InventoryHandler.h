@@ -72,6 +72,8 @@ public:
                                        const ItemStackRequestPacket &packet);
 
     // the attack button with an item that attacks by itself, a spear
+    static void releaseRiptide(ServerNetworkHandler &owner, ServerPlayer &player);
+
     static void useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer &player);
 
     static void handleTransaction(ServerNetworkHandler &owner, ServerPlayer &player,

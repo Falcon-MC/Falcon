@@ -9,6 +9,9 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/SpearItem.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
+#include "World/Item/TridentItem.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Inventory/CraftingManager.h"
 #include "World/Level/Block/Inventory/CraftingTableInventory.h"
@@ -989,6 +992,22 @@ bool InventoryHandler::interactWithEntity(ServerNetworkHandler &owner, ServerPla
     if (target != nullptr)
         owner.getScriptEngine().onPlayerInteractWithEntity(player, *target, before);
     return true;
+}
+
+// The spin input can arrive before an item release. Only finish an active, charged Riptide use once.
+void InventoryHandler::releaseRiptide(ServerNetworkHandler &owner, ServerPlayer &player) {
+    if (!player.getFlags().get(ActorFlag::UsingItem) || !owner._keepItemUse(player))
+        return;
+    const ItemStack held = player.getInventory().getItemInHand();
+    if (held.isAir() || held.mDefinition == nullptr || ItemEnchantments::getLevel(held, EnchantmentIds::RIPTIDE) <= 0)
+        return;
+    const auto *trident = dynamic_cast<const TridentItem *>(VanillaItems::fromIdentifier(held.mDefinition->getIdentifier()));
+    const int32_t elapsed = (int32_t) (owner.getCurrentTick() - player.getItemUseStartTick());
+    const int32_t left = owner.getItemUseTicksLeft(player);
+    if (trident != nullptr && trident->onStopUsing(owner, player, held, elapsed)) {
+        owner._endItemUseFromClient(player);
+        owner.getScriptEngine().onItemStopUse(player, held, left, true);
+    }
 }
 
 void InventoryHandler::useItemAsAttack(ServerNetworkHandler &owner, ServerPlayer &player) {

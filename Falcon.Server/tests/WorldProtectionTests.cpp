@@ -11,6 +11,11 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemEnchantments.h"
+#include "World/Item/VanillaItems.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Item/PotionEffects.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -381,6 +386,30 @@ namespace {
         require(countAround(fixture, ABOVE, BlockNames::FIRE) == 0, "lightning lit a fire on easy");
     }
 
+    void rainExposure() {
+        Fixture fixture;
+        auto &level = fixture.mLevel;
+        auto &player = *fixture.mPlayer;
+        auto &chunk = level.getChunk(0, 0);
+        chunk.setBiome((uint32_t) BiomeIds::PLAINS);
+        player.setPosition(Vector3f(8.5f, 64.5f, 6.5f));
+        ItemStack held = fixture.mOwner.createItemStack("minecraft:trident", 1);
+        ItemEnchantments::write(held, {{EnchantmentIds::RIPTIDE, 1}});
+        fixture.hold(held);
+        const auto *trident = VanillaItems::fromIdentifier("minecraft:trident");
+        require(trident != nullptr, "missing trident");
+        auto release = [&](int ticks) { return trident->onStopUsing(fixture.mOwner, player, held, ticks); };
+        level.setRainingState(false);
+        chunk.setHeight(8, 6, 65);
+        require(!release(10), "Riptide on dry land");
+        level.setRainingState(true);
+        chunk.setHeight(8, 6, 68);
+        require(!release(10), "Riptide under a roof");
+        chunk.setHeight(8, 6, 65);
+        require(!release(9), "Riptide before charge");
+        require(release(10), "Riptide with head exposed to rain");
+    }
+
     void visitorsOnlyLook() {
         Fixture fixture("default-player-permission-level=visitor\nspawn-protection=0\n");
         fixture.mLevel.setSpawnPosition(Vector3i(500, 64, 500));
@@ -407,6 +436,7 @@ int main() {
         toolsFollowAdventureMode();
         allowAndDenyBlocksDecide();
         lockedItemsStayInTheirSlot();
+        rainExposure();
         visitorsOnlyLook();
         protectedColumns();
         indirectChanges();

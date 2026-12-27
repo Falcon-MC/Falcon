@@ -785,6 +785,7 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         jump.emit(event);
     }
 
+    bool startsSpin = packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSpinAttack);
     bool startsUsingItem = packet.hasInputFlag((int32_t) PlayerAuthInputData::StartUsingItem);
     for (size_t index = 0; index < actionCount; ++index) {
         const PlayerBlockActionData &action = packet.mPlayerActions[index];
@@ -792,6 +793,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
             if (!liquidContact(owner.getLevelFor(player), player, player.getPosition()).eyeInWater)
                 player.exhaust(player.getFlags().get(ActorFlag::Sprinting) ? player.getExhaustionCosts().mSprintJump
                                                                            : player.getExhaustionCosts().mJump);
+        } else if (action.mAction == PlayerActionType::StartSpinAttack) {
+            startsSpin = true;
         } else if (action.mAction == PlayerActionType::StartUsingItem) {
             startsUsingItem = true;
         }
@@ -810,6 +813,10 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         }
     } else if (startsUsingItem) {
         owner._useHeldItem(player);
+    }
+    if (startsSpin && player.getFlags().get(ActorFlag::UsingItem)) {
+        const ActiveHandScope hand(owner, player, player.isItemUseOffhand() ? HandSlot::OffHand : HandSlot::MainHand);
+        InventoryHandler::releaseRiptide(owner, player);
     }
     if (hasItemUse && packet.mItemUseTransaction.mActionType == 3) {
         const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);

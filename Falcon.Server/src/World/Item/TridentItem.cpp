@@ -41,9 +41,10 @@ bool TridentItem::applyRiptide(ServerNetworkHandler &owner, ServerPlayer &player
     Level &world = owner.getLevelFor(player);
     const Vector3f &feet = player.getPosition();
     const bool inWater = LiquidBlocksFetch::at(world, feet).water;
-    if (!inWater
-        && !PrecipitationSystem::isRainingOn(world, Vector3i((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
-                                                             (int32_t) std::floor(feet.z))))
+    // A slab or farmland can cover the feet in the height map while rain still hits the player's head.
+    const Vector3i at((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
+    if (!inWater && !PrecipitationSystem::isRainingOn(world, at)
+        && !PrecipitationSystem::isRainingOn(world, Vector3i(at.x, (int32_t) std::floor(player.getEyePosition().y), at.z)))
         return false;
 
     const Vector3f rotation = player.getRotation();
