@@ -267,13 +267,17 @@ namespace {
         require(trace == expected, "target and behavior phases did not select and execute in insertion order");
     }
 
-    void selectorRevalidatesGoalsBeforeStartingNewOnes() {
+    void selectorRevalidatesGoalsBeforeStartingNewOnes(int inactive) {
         Arena arena;
         CowActor cow(501, "minecraft:cow");
         std::vector<std::string> trace;
         SelectorProbe lower{"lower"};
         SelectorProbe higher{"higher", false};
+        SelectorProbe unused{"unused", false};
+        std::vector<std::string> ignored;
         GoalSelector selector;
+        for (int i = 0; i < inactive; ++i)
+            selector.addGoal(5, std::make_unique<SelectorProbeGoal>(unused, ignored, 0));
         selector.addGoal(5, std::make_unique<SelectorProbeGoal>(lower, trace, (uint8_t) GoalControlFlag::Move));
         selector.addGoal(0, std::make_unique<SelectorProbeGoal>(higher, trace, (uint8_t) GoalControlFlag::Move));
         selector.tick(arena.mOwner, cow);
@@ -664,7 +668,9 @@ int main() {
         reservesJumpingInLiquid();
         dismountsSubmergedPassengers();
         selectorRunsTargetThenBehaviorGoals();
-        selectorRevalidatesGoalsBeforeStartingNewOnes();
+        selectorRevalidatesGoalsBeforeStartingNewOnes(0);
+        // the competing goals straddle the 64-bit running mask
+        selectorRevalidatesGoalsBeforeStartingNewOnes(63);
         interruptionCanBlockAcrossMasksAndCategories();
         playingDeadSuspendsTargetGoals();
         jumpGoalsUseTheirConfiguredControls();

@@ -66,9 +66,12 @@ private:
 
     bool _isCompatible(const PrioritizedGoal &candidate) const;
 
-    static void _stop(ServerNetworkHandler &owner, MobActor &mob, PrioritizedGoal &goal);
+    void _stop(ServerNetworkHandler &owner, MobActor &mob, PrioritizedGoal &goal);
+
+    void _setRunning(PrioritizedGoal &goal, bool running);
 
     std::vector<PrioritizedGoal> mGoals;
     BuildInputs mBuildInputs;
     bool mKeepsAfloat = false;
+    uint64_t mRunningGoals = 0;
 };

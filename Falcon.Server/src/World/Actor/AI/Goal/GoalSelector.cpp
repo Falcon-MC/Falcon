@@ -3,6 +3,7 @@
 #include "World/Actor/Mob/MobActor.h"
 
 #include <algorithm>
+#include <bit>
 
 void GoalSelector::addGoal(int32_t priority, std::unique_ptr<Goal> goal, const json::Value *component) {
     mKeepsAfloat = mKeepsAfloat || goal->keepsAfloat();
@@ -42,7 +43,7 @@ void GoalSelector::_tickCategory(ServerNetworkHandler &owner, MobActor &mob, Goa
             _stop(owner, mob, entry);
         }
         if (_isCompatible(entry) && entry.mGoal->canUse(owner, mob)) {
-            entry.mRunning = true;
+            _setRunning(entry, true);
             entry.mPendingStart = true;
             selected = true;
         }
@@ -86,6 +87,7 @@ void GoalSelector::stopAll(ServerNetworkHandler &owner, MobActor &mob) {
 void GoalSelector::clear(ServerNetworkHandler &owner, MobActor &mob) {
     stopAll(owner, mob);
     mGoals.clear();
+    mRunningGoals = 0;
     mKeepsAfloat = false;
 }
 
@@ -104,7 +106,7 @@ void GoalSelector::rebuild(ServerNetworkHandler &owner, MobActor &mob, GoalSelec
         });
         if (match != next.mGoals.end()) {
             match->mGoal = std::move(old.mGoal);
-            match->mRunning = old.mRunning;
+            next._setRunning(*match, old.mRunning);
             match->mPendingStart = old.mPendingStart;
             continue;
         }
@@ -115,23 +117,46 @@ void GoalSelector::rebuild(ServerNetworkHandler &owner, MobActor &mob, GoalSelec
 }
 
 bool GoalSelector::_isCompatible(const PrioritizedGoal &candidate) const {
-    for (const auto &running: mGoals) {
-        if (&running == &candidate || !running.mRunning)
-            continue;
+    const auto compatible = [&candidate](const PrioritizedGoal &running) {
+        if (&running == &candidate)
+            return true;
 
-        if (candidate.mPriority < running.mPriority) {
-            if (!running.mGoal->canBeInterrupted())
-                return false;
-        } else if (candidate.mGoal->category() == running.mGoal->category()
-                   && (running.mGoal->getRequiredControlFlags() & candidate.mGoal->getRequiredControlFlags()) != 0) {
+        if (candidate.mPriority < running.mPriority)
+            return running.mGoal->canBeInterrupted();
+        return candidate.mGoal->category() != running.mGoal->category()
+               || (running.mGoal->getRequiredControlFlags() & candidate.mGoal->getRequiredControlFlags()) == 0;
+    };
+
+    // skip inactive goals in insertion order, including when a selector outgrows the mask
+    uint64_t active = mRunningGoals;
+    while (active != 0) {
+        if (!compatible(mGoals[std::countr_zero(active)]))
             return false;
-        }
+        active &= active - 1;
+    }
+    for (size_t index = 64; index < mGoals.size(); ++index) {
+        const auto &running = mGoals[index];
+        if (running.mRunning && !compatible(running))
+            return false;
     }
     return true;
 }
 
 void GoalSelector::_stop(ServerNetworkHandler &owner, MobActor &mob, PrioritizedGoal &goal) {
     goal.mGoal->stop(owner, mob);
-    goal.mRunning = false;
+    _setRunning(goal, false);
     goal.mPendingStart = false;
+}
+
+void GoalSelector::_setRunning(PrioritizedGoal &goal, bool running) {
+    goal.mRunning = running;
+    const size_t index = &goal - mGoals.data();
+    if (index >= 64)
+        return;
+
+    const uint64_t bit = uint64_t{1} << index;
+    if (running)
+        mRunningGoals |= bit;
+    else
+        mRunningGoals &= ~bit;
 }
