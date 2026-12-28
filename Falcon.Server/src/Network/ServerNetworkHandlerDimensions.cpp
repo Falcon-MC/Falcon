@@ -163,7 +163,8 @@ void ServerNetworkHandler::_tickOverworld(World &world) {
     std::sort(centers.begin(), centers.end());
     centers.erase(std::unique(centers.begin(), centers.end()), centers.end());
 
-    const bool viewMoved = updateActiveColumns(world, level, std::move(centers), tickDistance);
+    const bool viewMoved = updateActiveColumns(world, level, std::move(centers), tickDistance)
+                           || mState->mDeferredUnloads.contains(&level);
 
     // square simulation corners may never enter a player's view; retry when terrain actually arrives
     const std::vector<int64_t> residentColumns = level.takeNewlyResidentActiveColumns();

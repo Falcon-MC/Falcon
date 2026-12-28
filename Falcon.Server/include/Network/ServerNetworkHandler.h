@@ -731,6 +731,9 @@ public:
 
     void saveCheckpoint(SaveTransaction transaction, bool wait);
 
+    // before reading a save: this player may have left without a checkpoint since
+    void flushDepartedPlayer(const ServerPlayer &player);
+
     // actors of `level` outside `loadedColumns`, added to their chunk's stored actors
     bool saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
 
@@ -1455,7 +1458,16 @@ private:
 
     void _validatePackDependencies();
 
+    Tag _writePlayerData(const ServerPlayer &player);
+
     void _savePlayerData(const ServerPlayer &player, SaveTransaction &transaction);
+
+    void _queueDepartedPlayer(const ServerPlayer &player);
+
+    void _saveDepartedPlayers();
+
+    // a player or an item on the ground links these columns to what a checkpoint saves with them
+    bool _unloadNeedsCheckpoint(const Level &level, const std::unordered_set<int64_t> &columns) const;
 
     void _checkpointBeforeUnload(Level &level, const std::unordered_set<int64_t> &columns);
 
@@ -1692,6 +1704,7 @@ private:
     struct DataDrivenScreen;
     struct ChunkAdmission;
     struct LoginAwaitingKeys;
+    struct DepartedPlayer;
     struct State;
     std::unique_ptr<State> mState;
     BlockDefinitionRegistry &mBlockDefinitions;

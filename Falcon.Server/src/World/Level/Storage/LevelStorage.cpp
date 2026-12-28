@@ -322,7 +322,7 @@ void LevelStorage::close() {
 }
 
 bool LevelStorage::beginBatch() {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForWorlds();
     if (mDb == nullptr || mBatch != nullptr)
         return false;
 
@@ -772,7 +772,7 @@ namespace {
 
 bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
     if (!_isBatching())
-        SaveJournal::waitForWrites();
+        SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
 
@@ -818,7 +818,7 @@ bool LevelStorage::saveEntities(int32_t chunkX, int32_t chunkZ, const std::vecto
 
 bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &entities) {
     if (!_isBatching())
-        SaveJournal::waitForWrites();
+        SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
 
@@ -876,7 +876,7 @@ bool LevelStorage::appendEntities(int32_t chunkX, int32_t chunkZ, const std::vec
 }
 
 bool LevelStorage::eraseEntity(int64_t uniqueId) {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
 
@@ -886,7 +886,7 @@ bool LevelStorage::eraseEntity(int64_t uniqueId) {
 }
 
 bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
     leveldb::WriteBatch batch;
@@ -896,7 +896,7 @@ bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
 }
 
 bool LevelStorage::hasEntity(int64_t uniqueId) const {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
 
@@ -905,7 +905,7 @@ bool LevelStorage::hasEntity(int64_t uniqueId) const {
 }
 
 std::vector<Tag> LevelStorage::loadEntities(int32_t chunkX, int32_t chunkZ) {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForWorlds();
     std::vector<Tag> entities;
 
     if (mDb == nullptr)
@@ -948,7 +948,7 @@ std::vector<Tag> LevelStorage::loadEntities(int32_t chunkX, int32_t chunkZ) {
 
 bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::vector<Tag> &blockEntities) {
     if (!_isBatching())
-        SaveJournal::waitForWrites();
+        SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
 
@@ -995,7 +995,7 @@ bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::
 }
 
 std::vector<Tag> LevelStorage::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForWorlds();
     std::vector<Tag> blockEntities;
 
     if (mDb == nullptr)

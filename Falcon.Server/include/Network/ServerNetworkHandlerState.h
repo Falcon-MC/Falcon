@@ -112,6 +112,13 @@ struct ServerNetworkHandler::LoginAwaitingKeys {
     std::chrono::steady_clock::time_point mReceived;
 };
 
+struct ServerNetworkHandler::DepartedPlayer {
+    std::string mName;
+    std::string mXuid;
+    Tag mData;
+    std::vector<std::pair<const Level *, int64_t>> mTouchedColumns;
+};
+
 // built and destroyed in the order of the members, which name each other: the worlds before the players in them, the actors
 // before the scripts that hold them
 struct ServerNetworkHandler::State {
@@ -135,6 +142,11 @@ struct ServerNetworkHandler::State {
     PlayerDataProvider mPlayerData;
     SaveJournal mSaveJournal;
     bool mSavingCheckpoint = false;
+    // gone from the server, not in a checkpoint yet
+    std::vector<DepartedPlayer> mDepartedPlayers;
+    bool mDepartedSaveDue = false;
+    // levels with columns waiting for the end of a save to unload
+    std::unordered_set<const Level *> mDeferredUnloads;
     OpList mOps;
     AllowList mAllowList;
     BanList mBanList;

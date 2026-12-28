@@ -160,7 +160,7 @@ namespace {
             require(world.saveBlockEntities(0, 0, {chest}), "Could not seed an old chest");
             SaveTransaction save;
             require(world.beginBatch() && world.saveBlockEntities(0, 0, {}) && world.saveEntities(0, 0, {item})
-                            && world.commitBatch(&save),
+                            && world.saveBlockEntities(2, 0, {chest}) && world.commitBatch(&save),
                     "Could not stage ground items and a chest removal");
             require(nether.beginBatch() && nether.saveBlockEntities(0, 0, {chest}) && nether.commitBatch(&save),
                     "Could not stage another dimension");
@@ -180,6 +180,9 @@ namespace {
             require(failed && world.loadEntities(0, 0).size() == 1, "Save did not stop between the world and player");
             Tag missing;
             require(!players.loadPlayerData("Alex", "123", missing), "Blocked player file was written");
+            // the world goes on while the player files are written
+            require(world.loadBlockEntities(2, 0).size() == 1 && world.saveBlockEntities(2, 0, {}),
+                    "Could not empty a saved chest before the crash");
         }
         std::filesystem::remove(blocked);
         SaveJournal::recover();
@@ -193,6 +196,7 @@ namespace {
             require(world.loadBlockEntities(0, 0).empty() && world.loadEntities(0, 0) == std::vector<Tag>{item}
                             && nether.loadBlockEntities(0, 0) == std::vector<Tag>{chest},
                     "Recovery changed the ground items or containers");
+            require(world.loadBlockEntities(2, 0).empty(), "Recovery put back a chest emptied after its save");
             SaveJournal journal;
             require(journal.read("balance") == "75", "Missing plugin balance after recovery");
             SaveTransaction next;

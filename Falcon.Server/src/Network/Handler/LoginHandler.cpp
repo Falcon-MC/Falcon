@@ -543,6 +543,7 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
                 prior, DisconnectFailReason::Disconnected, duplicateMessage);
     }
 
+    owner.flushDepartedPlayer(player);
     // a gamertag can change hands: the save under it must be this account's before it is read or written
     if (!owner.getPlayerDataProvider().claimData(player.getName(), player.getXuid())) {
         if (player.getXuid().empty())

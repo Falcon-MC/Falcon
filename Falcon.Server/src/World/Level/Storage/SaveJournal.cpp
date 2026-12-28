@@ -7,12 +7,15 @@
 #include "World/Level/Storage/WorldChangeRecords.h"
 #include "World/Level/WorldManager.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include <leveldb/db.h>
 #include <leveldb/iterator.h>
@@ -32,6 +35,12 @@ namespace {
     // one host per process: chunk workers can read block actors during a save
     std::mutex writerMutex;
     std::shared_future<void> pending;
+    std::shared_future<void> pendingWorlds;
+    std::set<std::string> pendingPlayers;
+
+    std::string playerKey(const std::string &path) {
+        return fs::path(path).lexically_relative(ServerPaths::resolve("players")).generic_string();
+    }
 
     void check(const leveldb::Status &status) {
         if (!status.ok())
@@ -63,14 +72,16 @@ namespace {
         return PlayerDataProvider::validXuid(name.substr(9));
     }
 
-    bool replacePlayer(const fs::path &path, const std::string &data) {
-        fs::create_directories(path.parent_path());
-        fs::path temporary = path;
-        temporary += ".tmp";
+    fs::path temporaryOf(fs::path path) {
+        path += ".tmp";
+        return path;
+    }
+
+    bool writeTemporary(const fs::path &path, const std::string &data) {
 #ifdef _WIN32
-        FILE *file = _wfopen(temporary.c_str(), L"wb");
+        FILE *file = _wfopen(temporaryOf(path).c_str(), L"wb");
 #else
-        FILE *file = std::fopen(temporary.c_str(), "wb");
+        FILE *file = std::fopen(temporaryOf(path).c_str(), "wb");
 #endif
         if (file == nullptr)
             return false;
@@ -80,13 +91,24 @@ namespace {
 #else
         written = written && fsync(fileno(file)) == 0;
 #endif
-        if (std::fclose(file) != 0 || !written)
-            return false;
+        return std::fclose(file) == 0 && written;
+    }
+
+    bool installTemporary(const fs::path &path) {
 #ifdef _WIN32
-        return MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        return MoveFileExW(temporaryOf(path).c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+               != 0;
 #else
-        fs::rename(temporary, path);
-        const int directory = open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+        fs::rename(temporaryOf(path), path);
+        return true;
+#endif
+    }
+
+    bool syncDirectory([[maybe_unused]] const fs::path &path) {
+#ifdef _WIN32
+        return true;
+#else
+        const int directory = open(path.c_str(), O_RDONLY | O_DIRECTORY);
         if (directory < 0)
             return false;
         const bool synced = fsync(directory) == 0;
@@ -95,10 +117,48 @@ namespace {
 #endif
     }
 
+    // files synced at the same time share a commit of the file system: one by one, a hard disk takes about 70 ms each
+    const size_t PLAYER_WRITERS = 16;
+
+    void installPlayers(const std::map<std::string, std::string> &players) {
+        const fs::path root = ServerPaths::resolve("players");
+        std::vector<std::pair<fs::path, const std::string *>> files;
+        std::set<fs::path> directories;
+        for (const auto &[key, data]: players) {
+            files.emplace_back(root / key, &data);
+            directories.insert(files.back().first.parent_path());
+        }
+        for (const fs::path &directory: directories)
+            fs::create_directories(directory);
+
+        std::vector<std::future<void>> writers;
+        const size_t width = std::min(PLAYER_WRITERS, files.size());
+        for (size_t first = 0; first < width; ++first) {
+            writers.push_back(std::async(std::launch::async, [&files, first, width]() {
+                for (size_t index = first; index < files.size(); index += width) {
+                    const auto &[path, data] = files[index];
+                    if (!writeTemporary(path, *data))
+                        throw std::runtime_error("Could not write saved player " + path.filename().string());
+                }
+            }));
+        }
+        for (std::future<void> &writer: writers)
+            writer.get();
+
+        for (const auto &[path, data]: files) {
+            if (!installTemporary(path))
+                throw std::runtime_error("Could not install saved player " + path.filename().string());
+        }
+        for (const fs::path &directory: directories) {
+            if (!syncDirectory(directory))
+                throw std::runtime_error("Could not sync the saved players");
+        }
+    }
+
 }
 
 bool SaveTransaction::addPlayer(const std::string &path, std::string data) {
-    const std::string key = fs::path(path).lexically_relative(ServerPaths::resolve("players")).generic_string();
+    const std::string key = playerKey(path);
     return validPlayer(key) && mPlayers.emplace(key, std::move(data)).second;
 }
 
@@ -117,14 +177,15 @@ bool SaveTransaction::addWorld(const LevelStorage &storage, std::shared_ptr<leve
     return true;
 }
 
-void SaveTransaction::write(leveldb::DB &journal) {
+void SaveTransaction::write(leveldb::DB &journal, std::promise<void> &worldsWritten) {
+    leveldb::WriteBatch worldCleanup;
     leveldb::WriteBatch cleanup;
     {
         leveldb::WriteBatch records;
         records.Put("version", "1");
         cleanup.Delete("version");
         for (const auto &[name, world]: mWorlds)
-            check(recordWorldChanges(name, *world.mBatch, records, cleanup));
+            check(recordWorldChanges(name, *world.mBatch, records, worldCleanup));
         for (const auto &[key, data]: mPlayers) {
             records.Put("p" + key, data);
             cleanup.Delete("p" + key);
@@ -137,18 +198,19 @@ void SaveTransaction::write(leveldb::DB &journal) {
         }
         syncBatch(journal, records);
     }
-    apply(journal, cleanup);
+    applyWorlds();
+    // the worlds are written to again from here: a recovery must not put these older values back
+    if (!mWorlds.empty())
+        syncBatch(journal, worldCleanup);
+    worldsWritten.set_value();
+    installPlayers(mPlayers);
+    syncBatch(journal, cleanup);
 }
 
-void SaveTransaction::apply(leveldb::DB &journal, leveldb::WriteBatch &cleanup) {
+void SaveTransaction::applyWorlds() {
     // only final values and deletions: replaying a partially applied save is idempotent
     for (const auto &[name, world]: mWorlds)
         syncBatch(*world.mDb, *world.mBatch);
-    for (const auto &[key, data]: mPlayers) {
-        if (!replacePlayer(ServerPaths::resolve("players") / key, data))
-            throw std::runtime_error("Could not install saved player " + key);
-    }
-    syncBatch(journal, cleanup);
 }
 
 void SaveJournal::recover() {
@@ -204,7 +266,9 @@ void SaveJournal::recover() {
     if (!version)
         throw std::runtime_error("Missing save journal version");
     it.reset();
-    transaction.apply(*journal, cleanup);
+    transaction.applyWorlds();
+    installPlayers(transaction.mPlayers);
+    syncBatch(*journal, cleanup);
     LOG_INFO(LogAreaID::Server, "Recovered an interrupted save");
 }
 
@@ -240,6 +304,25 @@ void SaveJournal::waitForWrites() {
         writer.wait();
 }
 
+void SaveJournal::waitForWorlds() {
+    std::shared_future<void> worlds;
+    {
+        std::lock_guard lock(writerMutex);
+        worlds = pendingWorlds;
+    }
+    if (worlds.valid())
+        worlds.wait();
+}
+
+void SaveJournal::waitForPlayer(const std::string &path) {
+    {
+        std::lock_guard lock(writerMutex);
+        if (!pendingPlayers.contains(playerKey(path)))
+            return;
+    }
+    waitForWrites();
+}
+
 void SaveJournal::finish(bool wait) {
     if (mFailure)
         std::rethrow_exception(mFailure);
@@ -253,10 +336,30 @@ void SaveJournal::finish(bool wait) {
     {
         std::lock_guard lock(writerMutex);
         pending = {};
+        pendingWorlds = {};
+        pendingPlayers.clear();
         mWriter = {};
     }
     if (mFailure)
         std::rethrow_exception(mFailure);
+}
+
+void SaveJournal::finishWorlds() {
+    std::shared_future<void> worlds;
+    {
+        std::lock_guard lock(writerMutex);
+        worlds = pendingWorlds;
+    }
+    if (!worlds.valid())
+        return;
+    worlds.wait();
+    // the writer holds the reason of a broken promise
+    try {
+        worlds.get();
+    } catch (const std::future_error &) {
+        finish();
+        throw;
+    }
 }
 
 void SaveJournal::commit(SaveTransaction transaction, bool wait) {
@@ -264,9 +367,16 @@ void SaveJournal::commit(SaveTransaction transaction, bool wait) {
     _database();
     {
         std::lock_guard lock(writerMutex);
-        mWriter = std::async(std::launch::async, [db = mDatabase, save = std::move(transaction)]() mutable {
+        for (const auto &[key, data]: transaction.mPlayers)
+            pendingPlayers.insert(key);
+        std::promise<void> worldsWritten;
+        pendingWorlds = worldsWritten.get_future().share();
+        // a write that fails early breaks the promise: the ones waiting for the worlds go on
+        mWriter = std::async(std::launch::async, [db = mDatabase, save = std::move(transaction),
+                                                  worlds = std::move(worldsWritten)]() mutable {
+                      std::promise<void> written = std::move(worlds);
                       SaveTransaction snapshot = std::move(save);
-                      snapshot.write(*db);
+                      snapshot.write(*db, written);
                   }).share();
         pending = mWriter;
     }
