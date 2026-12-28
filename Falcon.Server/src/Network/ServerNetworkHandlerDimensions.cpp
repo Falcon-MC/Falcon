@@ -15,6 +15,7 @@
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/ChangeDimensionPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
+#include "Protocol/Packets/PlayerActionPacket.h"
 #include "Protocol/Packets/RemoveActorPacket.h"
 #include "Protocol/Packets/ShowCreditsPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
@@ -496,6 +497,12 @@ void ServerNetworkHandler::_sendDimensionChange(ServerPlayer &player, DimensionT
     if (traits.mPendingLoadingScreens < 255)
         traits.mPendingLoadingScreens++;
     sendPacketTo(player.getNetworkIdentifier(), change);
+
+    // before the chunks: without it the client waits ten more seconds on its loading screen
+    PlayerActionPacket ack;
+    ack.mRuntimeActorId = (int64_t) player.getRuntimeId();
+    ack.mAction = PlayerActionType::DimensionChangeSuccess;
+    sendPacketTo(player.getNetworkIdentifier(), ack);
 }
 
 void ServerNetworkHandler::onPlayerDimensionChangeAck(ServerPlayer &player) {

@@ -796,6 +796,8 @@ void ChunkStreamHandler::handleTeleport(ServerNetworkHandler &owner, ServerPlaye
     ChunkStreamState &state = player.getChunkStreamState();
 
     refreshComparatorContext(state, player);
+    // cleared by a dimension change: without it no tick streams a chunk
+    player.setLastChunkPosition(state.mComparatorChunkX, state.mComparatorChunkZ);
 
     // The view moves with the next publisher update, which a teleport no longer makes wait for distance.
     if (isClientSideGeneration(owner)) {

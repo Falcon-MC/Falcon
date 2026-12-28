@@ -4,6 +4,7 @@
 #include "Protocol/Packets/LevelChunkPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/NetworkChunkPublisherUpdatePacket.h"
+#include "Protocol/Packets/PlayerActionPacket.h"
 #include "Protocol/Packets/RemoveActorPacket.h"
 #include "Protocol/Packets/RequestChunkRadiusPacket.h"
 #include "Server/PropertiesSettings.h"
@@ -29,6 +30,11 @@ class ServerTickProbe {
 public:
     static void nextChunkStreamTick(ServerNetworkHandler &owner) {
         ++owner.mChunkStreamTick;
+    }
+
+    static void tickPlayer(ServerNetworkHandler &owner, ServerPlayer &player) {
+        nextChunkStreamTick(owner);
+        owner._tickPlayer(player);
     }
 
     static void admitChunks(ServerNetworkHandler &owner) {
@@ -100,6 +106,9 @@ namespace {
         const std::string expectedTerrain = destination.getChunkData(0, 0, context.getBlockNetworkIds());
         require(!expectedTerrain.empty(), "the destination test chunk was empty");
         std::vector<int32_t> dimensionChanges;
+        size_t acknowledged = 0;
+        bool chunksBeforeAck = false;
+        size_t dimensionChunks = 0;
         bool moved = false;
         bool published = false;
         bool resentTerrain = false;
@@ -121,6 +130,12 @@ namespace {
                 ChangeDimensionPacket packet;
                 packet.read(stream, context);
                 dimensionChanges.push_back(packet.mDimension);
+            } else if (packetId == MinecraftPacketIds::PlayerAction) {
+                PlayerActionPacket packet;
+                packet.read(stream, context);
+                acknowledged += packet.mAction == PlayerActionType::DimensionChangeSuccess
+                                && packet.mRuntimeActorId == (int64_t) player.getRuntimeId()
+                                && !dimensionChanges.empty();
             } else if (packetId == MinecraftPacketIds::MovePlayer) {
                 MovePlayerPacket packet;
                 packet.read(stream, context);
@@ -133,6 +148,8 @@ namespace {
             } else if (packetId == MinecraftPacketIds::LevelChunk) {
                 LevelChunkPacket packet;
                 packet.read(stream, context);
+                chunksBeforeAck |= packet.mDimension == 1 && acknowledged == 0;
+                dimensionChunks += packet.mDimension == 1;
                 if (packet.mChunkX == 0 && packet.mChunkZ == 0)
                     resentTerrain = published && packet.mDimension == 0 && packet.mData.starts_with(expectedTerrain);
             }
@@ -144,9 +161,14 @@ namespace {
                                   && !player.isAwaitingDimensionAck() && dimensionChanges.empty() && moved;
         const bool viewsCleared = player.getVisiblePlayers().empty() && oldViewer.getVisiblePlayers().empty()
                                   && removedOldViewer && removedFromOldViewer;
-        const bool sentDestination = resentTerrain;
+        const bool sentDestination = resentTerrain && acknowledged == 0;
         owner.changePlayerDimension(player, DimensionType::Nether, position);
         const bool waitsForDimension = player.getDimension() == DimensionType::Nether && player.isAwaitingDimensionAck();
+        // the client answers once it has the terrain, rarely built by then
+        const size_t builtBefore = dimensionChunks;
+        owner.getLevelFor(player).insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        ServerTickProbe::tickPlayer(owner, player);
+        const bool streamedWhileWaiting = player.isAwaitingDimensionAck() && builtBefore == 0 && dimensionChunks != 0;
         owner.onPlayerDimensionChangeAck(player);
         owner.getNetworkHandler().setOutboundFilter(nullptr);
         require(realTeleport, "same-dimension world transfer entered the dimension transition");
@@ -154,6 +176,8 @@ namespace {
         require(sentDestination, "the destination chunk was not sent at the already-loaded coordinates");
         require(waitsForDimension && !player.isAwaitingDimensionAck() && dimensionChanges == std::vector<int32_t>{1},
                 "a real dimension change lost its acknowledgement");
+        require(acknowledged == 1 && !chunksBeforeAck, "the client was not told that the dimension change starts");
+        require(streamedWhileWaiting, "the terrain of the dimension waited for the answer the client gives after it");
     }
 
     void returningToTerrainOriginRefreshesOnlyForeignChunks() {
