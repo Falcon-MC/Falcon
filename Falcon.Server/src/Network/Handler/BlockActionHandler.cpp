@@ -1585,7 +1585,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     static const int offsets[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
 
     const int face = transaction.mBlockFace;
-    const bool replacesClicked = BlockSupport::isReplaceable(clickedState);
+    const bool replacesClicked = BlockSupport::isReplaceableBy(clickedState, heldBlock);
     const int placementFace = replacesClicked ? PlacementOrientation::FACE_UP : face;
 
     Vector3i target = transaction.mBlockPosition;
@@ -1782,7 +1782,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     const BlockState targetState = level.getBlockState(target.x, target.y, target.z);
     const bool snowloggingTarget = snowLayerPlacement && BlockPrecipitation::isSnowloggable(targetState);
-    if (!merged && !snowloggingTarget && !BlockSupport::isReplaceable(targetState))
+    if (!merged && !snowloggingTarget && !BlockSupport::isReplaceableBy(targetState, heldBlock))
         return false;
 
     const BlockData *placedData = BlockDataTable::find(definition.getIdentifier().c_str());
@@ -1848,7 +1848,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                 return false;
 
             const BlockState existing = level.getBlockState(entry.mPosition.x, entry.mPosition.y, entry.mPosition.z);
-            if (!BlockSupport::isReplaceable(existing))
+            if (!BlockSupport::isReplaceableBy(existing, heldBlock))
                 return false;
 
             if (isBlockedByActor(owner, level, entry.mPosition, entry.mState, player))

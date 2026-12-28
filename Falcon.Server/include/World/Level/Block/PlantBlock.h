@@ -29,6 +29,10 @@ public:
 
     bool canBeReplaced(const BlockState &state) const override;
 
+    bool isReplacedByItsOwnKind() const override {
+        return false;
+    }
+
     bool canPlaceAt(Level &level, const Vector3i &position, int blockFace) const override;
 
     // whether the block under `position`, and the liquid in it for some, suits such a plant

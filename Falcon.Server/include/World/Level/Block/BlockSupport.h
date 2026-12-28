@@ -3,6 +3,7 @@
 #include "World/Level/Block/BlockState.h"
 #include "Core/Math/Vector3i.h"
 
+class Block;
 class Level;
 
 namespace BlockSupport {
@@ -11,6 +12,9 @@ namespace BlockSupport {
     bool isSolid(const BlockState &state);
 
     bool isReplaceable(const BlockState &state);
+
+    // for a placement: placed is the block held, null when it has no class
+    bool isReplaceableBy(const BlockState &state, const Block *placed);
 
     bool isAttachable(const BlockState &support, int blockFace);
 

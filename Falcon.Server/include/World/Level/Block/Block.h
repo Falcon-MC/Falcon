@@ -171,6 +171,11 @@ public:
         return false;
     }
 
+    // false: a replaceable block that another of its kind does not take the place of, as short grass
+    virtual bool isReplacedByItsOwnKind() const {
+        return true;
+    }
+
     // replaceable, yet stays when an actor item (armor stand) is placed into it
     virtual bool staysUnderPlacedActor() const {
         return false;

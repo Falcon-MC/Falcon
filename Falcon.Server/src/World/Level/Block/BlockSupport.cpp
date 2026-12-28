@@ -37,6 +37,11 @@ namespace BlockSupport {
         return block != nullptr && block->canBeReplaced(state);
     }
 
+    bool isReplaceableBy(const BlockState &state, const Block *placed) {
+        return isReplaceable(state)
+               && (placed == nullptr || placed->getIdentifier() != state.mName || placed->isReplacedByItsOwnKind());
+    }
+
     bool isAttachable(const BlockState &support, int blockFace) {
         using PlacementOrientation::FACE_DOWN;
         using PlacementOrientation::FACE_UP;

@@ -307,6 +307,30 @@ namespace {
         arena.mPlayer->setGameType((int32_t) GameType::Survival);
     }
 
+    // short grass takes no place of its own kind: it goes beside the one clicked, where it can grow
+    void grassOnItself(Arena &arena) {
+        const Vector3i grass(29, 101, 4);
+        const Vector3i beside(30, 101, 4);
+        for (const Vector3i &place: {grass, beside}) {
+            arena.mLevel->setBlock(Vector3i(place.x, place.y - 1, place.z), arena.block("minecraft:dirt"), false);
+            arena.mLevel->setBlock(place, arena.block("minecraft:air"), false);
+        }
+        arena.mLevel->setBlock(grass, arena.block("minecraft:short_grass"), false);
+        arena.hold("minecraft:short_grass");
+        const int count = arena.mPlayer->getInventory().getItemInHand().mCount;
+        require(!arena.click(grass, 1) && arena.mPlayer->getInventory().getItemInHand().mCount == count,
+                "short grass was placed over short grass");
+        require(arena.click(grass, 5) && arena.at(beside).mName == "minecraft:short_grass",
+                "short grass was not placed beside the one clicked");
+        arena.hold("minecraft:short_grass");
+        require(!arena.click(Vector3i(beside.x, beside.y - 1, beside.z), 1),
+                "short grass was placed over the one on the block clicked");
+
+        arena.hold("minecraft:fern");
+        require(arena.click(grass, 1) && arena.at(grass).mName == "minecraft:fern",
+                "another plant no longer takes the place of short grass");
+    }
+
     // both halves are placed and broken together, each keeping the water it was placed in
     void smallDripleaf(Arena &arena) {
         const char *const leaf = "minecraft:small_dripleaf_block";
@@ -397,6 +421,7 @@ int main() {
         brokenIce(arena);
         washedPlants(arena);
         vineOnTwoWalls(arena);
+        grassOnItself(arena);
         smallDripleaf(arena);
         packCropOnFarmland(arena);
     } catch (const std::exception &error) {
