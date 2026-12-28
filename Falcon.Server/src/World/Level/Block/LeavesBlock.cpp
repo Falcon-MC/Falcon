@@ -6,17 +6,17 @@ FALCON_REGISTER_BLOCK(LeavesBlock, 290);
 
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
-#include "World/Level/LevelGen/Feature/BlockManager.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
+#include <vector>
 
 namespace {
     const int LEAVES_SEARCH_DISTANCE = 7;
@@ -65,24 +65,37 @@ namespace {
         return BlockIdentifier::endsWith(state.mName, "_leaves");
     }
 
-    bool findLog(Level &level, const Vector3i &position, int distance, std::unordered_set<int64_t> &visited) {
+    // nearest first: the first visit of a leaf has the most steps left
+    bool findLog(Level &level, const Vector3i &leaf) {
         static const int OFFSETS[6][3] = {{0, 1, 0}, {0, -1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+        constexpr int SIDE = 2 * LEAVES_SEARCH_DISTANCE + 1;
 
-        const BlockState state = level.getBlockState(position.x, position.y, position.z);
-        if (isLogState(state))
-            return true;
+        std::bitset<(size_t) SIDE * SIDE * SIDE> visited;
+        std::vector<Vector3i> reached;
+        const auto visit = [&](const Vector3i &position) {
+            const int index = ((position.y - leaf.y + LEAVES_SEARCH_DISTANCE) * SIDE
+                               + (position.z - leaf.z + LEAVES_SEARCH_DISTANCE)) * SIDE
+                              + (position.x - leaf.x + LEAVES_SEARCH_DISTANCE);
+            if (visited[(size_t) index])
+                return;
+            visited[(size_t) index] = true;
+            reached.push_back(position);
+        };
 
-        if (distance == 0 || !isLeavesState(state))
-            return false;
-
-        const int64_t key = BlockManager::hashXYZ(position.x, position.y, position.z) | (int64_t) distance;
-        if (!visited.insert(key).second)
-            return false;
-
-        for (const auto &offset: OFFSETS) {
-            const Vector3i side(position.x + offset[0], position.y + offset[1], position.z + offset[2]);
-            if (findLog(level, side, distance - 1, visited))
-                return true;
+        visit(leaf);
+        size_t next = 0;
+        for (int distance = 0; distance <= LEAVES_SEARCH_DISTANCE; ++distance) {
+            for (const size_t end = reached.size(); next < end; ++next) {
+                const Vector3i position = reached[next];
+                const BlockState &state = level.getChunk(position.x >> 4, position.z >> 4)
+                                                  .getBlock(position.x & 15, position.y, position.z & 15);
+                if (isLogState(state))
+                    return true;
+                if (distance == LEAVES_SEARCH_DISTANCE || !isLeavesState(state))
+                    continue;
+                for (const auto &offset: OFFSETS)
+                    visit(Vector3i(position.x + offset[0], position.y + offset[1], position.z + offset[2]));
+            }
         }
 
         return false;
@@ -108,8 +121,7 @@ void LeavesBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const 
     if (state.mStates.getByte("update_bit") == 0 || state.mStates.getByte("persistent_bit") != 0)
         return;
 
-    std::unordered_set<int64_t> visited;
-    if (findLog(level, position, LEAVES_SEARCH_DISTANCE, visited)) {
+    if (findLog(level, position)) {
         Tag states = state.mStates;
         states.putByte("update_bit", 0);
         level.setBlock(position, BlockState(state.mName, states), false);
