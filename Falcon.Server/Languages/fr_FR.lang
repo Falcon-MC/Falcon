@@ -1,6 +1,7 @@
 language.name=Français (France)
 
 falcon.commands.about.version=Ce serveur utilise Falcon version %1$s (%2$s sur %3$s)
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft : Bedrock Edition %1$s (protocole %2$s)
 falcon.commands.about.build=Build %1$s, configuration %2$s
 

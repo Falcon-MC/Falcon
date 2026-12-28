@@ -1,6 +1,7 @@
 language.name=Norsk bokmål
 
 falcon.commands.about.version=Denne serveren kjører Falcon versjon %1$s (%2$s på %3$s)
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft: Bedrock Edition %1$s (protokoll %2$s)
 falcon.commands.about.build=Build %1$s, %2$s-konfigurasjon
 

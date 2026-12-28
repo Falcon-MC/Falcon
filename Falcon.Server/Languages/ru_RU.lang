@@ -1,6 +1,7 @@
 language.name=Русский
 
 falcon.commands.about.version=На этом сервере работает Falcon версии %1$s (%2$s в %3$s)
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft: Bedrock Edition %1$s (протокол %2$s)
 falcon.commands.about.build=Сборка %1$s, конфигурация %2$s
 

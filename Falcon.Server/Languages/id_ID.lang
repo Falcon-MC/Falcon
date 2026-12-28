@@ -1,6 +1,7 @@
 language.name=Bahasa Indonesia
 
 falcon.commands.about.version=Server ini menjalankan Falcon versi %1$s (%2$s di %3$s)
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft: Bedrock Edition %1$s (protokol %2$s)
 falcon.commands.about.build=Build %1$s, konfigurasi %2$s
 

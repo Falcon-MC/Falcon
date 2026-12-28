@@ -4,6 +4,7 @@
 #include "Falcon/Plugin/PluginActor.h"
 #include "Falcon/Plugin/PluginApiGuard.h"
 #include "Falcon/Plugin/PluginCommand.h"
+#include "Falcon/Plugin/PluginDescription.h"
 #include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginServerApi.h"
@@ -46,6 +47,7 @@
 
 #include <wasmtime.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -2901,8 +2903,27 @@ namespace {
         falcon::detail::gPlugin = nullptr;
     }
 
+    void versionCommand(Fixture &fixture) {
+        struct VersionOrigin : ServerCommandOrigin {
+            using ServerCommandOrigin::ServerCommandOrigin;
+            std::vector<std::string> lines;
+
+            void sendMessage(const std::string &message) override {
+                lines.push_back(message);
+            }
+        };
+        const std::string expected = "PluginAPI " + PluginDescription::serverApiVersionText();
+        for (const char *name: {"version", "ver", "about"}) {
+            VersionOrigin origin(&fixture.owner);
+            require(fixture.owner.getCommands().dispatch(origin, name), "version command failed");
+            require(std::count(origin.lines.begin(), origin.lines.end(), expected) == 1,
+                    "the server version must include the plugin API version once");
+        }
+    }
+
     void run() {
         Fixture fixture;
+        versionCommand(fixture);
         const FalconServerApi &api = PluginServerApi::get();
         require(api.size == sizeof(FalconServerApi), "the table size is not the header's");
         nativeStartupDiagnostics(api);

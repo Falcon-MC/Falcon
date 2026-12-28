@@ -1,6 +1,7 @@
 language.name=简体中文
 
 falcon.commands.about.version=此服务器正在运行 Falcon 版本 %1$s（%3$s 上的 %2$s）
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft：基岩版 %1$s（协议 %2$s）
 falcon.commands.about.build=构建 %1$s，%2$s 配置
 

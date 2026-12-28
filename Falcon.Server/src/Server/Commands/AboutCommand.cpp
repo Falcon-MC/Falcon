@@ -1,6 +1,7 @@
 #include "Server/Commands/AboutCommand.h"
 
 #include "BuildInfo.h"
+#include "Falcon/Plugin/PluginDescription.h"
 #include "Network/ServerNetworkHandler.h"
 
 #include <string>
@@ -40,6 +41,7 @@ bool AboutCommand::execute(CommandOrigin &sender, const std::vector<std::string>
 
     sender.sendLocalized("falcon.commands.about.version",
                          {FalconBuildInfo::kVersion, shortCommit(), FalconBuildInfo::kBranch});
+    sender.sendLocalized("falcon.commands.about.pluginApi", {PluginDescription::serverApiVersionText()});
     sender.sendLocalized("falcon.commands.about.game",
                          {announcement.mGameVersion, std::to_string(announcement.mProtocolVersion)});
     sender.sendLocalized("falcon.commands.about.build", {FalconBuildInfo::kBuildId, FalconBuildInfo::kConfiguration});

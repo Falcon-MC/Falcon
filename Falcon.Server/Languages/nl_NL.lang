@@ -1,6 +1,7 @@
 language.name=Nederlands
 
 falcon.commands.about.version=Deze server draait Falcon versie %1$s (%2$s op %3$s)
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft: Bedrock Edition %1$s (protocol %2$s)
 falcon.commands.about.build=Build %1$s, configuratie %2$s
 

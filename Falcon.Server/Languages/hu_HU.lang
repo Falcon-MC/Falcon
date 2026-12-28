@@ -1,6 +1,7 @@
 language.name=Magyar
 
 falcon.commands.about.version=Ez a szerver a Falcon %1$s verzióját futtatja (%2$s, %3$s)
+falcon.commands.about.pluginApi=PluginAPI %1$s
 falcon.commands.about.game=Minecraft: Bedrock Edition %1$s (protokoll: %2$s)
 falcon.commands.about.build=%1$s build, %2$s konfiguráció
 
