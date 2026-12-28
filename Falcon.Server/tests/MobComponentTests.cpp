@@ -667,6 +667,29 @@ namespace {
         require(arena.mLevel->getBlockState(2, 100, 2).mName == "minecraft:turtle_egg", "the turtle did not lay an egg");
     }
 
+    void mobsGoForTheNearestItemTheyWant(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(2.5f, 100.0f, 2.5f));
+        villager.startDefinition(arena.mOwner);
+        // one in twenty spawns as a baby: it wants no item
+        villager.addComponentGroup("behavior_non_peasant");
+        const auto drop = [&](const char *item, float x) {
+            return arena.mOwner.dropItem(*arena.mLevel, Vector3f(x, 100.0f, 2.5f),
+                                         arena.mOwner.createItemStack(item, 1), {}, 0);
+        };
+        const ItemActor *far = drop("minecraft:bread", 6.5f);
+        const ItemActor *unwanted = drop("minecraft:cobblestone", 3.0f);
+        const ItemActor *near = drop("minecraft:bread", 4.0f);
+        const ItemActor *behind = drop("minecraft:bread", 5.0f);
+
+        PickupItemsGoal pickup(0.6f, 10.0f, 2.0f, 0);
+        require(pickup.canUse(arena.mOwner, villager), "the villager ignored the bread");
+        pickup.start(arena.mOwner, villager);
+        pickup.tick(arena.mOwner, villager);
+        require(near->isRemoved() && !far->isRemoved() && !behind->isRemoved() && !unwanted->isRemoved(),
+                "the villager did not take the nearest item it wants");
+    }
+
     void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
@@ -2155,6 +2178,7 @@ int main() {
         EntityDefinitions::initialize();
         lightningSwitchesMooshroomsOnce(directory);
         allayCollectsAndReturnsMatchingItems(directory);
+        mobsGoForTheNearestItemTheyWant(directory);
         dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
