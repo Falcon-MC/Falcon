@@ -188,8 +188,6 @@ void ServerNetworkHandler::_tickSleep(World &world) {
     level.setTime(level.getTime() + DAY_LENGTH_TICKS - level.getDayTime());
     broadcastWorldTime(world);
     if (level.getGameRules().getBool("doweathercycle")) {
-        if (level.isThundering())
-            setThundering(world, false);
         if (level.isRaining())
             setRaining(world, false);
     }

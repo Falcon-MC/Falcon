@@ -92,64 +92,49 @@ void ServerNetworkHandler::broadcastWeather(World &world) {
     }
 }
 
-void ServerNetworkHandler::setRaining(World &world, bool raining) {
+bool ServerNetworkHandler::_applyWeather(World &world, bool raining, bool thundering, int32_t duration,
+                                         WeatherTimer timer) {
     Level &level = world.getOverworld();
-    if (raining != level.isRaining() && !allowsWeatherChange(mEventBus.before().mRainChange, level, raining))
-        raining = level.isRaining();
-
     const std::string previous = weatherName(level.isRaining(), level.isThundering());
-    bool thundering = level.isThundering();
-    int32_t duration = raining ? randomBetween(WEATHER_MIN_DURATION, RAIN_SPAN)
-                               : randomBetween(WEATHER_MIN_DURATION, WEATHER_CLEAR_SPAN);
-    if (!scriptsAllowWeather(mScriptEngine, level, raining, thundering, duration)) {
-        raining = level.isRaining();
-        thundering = level.isThundering();
-        duration = raining ? randomBetween(WEATHER_MIN_DURATION, RAIN_SPAN)
-                           : randomBetween(WEATHER_MIN_DURATION, WEATHER_CLEAR_SPAN);
-    }
+    if (!scriptsAllowWeather(mScriptEngine, level, raining, thundering, duration))
+        return false;
+
+    // a script can turn rain into thunder, and clearing rain also ends a storm
+    const bool rainChanged = raining != level.isRaining();
+    const bool thunderChanged = thundering != level.isThundering();
+    if (rainChanged && !allowsWeatherChange(mEventBus.before().mRainChange, level, raining))
+        return false;
+    if (thunderChanged && !allowsWeatherChange(mEventBus.before().mThunderChange, level, thundering))
+        return false;
 
     level.setRainingState(raining);
-    level.setRainTime(duration);
-    if (thundering != level.isThundering()) {
-        level.setThunderingState(thundering);
+    level.setThunderingState(thundering);
+    if (rainChanged || timer != WeatherTimer::Thunder)
+        level.setRainTime(duration);
+    if (thunderChanged || timer != WeatherTimer::Rain)
         level.setThunderTime(duration);
-    }
-
     notifyWeather(mScriptEngine, level, previous);
     broadcastWeather(world);
+    return true;
+}
+
+bool ServerNetworkHandler::setWeather(World &world, bool raining, bool thundering, int32_t duration) {
+    if (duration < 1 || (thundering && !raining))
+        return false;
+    return _applyWeather(world, raining, thundering, duration, WeatherTimer::Both);
+}
+
+void ServerNetworkHandler::setRaining(World &world, bool raining) {
+    const bool thunder = raining && world.getOverworld().isThundering();
+    const int32_t duration = randomBetween(WEATHER_MIN_DURATION, raining ? RAIN_SPAN : WEATHER_CLEAR_SPAN);
+    _applyWeather(world, raining, thunder, duration, WeatherTimer::Rain);
 }
 
 void ServerNetworkHandler::setThundering(World &world, bool thundering) {
-    Level &level = world.getOverworld();
-    if (thundering != level.isThundering()
-        && !allowsWeatherChange(mEventBus.before().mThunderChange, level, thundering))
-        thundering = level.isThundering();
-
-    if (thundering && !level.isRaining())
-        setRaining(world, true);
-    if (thundering && !level.isRaining())
-        thundering = false;
-
-    const std::string previous = weatherName(level.isRaining(), level.isThundering());
-    bool raining = level.isRaining();
-    int32_t duration = thundering ? randomBetween(THUNDER_MIN_DURATION, THUNDER_SPAN)
-                                  : randomBetween(WEATHER_MIN_DURATION, WEATHER_CLEAR_SPAN);
-    if (!scriptsAllowWeather(mScriptEngine, level, raining, thundering, duration)) {
-        raining = level.isRaining();
-        thundering = level.isThundering();
-        duration = thundering ? randomBetween(THUNDER_MIN_DURATION, THUNDER_SPAN)
-                              : randomBetween(WEATHER_MIN_DURATION, WEATHER_CLEAR_SPAN);
-    }
-
-    if (raining != level.isRaining()) {
-        level.setRainingState(raining);
-        level.setRainTime(duration);
-    }
-    level.setThunderingState(thundering);
-    level.setThunderTime(duration);
-
-    notifyWeather(mScriptEngine, level, previous);
-    broadcastWeather(world);
+    const bool rain = thundering || world.getOverworld().isRaining();
+    const int32_t duration = thundering ? randomBetween(THUNDER_MIN_DURATION, THUNDER_SPAN)
+                                        : randomBetween(WEATHER_MIN_DURATION, WEATHER_CLEAR_SPAN);
+    _applyWeather(world, rain, thundering, duration, WeatherTimer::Thunder);
 }
 
 void ServerNetworkHandler::strikeLightning(Level &level, const Vector3f &position) {
@@ -167,12 +152,20 @@ void ServerNetworkHandler::_tickWeather(World &world) {
     level.tickWeatherLevels();
     if (level.getGameRules().getBool("doweathercycle")) {
         level.setRainTime(level.getRainTime() - 1);
-        if (level.getRainTime() <= 0)
+        if (level.getRainTime() <= 0) {
             setRaining(world, !level.isRaining());
+            // reschedule an expired timer even if the change was vetoed
+            if (level.getRainTime() <= 0)
+                level.setRainTime(randomBetween(WEATHER_MIN_DURATION, level.isRaining() ? RAIN_SPAN : WEATHER_CLEAR_SPAN));
+        }
 
         level.setThunderTime(level.getThunderTime() - 1);
-        if (level.getThunderTime() <= 0)
+        if (level.getThunderTime() <= 0) {
             setThundering(world, !level.isThundering());
+            if (level.getThunderTime() <= 0)
+                level.setThunderTime(level.isThundering() ? randomBetween(THUNDER_MIN_DURATION, THUNDER_SPAN)
+                                                          : randomBetween(WEATHER_MIN_DURATION, WEATHER_CLEAR_SPAN));
+        }
     }
 
     if (!level.isThundering())

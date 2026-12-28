@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/PropertiesSettings.h"
@@ -72,6 +73,22 @@ namespace {
             return 20.0f - player.getHealth();
         }
     };
+
+    void changedDifficulty(const std::filesystem::path &directory) {
+        Arena arena(directory, "easy");
+        auto &signal = arena.mOwner.getEventBus().after().mDifficultyChange;
+        int calls = 0;
+        const auto token = signal.subscribe([&](DifficultyChangeAfterEvent &event) {
+            ++calls;
+            require(event.mPreviousDifficulty == Difficulty::Easy && event.mDifficulty == Difficulty::Hard
+                            && arena.mOwner.getProperties().getDifficulty() == Difficulty::Hard,
+                    "the difficulty callback observed stale settings");
+        });
+        arena.mOwner.changeDifficulty(Difficulty::Hard);
+        arena.mOwner.changeDifficulty(Difficulty::Hard);
+        signal.unsubscribe(token);
+        require(calls == 1, "a difficulty change must be reported once");
+    }
 
     void formula() {
         require(DamageCause::scaleForDifficulty(3.0f, Difficulty::Peaceful) == 0.0f, "peaceful kept the damage");
@@ -242,6 +259,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
+        changedDifficulty(directory);
         formula();
         zombieHits(directory);
         unscaledSources(directory);

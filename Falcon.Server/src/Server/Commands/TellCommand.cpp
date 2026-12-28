@@ -75,13 +75,12 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
     }
 
     const bool translate = ChatHandler::canTranslate(senderName, message);
-    bool delivered = false;
-    for (ServerPlayer *target: targets) {
-        if (self != nullptr && target == self) {
-            sender.sendTranslation("commands.message.sameTarget", {});
-            continue;
-        }
+    if (self && std::erase(targets, self) != 0)
+        sender.sendTranslation("commands.message.sameTarget", {});
+    if (targets.empty())
+        return false;
 
+    for (ServerPlayer *target: targets) {
         if (translate)
             target->sendTranslation("commands.message.display.incoming", {senderName, message});
         else
@@ -90,7 +89,6 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
             sender.sendTranslation("commands.message.display.outgoing", {target->getName(), message});
         else
             sender.sendLocalized("commands.message.display.outgoing", {target->getName(), message});
-        delivered = true;
     }
 
     if (self != nullptr) {
@@ -98,5 +96,5 @@ bool TellCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         after.mTargets = &targets;
         mHandler.getEventBus().after().mChatSend.emit(after);
     }
-    return delivered;
+    return true;
 }

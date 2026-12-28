@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/ActorDamageSource.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -37,10 +38,10 @@ namespace {
     struct BedFixture {
         ServerNetworkHandler mOwner{"Bed", "", 1};
         World &mWorld = mOwner.getWorlds().getDefault();
-        Level &mLevel = mWorld.getOverworld();
+        Level &mLevel;
         ServerPlayer mPlayer{NetworkIdentifier{}, 100};
 
-        BedFixture() {
+        explicit BedFixture(DimensionType dimension = DimensionType::Overworld) : mLevel(mWorld.getLevel(dimension)) {
             mLevel.getChunk(0, 0);
             for (int x = 0; x < 16; ++x) {
                 for (int z = 0; z < 16; ++z) {
@@ -62,6 +63,25 @@ namespace {
             return found;
         }
     };
+
+    void cancelledBedExplosion() {
+        BedFixture fixture(DimensionType::Nether);
+        fixture.mLevel.getGameRules().setFromString("respawnblocksexplode", "true");
+        auto &signal = fixture.mOwner.getEventBus().before().mBlockExplode;
+        int calls = 0;
+        const auto token = signal.subscribe([&](BlockExplodeBeforeEvent &event) {
+            ++calls;
+            require(event.mPlayer == &fixture.mPlayer && event.mBlockPosition == FOOT,
+                    "the bed explosion reported the wrong source");
+            event.cancel();
+        });
+        BedBlock::use(fixture.mOwner, fixture.mPlayer, FOOT, bedPart(false));
+        signal.unsubscribe(token);
+        require(calls == 1, "the bed did not offer exactly one explosion veto");
+        for (const Vector3i &pos: {HEAD, FOOT})
+            require(fixture.mLevel.getBlockState(pos.x, pos.y, pos.z).mName == BlockNames::BED,
+                    "cancelling the explosion removed a bed half");
+    }
 
     void standUpPosition() {
         BedFixture fixture;
@@ -137,6 +157,26 @@ namespace {
         return fixture.mPlayer.isSleeping();
     }
 
+    void stormVeto() {
+        BedFixture fixture;
+        auto &owner = fixture.mOwner;
+        auto &level = fixture.mLevel;
+        require(owner.setWeather(fixture.mWorld, true, true, 250), "could not start a storm");
+        auto &signal = owner.getEventBus().before().mThunderChange;
+        int calls = 0;
+        const auto token = signal.subscribe([&](WeatherChangeBeforeEvent &event) {
+            ++calls;
+            event.cancel();
+        });
+        owner.setRaining(fixture.mWorld, false);
+        require(calls == 1 && level.isThundering() && level.getRainTime() == 250 && level.getThunderTime() == 250,
+                "clearing rain ignored the veto on ending a storm");
+        signal.unsubscribe(token);
+        owner.setRaining(fixture.mWorld, false);
+        owner.setRaining(fixture.mWorld, true);
+        require(level.isRaining() && !level.isThundering(), "rain restored an old thunder flag");
+    }
+
     void sleepTime() {
         // the sky darkening: 3 at 12540, 4 at 12550, 6 at 13000
         BedFixture fixture;
@@ -174,10 +214,12 @@ namespace {
 int main() {
     try {
         EntityDefinitions::initialize();
+        cancelledBedExplosion();
         standUpPosition();
         wakeUp();
         hurtAsleep();
         strawBed();
+        stormVeto();
         sleepTime();
         bedUsedOverAndOver();
         std::cout << "bed checks passed\n";

@@ -134,8 +134,7 @@ struct UpdateNotifyAfterEvent : public Event {
     explicit UpdateNotifyAfterEvent(const std::string &release) : mRelease(release) {}
 };
 
-// once per change, before the new difficulty is stored: the difficulty is server-wide, mLevel is the default
-// world's overworld
+// the difficulty is server-wide, mLevel is the default world's overworld
 struct DifficultyChangeAfterEvent : public Event {
     Level &mLevel;
     Difficulty mPreviousDifficulty;

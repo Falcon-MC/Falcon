@@ -3094,10 +3094,6 @@ void ServerNetworkHandler::changeDifficulty(Difficulty difficulty) {
     static const char *const NAMES[] = {"peaceful", "easy", "normal", "hard"};
     const Difficulty previous = mProperties.getDifficulty();
     EventSignal<DifficultyChangeAfterEvent> &difficultyChange = mEventBus.after().mDifficultyChange;
-    if (difficultyChange.hasSubscribers()) {
-        DifficultyChangeAfterEvent event(getLevel(), previous, difficulty);
-        difficultyChange.emit(event);
-    }
     setDifficulty(NAMES[(size_t) difficulty]);
 
     SetDifficultyPacket packet;
@@ -3105,6 +3101,10 @@ void ServerNetworkHandler::changeDifficulty(Difficulty difficulty) {
     for (auto &entry: mPlayers) {
         if (entry.second.isSpawned())
             mNetworkHandler->send(entry.first, packet, mCodecContext);
+    }
+    if (previous != difficulty && difficultyChange.hasSubscribers()) {
+        DifficultyChangeAfterEvent event(getLevel(), previous, difficulty);
+        difficultyChange.emit(event);
     }
 }
 

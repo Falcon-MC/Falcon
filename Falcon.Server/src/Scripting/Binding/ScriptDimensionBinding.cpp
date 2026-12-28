@@ -420,13 +420,7 @@ namespace {
 
         ServerNetworkHandler &host = api->host();
         World &world = host.getWorldOf(levelOf(ctx, thisVal));
-        Level &overworld = world.getOverworld();
-        host.setThundering(world, type == "Thunder");
-        host.setRaining(world, type != "Clear");
-        overworld.setRainTime(duration);
-        if (type != "Rain")
-            overworld.setThunderTime(duration);
-        host.broadcastWeather(world);
+        host.setWeather(world, type != "Clear", type == "Thunder", duration);
         return JS_UNDEFINED;
     }
 

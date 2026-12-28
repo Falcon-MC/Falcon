@@ -78,6 +78,23 @@ namespace {
         }
     };
 
+    void whisperRecipients(const std::filesystem::path &directory) {
+        MessageFixture fixture(directory, "max-chat-messages-per-second=20\n");
+        fixture.mSam->setOp(true);
+        int notifications = 0;
+        auto &signal = fixture.mOwner.getEventBus().after().mChatSend;
+        const auto token = signal.subscribe([&](PlayerChatAfterEvent &event) {
+            ++notifications;
+            require(event.mTargets && event.mTargets->size() == 1 && event.mTargets->front() == fixture.mAlex,
+                    "the whisper included a player who did not receive it");
+        });
+        fixture.type("/tell Sam hello");
+        require(notifications == 0, "a rejected whisper was reported as sent");
+        fixture.type("/tell @a hello");
+        signal.unsubscribe(token);
+        require(notifications == 1 && fixture.mRead.size() == 1, "the selector did not deliver exactly once");
+    }
+
     void clientTranslations(const std::filesystem::path &directory) {
         MessageFixture fixture(directory);
         fixture.mAlex->setLocale("fr_FR");
@@ -199,6 +216,7 @@ int main() {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
+        whisperRecipients(directory);
         clientTranslations(directory);
         sentAsPlainText(directory);
         limitedLikeTheChat(directory);

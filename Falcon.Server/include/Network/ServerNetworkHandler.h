@@ -505,6 +505,8 @@ public:
 
     void broadcastWeather(World &world);
 
+    bool setWeather(World &world, bool raining, bool thundering, int32_t duration);
+
     void setRaining(World &world, bool raining);
 
     void setThundering(World &world, bool thundering);
@@ -1503,6 +1505,9 @@ private:
     bool _isStorageWriteStalled();
 
     void _tickSleep(World &world);
+
+    enum class WeatherTimer { Rain, Thunder, Both };
+    bool _applyWeather(World &world, bool raining, bool thundering, int32_t duration, WeatherTimer timer);
 
     void _tickWeather(World &world);
 

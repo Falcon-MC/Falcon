@@ -217,15 +217,23 @@ bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vect
         if (!willExplode)
             return true;
 
+        BlockExplodeBeforeEvent event(level, position, &player, BED_EXPLOSION_SIZE, true, 1.0 / 3.0);
+        owner.getEventBus().before().mBlockExplode.emit(event);
+        if (event.isCancelled())
+            return true;
+
         level.setBlockState(position.x, position.y, position.z, BlockState(BlockNames::AIR));
         BlockActionHandler::broadcastBlockUpdate(owner, level, position,
                                                  level.getBlockState(position.x, position.y, position.z));
         breakOtherHalf(owner, level, position, state);
 
         Explosion explosion(owner, level, Vector3f((float) position.x, (float) position.y, (float) position.z),
-                            BED_EXPLOSION_SIZE, nullptr, false);
-        explosion.setIncendiary(true);
-        explosion.explode();
+                            event.mRadius, nullptr, false);
+        explosion.setFireChance(event.mFireChance);
+        if (event.mBreaksBlocks)
+            explosion.explode();
+        else
+            explosion.explodeWithoutBlocks();
         return true;
     }
 
