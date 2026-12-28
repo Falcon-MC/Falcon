@@ -57,7 +57,23 @@ namespace ScriptValues {
         if (JS_IsUndefined(rawtext)) {
             JSValue wrap = JS_NewObject(ctx);
             JSValue array = JS_NewArray(ctx);
-            JS_SetPropertyUint32(ctx, array, 0, JS_DupValue(ctx, value));
+            if (JS_IsArray(value)) {
+                uint32_t length = 0;
+                JSValue size = JS_GetPropertyStr(ctx, value, "length");
+                JS_ToUint32(ctx, &length, size);
+                JS_FreeValue(ctx, size);
+                for (uint32_t index = 0; index < length; ++index) {
+                    JSValue part = JS_GetPropertyUint32(ctx, value, index);
+                    if (JS_IsString(part)) {
+                        JSValue text = JS_NewObject(ctx);
+                        JS_SetPropertyStr(ctx, text, "text", part);
+                        part = text;
+                    }
+                    JS_SetPropertyUint32(ctx, array, index, part);
+                }
+            } else {
+                JS_SetPropertyUint32(ctx, array, 0, JS_DupValue(ctx, value));
+            }
             JS_SetPropertyStr(ctx, wrap, "rawtext", array);
             target = wrap;
         } else {

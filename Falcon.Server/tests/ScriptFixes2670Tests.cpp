@@ -1,6 +1,7 @@
 #include "Core/Json/Json.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/SetTitlePacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
@@ -84,6 +85,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     const dimension = world.getDimension("overworld");
     const player = world.getPlayers()[0];
 
+    player.onScreenDisplay.setActionBar(["Kills: ", { text: "1" }]);
     world.setDynamicProperty("nul", "a\0b");
     const tagged = new ItemStack("apple");
     tagged.nameTag = "x\0y\0z";
@@ -134,7 +136,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         static unsigned long long serial = 7000;
         ++serial;
         const NetworkIdentifier id(std::to_string(serial), serial);
-        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, serial).first->second;
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, serial, &owner).first->second;
         player.setName(name);
         player.getAttributes() = ActorAttributes::createPlayerDefaults();
         player.moveToLevel(level);
@@ -174,9 +176,25 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         level.insertChunk(LevelChunk(0, 0));
         level.setBlock(Vector3i(0, 100, 0), BlockState("minecraft:stone"), false);
         level.setBlock(Vector3i(2, 100, 2), BlockState("test:crate"), false);
-        addPlayer(owner, level, "Alex", Vector3f(8.5f, 100.0f, 8.5f));
+        ServerPlayer &alex = addPlayer(owner, level, "Alex", Vector3f(8.5f, 100.0f, 8.5f));
         engine.tick(0);
+        std::string actionBar;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (id == alex.getNetworkIdentifier() && Packet::peekId(header, sender, recipient) == SetTitlePacket::ID) {
+                ReadOnlyBinaryStream body(bytes);
+                SetTitlePacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                if (packet.mType == SetTitlePacket::Type::ActionbarJson)
+                    actionBar = packet.mText;
+            }
+            return false;
+        });
         engine.emitScriptEvent("fixes:run", "");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(actionBar == R"({"rawtext":[{"text":"Kills: "},{"text":"1"}]})", "wrong action bar: " + actionBar);
 
         // a hopper minecart reports what it took: part of a stack, nothing once full, then a whole stack
         ServerActor *cart = owner.spawnActor(level, "minecraft:hopper_minecart", Vector3f(5.5f, 100.0f, 5.5f));

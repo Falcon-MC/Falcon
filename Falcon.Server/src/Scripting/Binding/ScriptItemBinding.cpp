@@ -295,31 +295,9 @@ namespace {
         return !line.empty() && line.front() == '{' && line.find("\"rawtext\"") != std::string::npos;
     }
 
-    // a book page: one message, or an array of strings and messages joined into rawtext
     std::string pageText(JSContext *ctx, JSValueConst value) {
         bool isJson = false;
-        if (!JS_IsArray(value))
-            return messageToRawText(ctx, value, isJson);
-
-        std::string joined = "{\"rawtext\":[";
-        uint32_t length = 0;
-        JSValue lengthValue = JS_GetPropertyStr(ctx, value, "length");
-        JS_ToUint32(ctx, &length, lengthValue);
-        JS_FreeValue(ctx, lengthValue);
-        for (uint32_t index = 0; index < length; ++index) {
-            JSValue element = JS_GetPropertyUint32(ctx, value, index);
-            JSValue wrapped = JS_IsString(element) ? JS_NewObject(ctx) : JS_DupValue(ctx, element);
-            if (JS_IsString(element))
-                JS_SetPropertyStr(ctx, wrapped, "text", JS_DupValue(ctx, element));
-            JSValue json = JS_JSONStringify(ctx, wrapped, JS_UNDEFINED, JS_UNDEFINED);
-            if (index > 0)
-                joined += ",";
-            joined += toString(ctx, json);
-            JS_FreeValue(ctx, json);
-            JS_FreeValue(ctx, wrapped);
-            JS_FreeValue(ctx, element);
-        }
-        return joined + "]}";
+        return messageToRawText(ctx, value, isJson);
     }
 
     std::vector<std::string> pagesOf(const ScriptItemData &data) {
