@@ -106,7 +106,9 @@ struct PendingPlayerLogin {
 };
 
 namespace {
-    const int64_t RESOURCE_PACK_CHUNK_SIZE = 1024 * 1024;
+    // the client's download bar moves once per chunk; the 100 it asks for at once must also fit the 16 MiB
+    // send queue of a NetherNet connection
+    const int64_t RESOURCE_PACK_CHUNK_SIZE = 128 * 1024;
     using MovementPhysics::PLAYER_BASE_OFFSET;
     const char *const ENABLED_EXPERIMENTS[] = {"data_driven_vanilla_blocks_and_items"};
 
@@ -735,7 +737,7 @@ void LoginHandler::handleResourcePackChunkRequest(ServerNetworkHandler &owner, c
     if (packet.mChunkIndex < 0 || offset >= pack->mSize)
         return;
 
-    // each answer is a megabyte: a chunk goes out a few times per login at most
+    // each answer is large: a chunk goes out a few times per login at most
     if (!requester->second.countPackChunkRequest(pack->mUuidString, packet.mChunkIndex))
         return;
     owner._noteLoginProgress(id);
@@ -754,6 +756,8 @@ void LoginHandler::handleResourcePackChunkRequest(ServerNetworkHandler &owner, c
     // 100 chunks at once
     chunk.mCompressible = Packet::Compressibility::Incompressible;
     owner.getNetworkHandler().send(id, chunk, owner.getCodecContext());
+    // one batch per chunk: a batch fills up to 1 MiB, its chunks would all land together
+    owner.getNetworkHandler().flush(id);
 }
 
 void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &player) {
