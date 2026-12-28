@@ -675,6 +675,11 @@ void LoginHandler::handleResourcePackClientResponse(ServerNetworkHandler &owner,
                 const ResourcePack *pack = offer->findById(uuid);
                 if (pack == nullptr || !announced.insert(pack).second)
                     continue;
+                if (!pack->mCdnUrl.empty()) {
+                    LOG_WARN(LogAreaID::Network, "%s asked for resource pack %s, which is only served by its CDN: %s",
+                             player.getName().c_str(), pack->mName.c_str(), pack->mCdnUrl.c_str());
+                    continue;
+                }
 
                 ResourcePackDataInfoPacket info;
                 info.mPackId = pack->mUuid;
@@ -732,6 +737,8 @@ void LoginHandler::handleResourcePackChunkRequest(ServerNetworkHandler &owner, c
         LOG_WARN(LogAreaID::Network, "Client requested unknown resource pack %s", packet.mPackId.toString().c_str());
         return;
     }
+    if (!pack->mCdnUrl.empty())
+        return;
 
     const uint64_t offset = (uint64_t) packet.mChunkIndex * (uint64_t) RESOURCE_PACK_CHUNK_SIZE;
     if (packet.mChunkIndex < 0 || offset >= pack->mSize)
