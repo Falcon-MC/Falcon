@@ -2583,6 +2583,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         // the opened world has generated the chunk its random seed spawns in, and an existing chunk wins the insert
         world.getOverworld().dropChunk(0, 0);
         world.getOverworld().insertChunk(LevelChunk(0, 0));
+        // Keep the explicit item spawn in the trace without random drops from the cow.
+        world.getOverworld().getGameRules().setFromString("domobloot", "false");
         world.getOverworld().setBlock(Vector3i(0, 101, 5),
                                       VanillaBlocks::fromIdentifier("minecraft:oak_fence")->toBlockState(), false);
         world.getOverworld().setBlock(Vector3i(0, 101, 8),
@@ -3793,6 +3795,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "mode:KeyboardAndMouse>Touch;swing:Attack;sneak:minecraft:player;unsneak:minecraft:player;"
                "interact:minecraft:cow;dimension:minecraft:overworld>minecraft:nether;effect:speed:40:true;"
                "dimension:minecraft:overworld>test:void;dimension:test:void>minecraft:overworld;"
+               "spawn:minecraft:item:Spawned;"
                "effect:speed:40:true;effect:haste:200:true;hurt:minecraft:cow:3:fall:true;"
                "trigger:minecraft:ageable_grow_up:[{\"addedComponentGroups\":[\"minecraft:cow_adult\"],"
                "\"removedComponentGroups\":[\"minecraft:cow_baby\"]}];"

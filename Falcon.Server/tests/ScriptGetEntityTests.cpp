@@ -9,6 +9,7 @@
 #include "World/Actor/Actor.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/GameRules.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
@@ -154,6 +155,8 @@ system.run(() => {
             engine.startup();
             EntityDefinitions::initialize();
             Level &level = owner.getWorlds().getDefault().getOverworld();
+            // Only the stick should survive the test. The dying pig would also drop random loot.
+            level.getGameRules().setFromString("domobloot", "false");
             level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
             for (int64_t tick = 0; tick < 3; ++tick)
                 engine.tick(tick);

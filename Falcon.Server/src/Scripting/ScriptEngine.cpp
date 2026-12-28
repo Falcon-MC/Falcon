@@ -993,6 +993,8 @@ void ScriptEngine::onPlayerInteractWithBlock(ServerPlayer &player, Level &level,
 
 bool ScriptEngine::onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position,
                                     int32_t face, const Vector3f &clickPosition) {
+    if (mHost == nullptr || mApis.empty())
+        return false;
     const CustomBlockDefinition *block = CustomContentRegistry::getInstance().findBlock(blockId);
     if (block == nullptr)
         return false;
@@ -1748,6 +1750,8 @@ void ScriptEngine::onEntityLoad(Actor &entity) {
 }
 
 bool ScriptEngine::beforePlayerInteractWithBlock(ServerPlayer &player, const ItemUseTransaction &use) {
+    if (mHost == nullptr || !hasSubscribers("before.playerInteractWithBlock"))
+        return false;
     Level &level = mHost->getLevelFor(player);
     const ItemStack before = player.getInventory().getItemInHand();
     return _emit("before.playerInteractWithBlock", "WorldBeforeEvents.playerInteractWithBlock", true,
@@ -1972,14 +1976,17 @@ void ScriptEngine::_emitPlayerItemChanges() {
 }
 
 void ScriptEngine::onPlayerCraftRecipe(ServerPlayer &player, const ItemStack &crafted, const Vector3i *blockPosition) {
-    Level &level = mHost->getLevelFor(player);
+    if (mHost == nullptr)
+        return;
     _emit("after.playerCraftRecipe", "WorldAfterEvents.playerCraftRecipe", false, [&](ScriptApi &api, JSValue event) {
         JSContext *ctx = api.context();
         JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
         JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(crafted));
-        if (blockPosition != nullptr)
+        if (blockPosition != nullptr) {
+            Level &level = mHost->getLevelFor(player);
             JS_SetPropertyStr(ctx, event, "block",
                               api.makeBlock(level, blockPosition->x, blockPosition->y, blockPosition->z));
+        }
     });
 }
 

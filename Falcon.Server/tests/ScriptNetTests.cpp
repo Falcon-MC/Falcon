@@ -432,7 +432,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
     const char *const TLS = R"JS(
 import { world, system } from "@minecraft/server";
-import { DedicatedServerUtils } from "@minecraft/server-admin";
+import { dedicatedServer } from "@minecraft/server-admin";
 import { http } from "@minecraft/server-net";
 const request = () => http.get("http://127.0.0.1:1/").then(() => "resolved", (e) => e.name + ": " + e.message + "|" + e.uri);
 world.afterEvents.worldLoad.subscribe(async () => {
@@ -441,7 +441,7 @@ world.afterEvents.worldLoad.subscribe(async () => {
 system.afterEvents.scriptEventReceive.subscribe(async (event) => {
     if (event.id !== "net:reload")
         return;
-    DedicatedServerUtils.reloadScriptingConfig();
+    dedicatedServer.reloadScriptingConfig();
     world.setDynamicProperty("tlsReload", await request());
 });
 )JS";
