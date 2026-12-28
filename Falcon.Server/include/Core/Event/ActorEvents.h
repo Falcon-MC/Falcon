@@ -15,6 +15,7 @@ class Actor;
 class ActorDamageSource;
 class BlockState;
 class FishingHookActor;
+struct HitKnockback;
 class Level;
 class MobActor;
 class ServerActor;
@@ -29,15 +30,13 @@ struct ActorDamageBeforeEvent : public CancellableEvent {
     const ActorDamageSource &mSource;
     float mDamage;
     // the push an attacker gives: only a source with an attacker pushes
-    float &mKnockbackHorizontal;
-    float &mKnockbackVertical;
+    HitKnockback &mKnockback;
     // the ticks after the hit in which only a stronger one lands, 0 for none
     int32_t &mImmunityTicks;
 
-    ActorDamageBeforeEvent(Actor &actor, const ActorDamageSource &source, float damage, float &knockbackHorizontal,
-                           float &knockbackVertical, int32_t &immunityTicks)
-            : mActor(actor), mSource(source), mDamage(damage), mKnockbackHorizontal(knockbackHorizontal),
-              mKnockbackVertical(knockbackVertical), mImmunityTicks(immunityTicks) {}
+    ActorDamageBeforeEvent(Actor &actor, const ActorDamageSource &source, float damage, HitKnockback &knockback,
+                           int32_t &immunityTicks)
+            : mActor(actor), mSource(source), mDamage(damage), mKnockback(knockback), mImmunityTicks(immunityTicks) {}
 };
 
 // an actor just flagged dead; the drops and experience are null unless they wait for this event to drop

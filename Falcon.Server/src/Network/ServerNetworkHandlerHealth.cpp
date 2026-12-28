@@ -206,20 +206,20 @@ void ServerNetworkHandler::_handleSuffocationDamage(ServerPlayer &player) {
 }
 
 bool ServerNetworkHandler::allowHit(Actor &victim, const ActorDamageSource &source, float &amount,
-                                    int32_t &immunityTicks) {
+                                    int32_t &immunityTicks, HitKnockback &knockback) {
     EventSignal<ActorDamageBeforeEvent> &damage = mEventBus.before().mActorDamage;
     if (!damage.hasSubscribers())
         return true;
 
-    // a hit from an attacker pushes: listeners see the game's push and may change it
-    float knockbackHorizontal = 0.4f;
-    float knockbackVertical = 0.4f;
-    ActorDamageBeforeEvent event(victim, source, amount, knockbackHorizontal, knockbackVertical, immunityTicks);
+    ActorDamageBeforeEvent event(victim, source, amount, knockback, immunityTicks);
     damage.emit(event);
-    if (source.mAttacker != nullptr && (knockbackHorizontal != 0.4f || knockbackVertical != 0.4f))
-        victim.setKnockbackOverride(knockbackHorizontal, knockbackVertical);
     amount = event.mDamage;
-    return !event.isCancelled() && amount >= 0.0f;
+    if (event.isCancelled() || !(amount >= 0.0f))
+        return false;
+    // projectiles and other indirect attacks apply their own push after damage
+    if (!source.mKnocksBack && source.mAttacker != nullptr && knockback.mOverridden)
+        victim.setKnockbackOverride(knockback.mHorizontal, knockback.mVertical);
+    return true;
 }
 
 DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, const ActorDamageSource &source) {
@@ -263,7 +263,8 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     }
 
     int32_t immunityTicks = Actor::HIT_IMMUNITY_TICKS;
-    if (!allowHit(player, source, amount, immunityTicks))
+    HitKnockback knockback;
+    if (!allowHit(player, source, amount, immunityTicks, knockback))
         return DamageResult::Ignored;
 
     // no invulnerability window after it: every hit wears the shield
@@ -285,7 +286,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         player.setNoDamageTicks(immunityTicks);
         player.setLastDamageAmount(amount);
         _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
-        knockBackFrom(player, source, amount);
+        knockBackFrom(player, source, amount, knockback);
         return DamageResult::Absorbed;
     }
 
@@ -325,7 +326,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
 
     player.wearArmor(*this, rawAmount, source);
     strikeThorns(player, source);
-    knockBackFrom(player, source, amount);
+    knockBackFrom(player, source, amount, knockback);
 
     // a burning mob's own hit, never its projectile
     if (source.mAttacker != nullptr && !source.mProjectile
@@ -339,7 +340,8 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     return DamageResult::Dealt;
 }
 
-void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage) {
+void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage,
+                                        const HitKnockback &knockback) {
     Actor *damager = source.mDamager != nullptr ? source.mDamager : source.mAttacker;
     if (!source.mKnocksBack || damager == nullptr || damager == &victim)
         return;
@@ -362,6 +364,10 @@ void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource 
         share += level * EXTRA_KNOCKBACK_SHARE;
     if (preset.mScalesWithDamage)
         share *= std::max(1.0f, std::sqrt(std::max(0.0f, damage)));
+    if (knockback.mOverridden)
+        victim.setKnockbackOverride(knockback.mHorizontal, knockback.mVertical);
+    else
+        victim.clearKnockbackOverride();
     victim.knockBack(awayX, awayZ, preset.mHorizontalPower * share, preset.mVerticalPower * share,
                      preset.mVerticalVelocityCap, preset.mSlowdownScale);
 
@@ -382,6 +388,8 @@ void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource 
         victim.knockBack(awayX, awayZ, EXTRA_KNOCKBACK_HORIZONTAL * level, EXTRA_KNOCKBACK_VERTICAL * level,
                          usual.mVerticalVelocityCap, usual.mSlowdownScale);
     }
+    if (knockback.mOverridden)
+        victim.clearKnockbackOverride();
     sendActorMotion(victim);
 }
 

@@ -26,6 +26,8 @@
 #include "Server/Commands/PlayerCommandOrigin.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Inventory/VirtualContainer.h"
@@ -49,6 +51,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -2118,6 +2121,65 @@ namespace {
         fixture.player->setName("Tester");
     }
 
+    void hitKnockback(const FalconServerApi &api, Fixture &fixture) {
+        NetworkIdentifier id("victim", 7002);
+        ServerPlayer victim(id, 7002);
+        victim.getAttributes() = ActorAttributes::createPlayerDefaults();
+        victim.moveToLevel(*fixture.level);
+        victim.setLoginState(ServerPlayer::LoginState::Spawned);
+        victim.getInventoryManager().attach(&victim, &fixture.owner);
+        victim.setPosition(Vector3f(2.5f, 100.0f, 4.5f));
+        ServerPlayer &attacker = *fixture.player;
+        auto source = ActorDamageSource::attack("death.attack.player", "Victim", attacker, attacker.getName(),
+                                                attacker.getPosition());
+        source.withKnockbackLevel(1.0f);
+
+        LoadedPlugin listener;
+        listener.mDescription.mName = "Knockback";
+        listener.mEnabled = true;
+        enum class Action { Read, Override, Cancel };
+        Action action = Action::Read;
+        const uint64_t subscription = api.subscribe(
+                PluginManager::toHandle(listener), FALCON_EVENT_ENTITY_DAMAGE, FALCON_PRIORITY_NORMAL, 0,
+                [](FalconEvent *event, void *data) {
+                    const auto &api = PluginServerApi::get();
+                    const Action mode = *static_cast<Action *>(data);
+                    float horizontal = 0.0f, vertical = 0.0f;
+                    if (!api.eventKnockback(event, &horizontal, &vertical) || mode == Action::Read)
+                        return;
+                    api.eventSetKnockback(event, horizontal, vertical);
+                    if (mode == Action::Cancel)
+                        api.eventSetCancelled(event, 1);
+                },
+                &action);
+        const auto hit = [&](Action mode) {
+            action = mode;
+            victim.setMotion(Vector3f());
+            victim.setNoDamageTicks(0);
+            return fixture.owner.hurt(victim, 1.0f, source);
+        };
+        require(hit(Action::Read) == DamageResult::Dealt, "the sprint hit failed");
+        const Vector3f sprint = victim.getMotion();
+        require(std::hypot(sprint.x, sprint.z) > 0.4f, "reading knockback removed the sprint bonus");
+        require(hit(Action::Override) == DamageResult::Dealt, "the custom hit failed");
+        const Vector3f custom = victim.getMotion();
+        require(std::fabs(std::hypot(custom.x, custom.z) - 0.4f) < 1e-5f && custom.y == 0.4f,
+                "explicit default strengths kept the sprint bonus");
+        require(hit(Action::Read) == DamageResult::Dealt && victim.getMotion() == sprint,
+                "a second hit in the same tick inherited the override");
+        action = Action::Override;
+        require(fixture.owner.hurt(victim, 1.0f, source) == DamageResult::Ignored,
+                "an equal hit during immunity landed");
+        victim.setMotion(Vector3f());
+        victim.knockBack(1.0f, 0.0f, 0.7f);
+        require(victim.getMotion().x == 0.7f, "a hit during immunity changed the next push");
+        require(hit(Action::Cancel) == DamageResult::Ignored && victim.getMotion() == Vector3f(),
+                "a cancelled hit pushed the victim");
+        require(hit(Action::Read) == DamageResult::Dealt && victim.getMotion() == sprint,
+                "a cancelled hit left an override behind");
+        api.unsubscribe(subscription);
+    }
+
     struct DeathProbe {
         uint32_t drops = 0;
         std::string firstDrop;
@@ -2158,13 +2220,11 @@ namespace {
 
         std::vector<ItemStack> drops;
         int32_t experience = 3;
-        float horizontal = 0.4f;
-        float vertical = 0.4f;
+        HitKnockback knockback;
         PluginEvent synthetic;
         synthetic.mDrops = &drops;
         synthetic.mExperience = &experience;
-        synthetic.mKnockbackHorizontal = &horizontal;
-        synthetic.mKnockbackVertical = &vertical;
+        synthetic.mKnockback = &knockback;
         FalconEvent *event = reinterpret_cast<FalconEvent *>(&synthetic);
         FalconItem *diamonds = api.itemCreate("minecraft:diamond", 2);
         FalconItem *set[] = {diamonds, nullptr};
@@ -2174,6 +2234,11 @@ namespace {
         api.eventSetExperience(event, -5);
         require(api.eventExperience(event) == 0, "the experience went below zero");
         float readHorizontal = 0.0f, readVertical = 0.0f;
+        synthetic.mMonitor = true;
+        api.eventSetKnockback(event, 0.4f, 0.4f);
+        synthetic.mMonitor = false;
+        api.eventSetKnockback(event, std::numeric_limits<float>::quiet_NaN(), 0.4f);
+        require(!knockback.mOverridden, "a monitor or invalid input overrode knockback");
         api.eventSetKnockback(event, 1.0f, 0.2f);
         require(api.eventKnockback(event, &readHorizontal, &readVertical) == 1 && readHorizontal == 1.0f
                         && readVertical == 0.2f,
@@ -2591,6 +2656,7 @@ namespace {
         const FalconServerApi &api = PluginServerApi::get();
         require(api.size == sizeof(FalconServerApi), "the table size is not the header's");
         nativeStartupDiagnostics(api);
+        hitKnockback(api, fixture);
         entityGeometry(api, fixture);
         levelHeights(api, fixture);
         customItems(api, fixture);

@@ -14,6 +14,7 @@ class Actor;
 class ItemStack;
 class Level;
 class ServerPlayer;
+struct HitKnockback;
 struct ResourcePackOffer;
 
 // registered while it exists: a handle kept past its dispatch is refused, not read
@@ -98,8 +99,7 @@ struct PluginEvent {
     bool *mKeepInventory = nullptr;
     bool *mKeepExperience = nullptr;
     // a hit: the push it gives
-    float *mKnockbackHorizontal = nullptr;
-    float *mKnockbackVertical = nullptr;
+    HitKnockback *mKnockback = nullptr;
     // a hit: the ticks it leaves its target immune
     int32_t *mImmunityTicks = nullptr;
     std::shared_ptr<const ResourcePackOffer> *mResourcePackOffer = nullptr;

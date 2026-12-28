@@ -2,6 +2,7 @@
 #include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Protocol/Types/ItemStack.h"
+#include "World/Actor/Definition/KnockbackRules.h"
 
 #include "Core/Json/Json.h"
 
@@ -399,23 +400,24 @@ namespace {
 
     int eventKnockback(FalconEvent *target, float *horizontal, float *vertical) {
         const PluginEvent *source = event(target);
-        if (source->mKnockbackHorizontal == nullptr || source->mKnockbackVertical == nullptr)
+        if (source->mKnockback == nullptr)
             return 0;
         if (horizontal != nullptr)
-            *horizontal = *source->mKnockbackHorizontal;
+            *horizontal = source->mKnockback->mHorizontal;
         if (vertical != nullptr)
-            *vertical = *source->mKnockbackVertical;
+            *vertical = source->mKnockback->mVertical;
         return 1;
     }
 
     void eventSetKnockback(FalconEvent *target, float horizontal, float vertical) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || source->mKnockbackHorizontal == nullptr || source->mKnockbackVertical == nullptr)
+        if (source->mMonitor || source->mKnockback == nullptr)
             return;
         if (!std::isfinite(horizontal) || !std::isfinite(vertical))
             return;
-        *source->mKnockbackHorizontal = std::max(0.0f, horizontal);
-        *source->mKnockbackVertical = std::max(0.0f, vertical);
+        source->mKnockback->mHorizontal = std::max(0.0f, horizontal);
+        source->mKnockback->mVertical = std::max(0.0f, vertical);
+        source->mKnockback->mOverridden = true;
     }
 
     int32_t eventImmunityTicks(FalconEvent *target) {

@@ -14,6 +14,7 @@
 #include "Protocol/Types/DisconnectReason.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPerformanceWarning.h"
+#include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Level/Dimension/Dimension.h"
 
 #include <entt/entity/fwd.hpp>
@@ -103,7 +104,6 @@ struct BlockClipHit;
 struct CreativeItemData;
 struct CreativeItemGroup;
 struct DynamicPropertyValue;
-struct KnockbackPreset;
 struct MobEffectInstance;
 struct PlayerDeathBeforeEvent;
 struct ScoreboardIdentity;
@@ -629,10 +629,11 @@ public:
     void knockBack(Actor &actor, float deltaX, float deltaZ, const KnockbackPreset &preset);
 
     // asks the listeners of the damage event, who may change the hit; false when it does not land
-    bool allowHit(Actor &victim, const ActorDamageSource &source, float &amount, int32_t &immunityTicks);
+    bool allowHit(Actor &victim, const ActorDamageSource &source, float &amount, int32_t &immunityTicks,
+                  HitKnockback &knockback);
 
     // the push of a hit, by the knockback rules of whoever or whatever dealt it
-    void knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage);
+    void knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage, const HitKnockback &knockback = {});
 
     // the thorns of the armor worn, back on whoever struck
     void strikeThorns(Actor &victim, const ActorDamageSource &source);

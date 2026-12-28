@@ -44,10 +44,8 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                     if (const BlockState *block = event.mLevel->peekBlockPtr(position.x, position.y, position.z))
                         event.mBlockName = block->mName;
                 }
-                if (damage.mAttacker != nullptr) {
-                    event.mKnockbackHorizontal = &source.mKnockbackHorizontal;
-                    event.mKnockbackVertical = &source.mKnockbackVertical;
-                }
+                if (damage.mAttacker != nullptr)
+                    event.mKnockback = &source.mKnockback;
                 plugins.dispatch(event);
                 source.setCancelled(event.mCancelled);
                 // eventSetAmount refuses NaN and infinities; a negative hit would heal

@@ -17,6 +17,13 @@ struct KnockbackPreset {
     bool mExtraMultiplies = false;
 };
 
+// writing the default strengths still replaces the sprint and enchantment bonuses for this hit
+struct HitKnockback {
+    float mHorizontal = 0.4f;
+    float mVertical = 0.4f;
+    bool mOverridden = false;
+};
+
 namespace KnockbackRules {
     // the attacker's first preset whose filter takes the target; false: no preset applies, the usual knockback does
     bool select(ServerNetworkHandler &owner, const Actor &attacker, const Actor &target, KnockbackPreset &preset);

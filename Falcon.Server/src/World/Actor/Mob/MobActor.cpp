@@ -1003,13 +1003,14 @@ bool MobActor::onDamageRefused(ServerNetworkHandler &owner, float amount, const 
     // no damage whatever the listeners ask: the sensor refused it
     float damage = 0.0f;
     int32_t immunityTicks = HIT_IMMUNITY_TICKS;
-    if (!owner.allowHit(*this, source, damage, immunityTicks))
+    HitKnockback knockback;
+    if (!owner.allowHit(*this, source, damage, immunityTicks, knockback))
         return false;
 
     setNoDamageTicks(immunityTicks);
     setLastDamageAmount(0.0f);
     owner.strikeThorns(*this, source);
-    owner.knockBackFrom(*this, source, amount);
+    owner.knockBackFrom(*this, source, amount, knockback);
     owner.broadcastActorEvent(*this, EntityEventType::HurtWithoutDamage);
     return true;
 }

@@ -360,7 +360,8 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         return false;
 
     int32_t immunityTicks = HIT_IMMUNITY_TICKS;
-    if (!owner.allowHit(*this, damageSource, amount, immunityTicks) || (amount <= 0.0f && !living))
+    HitKnockback knockback;
+    if (!owner.allowHit(*this, damageSource, amount, immunityTicks, knockback) || (amount <= 0.0f && !living))
         return false;
 
     ServerPlayer *source = dynamic_cast<ServerPlayer *>(attacker);
@@ -378,7 +379,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         setNoDamageTicks(immunityTicks);
         setLastDamageAmount(amount);
         owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
-        owner.knockBackFrom(*this, damageSource, amount);
+        owner.knockBackFrom(*this, damageSource, amount, knockback);
         return true;
     }
 
@@ -425,7 +426,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
 
     // the push of the fatal hit too: the body flies
     if (living)
-        owner.knockBackFrom(*this, damageSource, amount);
+        owner.knockBackFrom(*this, damageSource, amount, knockback);
 
     if (getHealth() <= 0.0f) {
         int32_t looting = lootingLevel;
