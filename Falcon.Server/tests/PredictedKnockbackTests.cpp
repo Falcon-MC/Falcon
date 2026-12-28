@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Protocol/Packets/SetActorMotionPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
@@ -313,6 +314,41 @@ namespace {
         require(victim.getMotion().z > 0.3f, "the hit did not push away from the attacker as it sees the victim");
     }
 
+    void motionUsesProcessedInput(bool predicted) {
+        Arena arena(predicted);
+        ServerPlayer &victim = *arena.mVictim;
+        MovementInputProbe::step(arena.mOwner, victim, 5000);
+        std::deque<uint64_t> ticks;
+        arena.mOwner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &bytes) {
+            if (!(id == victim.getNetworkIdentifier()))
+                return false;
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::SetActorMotion)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            SetActorMotionPacket packet;
+            packet.readHeader(body);
+            packet.read(body, arena.mOwner.getCodecContext());
+            if (packet.mRuntimeActorId == victim.getRuntimeId())
+                ticks.push_back(packet.mTick);
+            return false;
+        });
+
+        arena.mOwner.knockBack(victim, 1.0f, 0.0f, 0.4f, 0.4f);
+        require(ticks.size() == 1 && ticks.front() == 0, "a push before the first input used the server tick");
+
+        PlayerAuthInputPacket input;
+        input.mTick = 42;
+        input.mPosition = Vector3f(0.5f, FLOOR_Y + 1.62f, 0.5f);
+        require(victim.getMovementInputs().enqueue(input), "first movement refused");
+        MovementInputProbe::step(arena.mOwner, victim, 5001);
+        input.mTick = 43;
+        require(victim.getMovementInputs().enqueue(input), "second movement refused");
+        arena.mOwner.knockBack(victim, 1.0f, 0.0f, 0.4f, 0.4f);
+        require(ticks.size() == 2 && ticks.back() == 42, "a push did not use the last processed player input");
+    }
+
     void queuedInputBeforeTheHit(bool predicted) {
         Arena arena(predicted);
         PropertiesSettings settings;
@@ -426,6 +462,8 @@ int main() {
         liquidsSlowThePush();
         wrongGuessesSlideBack();
         hitsFollowWhatTheAttackerSees();
+        motionUsesProcessedInput(false);
+        motionUsesProcessedInput(true);
         queuedInputBeforeTheHit(false);
         queuedInputBeforeTheHit(true);
         consecutivePushes();

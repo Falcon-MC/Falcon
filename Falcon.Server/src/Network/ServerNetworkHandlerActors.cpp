@@ -1378,7 +1378,13 @@ void ServerNetworkHandler::sendActorMotion(Actor &actor) {
     SetActorMotionPacket packet;
     packet.mRuntimeActorId = (int64_t) actor.getRuntimeId();
     packet.mMotion = actor.getMotion();
-    packet.mTick = (uint64_t) mCurrentTick;
+    if (actor.isPlayer()) {
+        // newer inputs can still be queued when the player is hit
+        const auto &inputs = static_cast<const ServerPlayer &>(actor).getMovementInputs();
+        packet.mTick = std::max<int64_t>(0, inputs.lastProcessedTick());
+    } else {
+        packet.mTick = (uint64_t) mCurrentTick;
+    }
 
     broadcastToSpawned(packet);
     if (actor.isPlayer() && mProperties.getPredictedKnockback())
