@@ -7,6 +7,7 @@
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ArmorStandItem.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Level/Block/Systems/FireBlocksFetch.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -35,7 +36,6 @@ namespace {
     constexpr const char *TAG_POSE = "Pose";
     constexpr const char *TAG_POSE_INDEX = "PoseIndex";
     constexpr const char *TAG_LAST_SIGNAL = "LastSignal";
-    constexpr const char *ITEM_LOCK_TAG = "minecraft:item_lock";
     constexpr const char *DROP_RULE = "dotiledrops";
     constexpr const char *GRIEFING_RULE = "mobgriefing";
     constexpr int64_t DOUBLE_HIT_TICKS = 5;
@@ -291,8 +291,8 @@ bool ArmorStandActor::onInteractAt(ServerNetworkHandler &owner, ServerPlayer &pl
     PlayerInventory &inventory = player.getInventory();
     ItemStack held = inventory.getItemInHand();
 
-    const Tag *lock = held.isAir() ? nullptr : held.mTag.get(ITEM_LOCK_TAG);
-    const int slot = lock != nullptr && lock->asInt() != 0 ? -1 : _slotFor(held, clickPosition.y - getPosition().y);
+    const bool locked = !held.isAir() && ItemProperties::getLockMode(held) != ItemLockMode::None;
+    const int slot = locked ? -1 : _slotFor(held, clickPosition.y - getPosition().y);
     if (slot < 0) {
         _resync(owner, player);
         return false;
