@@ -1005,6 +1005,7 @@ void ServerNetworkHandler::tick(bool paused) {
     if (!mIsListening)
         return;
     getSaveJournal().finish(false);
+    _saveDepartedPlayers();
 
     if (!paused) {
         mProfiler.beginTick(mCurrentTick + 1, tickStarted);
@@ -1560,6 +1561,7 @@ void ServerNetworkHandler::_queueJoinWarmup(const ServerPlayer &player) {
     const Vector3i spawn = world->getOverworld().getSpawnPosition();
     Vector3f position((float) spawn.x, (float) spawn.y, (float) spawn.z);
     float yaw = 0.0f;
+    flushDepartedPlayer(player);
     Tag data;
     if (mPlayerData.loadPlayerData(player.getName(), player.getXuid(), data)) {
         // a dead player goes back to its bed or anchor, found when it respawns
@@ -1805,7 +1807,7 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
             InventoryHandler::resetInventory(*this, *player);
         }
         if (!player->isSimulated() && player->getLoginState() >= ServerPlayer::LoginState::StartGameSent)
-            saveCheckpoint({}, false);
+            _queueDepartedPlayer(*player);
         EnderChestInventoryStore::getInstance().remove(player->getUniqueId());
 
         if (player->isSpawned()) {

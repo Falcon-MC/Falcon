@@ -35,8 +35,8 @@ private:
     std::map<std::string, WorldWrite> mWorlds;
     std::map<std::string, std::string> mPlayers;
 
-    void apply(leveldb::DB &journal, leveldb::WriteBatch &cleanup);
-    void write(leveldb::DB &journal);
+    void applyWorlds();
+    void write(leveldb::DB &journal, std::promise<void> &worldsWritten);
 };
 
 class SaveJournal {
@@ -47,8 +47,17 @@ public:
     ~SaveJournal();
     static void recover();
     static void waitForWrites();
+    // the worlds are written first: their readers and writers do not wait for the player files
+    static void waitForWorlds();
+    // only when the save being written holds this file
+    static void waitForPlayer(const std::string &path);
 
     void finish(bool wait = true);
+    // the journal and the worlds are on the disk; throws when they are not
+    void finishWorlds();
+    bool isWriting() const {
+        return mWriter.valid();
+    }
     void commit(SaveTransaction transaction, bool wait);
     std::optional<std::string> read(const std::string &key);
 

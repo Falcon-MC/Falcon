@@ -2,6 +2,8 @@
 #include "Falcon/Plugin/PluginTransactions.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
+#include "World/Level/Storage/SaveJournal.h"
+#include "World/Actor/ActorAttributes.h"
 #include "Server/ServerPaths.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/ChunkStreamHandler.h"
@@ -148,6 +150,10 @@ public:
 // runs the queued main thread tasks: the tests have no server loop
 class ServerTickProbe {
 public:
+    static void leave(ServerNetworkHandler &owner, const NetworkIdentifier &id) {
+        owner.onConnectionClosed(id, DisconnectFailReason::Disconnected, "");
+    }
+
     static void tickOverworld(ServerNetworkHandler &owner, World &world) {
         owner._tickOverworld(world);
     }
@@ -1256,6 +1262,45 @@ int main() {
             require(inputs && inputs->getList().size() == 2, "Missing temporary inputs in the checkpoint");
             inventory.setCursor(ItemStack::air());
             inventory.setCraftingItem(0, ItemStack::air());
+        });
+        check("players leaving together share a checkpoint read back by the next login", [&]() {
+            const auto leave = [&](const std::string &name, uint64_t runtimeId, float x) {
+                const NetworkIdentifier leaving("leaving", (uint16_t) runtimeId);
+                ServerPlayer &gone = handler.getPlayers().try_emplace(leaving, leaving, runtimeId).first->second;
+                gone.getAttributes() = ActorAttributes::createPlayerDefaults();
+                gone.setName(name);
+                gone.moveToLevel(level);
+                gone.setPosition(Vector3f(x, 100.0f, 0.5f));
+                gone.setLoginState(ServerPlayer::LoginState::Spawned);
+                ServerTickProbe::leave(handler, leaving);
+                require(handler.getPlayers().count(leaving) == 0, "A player stayed after leaving");
+            };
+            const auto savedX = [&](const std::string &name) {
+                Tag saved;
+                if (!handler.getPlayerDataProvider().loadPlayerData(name, "", saved))
+                    return 0.0f;
+                return saved.get("Pos")->getList()[0].asFloat();
+            };
+
+            SaveJournal::waitForWrites();
+            const uint64_t before = LevelStorage::getWriteCount();
+            leave("LeaverOne", 5001, 11.5f);
+            leave("LeaverTwo", 5002, 12.5f);
+            require(LevelStorage::getWriteCount() == before, "A leave wrote the world on its own");
+            host.tick(true);
+            require(savedX("LeaverOne") == 11.5f && savedX("LeaverTwo") == 12.5f,
+                    "The checkpoint of a tick missed a player who left");
+
+            // back before the tick that saves the leave
+            leave("LeaverOne", 5003, 21.5f);
+            ServerPlayer back(NetworkIdentifier("back", 5004), 5004);
+            back.setName("leaverone");
+            handler.flushDepartedPlayer(back);
+            require(savedX("LeaverOne") == 21.5f, "A player back at once read the save before its last leave");
+
+            leave("LeaverTwo", 5005, 22.5f);
+            handler.autoSave(true);
+            require(savedX("LeaverTwo") == 22.5f, "A full save missed a player who had just left");
         });
         check("plugin transaction isolation and conflicts", [&]() {
             const std::string read = R"({"op":"get","key":"a"})";

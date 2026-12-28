@@ -164,21 +164,23 @@ bool PlayerDataProvider::_gzipDecompress(const std::string &input, std::string &
 }
 
 bool PlayerDataProvider::hasData(const std::string &name) const {
-    SaveJournal::waitForWrites();
     if (!isSafeName(name))
         return false;
 
+    const std::string path = _getPlayerDataPath(name);
+    SaveJournal::waitForPlayer(path);
     struct stat info;
-    return stat(_getPlayerDataPath(name).c_str(), &info) == 0;
+    return stat(path.c_str(), &info) == 0;
 }
 
 bool PlayerDataProvider::removeData(const std::string &name) const {
-    SaveJournal::waitForWrites();
     if (!isSafeName(name))
         return false;
 
+    const std::string path = _getPlayerDataPath(name);
+    SaveJournal::waitForPlayer(path);
     std::error_code error;
-    return std::filesystem::remove(_getPlayerDataPath(name), error) && !error;
+    return std::filesystem::remove(path, error) && !error;
 }
 
 bool PlayerDataProvider::loadData(const std::string &name, Tag &outData) const {
@@ -189,7 +191,7 @@ bool PlayerDataProvider::loadData(const std::string &name, Tag &outData) const {
 }
 
 bool PlayerDataProvider::_loadDataAt(const std::string &path, Tag &outData) {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForPlayer(path);
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
         return false;
@@ -245,11 +247,11 @@ bool PlayerDataProvider::_indexLegacyAccounts() const {
 }
 
 bool PlayerDataProvider::claimData(const std::string &name, const std::string &xuid) const {
-    SaveJournal::waitForWrites();
     if (!isSafeName(name))
         return false;
 
     if (xuid.empty()) {
+        SaveJournal::waitForPlayer(_getPlayerDataPath(name));
         Tag data;
         std::error_code error;
         if (!std::filesystem::exists(_getPlayerDataPath(name), error))
@@ -261,6 +263,7 @@ bool PlayerDataProvider::claimData(const std::string &name, const std::string &x
         return false;
 
     const std::string account = _getAccountDataPath(xuid);
+    SaveJournal::waitForPlayer(account);
     std::error_code error;
     std::filesystem::create_directories(std::filesystem::path(account).parent_path(), error);
     if (error)
@@ -317,7 +320,7 @@ bool PlayerDataProvider::saveData(const std::string &name, const Tag &data) cons
 }
 
 bool PlayerDataProvider::_saveDataAt(const std::string &path, const Tag &data, SaveTransaction *transaction) {
-    SaveJournal::waitForWrites();
+    SaveJournal::waitForPlayer(path);
     BinaryStream stream;
 
     try {
