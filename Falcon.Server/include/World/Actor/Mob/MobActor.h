@@ -231,7 +231,7 @@ public:
 
     static constexpr float HUMANOID_RIDING_HEIGHT = -0.5f;
 
-    void dropLoot(ServerNetworkHandler &owner, Level &level, const ServerPlayer *killer, int32_t lootingLevel) const;
+    void dropLoot(ServerNetworkHandler &owner, Level &level, const ServerPlayer *killer, int32_t lootingLevel);
 
     void tick(ServerNetworkHandler &owner) override;
 

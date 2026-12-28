@@ -44,6 +44,9 @@ namespace ItemStackRequests {
 
     bool craftEnchant(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action,
                       std::vector<TouchedSlot> &touched) {
+        if (context.mCreatedOutputActive)
+            return false;
+
         std::vector<EnchantmentInstance> enchantments;
         int32_t consumeCost = 0;
         int32_t requiredLevel = 0;
@@ -58,7 +61,7 @@ namespace ItemStackRequests {
         ItemStack *lapis = inventory.resolveSlot(ContainerSlotType::EnchantingMaterial, 0);
 
         if (!context.mCreativeMode) {
-            if (context.mPlayerXpLevel < requiredLevel)
+            if (context.mPlayerXpLevel < std::max(requiredLevel, consumeCost))
                 return false;
 
             if (lapis == nullptr || !isEnchantingMaterial(*lapis) || lapis->mCount < consumeCost)
@@ -83,6 +86,8 @@ namespace ItemStackRequests {
             context.mEnchantRequiredLevel = requiredLevel;
             context.mEnchantCost = consumeCost;
         }
+        if (context.mEnchantReplacement != nullptr)
+            enchanted = *context.mEnchantReplacement;
         context.mCreatedOutput = std::move(enchanted);
         context.mCreatedOutputActive = true;
         context.mEnchantActive = true;
@@ -127,7 +132,7 @@ namespace ItemStackRequests {
     // the anvil sends its typed name as a filter string and leaves crafting to the server: the result is
     // recomputed from the input and material slots
     bool craftAnvil(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action) {
-        if (context.mCraftRecipeSeen || !context.mAnvilOpen || context.mRequest == nullptr)
+        if (context.mCraftRecipeSeen || context.mCreatedOutputActive || !context.mAnvilOpen || context.mRequest == nullptr)
             return false;
         context.mCraftRecipeSeen = true;
 
@@ -159,7 +164,7 @@ namespace ItemStackRequests {
         if (result.mResult.isAir())
             return false;
 
-        if (!context.mCreativeMode && context.mPlayerXpLevel < result.mCost)
+        if (!context.mCreativeMode && !context.mObserveAnvil && context.mPlayerXpLevel < result.mCost)
             return false;
 
         context.mCreatedOutput = std::move(result.mResult);
@@ -646,7 +651,7 @@ namespace ItemStackRequests {
             if (required[slot] <= 0)
                 continue;
             ItemStack ingredient = grid[slot];
-            context.mCraftSlots.emplace_back((int32_t) slot, ingredient.mCount);
+            context.mCraftSlots.emplace_back((int32_t) slot, required[slot] / repetitions);
             ingredient.mCount = required[slot];
             context.mCraftInputs.push_back(std::move(ingredient));
         }

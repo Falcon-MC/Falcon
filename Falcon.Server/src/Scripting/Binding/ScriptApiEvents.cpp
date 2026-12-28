@@ -1,6 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "Scripting/Binding/ScriptNetBinding.h"
-#include "Scripting/Binding/ScriptRaycast.h"
 
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -21,18 +20,6 @@
 using namespace ScriptValues;
 
 namespace {
-    JSValue hitGetter(JSContext *ctx, JSValueConst, int, JSValueConst *, int, JSValue *data) {
-        return JS_DupValue(ctx, data[0]);
-    }
-
-    // getBlockHit and friends: the hit is a closure value, not a property scripts could read
-    JSValue makeHitGetter(JSContext *ctx, const char *name, JSValue hit) {
-        JSValue getter = JS_NewCFunctionData(ctx, hitGetter, 0, 0, 1, &hit);
-        JS_FreeValue(ctx, hit);
-        JS_DefinePropertyValueStr(ctx, getter, "name", JS_NewString(ctx, name), JS_PROP_CONFIGURABLE);
-        return getter;
-    }
-
     // the depth the protocol accepts for a change value
     const int MAX_STORE_DEPTH = 16;
 
@@ -203,10 +190,30 @@ void ScriptApi::tick(int64_t currentTick) {
         resolveTickingAreas();
     if (!mPendingFilteredTexts.empty())
         _resolveFilteredTexts();
-    _emitInventoryChanges();
-    _emitCursorChanges();
     _tickLocatorBars();
     _tickSounds();
+}
+
+void ScriptApi::recordTickTiming(int64_t elapsedMs) {
+    if (timingWarningsDisabled())
+        return;
+
+    constexpr int64_t SPIKE_THRESHOLD_MS = 100;
+    constexpr int64_t SLOW_THRESHOLD_MS = 10;
+    constexpr int SAMPLE_TICKS = 20;
+    if (elapsedMs >= SPIKE_THRESHOLD_MS)
+        LOG_WARN(LogAreaID::Script, "[Watchdog] Spike from '%s' (%lldms)", packName().c_str(), (long long) elapsedMs);
+
+    mTimingSampleTotalMs += elapsedMs;
+    if (++mTimingSampleCount < SAMPLE_TICKS)
+        return;
+
+    const int64_t average = mTimingSampleTotalMs / SAMPLE_TICKS;
+    mTimingSampleCount = 0;
+    mTimingSampleTotalMs = 0;
+    if (average >= SLOW_THRESHOLD_MS)
+        LOG_WARN(LogAreaID::Script, "[Watchdog] Slowdown from '%s' (%lldms average)", packName().c_str(),
+                 (long long) average);
 }
 
 JSValue ScriptApi::showForm(JSValueConst playerValue, const std::string &formData) {
@@ -460,63 +467,6 @@ JSValue ScriptApi::makePermutation(const std::string &identifier) {
     return JS_UNDEFINED;
 }
 
-void ScriptApi::emitProjectileHitBlock(ServerActor &projectile, int32_t x, int32_t y, int32_t z, const Vector3f &from,
-                                       const Vector3f &to) {
-    if (!hasSubscribers("after.projectileHitBlock"))
-        return;
-
-    JSValue event = makeEvent("WorldAfterEvents.projectileHitBlock");
-    JS_SetPropertyStr(mContext, event, "projectile", makeActor(projectile));
-    JS_SetPropertyStr(mContext, event, "dimension", makeDimension(mHost.getLevelFor(projectile)));
-
-    if (projectile.hasOwnerPlayer()) {
-        ServerPlayer *owner = resolvePlayerByHandle(projectile.getOwnerPlayerHandle());
-        if (owner != nullptr)
-            JS_SetPropertyStr(mContext, event, "source", makePlayer(*owner));
-    } else if (projectile.getOwnerUniqueId() != -1) {
-        Actor *owner = mHost.getEntity(projectile.getOwnerUniqueId());
-        if (owner != nullptr)
-            JS_SetPropertyStr(mContext, event, "source", makeEntity(*owner));
-    }
-
-    JSValue hit = JS_NewObject(mContext);
-    JS_SetPropertyStr(mContext, hit, "block", makeBlock(mHost.getLevelFor(projectile), x, y, z));
-    // the face the path from the last position crosses into the cell, faceLocation from the block's corner
-    const Vector3f path(to.x - from.x, to.y - from.y, to.z - from.z);
-    int axis = 1;
-    float at = ScriptRaycast::intersectBox(from, path, Vector3f((float) x, (float) y, (float) z),
-                                           Vector3f((float) x + 1.0f, (float) y + 1.0f, (float) z + 1.0f), &axis);
-    if (at < 0.0f)
-        at = 1.0f;
-    const Vector3f entry(from.x + path.x * at, from.y + path.y * at, from.z + path.z * at);
-    JS_SetPropertyStr(mContext, hit, "faceLocation",
-                      vector3(mContext, entry.x - (float) x, entry.y - (float) y, entry.z - (float) z));
-    static const char *FACES[3][2] = {{"East", "West"}, {"Up", "Down"}, {"South", "North"}};
-    const float along[3] = {path.x, path.y, path.z};
-    const char *face = FACES[axis][along[axis] > 0.0f ? 1 : 0];
-    JS_SetPropertyStr(mContext, hit, "face", JS_NewString(mContext, face));
-
-    JS_SetPropertyStr(mContext, event, "getBlockHit", makeHitGetter(mContext, "getBlockHit", hit));
-    emit("after.projectileHitBlock", event);
-}
-
-void ScriptApi::emitItemUseOnBlock(ServerPlayer &player, int32_t x, int32_t y, int32_t z) {
-    if (!hasSubscribers("before.itemUseOn"))
-        return;
-
-    const ItemStack &held = player.getInventory().getItemInHand();
-    if (held.isAir() || held.mDefinition == nullptr)
-        return;
-
-    const std::string typeId = held.mDefinition->getIdentifier();
-    JSValue before = makeEvent("WorldBeforeEvents.itemUseOn");
-    JS_SetPropertyStr(mContext, before, "source", makePlayer(player));
-    JS_SetPropertyStr(mContext, before, "block", makeBlock(mHost.getLevelFor(player), x, y, z));
-    JS_SetPropertyStr(mContext, before, "itemStack", makeHeldItemStack(player, typeId));
-    JS_SetPropertyStr(mContext, before, "cancel", JS_FALSE);
-    emit("before.itemUseOn", before);
-}
-
 void ScriptApi::_fireStep(Actor &actor, const Level &level, const std::string &blockId, const Vector3i &position,
                           const char *hook, const char *eventClass) {
     const CustomBlockDefinition *block = CustomContentRegistry::getInstance().findBlock(blockId);
@@ -676,7 +626,7 @@ void ScriptApi::_subscribeGameEvents() {
         if (!hasSubscribers("after.itemUse"))
             return;
         JSValue object = makeEvent("WorldAfterEvents.itemUse");
-        JS_SetPropertyStr(mContext, object, "itemStack", makeHeldItemStack(event.mPlayer, event.mItemIdentifier));
+        JS_SetPropertyStr(mContext, object, "itemStack", makeItem(event.mItemStack));
         JS_SetPropertyStr(mContext, object, "source", makePlayer(event.mPlayer));
         emit("after.itemUse", object);
     });
@@ -1074,9 +1024,8 @@ bool ScriptApi::_acceptsEventOptions(const std::string &key, JSValueConst option
         }
         JS_FreeValue(ctx, itemFilter);
 
-        // the block is absent for the 2x2 inventory grid: a blockFilter is only applied when one is present
         JSValue blockFilter = JS_GetPropertyStr(ctx, options, "blockFilter");
-        bool accepted = true;
+        bool accepted = !JS_IsObject(blockFilter);
         JSValue block = JS_GetPropertyStr(ctx, event, "block");
         if (JS_IsObject(blockFilter) && JS_IsObject(block)) {
             JSValue permutation = JS_GetPropertyStr(ctx, block, "permutation");
@@ -1127,89 +1076,18 @@ bool ScriptApi::_acceptsEventOptions(const std::string &key, JSValueConst option
     return true;
 }
 
-// slots 0 to 8 are the hotbar; the same absolute indexes for both types, not checked against the game
-void ScriptApi::_emitInventoryChanges() {
-    if (!hasSubscribers("after.playerInventoryItemChange")) {
-        mInventorySnapshots.clear();
-        return;
-    }
-
-    std::unordered_map<uint64_t, std::vector<ItemStack>> current;
-
-    for (auto &entry: mHost.getPlayers()) {
-        ServerPlayer &player = entry.second;
-        if (!player.isSpawned())
-            continue;
-
-        const std::vector<ItemStack> &contents = player.getInventory().getContents();
-        const uint64_t key = player.getRuntimeId();
-        auto previous = mInventorySnapshots.find(key);
-
-        if (previous != mInventorySnapshots.end()) {
-            for (size_t slot = 0; slot < contents.size() && slot < previous->second.size(); ++slot) {
-                const ItemStack &before = previous->second[slot];
-                const ItemStack &after = contents[slot];
-                const bool same = before.mDefinition == after.mDefinition && before.mCount == after.mCount
-                                  && before.mDamage == after.mDamage && before.mTag == after.mTag;
-                if (same)
-                    continue;
-
-                const char *type = slot < (size_t) PlayerInventory::HOTBAR_SIZE ? "Hotbar" : "Inventory";
-                JSValue event = makeEvent("WorldAfterEvents.playerInventoryItemChange");
-                JS_SetPropertyStr(mContext, event, "player", makePlayer(player));
-                JS_SetPropertyStr(mContext, event, "slot", JS_NewInt32(mContext, (int32_t) slot));
-                JS_SetPropertyStr(mContext, event, "inventoryType", JS_NewString(mContext, type));
-                JS_SetPropertyStr(mContext, event, "itemStack", makeItem(after));
-                JS_SetPropertyStr(mContext, event, "beforeItemStack", makeItem(before));
-                emitFiltered("after.playerInventoryItemChange", event, [&](JSValueConst options) {
-                    return acceptsInventoryChange(mContext, options, (int32_t) slot, type, before, after);
-                });
-            }
-        }
-
-        current[key] = contents;
-    }
-
-    mInventorySnapshots = std::move(current);
-}
-
-// a cursor change between two ticks releases the old stack, then grabs the new one; not checked against the game
-void ScriptApi::_emitCursorChanges() {
-    const bool grab = hasSubscribers("after.playerCursorItemGrab");
-    const bool release = hasSubscribers("after.playerCursorItemRelease");
-    if (!grab && !release) {
-        mCursorSnapshots.clear();
-        return;
-    }
-
-    std::unordered_map<uint64_t, ItemStack> current;
-    for (auto &entry: mHost.getPlayers()) {
-        ServerPlayer &player = entry.second;
-        if (!player.isSpawned())
-            continue;
-        const ItemStack &cursor = player.getInventory().getCursor();
-        const uint64_t key = player.getRuntimeId();
-        const auto previous = mCursorSnapshots.find(key);
-        if (previous != mCursorSnapshots.end()) {
-            const ItemStack &before = previous->second;
-            const bool same = before.mDefinition == cursor.mDefinition && before.mCount == cursor.mCount
-                              && before.mDamage == cursor.mDamage && before.mTag == cursor.mTag;
-            if (!same && !before.isAir() && release) {
-                JSValue event = makeEvent("WorldAfterEvents.playerCursorItemRelease");
-                JS_SetPropertyStr(mContext, event, "player", makePlayer(player));
-                JS_SetPropertyStr(mContext, event, "item", makeItem(before));
-                emit("after.playerCursorItemRelease", event);
-            }
-            if (!same && !cursor.isAir() && grab) {
-                JSValue event = makeEvent("WorldAfterEvents.playerCursorItemGrab");
-                JS_SetPropertyStr(mContext, event, "player", makePlayer(player));
-                JS_SetPropertyStr(mContext, event, "item", makeItem(cursor));
-                emit("after.playerCursorItemGrab", event);
-            }
-        }
-        current[key] = cursor;
-    }
-    mCursorSnapshots = std::move(current);
+void ScriptApi::emitInventoryItemChange(ServerPlayer &player, int slot, const ItemStack &before,
+                                        const ItemStack &after) {
+    const char *type = slot < PlayerInventory::HOTBAR_SIZE ? "Hotbar" : "Inventory";
+    JSValue event = makeEvent("WorldAfterEvents.playerInventoryItemChange");
+    JS_SetPropertyStr(mContext, event, "player", makePlayer(player));
+    JS_SetPropertyStr(mContext, event, "slot", JS_NewInt32(mContext, slot));
+    JS_SetPropertyStr(mContext, event, "inventoryType", JS_NewString(mContext, type));
+    JS_SetPropertyStr(mContext, event, "itemStack", makeItem(after));
+    JS_SetPropertyStr(mContext, event, "beforeItemStack", makeItem(before));
+    emitFiltered("after.playerInventoryItemChange", event, [&](JSValueConst options) {
+        return acceptsInventoryChange(mContext, options, slot, type, before, after);
+    });
 }
 
 JSValue ScriptApi::makeChatTargets(const std::vector<ServerPlayer *> &players) {

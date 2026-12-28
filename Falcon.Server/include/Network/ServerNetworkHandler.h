@@ -554,8 +554,10 @@ public:
 
     // a dropped item still loaded, or nullptr; item entities are kept apart from the other actors
     ItemActor *getItemEntity(int64_t uniqueId);
+    ItemActor *getItemEntityByRuntimeId(uint64_t runtimeId);
 
     void removeActor(int64_t uniqueId);
+    void notifyEntityRemoving(Actor &actor);
 
     void broadcastActorSpawn(ServerActor &actor);
 
@@ -749,7 +751,9 @@ public:
 
     bool syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns);
 
-    void emitItemUse(ServerPlayer &player);
+    void emitItemUse(ServerPlayer &player, const ItemStack &used);
+
+    void completeItemUse(ServerPlayer &player, const ItemStack &used, int32_t durationTicks, int32_t ticksLeft = 0);
 
     // starts holding the selected item: the client keeps its own use only while the flag stays on
     // clientStarted: the client began it by itself, and the flag sent back late could restart a use it has ended
@@ -954,7 +958,7 @@ public:
     void changeWorldSpawn(Level &level, const Vector3i &spawn);
 
     ItemActor *dropItem(Level &level, Vector3f position, const ItemStack &item, Vector3f motion,
-                        int pickupDelay);
+                        int pickupDelay, Actor *dropper = nullptr);
 
     // closes the windows opened on the container at that block, its double-chest twin included; call before
     // dropping a container's contents or moving it
@@ -990,8 +994,6 @@ public:
 
     // the client is done with the item it eats or drinks
     void _finishItemUse(ServerPlayer &player);
-
-    void _beginItemUse(ServerPlayer &player, const ItemStack &item, bool clientStarted);
 
     // the client ended the use itself: its flags are not sent back to it
     void _endItemUseFromClient(ServerPlayer &player);
@@ -1133,7 +1135,8 @@ public:
 
     bool _strikeBlock(ServerActor &projectile, Level &level, const BlockClipHit &blockHit, const Vector3f &from);
 
-    bool _strikeActor(ServerActor &projectile, Level &level, Actor &target, const Vector3f &position);
+    bool _strikeActor(ServerActor &projectile, Level &level, Actor &target, const Vector3f &position,
+                       const Vector3f &motion);
 
     static bool _isInPickupReach(const ServerActor &projectile, const ServerPlayer &player);
 
@@ -1151,7 +1154,8 @@ public:
 
     void _unloadWorldNow(uint32_t id, const std::string &name);
 
-    void _unregisterActor(int64_t uniqueId);
+    enum class ActorRemoval { Removed, Unloaded, WorldClosing };
+    void _unregisterActor(int64_t uniqueId, ActorRemoval reason = ActorRemoval::Unloaded);
 
     void _resolvePendingRides();
 
@@ -1316,6 +1320,9 @@ private:
     friend class ActorLevelRegistryProbe;
     friend class ServerTickProbe;
 
+    enum class HeldItemUse { None, Refused, Instant, Started };
+    HeldItemUse _applyHeldItemUse(ServerPlayer &player, const ItemStack &heldItem);
+
     bool onValidateIncomingConnection(const NetworkIdentifier &id) override;
 
     void onNewIncomingConnection(const NetworkIdentifier &id, uint16_t mtuSize) override;
@@ -1418,6 +1425,10 @@ private:
 
     void handle(const NetworkIdentifier &id, const SetDifficultyPacket &packet) override;
 
+    void handle(const NetworkIdentifier &id, const ScriptMessagePacket &packet) override;
+
+    void handle(const NetworkIdentifier &id, const ServerboundPackSettingChangePacket &packet) override;
+
     void handle(const NetworkIdentifier &id, const RequestPermissionsPacket &packet) override;
 
     void handle(const NetworkIdentifier &id, const BookEditPacket &packet) override;
@@ -1475,6 +1486,10 @@ private:
     bool _hasDepartedSave(const ServerPlayer &player) const;
 
     void _saveDepartedPlayers();
+
+    void _notifyWorldSave(World *only = nullptr);
+
+    void _saveCheckpoint(SaveTransaction transaction, bool wait);
 
     // a player or an item on the ground links these columns to what a checkpoint saves with them
     bool _unloadNeedsCheckpoint(const Level &level, const std::unordered_set<int64_t> &columns) const;
@@ -1697,6 +1712,7 @@ private:
     void _applyCloudEffects(ServerActor &actor, const std::vector<MobEffectInstance> &effects);
 
     std::vector<int64_t> mDetachedActors;
+    std::unordered_set<int64_t> mRemovingActors;
     bool mScoreboardUnreadable = false;
     bool mWorldDynamicPropertiesUnreadable = false;
 

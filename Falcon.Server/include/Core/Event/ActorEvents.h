@@ -60,6 +60,7 @@ struct PlayerDeathBeforeEvent : public Event {
     int32_t &mExperience;
     bool &mKeepInventory;
     bool &mKeepExperience;
+    bool mDropsReplaced = false;
 
     PlayerDeathBeforeEvent(ServerPlayer &player, std::string &message, std::vector<ItemStack> &drops,
                            int32_t &experience, bool &keepInventory, bool &keepExperience)
@@ -191,9 +192,9 @@ struct ActorTransformAfterEvent : public Event {
 
 // an entity about to leave the world: removed, despawned or unloaded with its chunk
 struct ActorRemoveBeforeEvent : public Event {
-    ServerActor &mActor;
+    Actor &mActor;
 
-    explicit ActorRemoveBeforeEvent(ServerActor &actor) : mActor(actor) {}
+    explicit ActorRemoveBeforeEvent(Actor &actor) : mActor(actor) {}
 };
 
 struct ActorBeforeSignals {

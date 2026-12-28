@@ -4,6 +4,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/PluginText.h"
@@ -299,10 +300,8 @@ void WasmPlugin::_releaseRegistrations() {
     // safe from inside a dispatch, a task or a service call: each of them runs over a copy
     const FalconServerApi &api = PluginServerApi::get();
     for (const std::unique_ptr<Binding> &binding: mBindings) {
-        if (binding->mActive && binding->mId != 0) {
+        if (binding->mId != 0)
             api.unsubscribe(binding->mId);
-            binding->mActive = false;
-        }
         if (!binding->mName.empty())
             api.unregisterService(getHandle(), binding->mName.c_str());
     }
@@ -395,13 +394,13 @@ uint8_t *WasmPlugin::memoryData(size_t &size) {
     return wasmtime_memory_data(mContext, &mMemory);
 }
 
-void WasmPlugin::runEvent(Binding &binding, FalconEvent *event) {
+void WasmPlugin::_runEvent(uint64_t id, FalconEvent *event) {
     FalconEvent *previous = mEvent;
     const size_t mark = beginItemScope();
     mEvent = event;
 
     wasmtime_val_raw_t values[1];
-    values[0].i64 = (int64_t) binding.mId;
+    values[0].i64 = (int64_t) id;
     call(Export::Event, values, 1);
 
     mEvent = previous;
@@ -561,12 +560,38 @@ WasmPlugin::Binding &WasmPlugin::addBinding() {
     return binding;
 }
 
-WasmPlugin::Binding *WasmPlugin::findSubscription(uint64_t id) {
-    for (const std::unique_ptr<Binding> &binding: mBindings) {
-        if (binding->mActive && binding->mId == id)
-            return binding.get();
-    }
-    return nullptr;
+uint64_t WasmPlugin::subscribeEvent(FalconEventType type, FalconEventPriority priority, bool ignoreCancelled,
+                                    const std::string *name) {
+    if (!hasExport(Export::Event) || !hasBindingRoom())
+        return 0;
+
+    auto callback = [](FalconEvent *event, void *userData) {
+        const auto &binding = *static_cast<const Binding *>(userData);
+        // the guest may unsubscribe itself; read all the binding data before entering it
+        binding.mPlugin->_runEvent(binding.mId, event);
+    };
+    Binding &binding = addBinding();
+    const uint64_t id = name == nullptr ? PluginServerApi::get().subscribe(getHandle(), type, priority,
+                                                                           ignoreCancelled, callback, &binding)
+                                        : PluginServerApi::subscribeCustomEventText(getHandle(), *name, priority,
+                                                                                    ignoreCancelled, callback, &binding);
+    if (id == 0)
+        mBindings.pop_back();
+    else
+        binding.mId = id;
+    return id;
+}
+
+void WasmPlugin::unsubscribeEvent(uint64_t id) {
+    if (id == 0 || !PluginApiGuard::onMainThread())
+        return;
+
+    const auto found = std::find_if(mBindings.begin(), mBindings.end(), [id](const auto &binding) {
+        return binding->mId == id;
+    });
+    // dispatch snapshots skip the entry once the manager marks it inactive
+    if (found != mBindings.end() && PluginManager::getInstance().unsubscribe(id, &mPlugin))
+        mBindings.erase(found);
 }
 
 void WasmPlugin::storeTask(uint64_t id, std::unique_ptr<Binding> task) {
@@ -795,7 +820,11 @@ bool WasmCall::lower(const void *data, size_t size, uint32_t alignment, uint32_t
 
 // c api strings live in a small ring buffer; cabi_realloc is guest code and may reuse it: copy before lowering
 bool WasmCall::returnString(size_t index, const char *text) {
-    const std::string value = text == nullptr ? std::string() : std::string(text);
+    return returnString(index, text == nullptr ? std::string_view{} : std::string_view(text));
+}
+
+bool WasmCall::returnString(size_t index, std::string_view text) {
+    const std::string value(text);
     uint32_t address = 0;
     if (!lower(value.data(), value.size(), 1, address))
         return false;
@@ -805,12 +834,16 @@ bool WasmCall::returnString(size_t index, const char *text) {
 }
 
 bool WasmCall::returnOptionalString(size_t index, const char *text) {
+    return returnOptionalString(index, text == nullptr ? std::nullopt : std::optional<std::string_view>(text));
+}
+
+bool WasmCall::returnOptionalString(size_t index, std::optional<std::string_view> text) {
     const uint32_t result = u32(index);
-    const uint8_t discriminant = text == nullptr ? 0 : 1;
-    if (text == nullptr)
+    const uint8_t discriminant = text.has_value() ? 1 : 0;
+    if (!text)
         return write(result, &discriminant, 1);
 
-    const std::string value(text);
+    const std::string value(*text);
     uint32_t address = 0;
     if (!lower(value.data(), value.size(), 1, address))
         return false;

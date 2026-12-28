@@ -376,6 +376,8 @@ void PluginManager::_sortByDependencies() {
 
 void PluginManager::enableAll() {
     for (std::unique_ptr<LoadedPlugin> &plugin: mPlugins) {
+        if (plugin->mStopped || plugin->mEnabled)
+            continue;
         const std::string &name = plugin->mDescription.mName;
 
         bool dependenciesReady = true;
@@ -389,6 +391,8 @@ void PluginManager::enableAll() {
         }
         if (!dependenciesReady) {
             LOG_ERROR(LogAreaID::Server, "Could not enable plugin %s: a dependency is not enabled", name.c_str());
+            if (plugin->mDescription.mRuntime != "wasm")
+                _disable(*plugin);
             continue;
         }
 
@@ -424,6 +428,7 @@ void PluginManager::dispatchServerState(FalconEventType type) {
 void PluginManager::_dispatchPluginState(FalconEventType type, LoadedPlugin &plugin) {
     PluginEvent event;
     event.mType = type;
+    event.mSubjectPlugin = &plugin;
     event.mCause = plugin.mDescription.mName;
     event.mCustomData = plugin.mDescription.mVersion;
     dispatch(event);
@@ -431,7 +436,7 @@ void PluginManager::_dispatchPluginState(FalconEventType type, LoadedPlugin &plu
 
 void PluginManager::disableAll() {
     for (auto it = mPlugins.rbegin(); it != mPlugins.rend(); ++it) {
-        if ((*it)->mEnabled)
+        if ((*it)->mEnabled || (*it)->mDescription.mRuntime != "wasm")
             _disable(**it);
     }
     _purgeDetained();
@@ -451,7 +456,8 @@ void PluginManager::_disable(LoadedPlugin &plugin) {
         return;
     }
 
-    if (wasEnabled && plugin.mCallbacks.onDisable != nullptr) {
+    // the internal sdk also uses its callback to remove subscriptions made before activation
+    if ((wasEnabled || plugin.mDescription.mRuntime == "internal") && plugin.mCallbacks.onDisable != nullptr) {
         try {
             const PluginApiGuard::CallScope scope(&plugin);
             plugin.mCallbacks.onDisable(plugin.mCallbacks.userData);
@@ -505,6 +511,8 @@ void PluginManager::_release(LoadedPlugin &plugin) {
 
     if (plugin.mDescription.mRuntime == "internal")
         InternalPluginLoader::unload(plugin);
+    else if (plugin.mDescription.mRuntime == "java")
+        JvmHost::release(plugin);
     plugin.mStopped = true;
 }
 
@@ -726,19 +734,18 @@ void PluginManager::dispatch(PluginEvent &event) {
     const std::shared_ptr<const SubscriptionList> snapshot = found->second;
     depth++;
     for (const std::shared_ptr<Subscription> &subscription: *snapshot) {
-        if (!subscription->mActive || !subscription->mPlugin->mEnabled)
+        if (!subscription->mActive || !subscription->mPlugin->mEnabled || subscription->mPlugin == event.mSubjectPlugin)
             continue;
 
         if (event.mType == FALCON_EVENT_CUSTOM && subscription->mName != event.mCustomName)
             continue;
-
-        event.mMonitor = subscription->mPriority == FALCON_PRIORITY_MONITOR;
 
         if (subscription->mIgnoreCancelled && event.mCancelled)
             continue;
 
         try {
             const PluginApiGuard::CallScope scope(subscription->mPlugin);
+            const PluginApiGuard::EventScope eventScope(event, subscription->mPriority == FALCON_PRIORITY_MONITOR);
             subscription->mHandler(reinterpret_cast<FalconEvent *>(&event), subscription->mUserData);
         } catch (...) {
             LOG_ERROR(LogAreaID::Server, "[%s] An event handler threw an exception",
@@ -746,7 +753,6 @@ void PluginManager::dispatch(PluginEvent &event) {
         }
     }
 
-    event.mMonitor = false;
     depth--;
 }
 

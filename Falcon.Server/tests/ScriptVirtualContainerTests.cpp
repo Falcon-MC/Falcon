@@ -1,8 +1,10 @@
 #include "Core/Json/Json.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/InventoryContentPacket.h"
+#include "Protocol/Packets/ItemStackRequestPacket.h"
 #include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/VirtualContainerOpenPacket.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -59,6 +61,15 @@ const save = () => world.setDynamicProperty("virtual", JSON.stringify(r));
 const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.reason + ":" + e.message; } };
 let crate;
 let other;
+
+world.afterEvents.playerCursorItemGrab.subscribe((e) => {
+    r.cursor = (r.cursor || "") + "grab:" + e.item.amount + ";";
+    save();
+});
+world.afterEvents.playerCursorItemRelease.subscribe((e) => {
+    r.cursor = (r.cursor || "") + "release:" + e.item.amount + ";";
+    save();
+});
 
 world.afterEvents.virtualContainerClose.subscribe((e) => {
     r.closed = (r.closed || "") + e.reason + ":" + e.player.name + ":" + (e.container === crate) + ":"
@@ -202,8 +213,29 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         const std::shared_ptr<VirtualContainer> crate = inventory.getOpenVirtualContainer();
         require(crate != nullptr && inventory.getContainer() == crate.get(),
                 "item stack requests do not reach the open virtual container");
-        ItemStack diamonds = crate->getContainerItem(0);
-        engine.onVirtualContainerItemChange(player, crate, 0, diamonds, ItemStack::air());
+        // two accepted requests in one packet restore the original contents
+        ItemStackRequestAction take;
+        take.mType = ItemStackRequestActionType::Take;
+        take.mCount = 3;
+        take.mSource.mContainer = take.mSource.mContainerName.mContainer = ContainerSlotType::VirtualContainer;
+        take.mDestination.mContainer = take.mDestination.mContainerName.mContainer = ContainerSlotType::Cursor;
+        ItemStackRequestAction place = take;
+        place.mType = ItemStackRequestActionType::Place;
+        std::swap(place.mSource, place.mDestination);
+        ItemStackRequestPacket requests;
+        requests.mRequests.resize(3);
+        requests.mRequests[0].mRequestId = -1;
+        requests.mRequests[0].mActions.push_back(take);
+        requests.mRequests[1].mRequestId = -3;
+        requests.mRequests[1].mActions.push_back(place);
+        requests.mRequests[2].mRequestId = -5;
+        requests.mRequests[2].mActions.push_back(take);
+        place.mCount = 4;
+        requests.mRequests[2].mActions.push_back(place);
+        InventoryHandler::handleItemStackRequest(owner, id, player, requests);
+        require(crate->getContainerItem(0).mCount == 3 && player.getInventory().getCursor().isAir(),
+                "the requests did not restore the contents of the virtual container");
+        engine.tick(1);
 
         sent.clear();
         engine.emitScriptEvent("virtual:edit", "");
@@ -255,7 +287,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "open",
                "Alex|VirtualContainerOpenError:ContainerScreenOpen:Cannot open the virtual container: the player "
                "already has a container screen open.");
-        expect(*r, "changed", "0:minecraft:diamond>none:true:Alex;");
+        expect(*r, "changed", "0:minecraft:diamond>none:true:Alex;0:none>minecraft:diamondx3:true:Alex;");
+        expect(*r, "cursor", "grab:3;release:3;");
         require(r->get("otherChanged") == nullptr, "a subscription naming another container heard the change");
         expect(*r, "close",
                "1|0|1|VirtualContainerOpenError:PreviousScreenClosing:Cannot open the virtual container: the "

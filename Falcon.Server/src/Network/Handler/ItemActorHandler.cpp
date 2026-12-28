@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -657,21 +658,29 @@ namespace {
         ItemStack pickedItem = stack;
         pickedItem.mCount = pickupCount;
         if (checkPickupHooks) {
+            const uint64_t runtimeId = actor.getRuntimeId();
+            const auto stillAvailable = [&] { return owner.getItemEntityByRuntimeId(runtimeId) == &actor; };
             bool cancelled = false;
             if (pickup.hasSubscribers()) {
                 PlayerPickupItemBeforeEvent pickupEvent(player, actor, pickedItem);
                 pickup.emit(pickupEvent);
                 cancelled = pickupEvent.isCancelled();
             }
-            if (actor.isRemoved())
+            if (!stillAvailable())
                 return true;
             if (cancelled)
                 return false;
-            if (owner.getScriptEngine().beforeEntityItemPickup(player, actor, pickedItem))
-                return actor.isRemoved();
 
-            // a hook may have shrunk the entity's stack or filled the inventory: clamp to what is actually there
-            pickedItem.mCount = std::min(pickedItem.mCount, actor.getItem().mCount);
+            cancelled = owner.getScriptEngine().beforeEntityItemPickup(player, actor, pickedItem);
+            if (!stillAvailable())
+                return true;
+            if (cancelled || !canReachItem(player, actor, actor.getPosition()) || !actor.canPickup())
+                return false;
+
+            const ItemStack &current = actor.getItem();
+            if (current.isAir() || !PlayerInventory::canStack(pickedItem, current))
+                return false;
+            pickedItem.mCount = std::min(pickedItem.mCount, current.mCount);
             if (pickedItem.mCount <= 0)
                 return false;
         }
@@ -688,19 +697,19 @@ namespace {
         player.getInventoryManager().touchColumn(
                 Vector3i((int32_t) std::floor(pickupPosition.x), 0, (int32_t) std::floor(pickupPosition.z)));
 
+        if (actor.getItem().mCount <= 0)
+            ItemActorHandler::collect(owner, actor, player);
+        else
+            ItemActorHandler::refresh(owner, actor);
+
+        for (int slot: touchedSlots)
+            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
+
         if (pickedItem.mDefinition != nullptr) {
             EntityItemPickupAfterEvent pickupEvent(player, pickedItem.mDefinition->getIdentifier(), collectedCount);
             owner.getEventBus().after().mEntityItemPickup.emit(pickupEvent);
             owner.getScriptEngine().onEntityItemPickup(player, pickedItem);
         }
-
-        for (int slot: touchedSlots)
-            player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
-
-        if (actor.getItem().mCount <= 0)
-            ItemActorHandler::collect(owner, actor, player);
-        else
-            ItemActorHandler::refresh(owner, actor);
         return true;
     }
 
@@ -853,7 +862,17 @@ ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level,
     if (item.isAir() || item.mCount <= 0)
         return nullptr;
 
-    std::unique_ptr<ItemActor> actor(new ItemActor(owner.allocateRuntimeId(), item));
+    std::optional<ItemStack> replacement;
+    EventSignal<ItemSpawnBeforeEvent> &spawn = owner.getEventBus().before().mItemSpawn;
+    if (spawn.hasSubscribers()) {
+        ItemStack &spawned = replacement.emplace(item);
+        ItemSpawnBeforeEvent event(level, position, spawned);
+        spawn.emit(event);
+        if (event.isCancelled() || spawned.isAir() || spawned.mCount <= 0)
+            return nullptr;
+    }
+
+    std::unique_ptr<ItemActor> actor(new ItemActor(owner.allocateRuntimeId(), replacement ? *replacement : item));
     actor->setUniqueId(owner.allocateActorUniqueId());
     actor->moveToLevel(level);
     actor->getItem().mUsingNetId = false;
@@ -866,11 +885,21 @@ ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level,
     ItemActor *result = actor.get();
     owner.getItemEntities().push_back(std::move(actor));
 
+    const uint64_t runtimeId = result->getRuntimeId();
     const NetworkHandler &network = owner.getNetworkHandler();
-    if (dropBatch != nullptr && &dropBatch->mOwner == &owner && !network.hasSendHook() && !network.hasOutboundFilter())
-        dropBatch->mHeld.insert(result->getRuntimeId());
+    const bool sendsCanRunCallbacks = network.hasSendHook() || network.hasOutboundFilter();
+    if (dropBatch != nullptr && &dropBatch->mOwner == &owner && !sendsCanRunCallbacks)
+        dropBatch->mHeld.insert(runtimeId);
     else
         broadcastItemActorSpawn(owner, *result);
+
+    if (sendsCanRunCallbacks)
+        result = owner.getItemEntityByRuntimeId(runtimeId);
+    ScriptEngine &script = owner.getScriptEngine();
+    if (result != nullptr && script.hasSubscribers("after.entitySpawn")) {
+        script.onEntitySpawn(*result);
+        return owner.getItemEntityByRuntimeId(runtimeId);
+    }
     return result;
 }
 
@@ -906,8 +935,8 @@ void ItemActorHandler::collect(ServerNetworkHandler &owner, ItemActor &item, con
     take.mItemRuntimeActorId = item.getRuntimeId();
     take.mRuntimeActorId = collector.getRuntimeId();
 
-    sendToItemViewers(owner, item, take);
     item.setRemoved(true);
+    sendToItemViewers(owner, item, take);
 }
 
 void ItemActorHandler::refresh(ServerNetworkHandler &owner, const ItemActor &item) {
@@ -916,6 +945,8 @@ void ItemActorHandler::refresh(ServerNetworkHandler &owner, const ItemActor &ite
 }
 
 void ItemActorHandler::teleport(ServerNetworkHandler &owner, Level &level, ItemActor &item, const Vector3f &position) {
+    if (item.mRemoving || item.isRemoved())
+        return;
     item.teleport(position);
 
     const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
@@ -933,11 +964,7 @@ void ItemActorHandler::teleport(ServerNetworkHandler &owner, Level &level, ItemA
         level.saveEntities(chunkX, chunkZ, entities);
     }
 
-    broadcastItemActorRemove(owner, item);
-    std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
-    actors.erase(std::remove_if(actors.begin(), actors.end(),
-                                [&item](const std::unique_ptr<ItemActor> &entry) { return entry.get() == &item; }),
-                 actors.end());
+    removeItems(owner, {&item}, false);
     level.releaseChunkIfUnused(chunkX, chunkZ);
 }
 
@@ -1094,6 +1121,10 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
     // by index: a pickup handler can drop an item (the vector grows) or move one out of it
     for (size_t index = 0; index < actors.size();) {
         ItemActor &actor = *actors[index];
+        if (actor.mRemoving) {
+            ++index;
+            continue;
+        }
 
         actor.tick();
         if (isInFire(owner, actor) && !isFireResistant(actor.getItem()))
@@ -1121,6 +1152,8 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
             if (despawn.hasSubscribers()) {
                 ItemDespawnBeforeEvent event(actor);
                 despawn.emit(event);
+                if (index >= actors.size() || actors[index].get() != &actor)
+                    continue;
                 if (event.isCancelled()) {
                     actor.setAge(0);
                     expired = false;
@@ -1128,10 +1161,6 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
             }
         }
         if (actor.isRemoved() || expired) {
-            broadcastItemActorRemove(owner, actor);
-            owner.getLevelFor(actor).eraseEntity(actor.getUniqueId());
-            // taken out of the list in one sweep below: an explosion removes thousands a tick, and each
-            // one taken out alone moves all the others
             actor.setRemoved(true);
             gone.push_back(&actor);
         }
@@ -1139,22 +1168,7 @@ void ItemActorHandler::tickItemActors(ServerNetworkHandler &owner) {
         ++index;
     }
 
-    if (!gone.empty()) {
-        // in the order of the list, which nothing shuffles
-        size_t next = 0;
-        size_t kept = 0;
-        for (size_t index = 0; index < actors.size(); ++index) {
-            if (next < gone.size() && actors[index].get() == gone[next]) {
-                ++next;
-                continue;
-            }
-            if (kept != index)
-                actors[kept] = std::move(actors[index]);
-            ++kept;
-        }
-        actors.resize(kept);
-    }
-
+    removeItems(owner, gone, true);
     mergeItemActors(owner);
 }
 
@@ -1187,7 +1201,22 @@ ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &lev
 
     if (loadedIds != nullptr)
         loadedIds->insert(result->getUniqueId());
+    const uint64_t runtimeId = result->getRuntimeId();
+    const NetworkHandler &network = owner.getNetworkHandler();
+    const bool sendsCanRunCallbacks = network.hasSendHook() || network.hasOutboundFilter();
     broadcastItemActorSpawn(owner, *result);
+
+    if (sendsCanRunCallbacks)
+        result = owner.getItemEntityByRuntimeId(runtimeId);
+    ScriptEngine &script = owner.getScriptEngine();
+    if (result != nullptr && (script.hasSubscribers("after.entitySpawn") || script.hasSubscribers("after.entityLoad"))) {
+        script.onEntitySpawn(*result, "Loaded");
+        result = owner.getItemEntityByRuntimeId(runtimeId);
+        if (result == nullptr)
+            return nullptr;
+        script.onEntityLoad(*result);
+        return owner.getItemEntityByRuntimeId(runtimeId);
+    }
     return result;
 }
 
@@ -1208,15 +1237,60 @@ void ItemActorHandler::saveItemsInChunk(ServerNetworkHandler &owner, Level &leve
 }
 
 void ItemActorHandler::unloadItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ) {
-    // from the list itself: the viewer index is of the last tick, it misses newer items and may name erased ones
-    std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
-    std::vector<std::unique_ptr<ItemActor>> unloaded;
-    for (std::unique_ptr<ItemActor> &actor: actors) {
-        if (isItemInChunk(*actor, level, chunkX, chunkZ))
-            unloaded.push_back(std::move(actor));
+    std::vector<ItemActor *> unloaded;
+    for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
+        if (!actor->mRemoving && isItemInChunk(*actor, level, chunkX, chunkZ))
+            unloaded.push_back(actor.get());
     }
-    // before the sends: a send callback can change the list
-    std::erase(actors, nullptr);
-    for (const std::unique_ptr<ItemActor> &actor: unloaded)
-        broadcastItemActorRemove(owner, *actor);
+    removeItems(owner, unloaded, false);
+}
+
+void ItemActorHandler::removeItems(ServerNetworkHandler &owner, const std::vector<ItemActor *> &items,
+                                   bool eraseStorage) {
+    if (items.empty())
+        return;
+
+    std::vector<std::unique_ptr<ItemActor>> removed;
+    removed.reserve(items.size());
+    // keep the entire batch in the list until its before callbacks have run
+    for (ItemActor *item: items)
+        item->mRemoving = true;
+    struct RemovalGuard {
+        const std::vector<ItemActor *> &mItems;
+        ~RemovalGuard() {
+            for (ItemActor *item: mItems)
+                item->mRemoving = false;
+        }
+    } guard{items};
+    for (ItemActor *item: items) {
+        const bool wasRemoved = item->isRemoved();
+        item->setRemoved(false);
+        try {
+            owner.notifyEntityRemoving(*item);
+        } catch (...) {
+            item->setRemoved(wasRemoved);
+            throw;
+        }
+        item->setRemoved(true);
+        if (eraseStorage)
+            owner.getLevelFor(*item).eraseEntity(item->getUniqueId());
+    }
+
+    // removals are in list order; handles stay alive across sends after the list is compacted
+    std::vector<std::unique_ptr<ItemActor>> &actors = owner.getItemEntities();
+    size_t kept = 0;
+    for (size_t index = 0; index < actors.size(); ++index) {
+        if (removed.size() < items.size() && actors[index].get() == items[removed.size()]) {
+            removed.push_back(std::move(actors[index]));
+            continue;
+        }
+        if (kept != index)
+            actors[kept] = std::move(actors[index]);
+        ++kept;
+    }
+    actors.resize(kept);
+    for (const std::unique_ptr<ItemActor> &item: removed) {
+        broadcastItemActorRemove(owner, *item);
+        owner.getScriptEngine().onEntityRemove(*item);
+    }
 }

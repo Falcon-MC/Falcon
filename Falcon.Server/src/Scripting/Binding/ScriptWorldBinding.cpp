@@ -409,16 +409,16 @@ namespace {
     }
 
     JSValue worldGetPackSettings(JSContext *ctx, JSValueConst, int, JSValueConst *) {
+        ScriptApi &api = *ScriptApi::fromContext(ctx);
+        const ScriptModuleVersion *server = api.modules().find("@minecraft/server");
+        const bool includeArrays =
+                api.isBeta() || (server != nullptr && server->mTrack == ScriptApiTrack::Stable2 && server->mMinor >= 10);
         JSValue settings = JS_NewObject(ctx);
-        for (const PackSetting &setting: ScriptApi::fromContext(ctx)->packSettings()) {
-            JSValue value;
-            if (setting.mType == PackSetting::Type::Boolean)
-                value = JS_NewBool(ctx, setting.mBoolean);
-            else if (setting.mType == PackSetting::Type::Number)
-                value = JS_NewFloat64(ctx, setting.mNumber);
-            else
-                value = string(ctx, setting.mString);
-            JS_SetPropertyStr(ctx, settings, setting.mName.c_str(), value);
+        for (const PackSetting &setting: api.packSettings()) {
+            if (setting.mType == PackSetting::Type::StringArray && !includeArrays)
+                continue;
+            JS_DefinePropertyValueStr(ctx, settings, setting.mName.c_str(), api.makePackSettingValue(setting),
+                                      JS_PROP_C_W_E);
         }
         return settings;
     }

@@ -845,8 +845,13 @@ namespace {
     const publish = (observable, data, source) => {
         const state = observed.get(observable);
         state.data = data;
-        for (const callback of state.callbacks.slice())
-            callback(data);
+        for (const callback of state.callbacks.slice()) {
+            try {
+                callback(data);
+            } catch (error) {
+                native.reportObservableError(error);
+            }
+        }
         // a copy: a resync re-registers its owner while this loop runs
         for (const owner of [...state.owners])
             if (owner !== source) owner();

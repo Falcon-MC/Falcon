@@ -62,10 +62,10 @@ namespace {
     }
 
     void dropItems(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
-                   const std::vector<ItemStack> &items) {
+                   const std::vector<ItemStack> &items, Actor *dropper = nullptr) {
         for (const ItemStack &item: items)
             owner.dropItem(level, position, item, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
+                           ItemActorHandler::DROP_PICKUP_DELAY, dropper);
     }
 
     std::mt19937 &equipmentRandom() {
@@ -293,7 +293,7 @@ void MobEquipment::_damageForDrop(ItemStack &item) {
     item.mDamage = maxDurability - std::uniform_int_distribution<int32_t>(0, spread)(equipmentRandom());
 }
 
-void MobEquipment::dropOnDeath(ServerNetworkHandler &owner, Level &level, const MobActor &mob, bool killedByPlayer,
+void MobEquipment::dropOnDeath(ServerNetworkHandler &owner, Level &level, MobActor &mob, bool killedByPlayer,
                                int32_t lootingLevel) {
     const Vector3f position = mob.getPosition();
     std::vector<ItemStack> drops;
@@ -325,7 +325,7 @@ void MobEquipment::dropOnDeath(ServerNetworkHandler &owner, Level &level, const 
     const json::Value *hidden = inventory == nullptr ? nullptr : inventory->get("private");
     if (hidden == nullptr || !hidden->boolean(false))
         takeItems(mInventory, drops);
-    dropItems(owner, level, position, drops);
+    dropItems(owner, level, position, drops, &mob);
 }
 
 void MobEquipment::dropAll(ServerNetworkHandler &owner, Level &level, Vector3f position) {

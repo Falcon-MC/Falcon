@@ -774,6 +774,12 @@ private:
 
     void _trackActiveChunk(int64_t column, const LevelChunk *chunk);
 
+    enum class ChunkLoadPath { Synchronous, Asynchronous };
+
+    void _notifyChunkLoad(int32_t x, int32_t z, bool generated, bool populated, ChunkLoadPath path);
+
+    bool _isNotifyingSynchronousChunk(int64_t key) const;
+
     void _generate(LevelChunk &chunk);
 
     Vector3i _findWorldSpawn();
@@ -893,6 +899,13 @@ private:
     std::vector<const LevelChunk *> mActiveChunkOrder;
     std::vector<int64_t> mNewlyResidentActiveColumns;
     std::deque<ChunkLoadResult> mCompletedChunks;
+    struct ChunkLoadNotification {
+        ChunkLoadNotification *mPrevious;
+        int64_t mKey;
+        ChunkLoadPath mPath;
+        bool mRemoved = false;
+    };
+    ChunkLoadNotification *mChunkLoadNotification = nullptr;
     // Copying a chunk duplicates its whole palette, so queued saves are copied within a small time budget.
     static constexpr std::chrono::milliseconds DEFERRED_SAVE_BUDGET{3};
     // Copies wait in the worker queue until LevelDB writes them, so they are only made while few are queued.

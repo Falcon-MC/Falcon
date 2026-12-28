@@ -75,6 +75,13 @@ const r = {};
 const save = () => world.setDynamicProperty("fixes", JSON.stringify(r));
 const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
 
+let refusePickup = true;
+world.beforeEvents.entityItemPickup.subscribe((e) => {
+    if (e.entity.typeId === "minecraft:hopper_minecart" && refusePickup) {
+        e.cancel = true;
+        refusePickup = false;
+    }
+});
 world.afterEvents.entityItemPickup.subscribe((e) => {
     r.pickups = (r.pickups || "") + e.entity.typeId + ":"
         + e.items.map((item) => item.typeId + "x" + item.amount).join(",") + ";";
@@ -227,6 +234,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         SimpleContainerInventory hopper(1);
         hopper.setContainerItem(0, owner.createItemStack("minecraft:diamond", 60));
         ItemActor *diamonds = dropDiamonds(owner, level, 10);
+        require(!HopperBlockActor::pickUpItems(owner, level, 5.0f, 99.5f, 5.0f, 6.0f, 101.0f, 6.0f, hopper, cart)
+                        && diamonds->getItem().mCount == 10 && hopper.getContainerItem(0).mCount == 60,
+                "a cancelled minecart pickup changed the container or drop");
         require(HopperBlockActor::pickUpItems(owner, level, 5.0f, 99.5f, 5.0f, 6.0f, 101.0f, 6.0f, hopper, cart),
                 "the minecart took none of a stack it had room for");
         require(diamonds->getItem().mCount == 6, "the minecart took more than it had room for");

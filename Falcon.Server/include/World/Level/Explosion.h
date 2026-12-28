@@ -469,7 +469,7 @@ private:
     bool _castRays(const BlastField &field, int from, int to, const Vector3i &blocksLow, const Vector3i &blocksHigh,
                    bool helper, std::vector<Reach> &reached) const;
 
-    bool _allowByPlugins();
+    bool _allowByPlugins(bool findBlocks = true);
 
     // the explosion before event: scripts may cancel or narrow the blocks
     bool _allowByScripts();

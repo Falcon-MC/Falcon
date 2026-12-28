@@ -139,15 +139,7 @@ namespace {
     }
 
     void playerSetFlying(FalconPlayer *target, int flying) {
-        ServerPlayer &value = *player(target);
-        value.setFlying(flying != 0);
-        if (value.getLoginState() < ServerPlayer::LoginState::StartGameSent)
-            return;
-
-        ServerNetworkHandler &host = owner();
-        if (!flying)
-            value.setOnGround(MovementHandler::checkGroundState(host.getLevelFor(value), value.getPosition(), &value));
-        host._sendAbilities(value);
+        MovementHandler::setFlight(owner(), *player(target), flying != 0);
     }
 
     float playerScale(FalconPlayer *target) {

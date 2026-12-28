@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -570,13 +571,17 @@ namespace {
     }
 
     bool enterLoader(LoadedPlugin &plugin, const std::string &jar, std::string &error) {
-        const ThreadAttachment attachment;
-        if (!attachment.ready()) {
+        // keep the same java thread identity for callbacks after loading
+        thread_local std::optional<ThreadAttachment> attachment;
+        if (!attachment)
+            attachment.emplace();
+        if (!attachment->ready()) {
+            attachment.reset();
             error = "this thread cannot use the Java runtime";
             return false;
         }
 
-        const Environment environment = attachment.environment();
+        const Environment environment = attachment->environment();
         if (!environment.pushFrame()) {
             error = "the Java runtime is out of memory";
             return false;
@@ -624,4 +629,32 @@ bool JvmHost::load(LoadedPlugin &plugin) {
 
     LOG_INFO(LogAreaID::Server, "Loaded Java plugin %s %s", name, description.mVersion.c_str());
     return true;
+}
+
+void JvmHost::release(LoadedPlugin &plugin) {
+    if (plugin.mCallbacks.userData == nullptr)
+        return;
+
+    const ThreadAttachment attachment;
+    if (!attachment.ready())
+        return;
+
+    const Environment environment = attachment.environment();
+    if (!environment.pushFrame()) {
+        environment.takeException();
+        return;
+    }
+    const JvmNative::Object loader = environment.findClass(LOADER_CLASS);
+    if (loader != nullptr) {
+        // older sdk jars have no release hook
+        const JvmNative::MethodId method = environment.staticMethod(loader, "release", "(J)Z");
+        if (method != nullptr) {
+            JvmNative::Value value{};
+            value.j = (JvmNative::Long) (intptr_t) plugin.mCallbacks.userData;
+            environment.callStaticBoolean(loader, method, &value);
+        }
+    }
+    if (environment.failed())
+        environment.takeException();
+    environment.popFrame();
 }

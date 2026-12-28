@@ -714,8 +714,8 @@ void ServerNetworkHandler::setPlayerGameMode(ServerPlayer &player, int gameMode)
 
     if (previousGameMode != gameMode) {
         PlayerGameModeChangeAfterEvent event(player, previousGameMode, gameMode);
-        mEventBus.after().mPlayerGameModeChange.emit(event);
         mScriptEngine.onPlayerGameModeChange(player, previousGameMode, gameMode);
+        mEventBus.after().mPlayerGameModeChange.emit(event);
     }
 }
 

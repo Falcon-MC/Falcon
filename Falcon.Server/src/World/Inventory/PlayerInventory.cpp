@@ -61,6 +61,54 @@ PlayerInventory::PlayerInventory()
     }
 }
 
+bool PlayerInventory::matchesSnapshot(const PlayerInventory &snapshot) const {
+    return getRevision() == snapshot.getRevision() && mNextNetId == snapshot.mNextNetId
+           && mSelectedSlot == snapshot.mSelectedSlot && mOffhandActive == snapshot.mOffhandActive
+           && mItems == snapshot.mItems && mArmor == snapshot.mArmor && mCrafting == snapshot.mCrafting
+           && mCraftingTable == snapshot.mCraftingTable && mFurnace == snapshot.mFurnace
+           && mSmithing == snapshot.mSmithing && mGrindstone == snapshot.mGrindstone && mLoom == snapshot.mLoom
+           && mCompoundCreator == snapshot.mCompoundCreator && mMaterialReducerInput == snapshot.mMaterialReducerInput
+           && mMaterialReducerOutput == snapshot.mMaterialReducerOutput && mAnvil == snapshot.mAnvil
+           && mCartography == snapshot.mCartography && mTrade == snapshot.mTrade && mOffhand == snapshot.mOffhand
+           && mBodyArmor == snapshot.mBodyArmor && mCursor == snapshot.mCursor
+           && mEnchantingInput == snapshot.mEnchantingInput && mEnchantingMaterial == snapshot.mEnchantingMaterial
+           && mStonecutterInput == snapshot.mStonecutterInput && mBeaconPayment == snapshot.mBeaconPayment;
+}
+
+void PlayerInventory::trackItemChanges(bool inventory, bool cursor) {
+    mItemChanges.mInventory = inventory;
+    mItemChanges.mCursor = cursor;
+    if (!inventory && !cursor)
+        mItemChanges.mPending.clear();
+}
+
+std::vector<PlayerInventory::ItemChange> PlayerInventory::takeItemChanges() {
+    return std::exchange(mItemChanges.mPending, {});
+}
+
+void PlayerInventory::_recordItemChange(ContainerSlotType container, int slot, const ItemStack &before,
+                                         const ItemStack &after) {
+    if (before.mDefinition == after.mDefinition && before.mCount == after.mCount && before.mDamage == after.mDamage
+        && before.mTag == after.mTag && before.mCanPlace == after.mCanPlace && before.mCanBreak == after.mCanBreak)
+        return;
+    mItemChanges.mPending.push_back({container, slot, before, after});
+}
+
+void PlayerInventory::recordInventorySlotChange(int slot, const ItemStack &before) {
+    if (tracksInventoryChanges())
+        _recordItemChange(ContainerSlotType::Inventory, slot, before, getItem(slot));
+}
+
+void PlayerInventory::commitItemChanges(PlayerInventory &&next) {
+    if (tracksInventoryChanges()) {
+        for (int slot = 0; slot < CONTAINER_SIZE; ++slot)
+            _recordItemChange(ContainerSlotType::Inventory, slot, getItem(slot), next.getItem(slot));
+    }
+    if (tracksCursorChanges())
+        _recordItemChange(ContainerSlotType::Cursor, 0, mCursor, next.mCursor);
+    *this = std::move(next);
+}
+
 const ItemStack &PlayerInventory::getEmptyItem() {
     static const ItemStack empty = ItemStack::air();
     return empty;
@@ -79,7 +127,10 @@ void PlayerInventory::setItem(int slot, ItemStack item) {
     }
 
     assignNetId(item);
-    mItems[(size_t) slot] = std::move(item);
+    ItemStack &old = mItems[(size_t) slot];
+    if (tracksInventoryChanges())
+        _recordItemChange(ContainerSlotType::Inventory, slot, old, item);
+    old = std::move(item);
 }
 
 const ItemStack &PlayerInventory::getArmor(int slot) const {
@@ -338,7 +389,10 @@ void PlayerInventory::setOffhand(ItemStack item) {
 void PlayerInventory::swapOffhand() {
     if (mSelectedSlot < 0 || mSelectedSlot >= CONTAINER_SIZE)
         return;
-    std::swap(mItems[(size_t) mSelectedSlot], mOffhand);
+    ItemStack &held = mItems[(size_t) mSelectedSlot];
+    if (tracksInventoryChanges())
+        _recordItemChange(ContainerSlotType::Inventory, mSelectedSlot, held, mOffhand);
+    std::swap(held, mOffhand);
 }
 
 void PlayerInventory::setBodyArmor(ItemStack item) {
@@ -348,6 +402,8 @@ void PlayerInventory::setBodyArmor(ItemStack item) {
 
 void PlayerInventory::setCursor(ItemStack item) {
     assignNetId(item);
+    if (tracksCursorChanges())
+        _recordItemChange(ContainerSlotType::Cursor, 0, mCursor, item);
     mCursor = std::move(item);
 }
 
@@ -581,6 +637,11 @@ int PlayerInventory::addItemPartial(const ItemStack &item, std::vector<int> &out
         }
 
         const int moved = free < remaining ? free : remaining;
+        if (tracksInventoryChanges()) {
+            ItemStack merged = existing;
+            merged.mCount += moved;
+            _recordItemChange(ContainerSlotType::Inventory, slot, existing, merged);
+        }
         existing.mCount += moved;
         remaining -= moved;
         assignNetId(existing);
@@ -604,9 +665,8 @@ int PlayerInventory::addItemPartial(const ItemStack &item, std::vector<int> &out
 }
 
 void PlayerInventory::clear() {
-    for (ItemStack &item: mItems) {
-        item = ItemStack::air();
-    }
+    for (int slot = 0; slot < CONTAINER_SIZE; ++slot)
+        setItem(slot, ItemStack::air());
 
     for (ItemStack &item: mArmor) {
         item = ItemStack::air();
@@ -614,7 +674,7 @@ void PlayerInventory::clear() {
 
     mOffhand = ItemStack::air();
     mBodyArmor = ItemStack::air();
-    mCursor = ItemStack::air();
+    setCursor(ItemStack::air());
 
     for (ItemStack &item: mCrafting) {
         item = ItemStack::air();

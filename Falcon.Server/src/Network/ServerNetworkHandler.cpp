@@ -947,6 +947,8 @@ void ServerNetworkHandler::stopServerListening() {
     };
     finish([this]() { mScriptEngine.shutdown(); });
     finish([this]() { mPluginManager->dispatchServerState(FALCON_EVENT_SERVER_STOPPING); });
+    // native listeners are still enabled, and onDisable changes belong to the final checkpoint
+    finish([this]() { _notifyWorldSave(); });
     // the chunk workers read the plugin block registries: nothing may be generated while the plugins go. The
     // players and the worlds are still there for what a plugin does in onDisable
     finish([this]() {
@@ -962,7 +964,7 @@ void ServerNetworkHandler::stopServerListening() {
             if (player.isSpawned() && !player.isSimulated() && !player.getName().empty())
                 InventoryHandler::resetInventory(*this, player);
         }
-        saveCheckpoint({}, true);
+        _saveCheckpoint({}, true);
     });
     if (!mPlayers.empty()) {
         for (auto &entry: mPlayers) {
@@ -2002,6 +2004,18 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
             return;
         }
 
+        if (packetId == MinecraftPacketIds::ScriptMessage
+            || packetId == MinecraftPacketIds::ServerboundPackSettingChange) {
+            const ServerPlayer *player = _getPlayer(id);
+            if (player == nullptr || !player->isSpawned() || stream.getRemainingLength() > 64 * 1024)
+                return;
+            if (packetId == MinecraftPacketIds::ScriptMessage && !_allowPacket(id, RateLimitedPacket::ScriptMessage))
+                return;
+            if (packetId == MinecraftPacketIds::ServerboundPackSettingChange
+                && player->getOpLevel() < CommandPermission::Host)
+                return;
+        }
+
         const PacketCodecContext &context = getCodecContext(id);
         const ProtocolCodec &codec = context.getCodec();
         std::shared_ptr<Packet> packet = codec.createPacket(packetId);
@@ -2055,6 +2069,8 @@ bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimited
         rates[(size_t) RateLimitedPacket::PackResponse] = 10;
         rates[(size_t) RateLimitedPacket::Npc] = 20;
         rates[(size_t) RateLimitedPacket::Toggle] = 20;
+        // each message can run callbacks in every script pack
+        rates[(size_t) RateLimitedPacket::ScriptMessage] = 20;
         // counted in sub-chunks: one full request a second
         rates[(size_t) RateLimitedPacket::SubChunk] = (int) SubChunkRequestPacket::MAX_SUB_CHUNKS;
         limiter = mRateLimiters.emplace(id, PacketRateLimiter(rates)).first;
@@ -2089,6 +2105,8 @@ const std::unordered_set<MinecraftPacketIds> &ServerNetworkHandler::_serverbound
             MinecraftPacketIds::CompletedUsingItem,
             MinecraftPacketIds::CommandRequest,
             MinecraftPacketIds::Text,
+            MinecraftPacketIds::ScriptMessage,
+            MinecraftPacketIds::ServerboundPackSettingChange,
             MinecraftPacketIds::PacketViolationWarning,
             MinecraftPacketIds::RequestChunkRadius,
             MinecraftPacketIds::SubChunkRequest,
@@ -2865,22 +2883,19 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PlayerSkinP
 }
 
 ItemActor *ServerNetworkHandler::dropItem(Level &level, Vector3f position, const ItemStack &item,
-                                          Vector3f motion, int pickupDelay) {
+                                          Vector3f motion, int pickupDelay, Actor *dropper) {
     if (mDropCapture != nullptr) {
         if (!item.isAir() && item.mCount > 0)
             mDropCapture->mItems.push_back(item);
         return nullptr;
     }
-    EventSignal<ItemSpawnBeforeEvent> &itemSpawn = mEventBus.before().mItemSpawn;
-    if (!itemSpawn.hasSubscribers())
-        return ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
+    ItemActor *dropped = ItemActorHandler::dropItem(*this, level, position, item, motion, pickupDelay);
+    if (dropper == nullptr || dropped == nullptr || !mScriptEngine.hasSubscribers("after.entityItemDrop"))
+        return dropped;
 
-    ItemStack spawned = item;
-    ItemSpawnBeforeEvent event(level, position, spawned);
-    itemSpawn.emit(event);
-    if (event.isCancelled() || spawned.isAir() || spawned.mCount <= 0)
-        return nullptr;
-    return ItemActorHandler::dropItem(*this, level, position, spawned, motion, pickupDelay);
+    const uint64_t runtimeId = dropped->getRuntimeId();
+    mScriptEngine.onEntityItemDrop(*dropper, *dropped);
+    return getItemEntityByRuntimeId(runtimeId);
 }
 
 void ServerNetworkHandler::_sendChunks(ServerPlayer &player) {

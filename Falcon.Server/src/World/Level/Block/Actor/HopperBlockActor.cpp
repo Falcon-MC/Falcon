@@ -145,7 +145,8 @@ namespace {
         return false;
     }
 
-    int addItemsWithin(Container &container, const SlotRange &range, const ItemStack &item) {
+    int addItemsWithin(Container &container, const SlotRange &range, const ItemStack &item,
+                       bool simulate = false) {
         if (!container.canHold(item))
             return 0;
 
@@ -161,9 +162,11 @@ namespace {
             if (moved <= 0)
                 continue;
 
-            ItemStack updated = existing;
-            updated.mCount += moved;
-            container.setContainerItem(slot, std::move(updated));
+            if (!simulate) {
+                ItemStack updated = existing;
+                updated.mCount += moved;
+                container.setContainerItem(slot, std::move(updated));
+            }
             remaining -= moved;
         }
 
@@ -173,9 +176,11 @@ namespace {
                 continue;
 
             const int moved = std::min(remaining, maxStackSize);
-            ItemStack inserted = item;
-            inserted.mCount = moved;
-            container.setContainerItem(slot, std::move(inserted));
+            if (!simulate) {
+                ItemStack inserted = item;
+                inserted.mCount = moved;
+                container.setContainerItem(slot, std::move(inserted));
+            }
             remaining -= moved;
         }
 
@@ -391,49 +396,81 @@ bool HopperBlockActor::pullFrom(ServerNetworkHandler &owner, Level &level, const
 bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, float minX, float minY, float minZ,
                                    float maxX, float maxY, float maxZ, Container &target, Actor *collector) {
     bool pickedUp = false;
-    // the events fire once the scan is over: a script spawning items would move the list under it
-    std::vector<ItemStack> picked;
-
-    // only a successful pickup can change the space left during the scan
     bool checkCapacity = true;
-    for (const std::unique_ptr<ItemActor> &entry: owner.getItemEntities()) {
-        if (checkCapacity && isFull(target))
-            break;
-        checkCapacity = false;
-
-        // each open hopper walks every dropped item each tick: the position rules out nearly all of them
-        ItemActor &actor = *entry;
+    std::vector<ItemStack> picked;
+    ScriptEngine &script = owner.getScriptEngine();
+    const bool beforePickup = collector != nullptr && script.hasSubscribers("before.entityItemPickup");
+    const auto inReach = [&](const ItemActor &actor) {
         const Vector3f &position = actor.getPosition();
-        if (position.x < minX || position.x >= maxX || position.z < minZ || position.z >= maxZ || position.y < minY
-            || position.y >= maxY)
-            continue;
-        if (actor.isRemoved() || !actor.isIn(level))
-            continue;
+        return position.x >= minX && position.x < maxX && position.z >= minZ && position.z < maxZ
+               && position.y >= minY && position.y < maxY && !actor.isRemoved() && actor.isIn(level);
+    };
+    const auto take = [&](ItemActor *actor) {
+        checkCapacity = false;
+        if (!inReach(*actor))
+            return;
 
-        ItemStack remaining = actor.getItem();
+        ItemStack remaining = actor->getItem();
         if (remaining.isAir() || remaining.mCount <= 0)
-            continue;
+            return;
 
-        const int moved = addItemsWithin(target, fullRange(target), remaining);
+        const SlotRange slots = fullRange(target);
+        ItemStack offered = remaining;
+        if (beforePickup) {
+            offered.mCount = addItemsWithin(target, slots, remaining, true);
+            if (offered.mCount <= 0)
+                return;
+            const uint64_t runtimeId = actor->getRuntimeId();
+            if (script.beforeEntityItemPickup(*collector, *actor, offered))
+                return;
+            actor = owner.getItemEntityByRuntimeId(runtimeId);
+            if (actor == nullptr || !inReach(*actor))
+                return;
+            remaining = actor->getItem();
+            if (remaining.isAir() || remaining.mCount <= 0 || !PlayerInventory::canStack(remaining, offered))
+                return;
+            offered.mCount = std::min(offered.mCount, remaining.mCount);
+        }
+
+        const int moved = addItemsWithin(target, slots, offered);
         if (moved <= 0)
-            continue;
-
+            return;
         if (collector != nullptr) {
-            picked.push_back(remaining);
-            picked.back().mCount = moved;
+            offered.mCount = moved;
+            picked.push_back(std::move(offered));
         }
         remaining.mCount -= moved;
         if (remaining.mCount <= 0)
-            actor.setRemoved(true);
+            actor->setRemoved(true);
         else
-            actor.setItem(remaining);
+            actor->setItem(remaining);
 
         pickedUp = true;
         checkCapacity = true;
+    };
+
+    if (beforePickup) {
+        // a callback can add or move items while the wagon looks through the list
+        std::vector<uint64_t> candidates;
+        for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
+            if (inReach(*actor))
+                candidates.push_back(actor->getRuntimeId());
+        }
+        for (const uint64_t runtimeId: candidates) {
+            if (checkCapacity && isFull(target))
+                break;
+            if (ItemActor *actor = owner.getItemEntityByRuntimeId(runtimeId))
+                take(actor);
+        }
+    } else {
+        for (const std::unique_ptr<ItemActor> &actor: owner.getItemEntities()) {
+            if (checkCapacity && isFull(target))
+                break;
+            take(actor.get());
+        }
     }
 
-    // only what moved, a whole stack as much as part of one
     for (const ItemStack &item: picked)
-        owner.getScriptEngine().onEntityItemPickup(*collector, item);
+        script.onEntityItemPickup(*collector, item);
     return pickedUp;
 }

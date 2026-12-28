@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -12,21 +13,40 @@ class EventSignal {
 public:
     using Handler = std::function<void(T &)>;
 
+    EventSignal() = default;
+
+    EventSignal(const EventSignal &other) : mNextId(other.mNextId) {
+        mEntries.reserve(other.mEntries.size());
+        for (const auto &entry: other.mEntries)
+            mEntries.push_back(std::make_shared<Entry>(*entry));
+    }
+
+    EventSignal(EventSignal &&) noexcept = default;
+
+    EventSignal &operator=(EventSignal other) {
+        clear();
+        mEntries.swap(other.mEntries);
+        mNextId = other.mNextId;
+        return *this;
+    }
+
     // last: stays behind every handler subscribed without it, whenever those subscribe
     uint32_t subscribe(Handler handler, bool last = false) {
         const uint32_t id = mNextId++;
         auto position = mEntries.end();
         if (!last) {
-            while (position != mEntries.begin() && std::prev(position)->mLast)
+            while (position != mEntries.begin() && (*std::prev(position))->mLast)
                 --position;
         }
-        mEntries.insert(position, Entry{id, std::move(handler), last});
+        mEntries.insert(position, std::make_shared<Entry>(Entry{id, std::move(handler), last}));
         return id;
     }
 
     void unsubscribe(uint32_t id) {
         for (auto it = mEntries.begin(); it != mEntries.end(); ++it) {
-            if (it->mId == id) {
+            if ((*it)->mId == id) {
+                auto removed = std::move(*it);
+                removed->mActive = false;
                 mEntries.erase(it);
                 return;
             }
@@ -37,9 +57,12 @@ public:
         if (mEntries.empty())
             return;
 
-        const std::vector<Entry> snapshot = mEntries;
-        for (const Entry &entry: snapshot)
-            entry.mHandler(event);
+        // keep the same callable alive until it returns, including when it unsubscribes itself
+        const auto snapshot = mEntries;
+        for (const auto &entry: snapshot) {
+            if (entry->mActive)
+                entry->mHandler(event);
+        }
     }
 
     bool hasSubscribers() const {
@@ -51,7 +74,10 @@ public:
     }
 
     void clear() {
-        mEntries.clear();
+        std::vector<std::shared_ptr<Entry>> removed;
+        removed.swap(mEntries);
+        for (const auto &entry: removed)
+            entry->mActive = false;
     }
 
 private:
@@ -59,8 +85,9 @@ private:
         uint32_t mId;
         Handler mHandler;
         bool mLast;
+        bool mActive = true;
     };
 
-    std::vector<Entry> mEntries;
+    std::vector<std::shared_ptr<Entry>> mEntries;
     uint32_t mNextId = 1;
 };

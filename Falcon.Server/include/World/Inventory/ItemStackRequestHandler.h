@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Math/Vector3i.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Inventory/CartographyRecipes.h"
 #include "World/Inventory/ChemistryRecipes.h"
@@ -11,11 +12,13 @@
 #include "Protocol/Types/ItemStackRequest.h"
 
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
 class MerchantOffers;
 class CraftingDataPacket;
+class Level;
 
 // the offer a request traded for and how many times
 struct TradeCraft {
@@ -71,6 +74,7 @@ struct ItemStackRequestContext {
     CartographyLock *mOutCartographyLock = nullptr;
     const std::unordered_map<int32_t, uint32_t> *mStonecutterRecipes = nullptr;
     ItemStack *mOutCraftedRecipeItem = nullptr;
+    int *mOutCraftGridWidth = nullptr;
     const MerchantOffers *mTradeOffers = nullptr;
     TradeCraft *mOutTrade = nullptr;
     const CraftingDataPacket *mSmithingRecipes = nullptr;
@@ -87,6 +91,10 @@ struct ItemStackRequestContext {
     ContainerType mChemistryTable = ContainerType::None;
     LabTableCombine *mOutLabTableCombine = nullptr;
     bool mOffhandParity = false;
+    bool *mOutEnchantResultChanged = nullptr;
+    Level *mAnvilLevel = nullptr;
+    Vector3i mAnvilPosition;
+    std::function<bool()> mCanCommitAfterEvent;
 };
 
 class ItemStackRequestHandler {

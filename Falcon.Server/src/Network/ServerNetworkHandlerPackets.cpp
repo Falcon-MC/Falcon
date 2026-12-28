@@ -38,6 +38,8 @@
 #include "Protocol/Packets/PacketViolationWarningPacket.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/SetDifficultyPacket.h"
+#include "Protocol/Packets/ScriptMessagePacket.h"
+#include "Protocol/Packets/ServerboundPackSettingChangePacket.h"
 #include "Protocol/Packets/PlayerActionPacket.h"
 #include "Protocol/Packets/RespawnPacket.h"
 #include "Protocol/Packets/BlockActorDataPacket.h"
@@ -728,6 +730,18 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const TextPacket 
         return;
 
     ChatHandler::broadcastChat(*this, *player, message);
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ScriptMessagePacket &packet) {
+    ServerPlayer *player = _getPlayer(id);
+    if (player != nullptr && player->isSpawned())
+        mScriptEngine.onClientScriptMessage(*player, packet.mChannel, packet.mMessage);
+}
+
+void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ServerboundPackSettingChangePacket &packet) {
+    const ServerPlayer *player = _getPlayer(id);
+    if (player != nullptr && player->isSpawned() && player->getOpLevel() >= CommandPermission::Host)
+        mScriptEngine.onPackSettingChange(packet.mPackId, packet.mPackSettingName, packet.mPackSettingValue);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestChunkRadiusPacket &packet) {

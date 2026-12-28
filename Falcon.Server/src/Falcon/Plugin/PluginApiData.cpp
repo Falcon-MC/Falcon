@@ -139,13 +139,13 @@ namespace {
     }
 
     int itemSetData(FalconPlugin *source, FalconItem *target, const char *key, const char *value) {
-        if (!usable(target) || !validKey(key))
+        ItemStack *stack = PluginApiGuard::writableItem(target);
+        if (stack == nullptr || stack->isAir() || !validKey(key))
             return 0;
 
-        ItemStack &stack = *item(target);
-        Properties properties = itemProperties(stack);
+        Properties properties = itemProperties(*stack);
         writeValue(properties, prefixOf(source) + key, value);
-        storeItemProperties(stack, properties);
+        storeItemProperties(*stack, properties);
         return 1;
     }
 
@@ -175,10 +175,11 @@ namespace {
     }
 
     int itemSetNbt(FalconItem *target, const uint8_t *data, uint32_t length) {
-        if (!usable(target))
+        ItemStack *stack = PluginApiGuard::writableItem(target);
+        if (stack == nullptr || stack->isAir())
             return 0;
         if (data == nullptr || length == 0) {
-            item(target)->mTag = Tag();
+            stack->mTag = Tag();
             return 1;
         }
 
@@ -192,7 +193,7 @@ namespace {
         if (!parsed.isCompound())
             return 0;
 
-        item(target)->mTag = parsed.isEmpty() ? Tag() : std::move(parsed);
+        stack->mTag = parsed.isEmpty() ? Tag() : std::move(parsed);
         return 1;
     }
 

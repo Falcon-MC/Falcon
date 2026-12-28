@@ -5,6 +5,7 @@
 #include <type_traits>
 
 struct LoadedPlugin;
+struct PluginEvent;
 class CommandOrigin;
 class ItemStack;
 
@@ -58,6 +59,31 @@ namespace PluginApiGuard {
     private:
         LoadedPlugin *mPrevious;
     };
+
+    class EventScope {
+    public:
+        EventScope(PluginEvent &event, bool monitor);
+
+        ~EventScope();
+
+        EventScope(const EventScope &) = delete;
+
+        EventScope &operator=(const EventScope &) = delete;
+
+    private:
+        friend ItemStack *writableItem(FalconItem *item);
+        friend bool canReplaceDrops(const PluginEvent &event);
+
+        PluginEvent &mEvent;
+        const EventScope *mPrevious;
+        bool mMonitor;
+        bool mPreviousMonitor;
+    };
+
+    // the API guard has already validated the handle
+    ItemStack *writableItem(FalconItem *item);
+
+    bool canReplaceDrops(const PluginEvent &event);
 
     class SenderScope {
     public:

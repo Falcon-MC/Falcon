@@ -272,10 +272,8 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         source.setCancelled(event.mCancelled);
                     });
 
-    // a close listener needs it too: the manager closes only a container it saw open
-    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_INVENTORY_OPEN)
-                            || plugins.hasSubscribers(FALCON_EVENT_INVENTORY_CLOSE),
-                    before.mBlockContainerOpen, [&plugins](BlockContainerOpenBeforeEvent &source) {
+    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_INVENTORY_OPEN), before.mBlockContainerOpen,
+                    [&plugins](BlockContainerOpenBeforeEvent &source) {
                         const Vector3i &position = source.mBlockPosition;
                         PluginEvent event;
                         event.mType = FALCON_EVENT_INVENTORY_OPEN;
@@ -297,7 +295,8 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         event.mPlayer = &source.mPlayer;
                         event.mLevel = &source.mLevel;
                         event.mBlockPosition = position;
-                        event.mBlockName = source.mLevel.getBlockState(position.x, position.y, position.z).mName;
+                        if (const BlockState *block = source.mLevel.peekBlockPtr(position.x, position.y, position.z))
+                            event.mBlockName = block->mName;
                         plugins.dispatch(event);
                     });
 
@@ -360,22 +359,26 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         }
                     });
 
-    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ANVIL_USE), after.mAnvilUse,
-                    [&plugins](AnvilUseAfterEvent &source) {
+    plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ANVIL_USE), before.mAnvilUse,
+                    [&plugins](AnvilUseBeforeEvent &source) {
                         PluginEvent event;
                         event.mType = FALCON_EVENT_ANVIL_USE;
                         event.mPlayer = &source.mPlayer;
                         event.mLevel = &source.mLevel;
                         event.mBlockPosition = source.mBlockPosition;
-                        event.mAmount = (double) source.mLevelsConsumed;
+                        event.mAmount = source.mLevelCost;
                         plugins.dispatch(event);
+                        source.mLevelCost = static_cast<int32_t>(event.mAmount);
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PLAYER_ARMOR_CHANGE), after.mPlayerArmorChange,
                     [&plugins](PlayerArmorChangeAfterEvent &source) {
+                        const PlayerInventory &inventory = source.mPlayer.getInventory();
+                        ItemStack current[PlayerInventory::ARMOR_SIZE] = {inventory.getArmor(0), inventory.getArmor(1),
+                                                                         inventory.getArmor(2), inventory.getArmor(3)};
                         for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot) {
                             ItemStack before = source.mPrevious[slot];
-                            ItemStack after = source.mPlayer.getInventory().getArmor(slot);
+                            ItemStack &after = current[slot];
                             if (before.isAir() && after.isAir())
                                 continue;
                             if (!before.isAir() && !after.isAir() && before.mDefinition == after.mDefinition
@@ -488,6 +491,7 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_CRAFT_ITEM), before.mCraftItem,
                     [&plugins](CraftItemBeforeEvent &source) {
                         ItemStack output = source.mOutput;
+                        std::vector<ItemStack> inputs = source.mInputs;
                         PluginEvent event;
                         event.mType = FALCON_EVENT_CRAFT_ITEM;
                         event.mCancellable = true;
@@ -499,7 +503,7 @@ void PluginBusEvents::hookInventory(PluginManager &plugins, EventBus &bus) {
                         event.mResultReadOnly = true;
                         event.mAmount = source.mRepetitions;
                         event.mPreviousAmount = source.mRecipeId;
-                        event.mDrops = &source.mInputs;
+                        event.mDrops = &inputs;
                         event.mCustomData = "[" + std::to_string(source.mGridWidth) + ","
                                             + std::to_string(source.mRecipeWidth) + ",[";
                         bool first = true;

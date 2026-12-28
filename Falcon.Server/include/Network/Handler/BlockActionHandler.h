@@ -118,7 +118,8 @@ public:
     static bool canBreakBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
 
     // true when the click interacted or placed
-    static bool placeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemUseTransaction &transaction);
+    static bool placeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemUseTransaction &transaction,
+                           bool blockOnly = false);
 
     // spawn protection and the allow and deny blocks let the player change this block
     static bool mayChangeBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position);
@@ -135,7 +136,7 @@ private:
     static constexpr float MAX_SYNC_DISTANCE_SQUARED = 10000.0f;
 
     static bool interactBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemUseTransaction &transaction,
-                              bool selectedSlotChanged);
+                              bool selectedSlotChanged, bool blockOnly);
 
     // compares as the client sees them: an item it only knows under another one still matches
     static bool matchesTransactionItem(const PacketCodecContext &context, const ItemStack &held, const ItemStack &sent);

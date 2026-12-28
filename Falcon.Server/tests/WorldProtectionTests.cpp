@@ -303,13 +303,42 @@ namespace {
                 "breaking the exposed half of a bed removed part of a protected bed");
     }
 
+    void fireAspectEvents() {
+        Fixture fixture;
+        ServerActor *target = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:pig", Vector3f(9.5f, 64, 6.5f));
+        require(target != nullptr, "could not spawn the target for Fire Aspect");
+        ItemStack sword = fixture.mOwner.createItemStack("minecraft:diamond_sword", 1);
+        ItemEnchantments::write(sword, {{EnchantmentIds::FIRE_ASPECT, 1}});
+        auto &combust = fixture.mOwner.getEventBus().before().mActorCombustByActor;
+        int calls = 0;
+        const auto id = combust.subscribe([&](ActorCombustBeforeEvent &event) {
+            require(&event.mVictim == target && event.mSource == fixture.mPlayer && event.mDuration == 80,
+                    "Fire Aspect reported the wrong victim, attacker or duration");
+            if (++calls == 1)
+                event.cancel();
+            else
+                event.mDuration = 17;
+        });
+        target->onMeleeEnchantmentHit(sword, fixture.mOwner, *fixture.mPlayer);
+        require(!target->isOnFire(), "cancelled Fire Aspect still ignited the target");
+        target->onMeleeEnchantmentHit(sword, fixture.mOwner, *fixture.mPlayer);
+        require(calls == 2 && target->getFireTicks() == 17, "Fire Aspect ignored the edited duration");
+        combust.unsubscribe(id);
+    }
+
     void blastAtTheEdge() {
         Fixture fixture("spawn-protection=0\n");
         Level &level = fixture.mLevel;
         level.setSpawnPosition(GROUND);
         const Vector3i outside(9, 63, 6);
         auto &blasts = fixture.mOwner.getEventBus().before().mExplosion;
+        const auto cancel = blasts.subscribe([](ExplosionBeforeEvent &event) { event.mSize = 0.0; });
+        Explosion stopped(fixture.mOwner, level, Vector3f(9.5f, 63.5f, 6.5f), 4.0, nullptr, true);
+        require(!stopped.explode() && fixture.at(outside) == BlockNames::STONE,
+                "a zero-power explosion broke a block using its original radius");
+        blasts.unsubscribe(cancel);
         const auto id = blasts.subscribe([&](ExplosionBeforeEvent &event) {
+            event.mSize = 0.5;
             event.mBlocks = {GROUND, outside};
         });
         Explosion blast(fixture.mOwner, level, Vector3f(9.5f, 64.5f, 6.5f), 1.0, nullptr, true);
@@ -423,7 +452,9 @@ namespace {
         fixture.hold(held);
         const auto *trident = VanillaItems::fromIdentifier("minecraft:trident");
         require(trident != nullptr, "missing trident");
-        auto release = [&](int ticks) { return trident->onStopUsing(fixture.mOwner, player, held, ticks); };
+        auto release = [&](int ticks) {
+            return trident->onStopUsing(fixture.mOwner, player, held, ticks) == ItemReleaseResult::Completed;
+        };
         level.setRainingState(false);
         chunk.setHeight(8, 6, 65);
         require(!release(10), "Riptide on dry land");
@@ -494,7 +525,7 @@ namespace {
         ItemEnchantments::write(held, {{EnchantmentIds::RIPTIDE, 3}});
         fixture.hold(held);
         const auto *trident = VanillaItems::fromIdentifier("minecraft:trident");
-        require(trident && trident->onStopUsing(fixture.mOwner, player, held, 10),
+        require(trident && trident->onStopUsing(fixture.mOwner, player, held, 10) == ItemReleaseResult::Completed,
                 "Riptide used the previous sheltered position after stepping into rain");
         const auto launch = player.getMotion();
         require(launch.x < -3.24f && launch.x > -3.26f && launch.z > -0.01f && launch.z < 0.01f,
@@ -542,6 +573,7 @@ int main() {
         indirectChanges();
         otherDimensionsHaveNoSpawn();
         bedAcrossBoundary();
+        fireAspectEvents();
         blastAtTheEdge();
         weavingDeaths();
         lightningFire();

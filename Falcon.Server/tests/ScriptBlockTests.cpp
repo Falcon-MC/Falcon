@@ -8,6 +8,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/Actor/JukeboxBlockActor.h"
@@ -102,7 +103,8 @@ world.afterEvents.tripWireTrip.subscribe((e) => log("trip:" + at(e.block) + ":" 
 world.afterEvents.targetBlockHit.subscribe((e) => log("target:" + at(e.block) + ":" + e.previousRedstonePower + ">"
     + e.redstonePower + ":" + (e.source !== undefined)));
 world.afterEvents.projectileHitBlock.subscribe((e) => { const hit = e.getBlockHit(); log("hitBlock:" + at(hit.block)
-    + ":" + hit.face + ":" + hit.faceLocation.x + "," + hit.faceLocation.y + "," + hit.faceLocation.z); });
+    + ":" + hit.face + ":" + hit.faceLocation.x + "," + hit.faceLocation.y + "," + hit.faceLocation.z
+    + ":" + e.location.y + ":" + e.hitVector.y); });
 world.afterEvents.pressurePlatePop.subscribe((e) => log("platePop:" + e.previousRedstonePower + ">"
     + e.redstonePower));
 
@@ -649,9 +651,11 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         RedstoneSystem::onRedstoneUpdate(owner, level, Vector3i(0, 100, 0), level.getBlockState(0, 100, 0),
                                          BlockUpdateType::Scheduled);
 
-        // a projectile falling into a block's top: the entered face and where on it, from the corner
-        engine.onProjectileHitBlock(*cow, 50, 99, 50, Vector3f(50.25f, 101.0f, 50.75f),
-                                    Vector3f(50.25f, 99.5f, 50.75f));
+        // the top of a lower slab is inside its block cell
+        ProjectileHit hit;
+        hit.mPosition = Vector3f(50.25f, 99.5f, 50.75f);
+        hit.mBlock = BlockClipHit{Vector3i(50, 99, 50), hit.mPosition, 1};
+        engine.onProjectileHit(*cow, level, hit, Vector3f(0.0f, -2.0f, 0.0f), [] { return false; });
 
         // the piston pushes once the circuit hands it the redstone block's power
         const Vector3i pistonAt(25, 101, 5);
@@ -839,8 +843,8 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         for (const char *wanted: {"piston:25,101,5:true:true;", "platePop:", "trip:31,100,40:true:1;",
                                   "trip:31,100,40:false:0;", "target:40,100,40:0>15:true;"})
             require(events.find(wanted) != std::string::npos, std::string("missing event ") + wanted + " in " + events);
-        require(events.find("hitBlock:50,99,50:Up:0.25,1,0.75;") != std::string::npos,
-                "projectileHitBlock did not report the entered face: " + events);
+        require(events.find("hitBlock:50,99,50:Up:0.25,0.5,0.75:99.5:-1;") != std::string::npos,
+                "projectileHitBlock lost its contact point, face or direction: " + events);
 
         // the world copy is in the database, readable by a fresh registry
         Tag saved;

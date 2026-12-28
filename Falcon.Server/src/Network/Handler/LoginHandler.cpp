@@ -1837,6 +1837,7 @@ void LoginHandler::removeFromPlayerList(ServerNetworkHandler &owner, ServerPlaye
 
 void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner, ServerPlayer &player) {
     player.setLoginState(ServerPlayer::LoginState::Spawned);
+    owner.getScriptEngine().trackPlayerItems(&player);
     owner.getChannels().refresh();
     player.markActive(owner.getCurrentTick());
     player.grantSpawnInvulnerability();
@@ -1854,6 +1855,7 @@ void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner
     ItemActorHandler::sendItemActorsTo(owner, player);
     owner.sendActorsTo(player);
     owner.sendWeatherTo(player);
+    owner.getScriptEngine().sendGraphicsOverrides(player);
     owner._updateSleepingPlayerList(owner.getWorldFor(player));
     // the fog the player kept from /fog before it left
     if (!player.getFogStack().empty())

@@ -2,11 +2,28 @@
 
 #include <falcon/falcon_api.h>
 
+#include <optional>
+#include <string>
+#include <string_view>
+
 struct LoadedPlugin;
 
 class PluginServerApi {
 public:
     static const FalconServerApi &get();
+
+    struct CustomEventResult {
+        std::string mData;
+        bool mCancelled;
+    };
+
+    static uint64_t subscribeCustomEventText(FalconPlugin *plugin, std::string_view name, FalconEventPriority priority,
+                                             int ignoreCancelled, FalconEventHandler handler, void *userData);
+
+    static std::optional<CustomEventResult> fireCustomEventText(FalconPlugin *plugin, std::string_view name,
+                                                               std::string_view data, bool cancellable);
+
+    static void setEventDataText(FalconEvent *event, std::string_view data);
 
     // what the plugin made through the api and nothing else undoes: its recipes, the vanilla recipes it turned
     // off, personal sidebars and its simulated players

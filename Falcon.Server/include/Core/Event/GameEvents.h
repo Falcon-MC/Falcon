@@ -139,9 +139,10 @@ struct EntityDieAfterEvent : public Event {
 struct ItemUseAfterEvent : public Event {
     ServerPlayer &mPlayer;
     std::string mItemIdentifier;
+    const ItemStack mItemStack;
 
-    ItemUseAfterEvent(ServerPlayer &player, std::string identifier)
-            : mPlayer(player), mItemIdentifier(std::move(identifier)) {}
+    ItemUseAfterEvent(ServerPlayer &player, const ItemStack &item)
+            : mPlayer(player), mItemIdentifier(item.mDefinition->getIdentifier()), mItemStack(item) {}
 };
 
 struct PlayerHotbarSelectedSlotChangeAfterEvent : public Event {
@@ -188,7 +189,12 @@ struct EffectAddAfterEvent : public Event {
     int32_t mEffectId;
     int32_t mAmplifier;
     int32_t mDurationTicks;
+    bool mInfinite;
+    bool mParticles;
+    bool mAmbient;
 
-    EffectAddAfterEvent(ServerPlayer &entity, int32_t effectId, int32_t amplifier, int32_t durationTicks)
-            : mEntity(entity), mEffectId(effectId), mAmplifier(amplifier), mDurationTicks(durationTicks) {}
+    EffectAddAfterEvent(ServerPlayer &entity, int32_t effectId, int32_t amplifier, int32_t durationTicks,
+                        bool infinite = false, bool particles = false, bool ambient = false)
+            : mEntity(entity), mEffectId(effectId), mAmplifier(amplifier), mDurationTicks(durationTicks),
+              mInfinite(infinite), mParticles(particles), mAmbient(ambient) {}
 };

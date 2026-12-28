@@ -6,6 +6,8 @@
 #include "World/Level/WorldManager.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Falcon/Plugin/PluginApiGuard.h"
+#include "Falcon/Plugin/PluginEvent.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 
 #include <algorithm>
@@ -37,7 +39,7 @@ namespace {
     }
 
     FalconEntity *entity(uint64_t id) {
-        return PluginApiHelpers::toHandle(MobActor::findActor(owner(), id));
+        return api().serverEntity(id);
     }
 
     uint64_t idOf(FalconEntity *value) {
@@ -72,6 +74,24 @@ namespace {
 
     FalconEvent *event(Call &call) {
         return call.plugin().getEvent();
+    }
+
+    const PluginEvent *currentEvent(Call &call) {
+        FalconEvent *current = event(call);
+        if (current == nullptr || !PluginApiGuard::onMainThread() || !PluginApiGuard::isLive(current))
+            return nullptr;
+        return PluginApiHelpers::event(current);
+    }
+
+    FalconEntity *readEntity(Call &call, uint64_t id) {
+        // the spawn callback can inspect its actor before it joins the runtime id index
+        FalconEvent *current = event(call);
+        if (current != nullptr && api().eventType(current) == FALCON_EVENT_ENTITY_SPAWN) {
+            FalconEntity *pending = api().eventEntity(current);
+            if (pending != nullptr && idOf(pending) == id)
+                return pending;
+        }
+        return entity(id);
     }
 
     FalconPlugin *self(Call &call) {
@@ -362,12 +382,6 @@ namespace {
         return cells <= 65'536;
     }
 
-    void runEvent(FalconEvent *value, void *userData) {
-        auto &binding = *static_cast<Binding *>(userData);
-        if (binding.mActive)
-            binding.mPlugin->runEvent(binding, value);
-    }
-
     int runCommand(FalconCommandSender *sender, const char *const *arguments, uint32_t count, void *userData) {
         auto &binding = *static_cast<Binding *>(userData);
         return binding.mPlugin->runCommand(binding.mFirst, sender, arguments, count) ? 1 : 0;
@@ -635,7 +649,7 @@ namespace {
                         returnPlayer(call, 2, api().findPlayer(name.c_str()));
                 }},
                 {"server", "server-entity", "Ii:", [](Call &call) {
-                    returnEntity(call, 1, api().serverEntity(call.u64(0)));
+                    returnEntity(call, 1, readEntity(call, call.u64(0)));
                 }},
                 {"server", "broadcast-message", "ii:", [](Call &call) {
                     std::string message;
@@ -1305,19 +1319,19 @@ namespace {
                         call.resultS32(target != nullptr && api().entitySetMaxHealth(target, maximum) != 0);
                 }},
                 {"entities", "entity-type", "Ii:", [](Call &call) {
-                    FalconEntity *target = entity(call.u64(0));
+                    FalconEntity *target = readEntity(call, call.u64(0));
                     call.returnString(1, target == nullptr ? "" : api().entityType(target));
                 }},
                 {"entities", "entity-runtime-id", "I:I", [](Call &call) {
-                    FalconEntity *target = entity(call.u64(0));
+                    FalconEntity *target = readEntity(call, call.u64(0));
                     call.resultS64(target == nullptr ? 0 : (int64_t) idOf(target));
                 }},
                 {"entities", "entity-level", "Ii:", [](Call &call) {
-                    FalconEntity *target = entity(call.u64(0));
+                    FalconEntity *target = readEntity(call, call.u64(0));
                     returnLevel(call, 1, target == nullptr ? nullptr : api().entityLevel(target));
                 }},
                 {"entities", "entity-position", "Ii:", [](Call &call) {
-                    FalconEntity *target = entity(call.u64(0));
+                    FalconEntity *target = readEntity(call, call.u64(0));
                     call.returnVec3(1, target == nullptr ? FalconVec3{} : api().entityPosition(target));
                 }},
                 {"entities", "entity-distance-squared", "II:F", [](Call &call) {
@@ -2273,60 +2287,34 @@ namespace {
 
                 {"events", "subscribe", "iii:I", [](Call &call) {
                     const uint32_t type = call.u32(0);
-                    const int ignoreCancelled = call.flag(2) ? 1 : 0;
+                    const bool ignoreCancelled = call.flag(2);
                     uint32_t priority = 0;
-                    if (!call.choice(1, 6, priority))
-                        return;
-
-                    if (!call.plugin().hasBindingRoom()) {
-                        call.fail("the plugin has too many subscriptions, commands or services");
-                        return;
-                    }
-                    Binding &binding = call.plugin().addBinding();
-                    binding.mId = api().subscribe(self(call), type, priority, ignoreCancelled, &runEvent, &binding);
-                    binding.mActive = binding.mId != 0;
-                    call.resultS64((int64_t) binding.mId);
+                    if (call.choice(1, 6, priority))
+                        call.resultS64((int64_t) call.plugin().subscribeEvent(type, priority, ignoreCancelled));
                 }},
                 {"events", "subscribe-custom-event", "iiii:I", [](Call &call) {
-                    const int ignoreCancelled = call.flag(3) ? 1 : 0;
+                    const bool ignoreCancelled = call.flag(3);
                     uint32_t priority = 0;
                     std::string name;
-                    if (!call.string(0, name) || !call.choice(2, 6, priority))
-                        return;
-
-                    if (!call.plugin().hasBindingRoom()) {
-                        call.fail("the plugin has too many subscriptions, commands or services");
-                        return;
-                    }
-                    Binding &binding = call.plugin().addBinding();
-                    binding.mId = api().subscribeCustomEvent(self(call), name.c_str(), priority, ignoreCancelled,
-                                                             &runEvent, &binding);
-                    binding.mActive = binding.mId != 0;
-                    call.resultS64((int64_t) binding.mId);
+                    if (call.string(0, name) && call.choice(2, 6, priority))
+                        call.resultS64((int64_t) call.plugin().subscribeEvent(FALCON_EVENT_CUSTOM, priority,
+                                                                             ignoreCancelled, &name));
                 }},
                 {"events", "unsubscribe", "I:", [](Call &call) {
-                    Binding *binding = call.plugin().findSubscription(call.u64(0));
-                    if (binding == nullptr)
-                        return;
-
-                    api().unsubscribe(binding->mId);
-                    binding->mActive = false;
+                    call.plugin().unsubscribeEvent(call.u64(0));
                 }},
                 {"events", "fire-custom-event", "iiiiii:", [](Call &call) {
-                    const int cancellable = call.flag(4) ? 1 : 0;
+                    const bool cancellable = call.flag(4);
                     const uint32_t result = call.u32(5);
                     std::string name;
                     std::string data;
                     if (!call.string(0, name) || !call.string(2, data))
                         return;
 
-                    int cancelled = 0;
-                    const char *returned = api().fireCustomEvent(self(call), name.c_str(), data.c_str(), cancellable,
-                                                                 &cancelled);
-                    // ring buffer the guest's handlers may rotate: copy before any guest code runs
-                    const std::string copy = returned == nullptr ? std::string() : std::string(returned);
-                    const uint8_t cancelledByte = cancelled != 0 ? 1 : 0;
-                    call.returnOptionalString(5, returned == nullptr ? nullptr : copy.c_str());
+                    const auto returned = PluginServerApi::fireCustomEventText(self(call), name, data, cancellable);
+                    const uint8_t cancelledByte = returned && returned->mCancelled ? 1 : 0;
+                    call.returnOptionalString(5, returned ? std::optional<std::string_view>(returned->mData)
+                                                          : std::nullopt);
                     if (!call.failed())
                         call.write(result + 12, &cancelledByte, 1);
                 }},
@@ -2511,17 +2499,21 @@ namespace {
                     call.resultS32(current == nullptr ? 0 : api().eventDestinationSlot(current));
                 }},
                 {"event", "event-name", "i:", [](Call &call) {
-                    FalconEvent *current = event(call);
-                    call.returnString(0, current == nullptr ? "" : api().eventName(current));
+                    const PluginEvent *current = currentEvent(call);
+                    call.returnString(0, current == nullptr ? std::string_view{} : std::string_view(current->mCustomName));
                 }},
                 {"event", "event-data", "i:", [](Call &call) {
-                    FalconEvent *current = event(call);
-                    call.returnString(0, current == nullptr ? "" : api().eventData(current));
+                    const PluginEvent *current = currentEvent(call);
+                    call.returnString(0, current == nullptr ? std::string_view{} : std::string_view(current->mCustomData));
                 }},
                 {"event", "event-set-data", "ii:", [](Call &call) {
                     FalconEvent *current = event(call);
                     std::string data;
-                    if (call.string(0, data) && current != nullptr)
+                    if (!call.string(0, data) || current == nullptr)
+                        return;
+                    if (api().eventType(current) == FALCON_EVENT_CUSTOM)
+                        PluginServerApi::setEventDataText(current, data);
+                    else
                         api().eventSetData(current, data.c_str());
                 }},
                 {"event", "event-state", ":i", [](Call &call) {

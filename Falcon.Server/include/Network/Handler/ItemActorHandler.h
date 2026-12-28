@@ -73,4 +73,7 @@ public:
     static void saveItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ,
                                  std::vector<Tag> &out);
     static void unloadItemsInChunk(ServerNetworkHandler &owner, Level &level, int32_t chunkX, int32_t chunkZ);
+
+private:
+    static void removeItems(ServerNetworkHandler &owner, const std::vector<ItemActor *> &items, bool eraseStorage);
 };

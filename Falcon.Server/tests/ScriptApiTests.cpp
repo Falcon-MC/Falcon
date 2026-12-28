@@ -64,6 +64,7 @@
 #include "World/Actor/Vehicle/MinecartActor.h"
 #include "World/Inventory/InventoryManager.h"
 #include "Protocol/Packets/ContainerOpenPacket.h"
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
 
@@ -644,8 +645,12 @@ import { BiomeWater, getBiomeAtmospherics, getBiomeColorGrading, getBiomeLightin
 const r = {};
 const errorOf = (run) => { try { run(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };
 system.afterEvents.scriptEventReceive.subscribe((event) => {
-    if (event.id !== "gfx:apply") return;
     const plains = BiomeTypes.get("minecraft:plains");
+    if (event.id === "gfx:reset") {
+        getBiomeAtmospherics(plains).resetSkyZenithColor();
+        return;
+    }
+    if (event.id !== "gfx:apply") return;
     const p = world.getAllPlayers()[0];
     const sky = getBiomeAtmospherics(plains);
     sky.setSkyZenithColor({ red: 1, green: 0, blue: 0.5 });
@@ -793,6 +798,10 @@ world.afterEvents.entityContainerClosed.subscribe((e) => log("closed:" + e.entit
     + e.closeSource.entity.typeId), { accessSourceFilter: { entityFilter: { type: "minecraft:player" } } });
 world.afterEvents.playerInventoryItemChange.subscribe((e) => log("hotbar:" + e.slot),
     { inventoryType: "Hotbar", allowedSlots: [3] });
+world.afterEvents.playerInventoryItemChange.subscribe((e) => {
+    world.setDynamicProperty("inventoryRoundTrip", (world.getDynamicProperty("inventoryRoundTrip") || "")
+        + (e.beforeItemStack?.amount ?? 0) + ">" + (e.itemStack?.amount ?? 0) + ";");
+}, { inventoryType: "Inventory", allowedSlots: [35] });
 const worldLog = (line) => { r.world = (r.world || "") + line + ";"; };
 world.afterEvents.blockContainerOpened.subscribe((e) => worldLog("opened:" + e.block.typeId + ":"
     + e.openSource.entity.typeId + ":" + (e.dimension.id === "minecraft:overworld")),
@@ -1033,11 +1042,18 @@ system.runTimeout(() => world.setDynamicProperty("items", JSON.stringify(r)), 7)
 import { world, system, Entity, Player, ItemStack, BlockInstrumentComponent, BlockCustomComponentInstance,
          ItemCustomComponentInstance } from "@minecraft/server";
 r.target = "target" in Entity.prototype;
-world.afterEvents.playerCursorItemGrab.subscribe((e) => { r.cursor = (r.cursor || "") + "grab:" + e.item.typeId + ";"; });
+world.afterEvents.playerCursorItemGrab.subscribe((e) => {
+    r.cursor = (r.cursor || "") + "grab:" + e.item.typeId + "x" + e.item.amount + ";";
+});
 world.afterEvents.playerCursorItemRelease.subscribe((e) => {
-    r.cursor = (r.cursor || "") + "release:" + e.item.typeId + ":" + e.player.name + ";";
+    r.cursor = (r.cursor || "") + "release:" + e.item.typeId + "x" + e.item.amount + ":" + e.player.name + ";";
     world.setDynamicProperty("betaEntities", JSON.stringify(r));
 });
+world.afterEvents.playerCraftRecipe.subscribe((e) => {
+    world.setDynamicProperty("craftedInGrid", e.itemStack.typeId + ":" + (e.block === undefined));
+});
+world.afterEvents.playerCraftRecipe.subscribe(() => world.setDynamicProperty("craftedWithBlockFilter", true),
+    { blockFilter: { includeTypes: ["minecraft:crafting_table"] } });
 r.betaPlayer = ["chatDisplayName", "chatNamePrefix", "eatItem", "postClientMessage", "stopSound", "stopAllSounds"]
     .every((key) => key in Player.prototype);
 system.runTimeout(() => {
@@ -1124,6 +1140,37 @@ world.beforeEvents.worldInitialize.subscribe((event) => {
 });
 world.afterEvents.worldInitialize.subscribe(() => {
     world.setDynamicProperty("stable1", JSON.stringify(r));
+});
+
+const blockClicks = [];
+const pack = (e) => [e.source.typeId, e.block.typeId, e.blockFace, e.faceLocation.x,
+    e.isFirstEvent, e.itemStack.typeId, e.itemStack.amount].join("|");
+world.beforeEvents.itemUseOn.subscribe((e) => {
+    if (e.block.x !== 10 || e.block.y !== 100) return;
+    blockClicks.push("before:" + pack(e));
+    if (e.isFirstEvent)
+        e.cancel = true;
+});
+world.afterEvents.itemUseOn.subscribe((e) => {
+    if (e.block.x === 10 && e.block.y === 100)
+        blockClicks.push("after:" + pack(e));
+});
+world.beforeEvents.playerInteractWithBlock.subscribe((e) => {
+    if (e.block.typeId === "minecraft:note_block" && e.blockFace === "North")
+        e.cancel = true;
+});
+world.afterEvents.playerInteractWithBlock.subscribe((e) => {
+    if (e.block.x !== 10 || e.block.y !== 100) return;
+    blockClicks.push("interact:" + e.beforeItemStack?.typeId + "|" + e.beforeItemStack?.amount + "|"
+        + e.itemStack?.typeId + "|" + e.block.above().typeId + "|" + e.isFirstEvent);
+    world.setDynamicProperty("blockClicks", JSON.stringify({ trace: blockClicks.join(";") }));
+});
+world.afterEvents.itemUse.subscribe((e) => {
+    if (e.itemStack.typeId === "minecraft:ender_pearl") {
+        r.pearlUses = (r.pearlUses ?? 0) + 1;
+        r.pearlAmount = e.itemStack.amount;
+        world.setDynamicProperty("itemUseOutcome", JSON.stringify(r));
+    }
 });
 )JS";
 
@@ -1796,6 +1843,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     };
     const toggled = new ObservableBoolean(false, { clientWritable: true });
     const seen = [];
+    toggled.subscribe(() => { throw new Error("observable test"); });
     const listener = toggled.subscribe((value) => seen.push(value));
     ui.readOnly = errorOf(() => new CustomForm(p, "t").toggle("x", new ObservableBoolean(true)));
     const name = new ObservableString("n", { clientWritable: true });
@@ -2030,6 +2078,76 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
     bool fromBlockCheats(Level &level) {
         BlockOrigin origin(level, Vector3i(0, 0, 0));
         return origin.canUseCommandsWithoutCheats();
+    }
+
+    void checkBlockItemEvents(ServerNetworkHandler &owner, ServerPlayer &player) {
+        Level &level = owner.getLevelFor(player);
+        const auto &properties = owner.getWorldDynamicProperties();
+        player.setOp(true);
+        player.setGameType((int32_t) GameType::Survival);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(8.5f, 100.0f, 0.5f));
+        player.setRotation(Vector3f(0.0f, -90.0f, 0.0f));
+        player.getFlags().set(ActorFlag::Sneaking, false);
+        const Vector3i support(10, 100, 0);
+        const Vector3i destination(10, 101, 0);
+        level.getChunk(0, 0).setPopulated(true);
+        level.setBlock(support, BlockState("minecraft:stone"), false);
+        level.setBlock(destination, BlockState("minecraft:air"), false);
+        auto &hand = player.getInventory();
+        hand.setItemInHand(owner.createItemStack("minecraft:cobblestone", 1));
+        ItemUseTransaction click;
+        click.mBlockPosition = support;
+        click.mBlockFace = 1;
+        click.mHotbarSlot = hand.getSelectedSlot();
+        click.mItemInHand = hand.getItemInHand();
+        click.mPlayerPosition = player.getPosition();
+        click.mClickPosition = Vector3f(0.25f, 1.0f, 0.5f);
+        click.mTriggerType = ItemUseTriggerType::PlayerInput;
+        click.mClientInteractPrediction = ItemUsePredictedResult::Success;
+        require(!BlockActionHandler::placeBlock(owner, player, click)
+                        && level.getBlockState(destination.x, destination.y, destination.z).mName == "minecraft:air"
+                        && hand.getItemInHand().mCount == 1
+                        && properties.find("blockClicks") == properties.end(),
+                "legacy itemUseOn veto did not stop placement and after events");
+
+        click.mClickPosition.x = 0.5f;
+        click.mTriggerType = ItemUseTriggerType::SimulationTick;
+        require(BlockActionHandler::placeBlock(owner, player, click) && hand.getItemInHand().isAir(),
+                "allowed item use on a block did not place the last item");
+        const std::string placementTrace =
+                "before:minecraft:player|minecraft:stone|Up|0.25|true|minecraft:cobblestone|1;"
+                "before:minecraft:player|minecraft:stone|Up|0.5|false|minecraft:cobblestone|1;"
+                "after:minecraft:player|minecraft:stone|Up|0.5|false|minecraft:cobblestone|1;"
+                "interact:minecraft:cobblestone|1|undefined|minecraft:cobblestone|false";
+        expect(*result(owner, "blockClicks"), "trace", placementTrace);
+
+        hand.setItemInHand(owner.createItemStack("minecraft:ender_pearl", 2));
+        owner._useHeldItem(player);
+        require(hand.getItemInHand().mCount == 1, "the pearl did not launch");
+        owner._useHeldItem(player);
+        require(hand.getItemInHand().mCount == 1, "an ender pearl launched during its cooldown");
+        const auto itemUse = result(owner, "itemUseOutcome");
+        expect(*itemUse, "pearlUses", "1");
+        expect(*itemUse, "pearlAmount", "2");
+
+        hand.setItemInHand(owner.createItemStack("minecraft:bucket", 1));
+        click.mItemInHand = hand.getItemInHand();
+        click.mClickPosition.x = 0.75f;
+        require(!BlockActionHandler::placeBlock(owner, player, click), "an empty bucket filled from stone");
+        expect(*result(owner, "blockClicks"), "trace", placementTrace);
+
+        level.setBlock(support, BlockState("minecraft:note_block"), false);
+        level.setBlock(destination, BlockState("minecraft:air"), false);
+        player.makeSimulated();
+        hand.setItemInHand(ItemStack::air());
+        auto &simulated = *player.getSimulatedController();
+        require(!simulated.useBlock(owner, player, support, 2), "the simulated click ignored the before event");
+        require(simulated.useBlock(owner, player, support, 1), "the simulated player did not use the note block");
+        const auto clicks = result(owner, "blockClicks");
+        expect(*clicks, "trace",
+               placementTrace + ";before:minecraft:player|minecraft:stone|Up|0.75|false|minecraft:bucket|1;"
+                                "interact:undefined|undefined|undefined|minecraft:air|true");
     }
 
     void run(const std::filesystem::path &directory) {
@@ -2574,7 +2692,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             require(PackShooter::use(owner, player, longbow, duration) == PackShooter::Use::Drawing
                             && duration == 72000,
                     "the shooter did not draw for its use duration");
-            require(PackShooter::release(owner, player, longbow, 1) && shot("minecraft:arrow", false) == 0
+            require(PackShooter::release(owner, player, longbow, 1) == ItemReleaseResult::Stopped
+                            && shot("minecraft:arrow", false) == 0
                             && inventory.getItem(20).mCount == 3,
                     "a one tick draw shot under the minimum power");
             PackShooter::release(owner, player, longbow, 20);
@@ -2777,8 +2896,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         use.mClickPosition = Vector3f(0.25f, 1.0f, 0.75f);
         use.mTriggerType = ItemUseTriggerType::PlayerInput;
         require(!engine.beforePlayerInteractWithBlock(player, use), "the press of a use is not its first event");
-        engine.onPlayerInteractWithBlock(player, "test:block", use);
-        engine.onPlayerInteractWithBlock(player, "legacy:block", use);
+        engine.onCustomBlockUse(player, "test:block", at, use.mBlockFace, use.mClickPosition);
+        engine.onCustomBlockUse(player, "legacy:block", at, use.mBlockFace, use.mClickPosition);
         use.mTriggerType = ItemUseTriggerType::SimulationTick;
         require(engine.beforePlayerInteractWithBlock(player, use), "a held use is still a first event");
         engine.onCustomBlockTick(level, "test:block", at);
@@ -2802,8 +2921,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         wand.mCount = 1;
         require(wand.mDefinition != nullptr, "the custom item was not registered");
         player.getInventory().setItemInHand(wand);
-        engine.onItemUse(player);
-        engine.onItemUseOnBlock(player, at, 1, Vector3f(0.5f, 1.0f, 0.5f));
+        engine.onCustomItemUse(player, wand);
+        use.mClickPosition = Vector3f(0.5f, 1.0f, 0.5f);
+        engine.onCustomItemUseOnBlock(player, level, use, wand, level.getBlockState(at.x, at.y, at.z));
         engine.onItemConsume(player, wand);
         engine.onItemCompleteUse(player, wand);
         ItemStack snack;
@@ -2849,10 +2969,22 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(!engine.beforeEntityItemPickup(player, *dropped, diamonds), "a player pickup was cancelled");
         engine.onEntityItemPickup(player, diamonds);
         require(engine.beforeEntityItemPickup(*piglin, *dropped, diamonds), "entityItemPickup did not cancel");
+        player.getInventory().setItem(35, owner.createItemStack("minecraft:stone", 2));
+        player.getInventory().setItem(35, ItemStack::air());
         player.getInventory().setCursor(owner.createItemStack("minecraft:diamond", 1));
-        // the items pack clears it at tick 2: a grab then a release
+        player.getInventory().setCursor(owner.createItemStack("minecraft:diamond", 3));
+        player.getInventory().setCursor(owner.createItemStack("minecraft:diamond", 1));
+        engine.onPlayerCraftRecipe(player, owner.createItemStack("minecraft:oak_planks", 4), nullptr);
+        // the items pack clears the last diamond at tick 2
         for (int64_t tick = 1; tick <= 3; ++tick)
             engine.tick(tick);
+
+        const auto &inventoryEvents = owner.getWorldDynamicProperties();
+        require(inventoryEvents.at("inventoryRoundTrip").mString == "0>2;2>0;",
+                "the inventory lost a same-tick round trip");
+        require(inventoryEvents.at("craftedInGrid").mString == "minecraft:oak_planks:true"
+                        && !inventoryEvents.contains("craftedWithBlockFilter"),
+                "an inventory craft matched a crafting-block filter");
 
         // forms: the requests carry the 26.60 JSON, the answers come back as typed responses
         sent.clear();
@@ -3082,7 +3214,6 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
             return false;
         });
         scriptEvent.execute(console, {"gfx:apply"});
-        owner.getNetworkHandler().setOutboundFilter(nullptr);
         require(overrides.size() == 5, "the graphics overrides were not all sent");
         const GraphicsOverrideParameterPacket &zenith = overrides[0];
         require(zenith.mParameterType == GraphicsOverrideParameterType::SkyZenithColor
@@ -3104,6 +3235,18 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(overrides[4].mParameterType == GraphicsOverrideParameterType::SunColor && overrides[4].mReset
                         && overrides[4].mValues.empty(),
                 "the reset was not sent");
+        overrides.clear();
+        engine.sendGraphicsOverrides(player);
+        require(overrides.size() == 3 && overrides[0].mParameterType == GraphicsOverrideParameterType::SkyZenithColor
+                        && overrides[1].mParameterType == GraphicsOverrideParameterType::HorizonBlendMax
+                        && overrides[2].mParameterType == GraphicsOverrideParameterType::HighlightsGain,
+                "the graphics replay included a reset or a player override, or lost a biome override");
+        scriptEvent.execute(console, {"gfx:reset"});
+        overrides.clear();
+        engine.sendGraphicsOverrides(player);
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(overrides.size() == 2 && overrides[0].mParameterType == GraphicsOverrideParameterType::HorizonBlendMax,
+                "a reset biome override was replayed");
         const std::unique_ptr<json::Value> graphics = result(owner, "graphics");
         const std::string unsupported =
                 "InvalidArgumentError:Invalid value passed. Value did not match one of the supported values.";
@@ -3730,8 +3873,11 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "complete:test:wand:ScriptPlayer;complete:test:snack:ScriptPlayer;start:minecraft:apple:32;release:minecraft:bow:5;stop:minecraft:bow:5;"
                "complete:minecraft:apple:ScriptPlayer;beforePickup:minecraft:player:minecraft:item;"
                "pickup:minecraft:player:minecraft:diamondx2;beforePickup:minecraft:piglin:minecraft:item;"
-               "change:3:Hotbar:->minecraft:diamond;hotbar:3;opened:minecraft:chest_minecart:minecraft:player;"
-               "closed:minecraft:chest_minecart:minecraft:player;");
+               "change:3:Hotbar:->minecraft:diamond;hotbar:3;change:12:Inventory:->minecraft:diamond;"
+               "change:3:Hotbar:minecraft:diamond>minecraft:diamond;hotbar:3;"
+               "change:12:Inventory:minecraft:diamond>minecraft:diamond;change:12:Inventory:minecraft:diamond>-;"
+               "change:20:Inventory:->minecraft:diamond;change:20:Inventory:minecraft:diamond>-;"
+               "opened:minecraft:chest_minecart:minecraft:player;closed:minecraft:chest_minecart:minecraft:player;");
         expect(it, "world",
                "opened:minecraft:stone:minecraft:player:true;closed:minecraft:stone:minecraft:player;"
                "start:minecraft:stone:Up:minecraft:player;cancel:minecraft:stone:1;"
@@ -3739,7 +3885,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "input", "2:false:minecraft:player;2:true:minecraft:player;");
 
         const std::unique_ptr<json::Value> betaEntities = result(owner, "betaEntities");
-        expect(*betaEntities, "cursor", "grab:minecraft:diamond;release:minecraft:diamond:ScriptPlayer;");
+        expect(*betaEntities, "cursor",
+               "grab:minecraft:diamondx1;grab:minecraft:diamondx2;release:minecraft:diamondx2:ScriptPlayer;"
+               "release:minecraft:diamondx1:ScriptPlayer;");
         expect(*betaEntities, "target", "true");
         expect(*betaEntities, "betaPlayer", "true");
         expect(*betaEntities, "instrument",
@@ -4089,6 +4237,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         const auto &properties = owner.getWorldDynamicProperties();
         require(properties.find("undeclared") == properties.end(), "an undeclared module was importable");
         require(properties.find("rejected") == properties.end(), "a pack with an invalid manifest ran");
+
+        checkBlockItemEvents(owner, player);
     }
 }
 

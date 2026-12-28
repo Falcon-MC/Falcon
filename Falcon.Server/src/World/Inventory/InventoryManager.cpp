@@ -151,6 +151,8 @@ void InventoryManager::attach(ServerPlayer *player, ServerNetworkHandler *owner)
     mHasPendingCloseWindow = false;
     mPendingCloseWindowId = CONTAINER_ID_NONE;
     mHasPendingOpenMainInventory = false;
+    mBlockWindow.reset();
+    mBlockScreens.clear();
     rerollEnchantSeed();
 }
 
@@ -936,7 +938,7 @@ void InventoryManager::syncSelectedHotbarSlot() {
 }
 
 void InventoryManager::onCurrentWindowRemove() {
-    if (mPlayer == nullptr || mSender == nullptr) {
+    if (mPlayer == nullptr || mSender == nullptr || mClosingWindow || mHasPendingCloseWindow) {
         return;
     }
 
@@ -949,33 +951,30 @@ void InventoryManager::onCurrentWindowRemove() {
     close.mWindowId = (int8_t) currentWindowId;
     close.mType = mCurrentWindowType;
     close.mServerInitiated = true;
-    if (mPluginWindow != nullptr) {
-        if (mHasPendingCloseWindow)
-            return;
-        mPendingCloseWindowId = currentWindowId;
-        mHasPendingCloseWindow = true;
-        const auto closing = mPluginWindow;
-        mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), close);
-        if (mPluginWindow == closing) {
-            _closeContainerWindow();
-            mWindowId = CONTAINER_ID_NONE;
-            mWindowKind = WindowKind::None;
-            mContainerLevel = nullptr;
-        }
-        return;
-    }
-    mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), close);
-
     mPendingCloseWindowId = currentWindowId;
     mHasPendingCloseWindow = true;
+    mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), close);
+    if (mWindowId != currentWindowId)
+        return;
+    if (const auto closed = _closeCurrentWindow(true))
+        _notifyBlockWindowClosed(*closed);
+}
+
+std::optional<InventoryManager::BlockWindow> InventoryManager::_closeCurrentWindow(bool serverInitiated) {
+    mClosingWindow = true;
+    struct Reset {
+        bool &mClosing;
+        ~Reset() { mClosing = false; }
+    } reset{mClosingWindow};
+
     switch (mWindowKind) {
         case WindowKind::Trade:
             _closeTrade();
             break;
         case WindowKind::CraftingTable:
             mCraftingTableLevel = nullptr;
-            // the client answers this close with its own, which no longer finds the table open
-            _returnCraftingTableItems();
+            if (serverInitiated)
+                _returnCraftingTableItems();
             break;
         case WindowKind::Anvil:
             _closeAnvil();
@@ -1002,10 +1001,12 @@ void InventoryManager::onCurrentWindowRemove() {
     }
     mWindowId = CONTAINER_ID_NONE;
     mWindowKind = WindowKind::None;
+    return std::exchange(mBlockWindow, std::nullopt);
 }
 
 bool InventoryManager::_hasOpenWindow() const {
-    return mWindowKind != WindowKind::None || mHasPendingCloseWindow || mVirtualContainer != nullptr;
+    return mWindowKind != WindowKind::None || mHasPendingCloseWindow || mVirtualContainer != nullptr
+           || mOpeningBlockWindow || mClosingWindow || mClosingAllWindows;
 }
 
 void InventoryManager::_returnCraftingTableItems() {
@@ -1030,37 +1031,58 @@ bool InventoryManager::_allowPluginOpen(const Vector3i &position) {
     if (!open.hasSubscribers())
         return true;
 
-    BlockContainerOpenBeforeEvent openEvent(*mPlayer, mOwner->getLevelFor(*mPlayer), position);
-    open.emit(openEvent);
-    if (openEvent.isCancelled())
-        return false;
+    Level &level = mOwner->getLevelFor(*mPlayer);
+    BlockContainerOpenBeforeEvent event(*mPlayer, level, position);
+    {
+        mOpeningBlockWindow = true;
+        struct Reset {
+            bool &mOpening;
+            ~Reset() { mOpening = false; }
+        } reset{mOpeningBlockWindow};
+        open.emit(event);
+    }
+    return !event.isCancelled() && &mOwner->getLevelFor(*mPlayer) == &level;
+}
 
-    mPluginOpen = true;
-    mPluginOpenPosition = position;
-    return true;
+int InventoryManager::_beginBlockWindow(WindowKind kind, ContainerType type, const Vector3i &position) {
+    mWindowId = _getNewWindowId();
+    mWindowKind = kind;
+    mCurrentWindowType = type;
+    if (mOwner != nullptr)
+        mBlockWindow = BlockWindow{&mOwner->getLevelFor(*mPlayer), position};
+    return mWindowId;
 }
 
 void InventoryManager::closeAllWindows() {
-    dispatchPluginClose();
+    if (mClosingWindow || mClosingAllWindows)
+        return;
+    mClosingAllWindows = true;
+    struct Reset {
+        bool &mClosing;
+        ~Reset() { mClosing = false; }
+    } reset{mClosingAllWindows};
+
     if (mVirtualContainer != nullptr)
         _finishVirtualContainer(VirtualContainerCloseReason::PlayerLeft);
     mHasPendingOpenMainInventory = false;
     mHasPendingCloseWindow = false;
     mPendingCloseWindowId = CONTAINER_ID_NONE;
+    const auto blockScreens = std::exchange(mBlockScreens, {});
     if (mWindowKind != WindowKind::None)
         onClientRemoveWindow(mWindowId);
+    for (const BlockScreen &screen: blockScreens)
+        _notifyBlockWindowClosed(screen.mBlock);
 }
 
-void InventoryManager::dispatchPluginClose() {
-    if (!mPluginOpen || mOwner == nullptr || mPlayer == nullptr)
+void InventoryManager::_notifyBlockWindowClosed(const BlockWindow &window) {
+    if (mOwner == nullptr || mPlayer == nullptr)
         return;
 
-    mPluginOpen = false;
     EventSignal<BlockContainerCloseAfterEvent> &close = mOwner->getEventBus().after().mBlockContainerClose;
-    if (!close.hasSubscribers())
+    if (!close.hasSubscribers() || !Level::exists(window.mLevel))
         return;
 
-    BlockContainerCloseAfterEvent closeEvent(*mPlayer, mOwner->getLevelFor(*mPlayer), mPluginOpenPosition);
+    BlockContainerCloseAfterEvent closeEvent(*mPlayer, *window.mLevel, window.mPosition);
     close.emit(closeEvent);
 }
 
@@ -1080,12 +1102,9 @@ bool InventoryManager::onClientOpenCraftingTable(const Vector3i &position) {
     if (!_allowPluginOpen(position))
         return false;
 
-    const int windowId = _getNewWindowId();
-    mWindowId = windowId;
-    mWindowKind = WindowKind::CraftingTable;
+    const int windowId = _beginBlockWindow(WindowKind::CraftingTable, ContainerType::Workbench, position);
     mCraftingTablePosition = position;
     mCraftingTableLevel = mOwner == nullptr ? nullptr : &mOwner->getLevelFor(*mPlayer);
-    mCurrentWindowType = ContainerType::Workbench;
 
     ContainerOpenPacket open;
     open.mWindowId = (int8_t) windowId;
@@ -1226,13 +1245,10 @@ bool InventoryManager::_openWorkbench(ContainerType type, const Vector3i &positi
     if (!_allowPluginOpen(position))
         return false;
 
-    const int windowId = _getNewWindowId();
-    mWindowId = windowId;
-    mWindowKind = WindowKind::Anvil;
+    const int windowId = _beginBlockWindow(WindowKind::Anvil, type, position);
     mAnvilWindowType = type;
     mAnvilPosition = position;
     mWorkbenchLevel = level;
-    mCurrentWindowType = type;
     mStonecutterSelectedRecipe = 0;
 
     ContainerOpenPacket open;
@@ -1312,7 +1328,7 @@ bool InventoryManager::openTrade(int64_t traderId, UpdateTradePacket &packet) {
     if (mPlayer == nullptr || mSender == nullptr)
         return false;
 
-    if (mWindowKind != WindowKind::None || mHasPendingCloseWindow)
+    if (_hasOpenWindow())
         return false;
 
     mWindowId = _getNewWindowId();
@@ -1350,7 +1366,7 @@ void InventoryManager::_returnToInventory(ItemStack item) {
 }
 
 bool InventoryManager::openContainer(ContainerType type, const Vector3i &position) {
-    if (mPlayer == nullptr || mSender == nullptr) {
+    if (mPlayer == nullptr || mSender == nullptr || mOpeningBlockWindow || mClosingWindow || mClosingAllWindows) {
         return false;
     }
 
@@ -1358,7 +1374,17 @@ bool InventoryManager::openContainer(ContainerType type, const Vector3i &positio
         return false;
 
     ContainerOpenPacket open;
-    open.mWindowId = (int8_t) _getNewWindowId();
+    const int windowId = _getNewWindowId();
+    if (mOwner != nullptr) {
+        const BlockScreen screen{{&mOwner->getLevelFor(*mPlayer), position}, windowId, type};
+        const auto previous = std::find_if(mBlockScreens.begin(), mBlockScreens.end(),
+                                           [windowId](const BlockScreen &entry) { return entry.mWindowId == windowId; });
+        if (previous == mBlockScreens.end())
+            mBlockScreens.push_back(screen);
+        else
+            *previous = screen;
+    }
+    open.mWindowId = (int8_t) windowId;
     open.mType = type;
     open.mBlockPosition = position;
     open.mUniqueActorId = -1;
@@ -1413,6 +1439,28 @@ void InventoryManager::clearEnchantOptions() {
 void InventoryManager::flushOpenContainer() {
     if ((mVirtualContainer != nullptr || mWindowKind == WindowKind::BlockContainer) && !isOpenContainerSynced())
         sendOpenContainer();
+}
+
+void InventoryManager::syncRepairInputs() {
+    if (mPlayer == nullptr || mSender == nullptr)
+        return;
+
+    const bool anvil = isAnvilOpen();
+    if (!anvil && (!isContainerOpen() || mCurrentWindowType != ContainerType::Enchantment))
+        return;
+
+    const PlayerInventory &inventory = mPlayer->getInventory();
+    const ContainerSlotType types[] = {
+            anvil ? ContainerSlotType::AnvilInput : ContainerSlotType::EnchantingInput,
+            anvil ? ContainerSlotType::AnvilMaterial : ContainerSlotType::EnchantingMaterial};
+    const int firstSlot = anvil ? 1 : 14;
+    for (int index = 0; index < 2; ++index) {
+        InventorySlotPacket packet;
+        packet.mContainerId = CONTAINER_ID_UI;
+        packet.mSlot = firstSlot + index;
+        packet.mItem = *inventory.resolveSlot(types[index], packet.mSlot);
+        mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), packet);
+    }
 }
 
 void InventoryManager::sendOpenContainer() {
@@ -1502,16 +1550,15 @@ bool InventoryManager::onClientOpenBlockContainer(const Vector3i &position, Cont
         return false;
 
     BlockActorStore *blockActors = _blockActors();
-    BlockActor *blockActor = blockActors == nullptr ? nullptr : blockActors->find(position);
-    if (blockActor == nullptr || !_allowPluginOpen(position))
+    if (blockActors == nullptr || blockActors->find(position) == nullptr || !_allowPluginOpen(position))
+        return false;
+    BlockActor *blockActor = blockActors->find(position);
+    if (blockActor == nullptr)
         return false;
 
-    const int windowId = _getNewWindowId();
-    mWindowId = windowId;
-    mWindowKind = WindowKind::BlockContainer;
+    const int windowId = _beginBlockWindow(WindowKind::BlockContainer, type, position);
     mContainerPosition = position;
     mContainerLevel = &mOwner->getLevelFor(*mPlayer);
-    mCurrentWindowType = type;
     touchColumn(position);
 
     BlockActorDataPacket blockActorData;
@@ -1753,16 +1800,15 @@ bool InventoryManager::onClientOpenChest(const Vector3i &position) {
         return false;
 
     BlockActorStore *blockActors = _blockActors();
-    ChestBlockActor *chest = blockActors == nullptr ? nullptr : blockActors->find<ChestBlockActor>(position);
-    if (chest == nullptr || !_allowPluginOpen(position))
+    if (blockActors == nullptr || blockActors->find<ChestBlockActor>(position) == nullptr || !_allowPluginOpen(position))
+        return false;
+    ChestBlockActor *chest = blockActors->find<ChestBlockActor>(position);
+    if (chest == nullptr)
         return false;
 
-    const int windowId = _getNewWindowId();
-    mWindowId = windowId;
-    mWindowKind = WindowKind::BlockContainer;
+    const int windowId = _beginBlockWindow(WindowKind::BlockContainer, ContainerType::Container, position);
     mContainerPosition = position;
     mContainerLevel = &mOwner->getLevelFor(*mPlayer);
-    mCurrentWindowType = ContainerType::Container;
     touchColumn(position);
 
     BlockActorDataPacket blockActorData;
@@ -1893,9 +1939,7 @@ bool InventoryManager::onClientOpenFurnace(const Vector3i &position, FurnaceKind
     if (blockActors == nullptr || !_allowPluginOpen(position))
         return false;
 
-    const int windowId = _getNewWindowId();
-    mWindowId = windowId;
-    mWindowKind = WindowKind::Furnace;
+    const int windowId = _beginBlockWindow(WindowKind::Furnace, type, position);
     mFurnacePosition = position;
     mFurnaceLevel = &mOwner->getLevelFor(*mPlayer);
     touchColumn(position);
@@ -1919,8 +1963,6 @@ bool InventoryManager::onClientOpenFurnace(const Vector3i &position, FurnaceKind
         mPlayer->getInventory().setFurnaceItem(slot, state.mInventory.mItems[(size_t) slot]);
         mFurnaceObservedItems[(size_t) slot] = state.mInventory.mItems[(size_t) slot];
     }
-    mCurrentWindowType = type;
-
     ContainerOpenPacket open;
     open.mWindowId = (int8_t) windowId;
     open.mType = type;
@@ -1934,6 +1976,9 @@ bool InventoryManager::onClientOpenFurnace(const Vector3i &position, FurnaceKind
 }
 
 void InventoryManager::onClientOpenMainInventory() {
+    if (mOpeningBlockWindow || mClosingWindow || mClosingAllWindows)
+        return;
+
     if (mPlayer == nullptr || mSender == nullptr) {
         return;
     }
@@ -1971,7 +2016,7 @@ void InventoryManager::onClientOpenMainInventory() {
 }
 
 void InventoryManager::onClientRemoveWindow(int windowId) {
-    if (mPlayer == nullptr || mSender == nullptr) {
+    if (mPlayer == nullptr || mSender == nullptr || mClosingWindow) {
         return;
     }
 
@@ -1985,45 +2030,22 @@ void InventoryManager::onClientRemoveWindow(int windowId) {
         return;
     }
 
-    if (windowId == mWindowId) {
-        switch (mWindowKind) {
-            case WindowKind::CraftingTable:
-                mCraftingTableLevel = nullptr;
-                break;
-            case WindowKind::Anvil:
-                _closeAnvil();
-                break;
-            case WindowKind::Trade:
-                _closeTrade();
-                break;
-            case WindowKind::BlockContainer:
-                _closeContainerWindow();
-                mContainerLevel = nullptr;
-                break;
-            case WindowKind::Furnace:
-                _storeFurnaceState(true);
-                mFurnaceLevel = nullptr;
-                if (mOwner != nullptr && mPlayer != nullptr)
-                    mOwner->getScriptEngine().onBlockContainerClosed(mOwner->getLevelFor(*mPlayer), mFurnacePosition,
-                                                                     *mPlayer);
-                mFurnaceBurnTime = 0;
-                mFurnaceMaxBurnTime = 0;
-                mFurnaceCookTime = 0;
-                for (ItemStack &item: mFurnaceObservedItems)
-                    item = ItemStack::air();
-                break;
-            case WindowKind::MainInventory:
-            case WindowKind::None:
-                break;
-        }
-        mWindowId = CONTAINER_ID_NONE;
-        mWindowKind = WindowKind::None;
-    }
-
     ContainerClosePacket close;
     close.mWindowId = (int8_t) windowId;
     close.mType = mCurrentWindowType;
     close.mServerInitiated = false;
+    std::optional<BlockWindow> closed;
+    if (windowId == mWindowId) {
+        closed = _closeCurrentWindow(false);
+    } else {
+        const auto screen = std::find_if(mBlockScreens.begin(), mBlockScreens.end(),
+                                         [windowId](const BlockScreen &entry) { return entry.mWindowId == windowId; });
+        if (screen != mBlockScreens.end()) {
+            close.mType = screen->mType;
+            closed = screen->mBlock;
+            mBlockScreens.erase(screen);
+        }
+    }
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), close);
 
     if (mHasPendingCloseWindow && mPendingCloseWindowId == windowId) {
@@ -2035,4 +2057,6 @@ void InventoryManager::onClientRemoveWindow(int windowId) {
             onClientOpenMainInventory();
         }
     }
+    if (closed)
+        _notifyBlockWindowClosed(*closed);
 }

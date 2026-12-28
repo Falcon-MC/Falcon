@@ -8,8 +8,8 @@ public:
 
     bool onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 
-    bool onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                     int32_t elapsedTicks) const override;
+    ItemReleaseResult onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                  int32_t elapsedTicks) const override;
 
     bool canDestroyInCreative() const override {
         return false;

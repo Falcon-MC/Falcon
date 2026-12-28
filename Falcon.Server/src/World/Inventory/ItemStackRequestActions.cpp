@@ -321,7 +321,7 @@ namespace ItemStackRequests {
     }
 
     bool createCreativeItem(RequestContext &context, const ItemStackRequestAction &action) {
-        if (context.mCreativeItems == nullptr || !context.mCreativeMode) {
+        if (context.mCreativeItems == nullptr || !context.mCreativeMode || context.mEnchantActive || context.mAnvilActive) {
             return false;
         }
 

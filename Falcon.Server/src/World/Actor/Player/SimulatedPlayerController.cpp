@@ -15,9 +15,7 @@
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/ElytraItem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
-#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
-#include "Scripting/ScriptEngine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -222,7 +220,8 @@ bool SimulatedPlayerController::interactWithEntity(ServerNetworkHandler &owner, 
 }
 
 bool SimulatedPlayerController::interactWithBlock(ServerNetworkHandler &owner, ServerPlayer &player,
-                                                  const Vector3i &block, int32_t face, const Vector3f &clickPosition) {
+                                                  const Vector3i &block, int32_t face, const Vector3f &clickPosition,
+                                                  bool blockOnly) {
     if (!player.isAlive())
         return false;
     ItemUseTransaction transaction;
@@ -234,18 +233,13 @@ bool SimulatedPlayerController::interactWithBlock(ServerNetworkHandler &owner, S
     transaction.mPlayerPosition = player.getPosition();
     transaction.mClickPosition = clickPosition;
     transaction.mTriggerType = ItemUseTriggerType::PlayerInput;
-    return BlockActionHandler::placeBlock(owner, player, transaction);
+    return BlockActionHandler::placeBlock(owner, player, transaction, blockOnly);
 }
 
 // a use on the block, no item and no click position
 bool SimulatedPlayerController::useBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block,
                                          int32_t face) {
-    if (!player.isAlive())
-        return false;
-    const BlockState state = owner.getLevelFor(player).getBlockState(block.x, block.y, block.z);
-    owner.getScriptEngine().onCustomBlockUse(player, state.mName, block, face, Vector3f(0.0f, 0.0f, 0.0f));
-    const Block *type = VanillaBlocks::fromIdentifier(state.mName);
-    return type != nullptr && type->onInteract(owner, player, block, state);
+    return interactWithBlock(owner, player, block, face, Vector3f(), true);
 }
 
 bool SimulatedPlayerController::useItem(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) {

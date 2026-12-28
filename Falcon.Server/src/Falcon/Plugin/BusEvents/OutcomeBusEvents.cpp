@@ -141,8 +141,10 @@ void PluginBusEvents::hookOutcome(PluginManager &plugins, EventBus &bus) {
                         event.mEntity = &source.mEntity;
                         event.mHasEffect = true;
                         event.mEffect.type = (FalconEffectType) source.mEffectId;
-                        event.mEffect.duration = source.mDurationTicks;
+                        event.mEffect.duration = source.mInfinite ? FALCON_EFFECT_INFINITE : source.mDurationTicks;
                         event.mEffect.amplifier = source.mAmplifier;
+                        event.mEffect.showParticles = source.mParticles ? 1 : 0;
+                        event.mEffect.ambient = source.mAmbient ? 1 : 0;
                         plugins.dispatch(event);
                     });
 

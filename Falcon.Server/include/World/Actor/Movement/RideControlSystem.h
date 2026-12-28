@@ -49,7 +49,7 @@ public:
 
     static void stopRearing(MobActor &mob);
 
-    static bool tryBoost(ServerNetworkHandler &owner, ServerPlayer &player);
+    static bool tryBoost(ServerNetworkHandler &owner, ServerPlayer &player, bool *started = nullptr);
 
     static void syncFlags(ServerNetworkHandler &owner, MobActor &mob);
 

@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -52,6 +53,15 @@ namespace {
 import { world, system } from "@minecraft/server";
 
 const r = {};
+world.afterEvents.projectileHitBlock.subscribe((e) => {
+    const hit = e.getBlockHit();
+    world.setDynamicProperty("blockHit", [hit.block.typeId, hit.face, e.location.z, e.hitVector.z].join(":"));
+});
+world.afterEvents.projectileHitEntity.subscribe((e) => {
+    const target = e.getEntityHit().entity;
+    world.setDynamicProperty("entityHit", [target.typeId, target.getComponent("health").currentValue,
+        e.hitVector.z].join(":"));
+});
 let bursts = "";
 world.beforeEvents.explosion.subscribe((e) => {
     bursts += "before:" + e.source.typeId + ";";
@@ -136,7 +146,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         EntityDefinitions::initialize();
         World &world = owner.getWorlds().getDefault();
         Level &level = world.getOverworld();
-        level.insertChunk(LevelChunk(0, 0));
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         ServerActor &snowball = spawn(owner, level, "minecraft:snowball", 0.5f);
         ServerActor &trident = spawn(owner, level, "minecraft:thrown_trident", 2.5f);
         spawn(owner, level, "minecraft:shulker_bullet", 4.5f);
@@ -225,6 +235,40 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
                                       "before:minecraft:wind_charge_projectile;"
                                       "candle;after:minecraft:wind_charge_projectile:0;",
                 "the wind charge explosion events had the wrong order, source or blocks");
+
+        ServerActor *cow = owner.spawnActor(level, "minecraft:cow", Vector3f(5.5f, 120.0f, 10.5f));
+        require(cow != nullptr, "no cow to hit");
+        const float initialHealth = cow->getHealth();
+        ServerActor &arrow = spawn(owner, level, "minecraft:arrow", 5.5f);
+        arrow.setPosition(Vector3f(5.5f, 120.5f, 8.5f));
+        arrow.setMotion(Vector3f(0.0f, 0.0f, 2.0f));
+        owner.tickActors();
+        const auto entityHit = owner.getWorldDynamicProperties().find("entityHit");
+        require(cow->getHealth() < initialHealth && entityHit != owner.getWorldDynamicProperties().end()
+                        && entityHit->second.mString == "minecraft:cow:" + std::to_string((int) cow->getHealth()) + ":1",
+                "the entity impact callback did not observe applied damage and the incoming direction");
+
+        level.setBlockState(13, 120, 14, BlockState("minecraft:tnt"));
+        const auto shootAtTnt = [&] {
+            ServerActor &flamingArrow = spawn(owner, level, "minecraft:arrow", 13.5f);
+            flamingArrow.setPosition(Vector3f(13.5f, 120.5f, 12.5f));
+            flamingArrow.setMotion(Vector3f(0.0f, 0.0f, 2.0f));
+            flamingArrow.getProjectileData().mFlameTicks = 20;
+            owner.tickActors();
+        };
+        auto &projectileHit = owner.getEventBus().before().mProjectileHit;
+        const auto veto = projectileHit.subscribe([](ProjectileHitBeforeEvent &event) { event.cancel(); });
+        shootAtTnt();
+        projectileHit.unsubscribe(veto);
+        require(level.getBlockState(13, 120, 14).mName == "minecraft:tnt"
+                        && !owner.getWorldDynamicProperties().contains("blockHit"),
+                "the before-hit veto did not stop block effects and the after callback");
+
+        shootAtTnt();
+        const auto blockHit = owner.getWorldDynamicProperties().find("blockHit");
+        require(blockHit != owner.getWorldDynamicProperties().end()
+                        && blockHit->second.mString == "minecraft:air:North:14:1",
+                "the TNT impact callback did not observe the primed block and the collision data");
     }
 }
 

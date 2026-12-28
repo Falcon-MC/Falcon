@@ -61,7 +61,7 @@ public:
 
     void broadcast(ServerNetworkHandler &owner, const Actor &actor) const;
 
-    void dropOnDeath(ServerNetworkHandler &owner, Level &level, const MobActor &mob, bool killedByPlayer,
+    void dropOnDeath(ServerNetworkHandler &owner, Level &level, MobActor &mob, bool killedByPlayer,
                      int32_t lootingLevel);
 
     void dropAll(ServerNetworkHandler &owner, Level &level, Vector3f position);

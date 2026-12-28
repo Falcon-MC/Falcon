@@ -3142,7 +3142,7 @@ int MobActor::getBreedingExperience() const {
 }
 
 void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerPlayer *killer,
-                        int32_t lootingLevel) const {
+                        int32_t lootingLevel) {
     const LootTable *table = getLootTable();
     if (table == nullptr)
         return;
@@ -3178,7 +3178,7 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
         const ItemStack stack = LootItems::toItemStack(owner, drop);
         if (!stack.isAir())
             owner.dropItem(level, position, stack, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
+                           ItemActorHandler::DROP_PICKUP_DELAY, this);
     }
 }
 

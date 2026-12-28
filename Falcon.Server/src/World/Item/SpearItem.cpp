@@ -400,8 +400,8 @@ void SpearItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, c
                              "minecraft:player");
 }
 
-bool SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                            int32_t elapsedTicks) const {
+ItemReleaseResult SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                         int32_t elapsedTicks) const {
     (void) owner;
     (void) item;
     (void) elapsedTicks;
@@ -409,5 +409,5 @@ bool SpearItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, c
         entity.remove<DealKineticDamageComponent>();
 
     // releasing only ends the sweep
-    return true;
+    return ItemReleaseResult::Stopped;
 }

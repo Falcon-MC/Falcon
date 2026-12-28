@@ -50,7 +50,7 @@ struct BlockContainerOpenBeforeEvent : public CancellableEvent {
             : mPlayer(player), mLevel(level), mBlockPosition(position) {}
 };
 
-// a block container opened through BlockContainerOpenBeforeEvent, now closed
+// a block container window after its server-side close
 struct BlockContainerCloseAfterEvent : public Event {
     ServerPlayer &mPlayer;
     Level &mLevel;
@@ -106,15 +106,15 @@ struct EnchantingOptionsBeforeEvent : public CancellableEvent {
               mOptions(options) {}
 };
 
-// an anvil just used by a player
-struct AnvilUseAfterEvent : public Event {
+// an anvil repair about to commit, with the level cost still adjustable
+struct AnvilUseBeforeEvent : public Event {
     ServerPlayer &mPlayer;
     Level &mLevel;
     Vector3i mBlockPosition;
-    int32_t mLevelsConsumed;
+    int32_t mLevelCost;
 
-    AnvilUseAfterEvent(ServerPlayer &player, Level &level, const Vector3i &position, int32_t levelsConsumed)
-            : mPlayer(player), mLevel(level), mBlockPosition(position), mLevelsConsumed(levelsConsumed) {}
+    AnvilUseBeforeEvent(ServerPlayer &player, Level &level, const Vector3i &position, int32_t levelCost)
+            : mPlayer(player), mLevel(level), mBlockPosition(position), mLevelCost(levelCost) {}
 };
 
 // the armor of a player may have changed; the four slots as they were before
@@ -198,7 +198,7 @@ struct CraftItemBeforeEvent : public CancellableEvent {
     const ItemStack &mOutput;
     int32_t mRepetitions;
     int32_t mRecipeId;
-    std::vector<ItemStack> &mInputs;
+    const std::vector<ItemStack> &mInputs;
     int32_t mGridWidth;
     // 0 for a recipe without a shape
     int32_t mRecipeWidth;
@@ -206,7 +206,7 @@ struct CraftItemBeforeEvent : public CancellableEvent {
     const std::vector<std::pair<int32_t, int32_t>> &mSlots;
 
     CraftItemBeforeEvent(ServerPlayer &player, const ItemStack &output, int32_t repetitions, int32_t recipeId,
-                         std::vector<ItemStack> &inputs, int32_t gridWidth, int32_t recipeWidth,
+                         const std::vector<ItemStack> &inputs, int32_t gridWidth, int32_t recipeWidth,
                          const std::vector<std::pair<int32_t, int32_t>> &slots)
             : mPlayer(player), mOutput(output), mRepetitions(repetitions), mRecipeId(recipeId), mInputs(inputs),
               mGridWidth(gridWidth), mRecipeWidth(recipeWidth), mSlots(slots) {}
@@ -251,6 +251,7 @@ struct InventoryBeforeSignals {
     EventSignal<PlayerItemHeldBeforeEvent> mPlayerItemHeld;
     EventSignal<PlayerDropItemBeforeEvent> mPlayerDropItem;
     EventSignal<EnchantingOptionsBeforeEvent> mEnchantingOptions;
+    EventSignal<AnvilUseBeforeEvent> mAnvilUse;
     EventSignal<PlayerInteractEntityBeforeEvent> mPlayerInteractEntity;
     EventSignal<PlayerPickupItemBeforeEvent> mPlayerPickupItem;
     EventSignal<ItemMergeBeforeEvent> mItemMerge;
@@ -270,6 +271,7 @@ struct InventoryBeforeSignals {
         mPlayerItemHeld.clear();
         mPlayerDropItem.clear();
         mEnchantingOptions.clear();
+        mAnvilUse.clear();
         mPlayerInteractEntity.clear();
         mPlayerPickupItem.clear();
         mItemMerge.clear();
@@ -285,13 +287,11 @@ struct InventoryBeforeSignals {
 
 struct InventoryAfterSignals {
     EventSignal<BlockContainerCloseAfterEvent> mBlockContainerClose;
-    EventSignal<AnvilUseAfterEvent> mAnvilUse;
     EventSignal<PlayerArmorChangeAfterEvent> mPlayerArmorChange;
     EventSignal<ItemBreakAfterEvent> mItemBreak;
 
     void clearInventoryAfterSignals() {
         mBlockContainerClose.clear();
-        mAnvilUse.clear();
         mPlayerArmorChange.clear();
         mItemBreak.clear();
     }

@@ -17,6 +17,8 @@ public:
     static bool requestFlight(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player,
                               bool flying, bool deferUntilInput = false);
 
+    static bool setFlight(ServerNetworkHandler &owner, ServerPlayer &player, bool flying, bool fromClient = false);
+
     static void handleMovement(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &feetPosition,
                                const Vector3f &rotation);
 

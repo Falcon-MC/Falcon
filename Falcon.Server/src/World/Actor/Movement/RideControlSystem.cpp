@@ -550,7 +550,9 @@ bool RideControlSystem::_isBlockedAhead(Level &level, const MobActor &mob, float
     return rise > stepHeight && rise <= 1.0f;
 }
 
-bool RideControlSystem::tryBoost(ServerNetworkHandler &owner, ServerPlayer &player) {
+bool RideControlSystem::tryBoost(ServerNetworkHandler &owner, ServerPlayer &player, bool *started) {
+    if (started != nullptr)
+        *started = false;
     MobActor *mob = controlledMount(owner, player);
     if (mob == nullptr)
         return false;
@@ -574,6 +576,8 @@ bool RideControlSystem::tryBoost(ServerNetworkHandler &owner, ServerPlayer &play
         const float seconds = numberIn(boostable, "duration", DEFAULT_BOOST_SECONDS);
         entity.emplace<BoostableComponent>(0, (int32_t) (seconds * (float) TICKS_PER_SECOND),
                                            numberIn(boostable, "speed_multiplier", DEFAULT_BOOST_MULTIPLIER));
+        if (started != nullptr)
+            *started = true;
         setRideFlag(owner, *mob, ActorFlag::Sprinting, true);
         owner.playLevelSound(owner.getLevelFor(*mob), "boost", mob->getPosition(), mob->getIdentifier());
 

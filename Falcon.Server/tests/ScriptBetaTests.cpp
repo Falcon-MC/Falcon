@@ -1,5 +1,7 @@
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/ScriptMessagePacket.h"
+#include "Protocol/Packets/ServerboundPackSettingChangePacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
@@ -39,23 +41,49 @@ namespace {
 
     void writePack(const std::filesystem::path &root, const std::string &name, const std::string &script) {
         writeFile(root / name / "manifest.json",
-                  "{\"format_version\": 2, \"header\": {\"name\": \"" + name
-                          + "\", \"uuid\": \"00000000-0000-4000-8000-400000000001\", \"version\": [1, 0, 0],"
-                            " \"min_engine_version\": [1, 21, 0]},"
+                  "{\"format_version\": 3, \"header\": {\"name\": \"" + name
+                          + "\", \"description\": \"pack event tests\","
+                            " \"uuid\": \"00000000-0000-4000-8000-400000000001\", \"version\": \"1.0.0\","
+                            " \"min_engine_version\": \"1.26.70\"},"
                             " \"modules\": [{\"type\": \"script\", \"language\": \"javascript\","
                             " \"uuid\": \"00000000-0000-4000-9000-400000000001\", \"entry\": \"scripts/main.js\","
-                            " \"version\": [1, 0, 0]}],"
-                            " \"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"}]}\n");
+                            " \"version\": \"1.0.0\"}],"
+                            " \"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"}],"
+                            " \"metadata\": {\"authors\": [\"Falcon\"]},"
+                            " \"settings\": [{\"type\": \"toggle\", \"name\": \"test:enabled\", \"text\": \"Enabled\","
+                            " \"default\": false},"
+                            " {\"type\": \"slider\", \"name\": \"test:speed\", \"text\": \"Speed\","
+                            " \"default\": 2, \"min\": 1, \"max\": 4, \"step\": 0.5},"
+                            " {\"type\": \"dropdown\", \"name\": \"test:mode\", \"text\": \"Mode\", \"default\": \"a\","
+                            " \"options\": [{\"name\": \"a\", \"text\": \"A\"}, {\"name\": \"b\", \"text\": \"B\"}]},"
+                            " {\"type\": \"multiselect\", \"name\": \"test:choices\", \"text\": \"Choices\","
+                            " \"default\": [\"a\"],"
+                            " \"options\": [{\"name\": \"a\", \"text\": \"A\"}, {\"name\": \"b\", \"text\": \"B\"}]}]}\n");
         writeFile(root / name / "scripts" / "main.js", script);
     }
 
     const char *const BETA = R"JS(
 import { world, system, BlockBoundingBoxUtils, BlockVolume, ItemStack, ListBlockVolume, PoiBlockOccupancyFilter,
-    WatchdogTerminateReason } from "@minecraft/server";
+    WatchdogTerminateReason, MessageReceiveAfterEvent, PackSettingChangeAfterEvent } from "@minecraft/server";
 
 const r = {};
 const log = (line) => { r.events = (r.events || "") + line + ";"; };
 const save = () => world.setDynamicProperty("beta", JSON.stringify(r));
+
+const messages = [];
+const settings = [];
+r.initialSettings = JSON.stringify(world.getPackSettings());
+world.afterEvents.messageReceive.subscribe((e) => {
+    messages.push([e.id, e.message, e.player.name, e instanceof MessageReceiveAfterEvent]);
+    r.messages = JSON.stringify(messages);
+    save();
+});
+world.afterEvents.packSettingChange.subscribe((e) => {
+    settings.push([e.settingName, e.settingValue, world.getPackSettings()[e.settingName],
+        e instanceof PackSettingChangeAfterEvent]);
+    r.settingChanges = JSON.stringify(settings);
+    save();
+});
 
 world.beforeEvents.playerPlaceBlock.subscribe((e) => {
     log("place:" + e.permutationToPlace.type.id + ":" + e.face + ":" + e.faceLocation.x + ":" + e.block.x + ","
@@ -301,6 +329,58 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         addPlayer(owner, level, "Sam", Vector3f(3.5f, 100.0f, 0.5f));
         engine.tick(0);
 
+        const auto receive = [&](const Packet &packet) {
+            BinaryStream stream;
+            packet.writeWithHeader(stream, owner.getCodecContext());
+            static_cast<NetworkHandler::Listener &>(owner).onDataReceived(player.getNetworkIdentifier(),
+                                                                         stream.getBuffer());
+        };
+        ScriptMessagePacket message;
+        message.mChannel = "test:client";
+        message.mMessage = std::string("a\0b", 3);
+        player.setLoginState(ServerPlayer::LoginState::StartGameSent);
+        receive(message);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        receive(message);
+
+        ServerboundPackSettingChangePacket setting;
+        setting.mPackId = Uuid::fromString("00000000-0000-4000-8000-400000000001");
+        setting.mPackSettingName = "test:enabled";
+        setting.mPackSettingValue.mType = PackSettingValueType::Bool;
+        setting.mPackSettingValue.mBoolValue = true;
+        receive(setting);
+        player.setOpLevel(CommandPermission::Host);
+        receive(setting);
+        receive(setting);
+        const Uuid pack = setting.mPackId;
+        setting.mPackId = Uuid(1, 1);
+        setting.mPackSettingValue.mBoolValue = false;
+        receive(setting);
+        setting.mPackId = pack;
+
+        setting.mPackSettingName = "test:speed";
+        receive(setting);
+        setting.mPackSettingValue.mType = PackSettingValueType::Float;
+        setting.mPackSettingValue.mFloatValue = 5.0f;
+        receive(setting);
+        setting.mPackSettingValue.mFloatValue = 3.5f;
+        receive(setting);
+
+        setting.mPackSettingName = "test:mode";
+        setting.mPackSettingValue.mType = PackSettingValueType::String;
+        setting.mPackSettingValue.mStringValue = "unknown";
+        receive(setting);
+        setting.mPackSettingValue.mStringValue = "b";
+        receive(setting);
+
+        setting.mPackSettingName = "test:choices";
+        setting.mPackSettingValue.mType = PackSettingValueType::StringArray;
+        setting.mPackSettingValue.mStringArrayValue = {"b", "b"};
+        receive(setting);
+        setting.mPackSettingValue.mStringArrayValue = {"b"};
+        receive(setting);
+        player.setOpLevel(CommandPermission::Any);
+
         const BlockState stone = VanillaBlocks::fromIdentifier("minecraft:stone")->toBlockState();
         const BlockState dirt = VanillaBlocks::fromIdentifier("minecraft:dirt")->toBlockState();
         require(!engine.beforePlayerPlaceBlock(player, level, Vector3i(1, 100, 2), 1, Vector3f(0.25f, 1.0f, 0.5f),
@@ -382,6 +462,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         owner.changePlayerLevel(player, level, Vector3f(0.5f, 100.0f, 0.5f), DimensionChangeCause::TeleportCommand);
 
         const std::unique_ptr<json::Value> r = result(owner);
+        expect(*r, "initialSettings", R"({"test:enabled":false,"test:speed":2,"test:mode":"a","test:choices":["a"]})");
+        expect(*r, "messages", R"([["test:client","a\u0000b","Alex",true]])");
+        expect(*r, "settingChanges",
+               R"([["test:enabled",true,true,true],["test:speed",3.5,3.5,true],["test:mode","b","b",true],)"
+               R"(["test:choices",["b"],["b"],true]])");
         expect(*r, "portal", "minecraft:overworld:5,100,8:Alex;");
         expect(*r, "release", "test:release:7:Alex;");
         expect(*r, "travel", "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:TeleportCommand;");

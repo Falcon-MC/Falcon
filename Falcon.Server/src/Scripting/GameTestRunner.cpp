@@ -805,7 +805,7 @@ GameTestRunner::Outcome GameTestRunner::stopAll() {
     mBatchRuns.clear();
     for (auto &entry: running) {
         if (entry.first != nullptr)
-            entry.first->gameTestStop(entry.second);
+            mHost->getScriptEngine().stopGameTest(*entry.first, entry.second);
     }
     return Outcome{true, "", {}};
 }
@@ -828,7 +828,7 @@ void GameTestRunner::forgetLevel(const Level &level) {
                   mLedger.end());
     for (auto &entry: running) {
         if (entry.first != nullptr)
-            entry.first->gameTestStop(entry.second);
+            mHost->getScriptEngine().stopGameTest(*entry.first, entry.second);
     }
 }
 

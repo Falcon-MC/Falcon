@@ -610,7 +610,7 @@ public:
 
     float getMeleeEnchantmentBonus(const ItemStack &weapon) const;
 
-    void onMeleeEnchantmentHit(const ItemStack &weapon);
+    void onMeleeEnchantmentHit(const ItemStack &weapon, ServerNetworkHandler &owner, Actor &attacker);
 
     // an attack's damage under its attacker's Strength and Weakness: each level in turn
     float applyAttackEffects(float damage) const;

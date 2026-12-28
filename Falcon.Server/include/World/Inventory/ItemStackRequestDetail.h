@@ -112,12 +112,14 @@ namespace ItemStackRequests {
         bool mCraftedRecipe = false;
         bool mObserveCraft = false;
         bool mObserveEnchant = false;
+        bool mObserveAnvil = false;
         int mCraftRepetitions = 1;
         int mCraftRecipeId = 0;
         std::vector<ItemStack> mCraftInputs;
         std::vector<std::pair<int32_t, int32_t>> mCraftSlots;
         ItemStack mEnchantInput;
         ItemStack mEnchantOutput;
+        const ItemStack *mEnchantReplacement = nullptr;
         int32_t mEnchantRequiredLevel = 0;
         int32_t mEnchantCost = 0;
         int32_t mEnchantOptionId = 0;

@@ -72,7 +72,7 @@ bool MobAttack::hit(ServerNetworkHandler &owner, MobActor &mob, Actor &target, f
 
     if (target.isAlive() && !target.isDead()) {
         const bool wasOnFire = target.isOnFire();
-        target.onMeleeEnchantmentHit(weapon);
+        target.onMeleeEnchantmentHit(weapon, owner, mob);
         if (auto *player = dynamic_cast<ServerPlayer *>(&target); player != nullptr && !wasOnFire && player->isOnFire())
             owner._sendEntityData(*player);
     }

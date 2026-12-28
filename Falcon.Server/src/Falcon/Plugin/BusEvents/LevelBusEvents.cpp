@@ -181,8 +181,10 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         event.mBlocks = &source.mBlocks;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
-                        if (!source.isCancelled())
+                        if (!source.isCancelled()) {
+                            source.mBlocksReplaced |= event.mBlocksReplaced;
                             source.mSize = std::clamp(event.mAmount, 0.0, 128.0);
+                        }
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_PRE_EXPLODE), before.mActorExplode,
@@ -199,26 +201,14 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         event.mPreviousAmount = source.mFireChance;
                         event.mCustomData = std::string("{\"breakBlocks\":") + (source.mBreakBlocks ? "true" : "false")
                                             + ",\"fireChance\":" + std::to_string(source.mFireChance) + "}";
-                        const std::string original = event.mCustomData;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled || !std::isfinite(event.mAmount) || event.mAmount <= 0);
                         if (source.isCancelled())
                             return;
 
                         source.mSize = std::min(event.mAmount, 128.0);
-                        bool breakBlocks = event.mState;
-                        double fireChance = event.mPreviousAmount;
-                        if (event.mCustomData != original) {
-                            const auto data = json::parse(event.mCustomData);
-                            if (data != nullptr) {
-                                if (const auto *value = data->get("breakBlocks"))
-                                    breakBlocks = value->boolean(breakBlocks);
-                                if (const auto *value = data->get("fireChance"))
-                                    fireChance = value->number(fireChance);
-                            }
-                        }
-                        source.mBreakBlocks = breakBlocks;
-                        source.mFireChance = std::isfinite(fireChance) ? std::clamp(fireChance, 0.0, 1.0) : 0;
+                        source.mBreakBlocks = event.mState;
+                        source.mFireChance = event.mPreviousAmount;
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_ENTITY_SPAWN), before.mActorSpawn,

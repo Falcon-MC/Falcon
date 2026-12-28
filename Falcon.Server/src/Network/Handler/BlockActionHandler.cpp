@@ -83,8 +83,7 @@ namespace {
             return false;
         actor->unpackLoot(owner);
         BlockContainerManagerModel model(ContainerType::Container);
-        model.open(owner, player, position);
-        return true;
+        return model.open(owner, player, position);
     }
 
     // the sound and particle packets plugins may filter; null for any other packet
@@ -1505,7 +1504,7 @@ bool BlockActionHandler::isBlockedByActor(ServerNetworkHandler &owner, Level &le
 }
 
 bool BlockActionHandler::placeBlock(ServerNetworkHandler &owner, ServerPlayer &player,
-                                    const ItemUseTransaction &transaction) {
+                                    const ItemUseTransaction &transaction, bool blockOnly) {
     if (transaction.mBlockFace < 0 || transaction.mBlockFace >= 6)
         return false;
 
@@ -1533,10 +1532,10 @@ bool BlockActionHandler::placeBlock(ServerNetworkHandler &owner, ServerPlayer &p
     if (player.isSimulated()
         || (canInteractWithBlock(player, transaction.mBlockPosition) && !PlayerAccess::isVisitor(owner, player))) {
         if (player.isCreative())
-            handled = interactBlock(owner, player, transaction, selectedSlotChanged);
+            handled = interactBlock(owner, player, transaction, selectedSlotChanged, blockOnly);
         else if (matchesTransactionItem(owner.getCodecContext(player.getNetworkIdentifier()), inventory.getItemInHand(),
                                         transaction.mItemInHand))
-            handled = interactBlock(owner, player, transaction, selectedSlotChanged);
+            handled = interactBlock(owner, player, transaction, selectedSlotChanged, blockOnly);
     }
 
     if (handled)
@@ -1560,7 +1559,7 @@ bool BlockActionHandler::placeBlock(ServerNetworkHandler &owner, ServerPlayer &p
 }
 
 bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer &player,
-                                       const ItemUseTransaction &transaction, bool selectedSlotChanged) {
+                                       const ItemUseTransaction &transaction, bool selectedSlotChanged, bool blockOnly) {
     if (!finiteClickPosition(transaction.mClickPosition))
         return false;
 
@@ -1576,7 +1575,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                                         transaction.mBlockPosition.z);
 
     const ItemStack &handItem = inventory.getItemInHand();
-    const Block *heldBlock = handItem.mBlockDefinition != nullptr
+    const Block *heldBlock = !blockOnly && handItem.mBlockDefinition != nullptr
                                      ? VanillaBlocks::fromIdentifier(handItem.mBlockDefinition->getIdentifier())
                                      : nullptr;
     const bool snowLayerPlacement = heldBlock != nullptr && SnowLayerBlock::matches(heldBlock->getIdentifier());
@@ -1589,7 +1588,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     const int placementFace = replacesClicked ? PlacementOrientation::FACE_UP : face;
 
     Vector3i target = transaction.mBlockPosition;
-    if (!replacesClicked && !snowloggingClicked) {
+    if (!blockOnly && !replacesClicked && !snowloggingClicked) {
         target = Vector3i(transaction.mBlockPosition.x + offsets[face][0],
                           transaction.mBlockPosition.y + offsets[face][1],
                           transaction.mBlockPosition.z + offsets[face][2]);
@@ -1630,19 +1629,33 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
             return false;
     }
 
-    scripts.onPlayerInteractWithBlock(player, clickedState.mName, transaction);
-    scripts.onItemUseOnBlock(player, transaction.mBlockPosition, face, transaction.mClickPosition);
+    const ItemStack before = inventory.getItemInHand();
+    if (!blockOnly && scripts.beforeItemUseOnBlock(player, level, transaction, before))
+        return false;
 
+    if (!blockOnly && player.hasItemCooldown(before, owner.getCurrentTick()))
+        return false;
+
+    const auto finishInteraction = [&] {
+        const ItemStack after = inventory.getItemInHand();
+        if (!blockOnly)
+            scripts.onItemUseOnBlock(player, level, transaction, before);
+        scripts.onPlayerInteractWithBlock(player, level, transaction, before, after);
+        return true;
+    };
+
+    const bool customBlock = scripts.onCustomBlockUse(player, clickedState.mName, transaction.mBlockPosition, face,
+                                                      transaction.mClickPosition);
+    const bool customItem =
+            !blockOnly && scripts.onCustomItemUseOnBlock(player, level, transaction, before, clickedState);
     const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
     if (clickedBlock != nullptr)
         clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState);
 
     const ItemStack &interactItem = inventory.getItemInHand();
-    const bool onCooldown = player.hasItemCooldown(interactItem, owner.getCurrentTick());
+    const bool useBlock = blockOnly || !player.getFlags().get(ActorFlag::Sneaking) || interactItem.isAir();
 
-    const bool useBlock = !player.getFlags().get(ActorFlag::Sneaking) || inventory.getItemInHand().isAir();
-
-    const Item *itemType = !onCooldown && !interactItem.isAir() && interactItem.mDefinition != nullptr
+    const Item *itemType = !blockOnly && !interactItem.isAir() && interactItem.mDefinition != nullptr
                                    ? VanillaItems::fromIdentifier(interactItem.mDefinition->getIdentifier())
                                    : nullptr;
     const bool useItem = itemType != nullptr
@@ -1653,29 +1666,31 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (itemFirst
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
                                   transaction.mClickPosition))
-        return true;
+        return finishInteraction();
 
-    if (!onCooldown && useBlock
-        && PluginBlock::interactAt(player, transaction.mBlockPosition, (uint32_t) transaction.mBlockFace,
-                                   clickedState.mName))
-        return true;
+    if (useBlock && PluginBlock::interactAt(player, transaction.mBlockPosition, (uint32_t) transaction.mBlockFace,
+                                            clickedState.mName))
+        return finishInteraction();
 
-    if (!onCooldown && useBlock && clickedBlock != nullptr
+    if (useBlock && clickedBlock != nullptr
         && clickedBlock->onInteractAt(owner, player, transaction.mBlockPosition, clickedState, transaction.mBlockFace,
                                       transaction.mClickPosition))
-        return true;
+        return finishInteraction();
 
-    if (!onCooldown && useBlock && clickedBlock == nullptr
+    if (useBlock && clickedBlock == nullptr
         && openDataDrivenContainer(owner, player, level, transaction.mBlockPosition, clickedState))
-        return true;
+        return finishInteraction();
+
+    if (blockOnly)
+        return customBlock && finishInteraction();
 
     if (!itemFirst && useItem
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
                                   transaction.mClickPosition))
-        return true;
+        return finishInteraction();
 
     // a pack item with minecraft:entity_placer puts its entity against the clicked face, like a spawn egg
-    if (!onCooldown && !interactItem.isAir() && interactItem.mDefinition != nullptr
+    if (!interactItem.isAir() && interactItem.mDefinition != nullptr
         && interactItem.mDefinition->isComponentBased()) {
         const CustomItemDefinition *placer =
                 CustomContentRegistry::getInstance().findItem(interactItem.mDefinition->getIdentifier());
@@ -1690,7 +1705,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                          (float) (transaction.mBlockPosition.z + OFFSETS[side][2]) + 0.5f);
             if (owner.spawnActor(owner.getLevelFor(player), placer->mPlacerEntity, spawnPosition) != nullptr) {
                 player.consumeOneHeldItem();
-                return true;
+                return finishInteraction();
             }
         }
     }
@@ -1705,7 +1720,9 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
         && !evaporatingWater) {
         // Only a no-op can be retried. A handled interaction or a cancelled use must stay deduplicated.
-        if (!player.isSimulated() && !onCooldown && heldItem.mBlockDefinition != nullptr
+        if (customBlock || customItem)
+            return finishInteraction();
+        if (!player.isSimulated() && heldItem.mBlockDefinition != nullptr
             && transaction.mTriggerType == ItemUseTriggerType::SimulationTick
             && transaction.mClientInteractPrediction == ItemUsePredictedResult::Failure)
             player.allowHeldPlacementRetry();
@@ -1725,7 +1742,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     }
 
     if (seed != nullptr) {
-        if (onCooldown || PlacementOrientation::faceFromName(seed->getString("plant_at_face")) != face
+        if (PlacementOrientation::faceFromName(seed->getString("plant_at_face")) != face
             || !(FarmSeedItem::plantsOn(*seed, clickedState.mName)
                  || (seed->getBool("plant_at_any_solid_surface") && BlockSupport::isSolid(clickedState))))
             return false;
@@ -1736,28 +1753,20 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                && BlockPickItem::identifierFor(heldBlock->getIdentifier()) != heldItem.mDefinition->getIdentifier()) {
         // Wheat and beetroot share their identifiers with crops, but only their seeds can plant them.
         return false;
-    } else if (!onCooldown && cocoaBeans) {
+    } else if (cocoaBeans) {
         placerDefinition = owner.getBlockDefinitions().getDefinition("minecraft:cocoa");
     }
 
     const bool bucket = BucketItem::isBucket(heldItem);
     if (heldItem.isAir() || heldItem.mCount <= 0 || heldItem.mDefinition == nullptr
-        || (!bucket && heldItem.mBlockDefinition == nullptr && placerDefinition == nullptr)) {
-        if (!bucket && !onCooldown && !heldItem.isAir() && heldItem.mDefinition != nullptr
-            && (transaction.mTriggerType != ItemUseTriggerType::SimulationTick
-                || !heldItem.mDefinition->isComponentBased()
-                || CustomContentRegistry::getInstance().findItem(heldItem.mDefinition->getIdentifier()) == nullptr))
-            owner.emitItemUse(player);
-        return false;
-    }
+        || (!bucket && heldItem.mBlockDefinition == nullptr && placerDefinition == nullptr))
+        return (customBlock || customItem) && finishInteraction();
 
     if (!adventureAllows(owner, player, heldItem, clickedState, target))
         return false;
 
-    if (bucket) {
-        BucketItem::use(owner, player, transaction);
-        return true;
-    }
+    if (bucket)
+        return BucketItem::use(owner, player, transaction) && finishInteraction();
 
     broadcastArmSwing(owner, player,
                       Vector3f((float) transaction.mBlockPosition.x + 0.5f, (float) transaction.mBlockPosition.y + 0.5f,
@@ -1943,5 +1952,5 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     level.onBlockPlaced(target, placedState);
     if (!merged)
         scripts.onCustomBlockPlaced(level, target, placedState, targetState);
-    return true;
+    return finishInteraction();
 }

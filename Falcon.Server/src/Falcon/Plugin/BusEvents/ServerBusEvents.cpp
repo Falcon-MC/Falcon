@@ -29,8 +29,11 @@ namespace {
     }
 
     bool applySkinEvent(const std::string &payload, SerializedSkin &skin) {
-        const auto data = json::parse(payload);
-        if (data == nullptr || !data->isArray() || data->mArray.size() != 5)
+        const auto pair = json::parse(payload);
+        if (!pair || !pair->isArray() || pair->mArray.size() != 2)
+            return false;
+        const auto &data = pair->mArray[1];
+        if (!data->isArray() || data->mArray.size() != 5)
             return false;
         for (const auto &value: data->mArray) {
             if (!value->isString())
@@ -88,7 +91,7 @@ namespace {
 
         plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_DATA_PACKET_RECEIVE), before.mDataPacketReceive,
                         [&plugins](DataPacketReceiveBeforeEvent &source) {
-                            if (!PluginPackets::onReceive(plugins, source.mId, source.mData))
+                            if (!PluginPackets::onReceive(plugins, source.mId, source.mData, source.isCancelled()))
                                 source.cancel();
                         });
 

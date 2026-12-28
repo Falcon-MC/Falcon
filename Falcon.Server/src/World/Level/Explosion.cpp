@@ -446,7 +446,7 @@ bool Explosion::explode() {
 }
 
 bool Explosion::explodeWithoutBlocks() {
-    if (!_allowByPlugins())
+    if (!_allowByPlugins(false))
         return false;
 
     return explodeB();
@@ -459,18 +459,42 @@ bool Explosion::explodeA() {
     return _allowByPlugins();
 }
 
-bool Explosion::_allowByPlugins() {
+bool Explosion::_allowByPlugins(bool findBlocks) {
     std::erase_if(mAffectedBlocks, [this](const Vector3i &block) { return mLevel.isSpawnProtected(block); });
     EventSignal<ExplosionBeforeEvent> &explosion = mOwner.getEventBus().before().mExplosion;
     if (!explosion.hasSubscribers())
         return _allowByScripts();
 
+    const auto original = mAffectedBlocks;
     ExplosionBeforeEvent event(mLevel, mSourceActor, mSource, mSize, mAffectedBlocks);
     explosion.emit(event);
-    if (event.isCancelled())
+    if (event.isCancelled() || !std::isfinite(event.mSize) || event.mSize < 0.1)
         return false;
 
-    mSize = event.mSize;
+    if (event.mSize != mSize) {
+        // Both the rays and the hits prepared by worker threads used the old radius.
+        mSize = std::min(event.mSize, 128.0);
+        mNear.reset();
+        mQuietBlast.reset();
+        mApart = Apart::No;
+        mApartHits.clear();
+        mFireIgnitions.clear();
+        if (findBlocks) {
+            // A handler may have supplied its own block list, including an explicit empty one.
+            const bool replaced = event.mBlocksReplaced || mAffectedBlocks != original;
+            std::vector<Vector3i> selected;
+            if (replaced)
+                selected.swap(mAffectedBlocks);
+            mAffectedBlocks.clear();
+            mAffectedKeys.clear();
+            if ((!replaced || mFireChance > 0.0) && !_findAffectedBlocks())
+                return false;
+            if (replaced)
+                mAffectedBlocks.swap(selected);
+            else
+                std::erase_if(mAffectedBlocks, [this](const Vector3i &block) { return mLevel.isSpawnProtected(block); });
+        }
+    }
     return _allowByScripts();
 }
 

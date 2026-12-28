@@ -9,6 +9,7 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/EventBus.h"
 #include "World/Level/Level.h"
@@ -52,19 +53,27 @@ namespace {
         return face >= 0 && face < 6 ? NAMES[face] : "Up";
     }
 
-    void fillBlockInteraction(ScriptApi &api, JSValue event, ServerPlayer &player, const ItemUseTransaction &use) {
+    void fillBlockClick(ScriptApi &api, JSValue event, Level &level, const ItemUseTransaction &use) {
         JSContext *ctx = api.context();
         const Vector3i &position = use.mBlockPosition;
         const Vector3f &click = use.mClickPosition;
-        JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
-        JS_SetPropertyStr(ctx, event, "block",
-                          api.makeBlock(api.host().getLevelFor(player), position.x, position.y, position.z));
+        JS_SetPropertyStr(ctx, event, "block", api.makeBlock(level, position.x, position.y, position.z));
         JS_SetPropertyStr(ctx, event, "blockFace", JS_NewString(ctx, directionName(use.mBlockFace)));
         JS_SetPropertyStr(ctx, event, "faceLocation", vector3(ctx, click.x, click.y, click.z));
-        JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(player.getInventory().getItemInHand()));
-        // a held button repeats the use from the client's simulation
-        JS_SetPropertyStr(ctx, event, "isFirstEvent",
-                          JS_NewBool(ctx, use.mTriggerType != ItemUseTriggerType::SimulationTick));
+    }
+
+    bool isFirstBlockClick(const ItemUseTransaction &use) {
+        return use.mTriggerType != ItemUseTriggerType::SimulationTick;
+    }
+
+    void fillItemUseOn(ScriptApi &api, JSValue event, ServerPlayer &player, Level &level,
+                       const ItemUseTransaction &use, const ItemStack &item) {
+        fillBlockClick(api, event, level, use);
+        JSContext *ctx = api.context();
+        JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
+        JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(item));
+        if (api.surface().has("ItemUseOnAfterEvent.isFirstEvent"))
+            JS_SetPropertyStr(ctx, event, "isFirstEvent", JS_NewBool(ctx, isFirstBlockClick(use)));
     }
 
     const CustomItemDefinition *heldCustomItem(ServerPlayer &player) {
@@ -468,6 +477,17 @@ void ScriptEngine::_bindClockListener() {
     mClocks.setListener(std::move(listener));
 }
 
+void ScriptEngine::reloadPackConfigs(ScriptApi &caller) {
+    mPackConfigs.reload();
+    for (const std::unique_ptr<ScriptApi> &api: mApis) {
+        if (api.get() != &caller && api->modules().find("@minecraft/server-net") != nullptr)
+            api->refreshNetConfig();
+    }
+    // a 1.x pack can reload config from its entry before it joins mApis
+    if (caller.modules().find("@minecraft/server-net") != nullptr)
+        caller.refreshNetConfig();
+}
+
 void ScriptEngine::_broadcastClocks(const SyncWorldClocksPacket &packet) {
     if (mHost == nullptr || !mHost->isTransportReady())
         return;
@@ -504,6 +524,40 @@ void ScriptEngine::sendAimAssist(ServerPlayer &player) {
     if (mHost == nullptr || !mHost->isTransportReady())
         return;
     mHost->getNetworkHandler().send(player.getNetworkIdentifier(), mAimAssist.makePacket(), mHost->getCodecContext());
+}
+
+void ScriptEngine::setGraphicsOverride(const GraphicsOverrideParameterPacket &packet, ServerPlayer *target) {
+    if (target == nullptr) {
+        const auto key = std::make_pair(packet.mBiomeIdentifier, packet.mParameterType);
+        if (packet.mReset)
+            mGraphicsOverrides.erase(key);
+        else
+            mGraphicsOverrides.insert_or_assign(key, packet);
+    }
+    if (mHost == nullptr || !mHost->isTransportReady())
+        return;
+    if (target != nullptr) {
+        mHost->getNetworkHandler().send(target->getNetworkIdentifier(), packet, mHost->getCodecContext());
+        return;
+    }
+    for (auto &entry: mHost->getPlayers()) {
+        if (entry.second.isSpawned())
+            mHost->getNetworkHandler().send(entry.first, packet, mHost->getCodecContext());
+    }
+}
+
+void ScriptEngine::sendGraphicsOverrides(ServerPlayer &player) {
+    if (mHost == nullptr || !mHost->isTransportReady() || mGraphicsOverrides.empty())
+        return;
+    // a packet callback can change the active overrides during the replay
+    const auto overrides = mGraphicsOverrides;
+    for (const auto &entry: overrides)
+        mHost->getNetworkHandler().send(player.getNetworkIdentifier(), entry.second, mHost->getCodecContext());
+}
+
+void ScriptEngine::stopGameTest(ScriptApi &api, int32_t id) {
+    _arm();
+    api.gameTestStop(id);
 }
 
 void ScriptEngine::_arm() {
@@ -734,66 +788,110 @@ bool ScriptEngine::_emit(const char *key, const char *signal, bool cancellable, 
     return cancellable && cancelled;
 }
 
-void ScriptEngine::onProjectileHitBlock(ServerActor &projectile, int32_t x, int32_t y, int32_t z, const Vector3f &from,
-                                        const Vector3f &to) {
-    for (std::unique_ptr<ScriptApi> &api: mApis) {
+bool ScriptEngine::onProjectileHit(ServerActor &projectile, Level &level, const ProjectileHit &hit,
+                                   const Vector3f &motion, const std::function<bool()> &strike) {
+    const char *key = hit.mBlock ? "after.projectileHitBlock" : "after.projectileHitEntity";
+    if (!hasSubscribers(key))
+        return strike();
+
+    // impacts can consume the projectile or change its owner, so retain the handles before applying effects
+    struct PendingEvents {
+        std::vector<std::pair<ScriptApi *, JSValue>> mEvents;
+        ~PendingEvents() {
+            for (const auto &[api, event]: mEvents)
+                JS_FreeValue(api->context(), event);
+        }
+    } pending;
+    pending.mEvents.reserve(mApis.size());
+    const float speed = std::hypot(motion.x, motion.y, motion.z);
+    const Vector3f direction = speed > 0.0f ? Vector3f(motion.x / speed, motion.y / speed, motion.z / speed)
+                                            : Vector3f();
+    for (const std::unique_ptr<ScriptApi> &api: mApis) {
+        if (!api->hasSubscribers(key))
+            continue;
+
+        JSContext *ctx = api->context();
+        JSValue event = api->makeEvent(hit.mBlock ? "WorldAfterEvents.projectileHitBlock"
+                                                  : "WorldAfterEvents.projectileHitEntity");
+        pending.mEvents.emplace_back(api.get(), event);
+        JS_SetPropertyStr(ctx, event, "projectile", api->makeActor(projectile));
+        JS_SetPropertyStr(ctx, event, "dimension", api->makeDimension(level));
+        JS_SetPropertyStr(ctx, event, "location", vector3(ctx, hit.mPosition.x, hit.mPosition.y, hit.mPosition.z));
+        JS_SetPropertyStr(ctx, event, "hitVector", vector3(ctx, direction.x, direction.y, direction.z));
+
+        Actor *source = nullptr;
+        if (projectile.hasOwnerPlayer())
+            source = api->resolvePlayerByHandle(projectile.getOwnerPlayerHandle());
+        if (source == nullptr && projectile.getOwnerUniqueId() != -1)
+            source = api->host().getEntity(projectile.getOwnerUniqueId());
+        if (source != nullptr)
+            JS_SetPropertyStr(ctx, event, "source", api->makeEntity(*source));
+
+        JSValue info = JS_NewObject(ctx);
+        const char *getter;
+        if (hit.mBlock) {
+            const BlockClipHit &clip = *hit.mBlock;
+            const Vector3i &block = clip.mBlock;
+            JS_SetPropertyStr(ctx, info, "block", api->makeBlock(level, block.x, block.y, block.z));
+            JS_SetPropertyStr(ctx, info, "face", JS_NewString(ctx, directionName(clip.mFace)));
+            JS_SetPropertyStr(ctx, info, "faceLocation",
+                              vector3(ctx, clip.mPosition.x - (float) block.x, clip.mPosition.y - (float) block.y,
+                                      clip.mPosition.z - (float) block.z));
+            getter = "getBlockHit";
+        } else {
+            JS_SetPropertyStr(ctx, info, "entity", api->makeEntity(*hit.mTarget));
+            getter = "getEntityHit";
+        }
+        JSValue method = JS_NewCFunctionData(ctx, hitGetter, 0, 0, 1, &info);
+        JS_FreeValue(ctx, info);
+        JS_DefinePropertyValueStr(ctx, method, "name", JS_NewString(ctx, getter), JS_PROP_CONFIGURABLE);
+        JS_SetPropertyStr(ctx, event, getter, method);
+    }
+
+    const bool consumed = strike();
+    for (auto &[api, event]: pending.mEvents) {
         _arm();
-        api->emitProjectileHitBlock(projectile, x, y, z, from, to);
+        api->emit(key, std::exchange(event, JS_UNDEFINED));
         _pumpJobs();
     }
+    return consumed;
 }
 
-void ScriptEngine::onItemUseOnBlock(ServerPlayer &player, const Vector3i &position, int32_t face,
-                                    const Vector3f &clickPosition) {
-    for (std::unique_ptr<ScriptApi> &api: mApis) {
-        _arm();
-        api->emitItemUseOnBlock(player, position.x, position.y, position.z);
-        _pumpJobs();
-    }
 
-    const CustomItemDefinition *item = heldCustomItem(player);
-    if (item == nullptr)
+bool ScriptEngine::beforeItemUseOnBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use,
+                                        const ItemStack &item) {
+    if (item.isAir())
+        return false;
+    return _emit("before.itemUseOn", "WorldBeforeEvents.itemUseOn", true, [&](ScriptApi &api, JSValue event) {
+        fillItemUseOn(api, event, player, level, use, item);
+    });
+}
+
+void ScriptEngine::onItemUseOnBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use,
+                                    const ItemStack &item) {
+    if (item.isAir())
         return;
-
-    Level &level = mHost->getLevelFor(player);
-    const std::string usedOn = level.getBlockState(position.x, position.y, position.z).mName;
-    _fireComponent(false, item->mCustomComponents, "onUseOn", "ItemComponentUseOnEvent",
-                   [&](ScriptApi &api, JSValue event) {
-                       JSContext *ctx = api.context();
-                       JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
-                       JS_SetPropertyStr(ctx, event, "block", api.makeBlock(level, position.x, position.y, position.z));
-                       JS_SetPropertyStr(ctx, event, "blockFace", JS_NewString(ctx, directionName(face)));
-                       JS_SetPropertyStr(ctx, event, "faceLocation",
-                                         vector3(ctx, clickPosition.x, clickPosition.y, clickPosition.z));
-                       JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(player.getInventory().getItemInHand()));
-                       JS_SetPropertyStr(ctx, event, "usedOnBlockPermutation", api.makePermutation(usedOn));
-                   });
+    _emit("after.itemUseOn", "WorldAfterEvents.itemUseOn", false, [&](ScriptApi &api, JSValue event) {
+        fillItemUseOn(api, event, player, level, use, item);
+    });
 }
 
-void ScriptEngine::onProjectileHitEntity(ServerActor &projectile, Actor &hitEntity, const Vector3f &location) {
-    _emit("after.projectileHitEntity", "WorldAfterEvents.projectileHitEntity", false,
-          [&](ScriptApi &api, JSValue event) {
-              JSContext *ctx = api.context();
-              JS_SetPropertyStr(ctx, event, "projectile", api.makeActor(projectile));
-              JS_SetPropertyStr(ctx, event, "location", vector3(ctx, location.x, location.y, location.z));
-              JS_SetPropertyStr(ctx, event, "dimension", api.makeDimension(api.host().getLevelFor(projectile)));
+bool ScriptEngine::onCustomItemUseOnBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use,
+                                          const ItemStack &used, const BlockState &clicked) {
+    if (used.isAir() || used.mDefinition == nullptr)
+        return false;
+    const CustomItemDefinition *item = CustomContentRegistry::getInstance().findItem(used.mDefinition->getIdentifier());
+    if (item == nullptr)
+        return false;
 
-              if (projectile.hasOwnerPlayer()) {
-                  ServerPlayer *owner = api.resolvePlayerByHandle(projectile.getOwnerPlayerHandle());
-                  if (owner != nullptr)
-                      JS_SetPropertyStr(ctx, event, "source", api.makePlayer(*owner));
-              } else if (projectile.getOwnerUniqueId() != -1) {
-                  Actor *owner = api.host().getEntity(projectile.getOwnerUniqueId());
-                  if (owner != nullptr)
-                      JS_SetPropertyStr(ctx, event, "source", api.makeEntity(*owner));
-              }
-
-              JSValue hit = JS_NewObject(ctx);
-              JS_SetPropertyStr(ctx, hit, "entity", api.makeEntity(hitEntity));
-              JSValue getter = JS_NewCFunctionData(ctx, hitGetter, 0, 0, 1, &hit);
-              JS_FreeValue(ctx, hit);
-              JS_SetPropertyStr(ctx, event, "getEntityHit", getter);
-          });
+    return _fireComponent(false, item->mCustomComponents, "onUseOn", "ItemComponentUseOnEvent",
+                          [&](ScriptApi &api, JSValue event) {
+                              fillBlockClick(api, event, level, use);
+                              JSContext *ctx = api.context();
+                              JS_SetPropertyStr(ctx, event, "source", api.makePlayer(player));
+                              JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(used));
+                              JS_SetPropertyStr(ctx, event, "usedOnBlockPermutation", api.makePermutation(clicked));
+                          });
 }
 
 void ScriptEngine::onEntityHitBlock(Actor &damagingEntity, const Vector3i &position, int32_t face) {
@@ -855,19 +953,23 @@ namespace {
     }
 }
 
-void ScriptEngine::onEntityItemDrop(Actor &entity, ItemActor *dropped) {
-    const ItemStack item = dropped != nullptr ? dropped->getItem() : ItemStack();
+void ScriptEngine::onEntityItemDrop(Actor &entity, ItemActor &dropped) {
+    const uint64_t runtimeId = dropped.getRuntimeId();
+    const ItemStack item = dropped.getItem();
     for (std::unique_ptr<ScriptApi> &api: mApis) {
         if (!api->hasSubscribers("after.entityItemDrop"))
             continue;
+        ItemActor *current = mHost->getItemEntityByRuntimeId(runtimeId);
+        if (current == nullptr)
+            break;
+
         _arm();
         JSContext *ctx = api->context();
         JSValue event = api->makeEvent("WorldAfterEvents.entityItemDrop");
         JSValue dropper = api->makeEntity(entity);
         JS_SetPropertyStr(ctx, event, "entity", JS_DupValue(ctx, dropper));
         JSValue items = JS_NewArray(ctx);
-        if (dropped != nullptr)
-            JS_SetPropertyUint32(ctx, items, 0, api->makeEntity(*dropped));
+        JS_SetPropertyUint32(ctx, items, 0, api->makeEntity(*current));
         JS_SetPropertyStr(ctx, event, "items", items);
         api->emitFiltered("after.entityItemDrop", event,
                           [&](JSValueConst options) { return acceptsEntityItem(ctx, options, dropper, item); });
@@ -876,41 +978,44 @@ void ScriptEngine::onEntityItemDrop(Actor &entity, ItemActor *dropped) {
     }
 }
 
-void ScriptEngine::onPlayerInteractWithBlock(ServerPlayer &player, const std::string &blockId,
-                                             const ItemUseTransaction &use) {
+void ScriptEngine::onPlayerInteractWithBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use,
+                                             const ItemStack &before, const ItemStack &after) {
     _emit("after.playerInteractWithBlock", "WorldAfterEvents.playerInteractWithBlock", false,
           [&](ScriptApi &api, JSValue event) {
-              fillBlockInteraction(api, event, player, use);
-              JS_SetPropertyStr(api.context(), event, "beforeItemStack",
-                                api.makeItem(player.getInventory().getItemInHand()));
+              fillBlockClick(api, event, level, use);
+              JSContext *ctx = api.context();
+              JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
+              JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(after));
+              JS_SetPropertyStr(ctx, event, "beforeItemStack", api.makeItem(before));
+              JS_SetPropertyStr(ctx, event, "isFirstEvent", JS_NewBool(ctx, isFirstBlockClick(use)));
           });
-    onCustomBlockUse(player, blockId, use.mBlockPosition, use.mBlockFace, use.mClickPosition);
 }
 
-void ScriptEngine::onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position,
+bool ScriptEngine::onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position,
                                     int32_t face, const Vector3f &clickPosition) {
     const CustomBlockDefinition *block = CustomContentRegistry::getInstance().findBlock(blockId);
     if (block == nullptr)
-        return;
+        return false;
 
     Level &level = mHost->getLevelFor(player);
-    _fireComponent(true, usesAt(*block, level, position), "onPlayerInteract", "BlockComponentPlayerInteractEvent",
-                   [&](ScriptApi &api, JSValue event) {
-                       JSContext *ctx = api.context();
-                       api.fillBlockEvent(event, level, position);
-                       JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
-                       JS_SetPropertyStr(ctx, event, "face", JS_NewString(ctx, directionName(face)));
-                       JS_SetPropertyStr(ctx, event, "faceLocation",
-                                         vector3(ctx, clickPosition.x, clickPosition.y, clickPosition.z));
-                   });
+    return _fireComponent(true, usesAt(*block, level, position), "onPlayerInteract", "BlockComponentPlayerInteractEvent",
+                          [&](ScriptApi &api, JSValue event) {
+                              JSContext *ctx = api.context();
+                              api.fillBlockEvent(event, level, position);
+                              JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
+                              JS_SetPropertyStr(ctx, event, "face", JS_NewString(ctx, directionName(face)));
+                              JS_SetPropertyStr(ctx, event, "faceLocation",
+                                                vector3(ctx, clickPosition.x, clickPosition.y, clickPosition.z));
+                          });
 }
 
 template <typename Fill, typename Read>
-void ScriptEngine::_fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
-                                  const char *eventClass, Fill fill, Read read) {
+bool ScriptEngine::_fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
+                                   const char *eventClass, Fill fill, Read read) {
     if (uses.empty())
-        return;
+        return false;
 
+    bool fired = false;
     for (std::unique_ptr<ScriptApi> &api: mApis) {
         if (!api->handlesHook(blocks, uses, hook))
             continue;
@@ -921,16 +1026,18 @@ void ScriptEngine::_fireComponent(bool blocks, const std::vector<CustomComponent
             continue;
         fill(*api, event);
         api->fireComponents(blocks, uses, hook, event);
+        fired = true;
         read(*api, event);
         JS_FreeValue(api->context(), event);
         _pumpJobs();
     }
+    return fired;
 }
 
 template <typename Fill>
-void ScriptEngine::_fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
-                                  const char *eventClass, Fill fill) {
-    _fireComponent(blocks, uses, hook, eventClass, fill, [](ScriptApi &, JSValue) {});
+bool ScriptEngine::_fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
+                                   const char *eventClass, Fill fill) {
+    return _fireComponent(blocks, uses, hook, eventClass, fill, [](ScriptApi &, JSValue) {});
 }
 
 bool ScriptEngine::isDimensionPending(const std::string &name) const {
@@ -1246,17 +1353,18 @@ void ScriptEngine::onCustomBlockBreak(Level &level, const Vector3i &position, co
                    });
 }
 
-void ScriptEngine::onItemUse(ServerPlayer &player) {
-    const CustomItemDefinition *item = heldCustomItem(player);
+bool ScriptEngine::onCustomItemUse(ServerPlayer &player, const ItemStack &used) {
+    if (used.isAir() || used.mDefinition == nullptr)
+        return false;
+    const CustomItemDefinition *item = CustomContentRegistry::getInstance().findItem(used.mDefinition->getIdentifier());
     if (item == nullptr)
-        return;
+        return false;
 
-    _fireComponent(false, item->mCustomComponents, "onUse", "ItemComponentUseEvent",
-                   [&](ScriptApi &api, JSValue event) {
-                       JS_SetPropertyStr(api.context(), event, "source", api.makePlayer(player));
-                       JS_SetPropertyStr(api.context(), event, "itemStack",
-                                         api.makeItem(player.getInventory().getItemInHand()));
-                   });
+    return _fireComponent(false, item->mCustomComponents, "onUse", "ItemComponentUseEvent",
+                          [&](ScriptApi &api, JSValue event) {
+                              JS_SetPropertyStr(api.context(), event, "source", api.makePlayer(player));
+                              JS_SetPropertyStr(api.context(), event, "itemStack", api.makeItem(used));
+                          });
 }
 
 namespace {
@@ -1609,40 +1717,47 @@ int32_t ScriptEngine::onItemHitEntity(ServerPlayer &attacker, Actor &target, boo
     return durabilityDamage;
 }
 
-void ScriptEngine::onEntitySpawn(ServerActor &entity, const char *cause) {
+void ScriptEngine::onEntitySpawn(Actor &entity, const char *cause) {
     _emit("after.entitySpawn", "WorldAfterEvents.entitySpawn", false, [&](ScriptApi &api, JSValue event) {
-        JS_SetPropertyStr(api.context(), event, "entity", api.makeActor(entity));
+        JS_SetPropertyStr(api.context(), event, "entity", api.makeEntity(entity));
         JS_SetPropertyStr(api.context(), event, "cause", JS_NewString(api.context(), cause));
     });
 }
 
-void ScriptEngine::beforeEntityRemove(ServerActor &entity) {
+void ScriptEngine::beforeEntityRemove(Actor &entity) {
     _emit("before.entityRemove", "WorldBeforeEvents.entityRemove", false, [&](ScriptApi &api, JSValue event) {
-        JS_SetPropertyStr(api.context(), event, "removedEntity", api.makeActor(entity));
+        JS_SetPropertyStr(api.context(), event, "removedEntity", api.makeEntity(entity));
     });
 }
 
-void ScriptEngine::onEntityRemove(ServerActor &entity) {
-    beforeEntityRemove(entity);
+void ScriptEngine::onEntityRemove(const Actor &entity) {
+    for (std::unique_ptr<ScriptApi> &api: mApis)
+        api->forgetEntity(entity.getRuntimeId());
+
     _emit("after.entityRemove", "WorldAfterEvents.entityRemove", false, [&](ScriptApi &api, JSValue event) {
         JSContext *ctx = api.context();
         JS_SetPropertyStr(ctx, event, "removedEntityId", string(ctx, std::to_string(entity.getUniqueId())));
-        JS_SetPropertyStr(ctx, event, "typeId", string(ctx, entity.getTypeId()));
+        JS_SetPropertyStr(ctx, event, "typeId", JS_NewString(ctx, entity.getIdentifier()));
     });
-
-    for (std::unique_ptr<ScriptApi> &api: mApis)
-        api->forgetEntity(entity.getRuntimeId());
 }
 
-void ScriptEngine::onEntityLoad(ServerActor &entity) {
+void ScriptEngine::onEntityLoad(Actor &entity) {
     _emit("after.entityLoad", "WorldAfterEvents.entityLoad", false, [&](ScriptApi &api, JSValue event) {
-        JS_SetPropertyStr(api.context(), event, "entity", api.makeActor(entity));
+        JS_SetPropertyStr(api.context(), event, "entity", api.makeEntity(entity));
     });
 }
 
 bool ScriptEngine::beforePlayerInteractWithBlock(ServerPlayer &player, const ItemUseTransaction &use) {
+    Level &level = mHost->getLevelFor(player);
+    const ItemStack before = player.getInventory().getItemInHand();
     return _emit("before.playerInteractWithBlock", "WorldBeforeEvents.playerInteractWithBlock", true,
-                 [&](ScriptApi &api, JSValue event) { fillBlockInteraction(api, event, player, use); });
+                 [&](ScriptApi &api, JSValue event) {
+                     fillBlockClick(api, event, level, use);
+                     JSContext *ctx = api.context();
+                     JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
+                     JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(before));
+                     JS_SetPropertyStr(ctx, event, "isFirstEvent", JS_NewBool(ctx, isFirstBlockClick(use)));
+                 });
 }
 
 bool ScriptEngine::beforeEntityHurt(Actor &hurtEntity, float &damage, const ActorDamageSource &source) {
@@ -1745,7 +1860,7 @@ void ScriptEngine::onPlayerUseNameTag(ServerPlayer &player, Actor &named, const 
 }
 
 bool ScriptEngine::beforeItemUse(ServerPlayer &player) {
-    const ItemStack &held = player.getInventory().getItemInHand();
+    const ItemStack held = player.getInventory().getItemInHand();
     if (held.isAir() || held.mDefinition == nullptr)
         return false;
 
@@ -1764,6 +1879,96 @@ void ScriptEngine::onPlayerInteractWithEntity(ServerPlayer &player, Actor &targe
               JS_SetPropertyStr(ctx, event, "beforeItemStack", api.makeItem(before));
               JS_SetPropertyStr(ctx, event, "itemStack", api.makeItem(player.getInventory().getItemInHand()));
           });
+}
+
+void ScriptEngine::trackPlayerItems(ServerPlayer *player) {
+    if (mHost == nullptr || mApis.empty())
+        return;
+    bool inventory = false;
+    bool cursor = false;
+    for (const auto &api: mApis) {
+        inventory |= api->hasSubscribers("after.playerInventoryItemChange");
+        cursor |= api->hasSubscribers("after.playerCursorItemGrab") || api->hasSubscribers("after.playerCursorItemRelease");
+    }
+    if (player != nullptr) {
+        player->getInventory().trackItemChanges(inventory, cursor);
+        return;
+    }
+    for (auto &entry: mHost->getPlayers()) {
+        if (entry.second.isSpawned())
+            entry.second.getInventory().trackItemChanges(inventory, cursor);
+    }
+}
+
+void ScriptEngine::_emitPlayerItemChanges() {
+    if (mHost == nullptr || mApis.empty())
+        return;
+    struct PendingChanges {
+        NetworkIdentifier mId;
+        uint64_t mRuntimeId;
+        std::vector<PlayerInventory::ItemChange> mChanges;
+    };
+    std::vector<PendingChanges> pending;
+    auto &players = mHost->getPlayers();
+    for (auto &entry: players) {
+        ServerPlayer &player = entry.second;
+        if (!player.isSpawned())
+            continue;
+        auto changes = player.getInventory().takeItemChanges();
+        if (!changes.empty())
+            pending.push_back({entry.first, player.getRuntimeId(), std::move(changes)});
+    }
+    for (const auto &[id, runtimeId, changes]: pending) {
+        const auto live = [&]() -> ServerPlayer * {
+            const auto found = players.find(id);
+            if (found == players.end() || !found->second.isSpawned() || found->second.getRuntimeId() != runtimeId)
+                return nullptr;
+            return &found->second;
+        };
+        for (const auto &change: changes) {
+            if (live() == nullptr)
+                break;
+            if (change.mContainer == ContainerSlotType::Inventory) {
+                for (const auto &api: mApis) {
+                    if (!api->hasSubscribers("after.playerInventoryItemChange"))
+                        continue;
+                    _arm();
+                    ServerPlayer *player = live();
+                    if (player == nullptr)
+                        break;
+                    api->emitInventoryItemChange(*player, change.mSlot, change.mBefore, change.mAfter);
+                }
+                _pumpJobs();
+                continue;
+            }
+
+            const ItemStack &before = change.mBefore;
+            const ItemStack &after = change.mAfter;
+            const int shared = PlayerInventory::canStack(before, after) ? std::min(before.mCount, after.mCount) : 0;
+            const auto emitCursor = [&](const char *key, const char *signal, const ItemStack &stack) {
+                if (stack.isAir() || stack.mCount <= shared)
+                    return;
+                ItemStack moved = stack;
+                moved.mCount -= shared;
+                for (const auto &api: mApis) {
+                    if (!api->hasSubscribers(key))
+                        continue;
+                    _arm();
+                    ServerPlayer *player = live();
+                    if (player == nullptr)
+                        return;
+                    JSContext *ctx = api->context();
+                    JSValue event = api->makeEvent(signal);
+                    JS_SetPropertyStr(ctx, event, "player", api->makePlayer(*player));
+                    JS_SetPropertyStr(ctx, event, "item", api->makeItem(moved));
+                    api->emit(key, event);
+                }
+                _pumpJobs();
+            };
+            emitCursor("after.playerCursorItemRelease", "WorldAfterEvents.playerCursorItemRelease", before);
+            emitCursor("after.playerCursorItemGrab", "WorldAfterEvents.playerCursorItemGrab", after);
+        }
+    }
 }
 
 void ScriptEngine::onPlayerCraftRecipe(ServerPlayer &player, const ItemStack &crafted, const Vector3i *blockPosition) {
@@ -2103,6 +2308,35 @@ void ScriptEngine::onWeatherChange(const std::string &dimension, const std::stri
     });
 }
 
+void ScriptEngine::onClientScriptMessage(ServerPlayer &player, const std::string &id, const std::string &message) {
+    _emit("after.messageReceive", "WorldAfterEvents.messageReceive", false, [&](ScriptApi &api, JSValue event) {
+        JSContext *ctx = api.context();
+        JS_SetPropertyStr(ctx, event, "id", string(ctx, id));
+        JS_SetPropertyStr(ctx, event, "message", string(ctx, message));
+        JS_SetPropertyStr(ctx, event, "player", api.makePlayer(player));
+    });
+}
+
+void ScriptEngine::onPackSettingChange(const Uuid &packId, const std::string &name, const PackSettingValue &value) {
+    for (const std::unique_ptr<ScriptApi> &api: mApis) {
+        if (Uuid::fromString(api->packUuid()) != packId)
+            continue;
+
+        const PackSetting *setting = api->applyPackSetting(name, value);
+        if (setting == nullptr || !api->hasSubscribers("after.packSettingChange"))
+            return;
+
+        _arm();
+        JSContext *ctx = api->context();
+        JSValue event = api->makeEvent("WorldAfterEvents.packSettingChange");
+        JS_SetPropertyStr(ctx, event, "settingName", string(ctx, name));
+        JS_SetPropertyStr(ctx, event, "settingValue", api->makePackSettingValue(*setting));
+        api->emit("after.packSettingChange", event);
+        _pumpJobs();
+        return;
+    }
+}
+
 void ScriptEngine::emitScriptEvent(const std::string &id, const std::string &message, const ScriptEventOrigin &origin) {
     _emit(ScriptApi::SCRIPT_EVENT_KEY, "SystemAfterEvents.scriptEventReceive", false,
           [&](ScriptApi &api, JSValue event) {
@@ -2126,6 +2360,7 @@ void ScriptEngine::queueScriptEvent(const std::string &id, const std::string &me
 }
 
 void ScriptEngine::tick(int64_t currentTick) {
+    trackPlayerItems();
     std::vector<std::pair<std::string, std::string>> queued;
     queued.swap(mQueuedScriptEvents);
     for (const auto &event: queued)
@@ -2143,13 +2378,17 @@ void ScriptEngine::tick(int64_t currentTick) {
 
     for (std::unique_ptr<ScriptApi> &api: mApis) {
         _arm();
+        const int64_t start = nowMs();
         api->tick(currentTick);
+        if (mHangSerial != mArmSerial)
+            api->recordTickTiming(nowMs() - start);
     }
     _pumpJobs();
     // after the packs ticked their running tests
     _arm();
     mGameTests.tick();
     _pumpJobs();
+    _emitPlayerItemChanges();
     reportRejections(this, mRuntime);
 }
 

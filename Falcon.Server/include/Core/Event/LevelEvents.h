@@ -42,6 +42,7 @@ struct ExplosionBeforeEvent : public CancellableEvent {
     Vector3f mCenter;
     double mSize;
     std::vector<Vector3i> &mBlocks;
+    bool mBlocksReplaced = false;
 
     ExplosionBeforeEvent(Level &level, const ServerActor *source, const Vector3f &center, double size,
                          std::vector<Vector3i> &blocks)

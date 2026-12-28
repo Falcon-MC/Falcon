@@ -3,21 +3,28 @@
 #include "Scripting/ScriptModules.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace json { struct Value; }
+class PackSettingValue;
 
-// a manifest setting at its default: the server has no settings screen to change it
 struct PackSetting {
-    enum class Type { Boolean, Number, String };
+    enum class Type { Boolean, Number, String, StringArray };
 
     std::string mName;
     Type mType = Type::Boolean;
     bool mBoolean = false;
     double mNumber = 0.0;
     std::string mString;
+    std::vector<std::string> mStringArray;
+    std::optional<float> mMin;
+    std::optional<float> mMax;
+    std::vector<std::string> mOptions;
+
+    bool apply(const PackSettingValue &value);
 };
 
 struct BehaviorPack {

@@ -79,6 +79,30 @@ namespace {
         require(later->hasEffect(MobEffectId::Speed) && !later->hasEffect(MobEffectId::Slowness),
                 "plugin replacement did not persist to the next application");
 
+        auto *untouched = owner.spawnActor(level, "minecraft:cow", Vector3f(12.5f, 100.0f, 3.5f));
+        require(untouched != nullptr, "no fixture cow for a cancelled application");
+        auto *cancelledCloud = owner.spawnAreaEffectCloud(level, untouched->getPosition(), settings);
+        require(cancelledCloud != nullptr, "no fixture cloud for a cancelled application");
+        FalconEntity *cancelledHandle = reinterpret_cast<FalconEntity *>(cancelledCloud);
+        const auto veto = api.subscribe(
+                PluginManager::toHandle(listener), FALCON_EVENT_AREA_EFFECT_CLOUD_APPLY, FALCON_PRIORITY_NORMAL, 0,
+                [](FalconEvent *event, void *data) {
+                    const auto &api = PluginServerApi::get();
+                    if (api.eventEntity(event) != *static_cast<FalconEntity **>(data))
+                        return;
+                    api.eventSetData(event, "{\"effects\":[[1,200,1,false,true]]}");
+                    api.eventSetCancelled(event, 1);
+                }, &cancelledHandle);
+        require(veto != 0, "could not subscribe to the cloud application event");
+        owner.tickActors();
+        api.unsubscribe(veto);
+        require(!untouched->hasEffect(MobEffectId::Speed) && !untouched->hasEffect(MobEffectId::Slowness),
+                "a cancelled cloud application reached its target");
+        for (int tick = 0; tick < 15 && !untouched->hasEffect(MobEffectId::Slowness); ++tick)
+            owner.tickActors();
+        require(untouched->hasEffect(MobEffectId::Slowness) && !untouched->hasEffect(MobEffectId::Speed),
+                "a cancelled cloud application changed the next batch of effects");
+
         const std::unique_ptr<ServerActor> reloaded = ActorClassRegistry::create(1, "minecraft:area_effect_cloud");
         require(reloaded != nullptr && !reloaded->shouldSave(), "a cloud is saved without the state that drives it");
         require(ActorClassRegistry::getSize("minecraft:area_effect_cloud").mWidth == 3.0f, "the cloud lost its size");

@@ -64,6 +64,7 @@ r.builder = errorOf(() => gt.register("Suite", "passes", (test) => {
     r.world = r.world || JSON.stringify(test.worldBlockLocation({ x: 1, y: 1, z: 1 }));
     r.relative = JSON.stringify(test.relativeBlockLocation(test.worldBlockLocation({ x: 2, y: 1, z: 0 })));
     r.direction = test.getTestDirection();
+    test.runOnFinish(() => { r.passedCleanup = (r.passedCleanup || "") + "done;"; });
     test.succeed();
     r.done = test.isCompleted() + "|" + errorOf(() => test.succeed());
 }).structureName("gt:box").tag("suite:default").maxTicks(40));
@@ -76,7 +77,10 @@ gt.register("Suite", "fails", (test) => {
         throw e;
     }
 }).structureName("gt:box").required(false).tag("suite:default");
-gt.register("Suite", "times", (test) => {}).structureName("gt:box").maxTicks(3);
+gt.register("Suite", "times", (test) => {
+    test.runOnFinish(() => { r.cleanup = (r.cleanup || "") + "first;"; throw new Error("cleanup test"); });
+    test.runOnFinish(() => { r.cleanup += "second;"; });
+}).structureName("gt:box").maxTicks(3);
 gt.register("Suite", "sequence", (test) => {
     test.startSequence().thenIdle(2).thenExecute(() => { r.sequence = test.isCompleted(); }).thenSucceed();
 }).structureName("gt:box");
@@ -317,6 +321,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         require(level.getBlockState(19, 100, 2).mName == "minecraft:red_stained_glass", "no red beacon");
         require(level.getBlockState(19, 101, 2).mName == "minecraft:lectern", "no report lectern");
 
+        require(runner.run(level, Vector3i(20, 100, 0), "Suite:times", 0, false, 1).mSuccess, "stop case did not run");
+        tickAndRead(owner, engine, tick, 1);
+        runner.stopAll();
+        runner.stopAll();
+
         bool missingRan = false;
         chat = tickAndRead(owner, engine, tick, 1, [&]() {
             missingRan = runner.run(level, Vector3i(40, 100, 0), "Suite:missing", 0, false, 1).mSuccess;
@@ -417,6 +426,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*report, "world", "{\"x\":1,\"y\":101,\"z\":4}");
         expect(*report, "relative", "{\"x\":2,\"y\":1,\"z\":0}");
         expect(*report, "direction", "South");
+        expect(*report, "passedCleanup", "done;done;");
+        expect(*report, "cleanup", "first;second;first;second;");
         expect(*report, "done",
                "true|GameTestCompletedError:GameTest Suite:passes has already completed and can no "
                "longer access method: succeed");

@@ -74,6 +74,22 @@ namespace {
     const int32_t THORNS_MOST_ROLLED = 4;
     const int32_t THORNS_STRIKE_WEAR = 3;
 
+    KnockbackPreset hitPreset(ServerNetworkHandler &owner, Actor &damager, Actor &victim, float level, float damage,
+                              float &awayX, float &awayZ) {
+        KnockbackPreset preset;
+        KnockbackRules::select(owner, damager, victim, preset);
+        if (preset.mAlongHit)
+            KnockbackRules::aim(damager, victim, preset, awayX, awayZ);
+        float share = 1.0f;
+        if (preset.mExtraMultiplies && level > 0.0f)
+            share += level * EXTRA_KNOCKBACK_SHARE;
+        if (preset.mScalesWithDamage)
+            share *= std::max(1.0f, std::sqrt(std::max(0.0f, damage)));
+        preset.mHorizontalPower *= share;
+        preset.mVerticalPower *= share;
+        return preset;
+    }
+
     bool isDamageDisabledByGameRule(const GameRules &rules, const ActorDamageSource &source) {
         if (DamageCause::isFall(source) || source.mDeathMessageKey.rfind("death.fell.", 0) == 0)
             return !rules.getBool("falldamage");
@@ -211,6 +227,14 @@ bool ServerNetworkHandler::allowHit(Actor &victim, const ActorDamageSource &sour
     if (!damage.hasSubscribers())
         return true;
 
+    Actor *damager = source.mDamager != nullptr ? source.mDamager : source.mAttacker;
+    if (source.mKnocksBack && damager && damager != &victim && !knockback.mOverridden) {
+        // expose the primary push without turning a read into an override of the later sprint bonus
+        float awayX = 0.0f, awayZ = 0.0f;
+        const auto preset = hitPreset(*this, *damager, victim, source.mKnockbackLevel, amount, awayX, awayZ);
+        knockback.mHorizontal = preset.mHorizontalPower;
+        knockback.mVertical = preset.mVerticalPower;
+    }
     ActorDamageBeforeEvent event(victim, source, amount, knockback, immunityTicks);
     damage.emit(event);
     amount = event.mDamage;
@@ -355,20 +379,12 @@ void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource 
     float awayX = at.x - from.x;
     float awayZ = at.z - from.z;
 
-    KnockbackPreset preset;
-    KnockbackRules::select(*this, *damager, victim, preset);
-    if (preset.mAlongHit)
-        KnockbackRules::aim(*damager, victim, preset, awayX, awayZ);
-    float share = 1.0f;
-    if (preset.mExtraMultiplies && level > 0.0f)
-        share += level * EXTRA_KNOCKBACK_SHARE;
-    if (preset.mScalesWithDamage)
-        share *= std::max(1.0f, std::sqrt(std::max(0.0f, damage)));
+    const KnockbackPreset preset = hitPreset(*this, *damager, victim, level, damage, awayX, awayZ);
     if (knockback.mOverridden)
         victim.setKnockbackOverride(knockback.mHorizontal, knockback.mVertical);
     else
         victim.clearKnockbackOverride();
-    victim.knockBack(awayX, awayZ, preset.mHorizontalPower * share, preset.mVerticalPower * share,
+    victim.knockBack(awayX, awayZ, preset.mHorizontalPower, preset.mVerticalPower,
                      preset.mVerticalVelocityCap, preset.mSlowdownScale);
 
     if (level > 0.0f && !preset.mExtraMultiplies) {
@@ -562,20 +578,20 @@ void ServerNetworkHandler::_killPlayerWithListeners(EventSignal<PlayerDeathBefor
         _sendInventory(player);
     } else if (!keepInventory) {
         if (ruleKeepsInventory) {
-            // a plugin drops what the rule kept: the inventory goes with what it set
+            // clear the inventory even if a plugin supplied its own drops, including an empty list
             DropCapture kept;
             DropCapture *previous = setDropCapture(&kept);
             _dropInventoryOnDeath(player);
             setDropCapture(previous);
-            for (ItemStack &item: kept.mItems)
-                capture.mItems.push_back(std::move(item));
+            if (!event.mDropsReplaced && capture.mItems.empty())
+                capture.mItems = std::move(kept.mItems);
         }
         Level &level = getLevelFor(player);
         const Vector3f position = player.getPosition();
         const Vector3f dropPosition(position.x, position.y + ITEM_DROP_HEIGHT, position.z);
         for (const ItemStack &item: capture.mItems)
             dropItem(level, dropPosition, item, ItemActorHandler::randomDropAroundMotion(),
-                     ItemActorHandler::DEATH_DROP_PICKUP_DELAY);
+                     ItemActorHandler::DEATH_DROP_PICKUP_DELAY, &player);
     }
 
     if (!keepExperience)
@@ -604,8 +620,7 @@ void ServerNetworkHandler::_throwItem(ServerPlayer &player, const ItemStack &ite
     const Vector3f motion(-std::sin(yaw) * std::cos(pitch) * THROW_SPEED, -std::sin(pitch) * THROW_SPEED + 0.1f,
                           std::cos(yaw) * std::cos(pitch) * THROW_SPEED);
 
-    ItemActor *dropped = dropItem(getLevelFor(player), dropPosition, item, motion, THROW_PICKUP_DELAY);
-    mScriptEngine.onEntityItemDrop(player, dropped);
+    dropItem(getLevelFor(player), dropPosition, item, motion, THROW_PICKUP_DELAY, &player);
 }
 
 void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
@@ -671,7 +686,7 @@ void ServerNetworkHandler::_dropInventoryOnDeath(ServerPlayer &player) {
 
     for (const ItemStack &item: toDrop)
         dropItem(level, dropPosition, item, ItemActorHandler::randomDropAroundMotion(),
-                 ItemActorHandler::DEATH_DROP_PICKUP_DELAY);
+                 ItemActorHandler::DEATH_DROP_PICKUP_DELAY, &player);
 
     _sendInventory(player);
 }

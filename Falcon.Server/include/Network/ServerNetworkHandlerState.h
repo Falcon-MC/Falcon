@@ -143,6 +143,7 @@ struct ServerNetworkHandler::State {
     PlayerDataProvider mPlayerData;
     SaveJournal mSaveJournal;
     bool mSavingCheckpoint = false;
+    bool mNotifyingWorldSave = false;
     // gone from the server, not in a checkpoint yet
     std::vector<DepartedPlayer> mDepartedPlayers;
     bool mDepartedSaveDue = false;

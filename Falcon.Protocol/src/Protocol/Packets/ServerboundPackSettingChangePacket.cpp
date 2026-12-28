@@ -47,6 +47,8 @@ void ServerboundPackSettingChangePacket::read(ReadOnlyBinaryStream &stream, cons
             break;
         case 3: {
             const uint32_t count = stream.getArrayLength();
+            if (count > stream.getRemainingLength())
+                throw BinaryDataException("Pack setting array does not fit in the packet");
             mPackSettingValue.mStringArrayValue.reserve(count);
             for (uint32_t i = 0; i < count; i++)
                 mPackSettingValue.mStringArrayValue.push_back(stream.getString());

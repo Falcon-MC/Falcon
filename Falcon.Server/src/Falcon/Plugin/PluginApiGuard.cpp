@@ -25,6 +25,7 @@
 namespace {
     std::atomic<std::thread::id> gMainThread{};
     thread_local LoadedPlugin *gCurrent = nullptr;
+    thread_local const PluginApiGuard::EventScope *gEventScope = nullptr;
 
     // never freed, like the actor and level sets: a static may hold an event or a plugin past them
     LiveSet<PluginEvent> &events() {
@@ -150,6 +151,57 @@ namespace PluginApiGuard {
         gCurrent = mPrevious;
     }
 
+    EventScope::EventScope(PluginEvent &event, bool monitor)
+            : mEvent(event), mPrevious(gEventScope), mMonitor(monitor), mPreviousMonitor(event.mMonitor) {
+        gEventScope = this;
+        mEvent.mMonitor = monitor;
+    }
+
+    EventScope::~EventScope() {
+        mEvent.mMonitor = mPreviousMonitor;
+        gEventScope = mPrevious;
+    }
+
+    ItemStack *writableItem(FalconItem *item) {
+        ItemStack *value = PluginApiHelpers::item(item);
+        if (value == nullptr || gEventScope == nullptr)
+            return value;
+        if (gEventScope->mMonitor && !ownedItems().contains(value))
+            return nullptr;
+
+        // a nested handler can still hold an alias of a payload already active when the monitor ran
+        bool observed = false;
+        for (const EventScope *scope = gEventScope; scope != nullptr; scope = scope->mPrevious) {
+            observed = observed || scope->mMonitor;
+            // Direct setters on borrowed handles must obey the same rules as eventSetResult.
+            if (scope->mEvent.mResultReadOnly && scope->mEvent.mResult == value)
+                return nullptr;
+            if ((scope->mEvent.mType == FALCON_EVENT_CRAFT_ITEM || scope->mEvent.mType == FALCON_EVENT_BLOCK_BREAK_AFTER)
+                && scope->mEvent.lends(value))
+                return nullptr;
+            if (observed && scope->mEvent.lends(value))
+                return nullptr;
+        }
+        return value;
+    }
+
+    bool canReplaceDrops(const PluginEvent &event) {
+        if (event.mMonitor || (gEventScope != nullptr && gEventScope->mMonitor))
+            return false;
+
+        bool observed = false;
+        for (const EventScope *scope = gEventScope; scope != nullptr; scope = scope->mPrevious) {
+            observed = observed || scope->mMonitor;
+            if (!observed)
+                continue;
+            const PluginEvent &protectedEvent = scope->mEvent;
+            if (event.mDrops == protectedEvent.mDrops || event.lendsDrop(protectedEvent.mItem)
+                || event.lendsDrop(protectedEvent.mResult))
+                return false;
+        }
+        return true;
+    }
+
     SenderScope::SenderScope(const CommandOrigin &sender) : mSender(sender) {
         senders().add(&mSender);
     }
@@ -228,11 +280,11 @@ bool PluginEvent::exists(const PluginEvent *event) {
 }
 
 bool PluginEvent::lends(const ItemStack *item) const {
-    if (item == nullptr)
-        return false;
-    if (item == mItem || item == mResult)
-        return true;
-    if (mDrops == nullptr || mDrops->empty())
+    return item != nullptr && (item == mItem || item == mResult || lendsDrop(item));
+}
+
+bool PluginEvent::lendsDrop(const ItemStack *item) const {
+    if (item == nullptr || mDrops == nullptr || mDrops->empty())
         return false;
     const std::less_equal<const ItemStack *> notAfter;
     return notAfter(mDrops->data(), item) && notAfter(item, mDrops->data() + mDrops->size() - 1);

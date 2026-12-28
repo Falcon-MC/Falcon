@@ -6,7 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -34,13 +36,11 @@ public:
         Count
     };
 
-    // live as long as the plugin: dispatch iterates a snapshot, an unsubscribed binding may still be reached
     struct Binding {
         WasmPlugin *mPlugin = nullptr;
         uint64_t mId = 0;
         uint64_t mToken = 0;
         uint64_t mPeriod = 0;
-        bool mActive = true;
         bool mHasFirst = false;
         bool mHasSecond = false;
         uint32_t mFirst = 0;
@@ -114,7 +114,10 @@ public:
 
     uint8_t *memoryData(size_t &size);
 
-    void runEvent(Binding &binding, FalconEvent *event);
+    uint64_t subscribeEvent(FalconEventType type, FalconEventPriority priority, bool ignoreCancelled,
+                            const std::string *name = nullptr);
+
+    void unsubscribeEvent(uint64_t id);
 
     bool runCommand(uint32_t handler, FalconCommandSender *sender, const char *const *arguments, uint32_t count);
 
@@ -129,8 +132,6 @@ public:
     }
 
     Binding &addBinding();
-
-    Binding *findSubscription(uint64_t id);
 
     bool hasBindingRoom() const {
         return mBindings.size() < MAX_BINDINGS;
@@ -176,6 +177,8 @@ private:
     };
 
     void _fault(const std::string &reason);
+
+    void _runEvent(uint64_t id, FalconEvent *event);
 
     // a trapped instance is never called again: its listeners, tasks and services stop costing the server
     void _releaseRegistrations();
@@ -240,7 +243,6 @@ private:
     std::vector<uint32_t> mFreeLevels;
     std::vector<ItemSlot> mItems;
     std::vector<uint32_t> mFreeItems;
-    // bindings outlive unsubscribe: caps keep a looping plugin from growing host memory
     static constexpr size_t MAX_BINDINGS = 65536;
     static constexpr size_t MAX_TASKS = 65536;
     static constexpr size_t MAX_CONTAINERS = 4096;
@@ -334,7 +336,11 @@ public:
 
     bool returnString(size_t index, const char *text);
 
+    bool returnString(size_t index, std::string_view text);
+
     bool returnOptionalString(size_t index, const char *text);
+
+    bool returnOptionalString(size_t index, std::optional<std::string_view> text);
 
     bool returnOptionalU64(size_t index, bool present, uint64_t value);
 

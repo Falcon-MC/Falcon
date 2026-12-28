@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPaths.h"
@@ -52,6 +53,17 @@ namespace {
         inventory.setItem(9, owner.createItemStack("minecraft:arrow", 2));
         inventory.setSelectedSlot(0);
 
+        int completions = 0;
+        int uses = 0;
+        auto &events = owner.getEventBus().after();
+        const auto completed = events.mItemCompleteUse.subscribe([&](ItemCompleteUseAfterEvent &event) {
+            require(event.mItemIdentifier == "minecraft:crossbow" && event.mUseDuration == 25
+                            && chargedItemOf(inventory.getItemInHand()) != nullptr && inventory.getItem(9).mCount == 1,
+                    "the completion callback preceded loading or lost the charge duration");
+            ++completions;
+        });
+        const auto used = events.mItemUse.subscribe([&](ItemUseAfterEvent &) { ++uses; });
+
         owner._useHeldItem(player);
         require(player.getFlags().get(ActorFlag::UsingItem), "the crossbow did not start loading");
         ServerTickProbe::advance(owner, 25);
@@ -63,6 +75,9 @@ namespace {
         require(!arrow.isAir() && arrow.mCount == 1, "the loaded arrow is not saved as a one arrow stack");
         require(!player.getFlags().get(ActorFlag::UsingItem), "the use outlived the charge");
         require(inventory.getItem(9).mCount == 1, "loading did not take one arrow");
+        require(completions == 1 && uses == 1, "the charge did not complete exactly once");
+        owner._useHeldItem(player);
+        require(owner.getActors().empty() && uses == 1, "a click during the fire delay reported an extra use");
 
         ServerTickProbe::advance(owner, 6);
         owner._useHeldItem(player);
@@ -75,6 +90,9 @@ namespace {
         owner._tickItemUse(player);
         require(chargedItemOf(inventory.getItemInHand()) == nullptr, "the crossbow reloaded without a new charge");
         require(inventory.getItem(9).mCount == 1, "an arrow was taken without a new charge");
+        require(completions == 1 && uses == 2, "firing did not report exactly one use");
+        events.mItemCompleteUse.unsubscribe(completed);
+        events.mItemUse.unsubscribe(used);
     }
 }
 

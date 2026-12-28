@@ -117,17 +117,35 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
     World *world = mWorlds.find(id);
     if (world == nullptr || world->getName() != name)
         return;
-    for (auto &entry: mPlayers) {
-        if (entry.second.getWorldId() == id) {
-            LOG_WARN(LogAreaID::Server, "Kept world %s loaded: a player entered it before it unloaded", name.c_str());
-            return;
-        }
+    const auto occupied = [&] {
+        return std::any_of(mPlayers.begin(), mPlayers.end(),
+                           [id](const auto &entry) { return entry.second.getWorldId() == id; });
+    };
+    if (occupied()) {
+        LOG_WARN(LogAreaID::Server, "Kept world %s loaded: a player entered it before it unloaded", name.c_str());
+        return;
+    }
+
+    const std::vector<Level *> levels = world->getLevels();
+    const bool checkpoint = std::any_of(levels.begin(), levels.end(), [&](const Level *level) {
+        return _unloadNeedsCheckpoint(*level, world->getActorLoadedChunks(level->getDimensionType()));
+    });
+    if (checkpoint) {
+        saveCheckpoint({}, false);
+        getSaveJournal().finishWorlds();
+    } else {
+        _notifyWorldSave(world);
+    }
+    if (mWorlds.find(id) != world)
+        return;
+    if (occupied()) {
+        LOG_WARN(LogAreaID::Server, "Kept world %s loaded: a player entered it during its save", name.c_str());
+        return;
     }
 
     for (Level *level: world->getLevels()) {
         PistonSystem::finishMoves(*this, *level);
         std::unordered_set<int64_t> &loadedChunks = world->getActorLoadedChunks(level->getDimensionType());
-        _checkpointBeforeUnload(*level, loadedChunks);
         for (auto column = loadedChunks.begin(); column != loadedChunks.end();) {
             const int32_t chunkX = (int32_t) (*column >> 32);
             const int32_t chunkZ = (int32_t) (*column & 0xffffffff);
@@ -148,14 +166,9 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
         if (entry.second->getWorldId() == world->getId())
             stranded.push_back(entry.first);
     }
-    for (const int64_t uniqueId: stranded) {
-        auto it = mActors.find(uniqueId);
-        if (it == mActors.end())
-            continue;
-
-        broadcastActorRemove(*it->second);
-        _unregisterActor(uniqueId);
-    }
+    // removal callbacks can create actors in a level whose registry is about to be destroyed
+    for (const int64_t uniqueId: stranded)
+        _unregisterActor(uniqueId, ActorRemoval::WorldClosing);
 
     mItemEntities.erase(std::remove_if(mItemEntities.begin(), mItemEntities.end(),
                                        [world](const std::unique_ptr<ItemActor> &item) {

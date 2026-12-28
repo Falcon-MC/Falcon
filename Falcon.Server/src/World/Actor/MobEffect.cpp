@@ -371,6 +371,10 @@ namespace {
 }
 
 bool MobEffectManager::add(const MobEffectInstance &input) {
+    return add(input, mActor.getEventBus());
+}
+
+bool MobEffectManager::add(const MobEffectInstance &input, EventBus *outcomes) {
     if (input.mId == MobEffectId::Freezing && FreezingMobEffect::isImmune(mActor))
         return false;
     if (!mActor.canBeAffected(input.mId))
@@ -412,6 +416,15 @@ bool MobEffectManager::add(const MobEffectInstance &input) {
     }
     if (sAddListener)
         sAddListener(mActor, instance);
+    if (outcomes != nullptr && mActor.isPlayer()) {
+        auto &added = outcomes->after().mEffectAdd;
+        if (added.hasSubscribers()) {
+            EffectAddAfterEvent event(static_cast<ServerPlayer &>(mActor), (int32_t) instance.mId,
+                                      instance.mAmplifier, instance.mDuration, instance.mInfinite,
+                                      instance.mParticles, instance.mAmbient);
+            added.emit(event);
+        }
+    }
     return true;
 }
 

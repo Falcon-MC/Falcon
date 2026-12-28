@@ -4,9 +4,14 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/PluginTransactions.h"
 
+#include "Core/Json/Json.h"
+
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace PluginApiHelpers;
 
@@ -64,36 +69,52 @@ namespace {
         return hold(*response);
     }
 
-    uint64_t subscribeCustomEvent(FalconPlugin *handle, const char *name, FalconEventPriority priority,
-                                  int ignoreCancelled, FalconEventHandler handler, void *userData) {
+    uint64_t subscribeCustomEventWithName(FalconPlugin *handle, std::string_view name, FalconEventPriority priority,
+                                          int ignoreCancelled, FalconEventHandler handler, void *userData) {
         LoadedPlugin *source = plugin(handle);
-        if (source == nullptr || name == nullptr)
+        if (source == nullptr)
             return 0;
 
-        return PluginManager::getInstance().subscribeCustom(*source, name, priority, ignoreCancelled != 0, handler,
-                                                            userData);
+        return PluginManager::getInstance().subscribeCustom(*source, std::string(name), priority, ignoreCancelled != 0,
+                                                            handler, userData);
+    }
+
+    uint64_t subscribeCustomEvent(FalconPlugin *handle, const char *name, FalconEventPriority priority,
+                                  int ignoreCancelled, FalconEventHandler handler, void *userData) {
+        return name == nullptr ? 0 : subscribeCustomEventWithName(handle, name, priority, ignoreCancelled, handler,
+                                                                  userData);
+    }
+
+    std::optional<PluginServerApi::CustomEventResult> dispatchCustomEvent(FalconPlugin *handle, std::string_view name,
+                                                                         std::string_view data, bool cancellable) {
+        LoadedPlugin *source = plugin(handle);
+        if (source == nullptr)
+            return std::nullopt;
+
+        PluginEvent customEvent;
+        customEvent.mType = FALCON_EVENT_CUSTOM;
+        customEvent.mCancellable = cancellable;
+        customEvent.mCause = source->mDescription.mName;
+        customEvent.mCustomName = name;
+        customEvent.mCustomData = data;
+        PluginManager::getInstance().dispatch(customEvent);
+
+        return PluginServerApi::CustomEventResult{std::move(customEvent.mCustomData), customEvent.mCancelled};
     }
 
     const char *fireCustomEvent(FalconPlugin *handle, const char *name, const char *data, int cancellable,
                                 int *cancelled) {
         if (cancelled != nullptr)
             *cancelled = 0;
-
-        LoadedPlugin *source = plugin(handle);
-        if (source == nullptr || name == nullptr)
+        if (name == nullptr)
             return nullptr;
 
-        PluginEvent customEvent;
-        customEvent.mType = FALCON_EVENT_CUSTOM;
-        customEvent.mCancellable = cancellable != 0;
-        customEvent.mCause = source->mDescription.mName;
-        customEvent.mCustomName = name;
-        customEvent.mCustomData = data == nullptr ? "" : data;
-        PluginManager::getInstance().dispatch(customEvent);
-
+        auto result = dispatchCustomEvent(handle, name, data == nullptr ? "" : data, cancellable != 0);
+        if (!result)
+            return nullptr;
         if (cancelled != nullptr)
-            *cancelled = customEvent.mCancelled ? 1 : 0;
-        return hold(customEvent.mCustomData);
+            *cancelled = result->mCancelled ? 1 : 0;
+        return hold(std::move(result->mData));
     }
 
     const char *eventName(FalconEvent *target) {
@@ -104,13 +125,57 @@ namespace {
         return hold(event(target)->mCustomData);
     }
 
-    void eventSetData(FalconEvent *target, const char *data) {
+    void assignEventData(FalconEvent *target, std::string_view data) {
         PluginEvent *source = event(target);
         if (source->mMonitor || source->mDataReadOnly)
             return;
 
-        source->mCustomData = data == nullptr ? "" : data;
+        if (source->mType == FALCON_EVENT_PLAYER_CHANGE_SKIN) {
+            // readers always see [current, proposed], including after a replacement
+            const auto pair = json::parse(source->mCustomData);
+            const auto proposed = json::parse(std::string(data));
+            if (pair && pair->isArray() && pair->mArray.size() == 2 && proposed && proposed->isArray()) {
+                const auto &skin = proposed->mArray.size() == 2 ? *proposed->mArray[1] : *proposed;
+                source->mCustomData = "[" + json::stringify(*pair->mArray[0]) + "," + json::stringify(skin) + "]";
+                return;
+            }
+        }
+        source->mCustomData = data;
+        if (source->mType == FALCON_EVENT_ENTITY_PRE_EXPLODE) {
+            const auto options = json::parse(source->mCustomData);
+            if (!options || !options->isObject())
+                return;
+            if (const auto *blocks = options->get("breakBlocks"))
+                source->mState = blocks->boolean(source->mState);
+            if (const auto *fire = options->get("fireChance")) {
+                const double chance = fire->number(source->mPreviousAmount);
+                if (std::isfinite(chance))
+                    source->mPreviousAmount = std::clamp(chance, 0.0, 1.0);
+            }
+        }
     }
+
+    void eventSetData(FalconEvent *target, const char *data) {
+        assignEventData(target, data == nullptr ? "" : data);
+    }
+}
+
+uint64_t PluginServerApi::subscribeCustomEventText(FalconPlugin *plugin, std::string_view name,
+                                                  FalconEventPriority priority, int ignoreCancelled,
+                                                  FalconEventHandler handler, void *userData) {
+    static const auto subscribe = FALCON_API_GUARD(subscribeCustomEventWithName);
+    return subscribe(plugin, name, priority, ignoreCancelled, handler, userData);
+}
+
+std::optional<PluginServerApi::CustomEventResult> PluginServerApi::fireCustomEventText(
+        FalconPlugin *plugin, std::string_view name, std::string_view data, bool cancellable) {
+    static const auto dispatch = FALCON_API_GUARD(dispatchCustomEvent);
+    return dispatch(plugin, name, data, cancellable);
+}
+
+void PluginServerApi::setEventDataText(FalconEvent *event, std::string_view data) {
+    static const auto setData = FALCON_API_GUARD(assignEventData);
+    setData(event, data);
 }
 
 void PluginServerApi::fillServices(FalconServerApi &api) {

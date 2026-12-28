@@ -1,11 +1,21 @@
+#include "Falcon/Plugin/PluginManager.h"
+#include "Falcon/Plugin/PluginServerApi.h"
+#include "Network/Handler/InventoryHandler.h"
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/ItemStackRequestPacket.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/AnvilRepair.h"
+#include "World/Level/Block/AnvilBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Level.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
 
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -220,6 +230,131 @@ namespace {
                 "an unlisted material does nothing");
     }
 
+    void paymentEvent() {
+        using Action = ItemStackRequestActionType;
+        using Slot = ContainerSlotType;
+        ServerNetworkHandler owner("Anvil events", "", 1);
+        Level &level = owner.getLevel();
+        level.insertChunk(LevelChunk(0, 0));
+        const Vector3i position(2, 100, 2);
+        const auto *anvil = VanillaBlocks::getAs<AnvilBlock>("minecraft:anvil");
+        require(anvil != nullptr, "the anvil block was not registered");
+        const BlockState state = anvil->toBlockState();
+        level.setBlock(position, state, false);
+
+        const NetworkIdentifier id("anvil-event", 4001);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4001).first->second;
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(2.5f, 100.0f, 3.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        auto &manager = player.getInventoryManager();
+        manager.attach(&player, &owner);
+        require(anvil->onInteract(owner, player, position, state) && manager.isAnvilOpen(),
+                "the anvil did not open");
+
+        const auto slot = [](Slot type, int index) {
+            ItemStackRequestSlotData result;
+            result.mContainer = type;
+            result.mContainerName.mContainer = type;
+            result.mSlot = index;
+            return result;
+        };
+        ItemStackRequestAction craft;
+        craft.mType = Action::CraftRecipeOptional;
+        craft.mFilteredStringIndex = -1;
+        ItemStackRequestAction input;
+        input.mType = Action::Consume;
+        input.mSource = slot(Slot::AnvilInput, 1);
+        input.mCount = 1;
+        ItemStackRequestAction material = input;
+        material.mSource = slot(Slot::AnvilMaterial, 2);
+        material.mCount = 2;
+        ItemStackRequestAction take;
+        take.mType = Action::Take;
+        take.mSource = slot(Slot::CreatedOutput, 50);
+        take.mDestination = slot(Slot::Inventory, 0);
+        take.mCount = 1;
+        ItemStackRequestPacket packet;
+        packet.mRequests.emplace_back();
+        packet.mRequests.front().mRequestId = -1;
+        packet.mRequests.front().mActions = {craft, input, material, take};
+
+        auto &inventory = player.getInventory();
+        ItemStack sword = owner.createItemStack("minecraft:diamond_sword", 1);
+        sword.mDamage = 1000;
+        const ItemStack diamonds = owner.createItemStack("minecraft:diamond", 2);
+        const auto reset = [&](int32_t xp) {
+            level.setBlock(position, state, false);
+            if (!manager.isAnvilOpen())
+                require(anvil->onInteract(owner, player, position, state) && manager.isAnvilOpen(),
+                        "the anvil did not reopen");
+            inventory.setAnvilItem(0, sword);
+            inventory.setAnvilItem(1, diamonds);
+            inventory.setItem(0, ItemStack::air());
+            player.getExperience().setXpLevel(xp);
+        };
+
+        struct Payment {
+            ServerPlayer &mPlayer;
+            double mCost = 0;
+            double mOriginalCost = -1;
+            int mCalls = 0;
+            int mXpAtCallback = -1;
+            bool mInputsPresent = false;
+        } payment{player};
+        LoadedPlugin listener;
+        listener.mDescription.mName = "Anvil fixture";
+        listener.mEnabled = true;
+        const FalconServerApi &api = PluginServerApi::get();
+        const auto subscription = api.subscribe(
+                PluginManager::toHandle(listener), FALCON_EVENT_ANVIL_USE, FALCON_PRIORITY_NORMAL, 0,
+                [](FalconEvent *event, void *data) {
+                    auto &payment = *static_cast<Payment *>(data);
+                    const FalconServerApi &api = PluginServerApi::get();
+                    ++payment.mCalls;
+                    payment.mOriginalCost = api.eventAmount(event);
+                    payment.mXpAtCallback = payment.mPlayer.getExperience().getXpLevel();
+                    const auto &inventory = payment.mPlayer.getInventory();
+                    payment.mInputsPresent = inventory.getAnvilItem(0).mCount == 1
+                                             && inventory.getAnvilItem(1).mCount == 2 && inventory.getItem(0).isAir();
+                    api.eventSetAmount(event, payment.mCost);
+                }, &payment);
+        require(subscription != 0, "could not subscribe to the anvil event");
+
+        reset(8);
+        ItemStackRequestPacket incomplete;
+        incomplete.mRequests = packet.mRequests;
+        incomplete.mRequests.front().mActions.pop_back();
+        InventoryHandler::handleItemStackRequest(owner, id, player, incomplete);
+        require(payment.mCalls == 0, "an incomplete repair fired the anvil event");
+
+        for (double invalidCost: {-1.0, 1.5, 9.0, 2147483648.0, std::numeric_limits<double>::infinity()}) {
+            payment.mCost = invalidCost;
+            InventoryHandler::handleItemStackRequest(owner, id, player, packet);
+            require(player.getExperience().getXpLevel() == 8 && inventory.getAnvilItem(0).mDamage == 1000
+                            && inventory.getAnvilItem(1).mCount == 2 && inventory.getItem(0).isAir()
+                            && level.getBlockState(position.x, position.y, position.z).mName == state.mName,
+                    "an invalid plugin cost committed a repair or changed the anvil");
+        }
+        require(payment.mCalls == 5 && payment.mOriginalCost == 2 && payment.mInputsPresent && payment.mXpAtCallback == 8,
+                "the anvil event was not emitted with the original cost before the transaction");
+
+        payment.mCost = 5;
+        InventoryHandler::handleItemStackRequest(owner, id, player, packet);
+        require(payment.mCalls == 6 && player.getExperience().getXpLevel() == 3 && inventory.getItem(0).mCount == 1
+                        && inventory.getAnvilItem(0).isAir() && inventory.getAnvilItem(1).isAir(),
+                "the anvil did not charge the raised cost and commit its result together");
+
+        reset(0);
+        payment.mCost = 0;
+        InventoryHandler::handleItemStackRequest(owner, id, player, packet);
+        require(payment.mCalls == 7 && payment.mOriginalCost == 2 && payment.mXpAtCallback == 0
+                        && player.getExperience().getXpLevel() == 0 && inventory.getItem(0).mCount == 1
+                        && inventory.getAnvilItem(0).isAir() && inventory.getAnvilItem(1).isAir(),
+                "a waiver did not let the player take the repaired item without paying levels");
+        api.unsubscribe(subscription);
+    }
+
     void enchantValues() {
         const std::vector<EnchantmentInstance> list = {{EnchantmentIds::SHARPNESS, 5},
                                                        {EnchantmentIds::UNBREAKING, 3},
@@ -239,6 +374,7 @@ int main() {
         penalties();
         enchantValues();
         customRepair();
+        paymentEvent();
         std::cout << "anvil repair, merge and rename checks passed\n";
         return 0;
     } catch (const std::exception &error) {

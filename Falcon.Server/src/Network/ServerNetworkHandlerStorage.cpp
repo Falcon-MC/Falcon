@@ -191,9 +191,10 @@ void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag
             continue;
 
         if (identifier == ItemActor::IDENTIFIER) {
-            // only long runs repay the index, and a send hook can change the list between items
+            // callbacks can change the list between restores
             constexpr size_t indexAfter = 32;
-            if (!mNetworkHandler || mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter())
+            if (!mNetworkHandler || mNetworkHandler->hasSendHook() || mNetworkHandler->hasOutboundFilter()
+                || mScriptEngine.hasSubscribers("after.entitySpawn") || mScriptEngine.hasSubscribers("after.entityLoad"))
                 consecutiveItems = 0;
             else if (++consecutiveItems == indexAfter) {
                 itemIds.clear();
@@ -315,26 +316,8 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
     if (entities.size() != actorCount)
         ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
     level.getBlockActors().unloadChunk(chunkX, chunkZ);
-    for (const int64_t uniqueId: culled) {
-        auto it = mActors.find(uniqueId);
-        if (it == mActors.end())
-            continue;
-
-        mScriptEngine.onEntityRemove(*it->second);
-        it = mActors.find(uniqueId);
-        if (it == mActors.end())
-            continue;
-        if (mEventBus.before().mActorRemove.hasSubscribers()) {
-            ActorRemoveBeforeEvent event(*it->second);
-            mEventBus.before().mActorRemove.emit(event);
-            it = mActors.find(uniqueId);
-            if (it == mActors.end())
-                continue;
-        }
-
-        broadcastActorRemove(*it->second);
+    for (const int64_t uniqueId: culled)
         _unregisterActor(uniqueId);
-    }
     return true;
 }
 
@@ -461,8 +444,47 @@ SaveJournal &ServerNetworkHandler::getSaveJournal() {
     return mState->mSaveJournal;
 }
 
+void ServerNetworkHandler::_notifyWorldSave(World *only) {
+    if (mState->mSavingCheckpoint || mState->mNotifyingWorldSave)
+        throw std::runtime_error("A save is already being collected");
+
+    EventSignal<WorldSaveAfterEvent> &signal = mEventBus.after().mWorldSave;
+    if (!signal.hasSubscribers())
+        return;
+
+    mState->mNotifyingWorldSave = true;
+    struct Reset {
+        bool &mNotifying;
+        ~Reset() { mNotifying = false; }
+    } reset{mState->mNotifyingWorldSave};
+
+    const auto notify = [&](World &world) {
+        if (world.getOverworld().isStorageOpen()) {
+            WorldSaveAfterEvent event(world);
+            signal.emit(event);
+        }
+    };
+    if (only != nullptr) {
+        notify(*only);
+        return;
+    }
+
+    std::vector<uint32_t> worlds;
+    for (const World *world: mWorlds.getWorlds())
+        worlds.push_back(world->getId());
+    for (const uint32_t id: worlds) {
+        if (World *world = mWorlds.find(id))
+            notify(*world);
+    }
+}
+
 void ServerNetworkHandler::saveCheckpoint(SaveTransaction transaction, bool wait) {
-    if (mState->mSavingCheckpoint)
+    _notifyWorldSave();
+    _saveCheckpoint(std::move(transaction), wait);
+}
+
+void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wait) {
+    if (mState->mSavingCheckpoint || mState->mNotifyingWorldSave)
         throw std::runtime_error("A save is already being collected");
     mState->mSavingCheckpoint = true;
     struct Reset {
@@ -563,15 +585,7 @@ void ServerNetworkHandler::autoSave(bool wait) {
     if (!getLevel().isStorageOpen())
         return;
 
-    // before anything is written: a plugin can store its own state in the same save
-    EventSignal<WorldSaveAfterEvent> &worldSave = mEventBus.after().mWorldSave;
-    if (worldSave.hasSubscribers()) {
-        for (World *world: mWorlds.getWorlds()) {
-            WorldSaveAfterEvent event(*world);
-            worldSave.emit(event);
-        }
-    }
-
+    _notifyWorldSave();
     const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     std::vector<std::pair<Level *, uint64_t>> failures;
     if (wait) {
@@ -579,7 +593,7 @@ void ServerNetworkHandler::autoSave(bool wait) {
             failures.emplace_back(level, level->getSaveFailureCount());
     }
 
-    saveCheckpoint({}, wait);
+    _saveCheckpoint({}, wait);
     saveScoreboard(wait);
     mScriptEngine.saveWorldClocks();
 

@@ -819,8 +819,7 @@ LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {
     _refreshChunkShapes(chunkX, chunkZ);
     if (mOwner != nullptr)
         RedstoneSystem::onChunkLoaded(*mOwner, *this, inserted);
-    if (generated && inserted.isPopulated())
-        emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, chunkX, chunkZ, true);
+    _notifyChunkLoad(chunkX, chunkZ, generated, generated && inserted.isPopulated(), ChunkLoadPath::Synchronous);
     return inserted;
 }
 
@@ -837,8 +836,7 @@ LevelChunk &Level::generateTerrainChunk(int32_t chunkX, int32_t chunkZ) {
 
     LevelChunk &inserted = mChunks.emplace(key, std::move(chunk)).first->second;
     _trackActiveChunk(key, &inserted);
-    if (inserted.isPopulated())
-        emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, chunkX, chunkZ, true);
+    _notifyChunkLoad(chunkX, chunkZ, true, inserted.isPopulated(), ChunkLoadPath::Synchronous);
     return inserted;
 }
 
@@ -846,15 +844,46 @@ LevelChunk &Level::insertChunk(LevelChunk chunk) {
     const int64_t key = _packChunk(chunk.getX(), chunk.getZ());
     chunk.setDimension(mDimension);
     auto result = mChunks.emplace(key, std::move(chunk));
+    LevelChunk &inserted = result.first->second;
     if (result.second) {
-        LevelChunk &inserted = result.first->second;
         _trackActiveChunk(key, &inserted);
         _loadPendingTicks(inserted);
         _refreshChunkShapes(inserted.getX(), inserted.getZ());
         if (mOwner != nullptr)
             RedstoneSystem::onChunkLoaded(*mOwner, *this, inserted);
+        _notifyChunkLoad(inserted.getX(), inserted.getZ(), false, false, ChunkLoadPath::Synchronous);
     }
-    return result.first->second;
+    return inserted;
+}
+
+void Level::_notifyChunkLoad(int32_t x, int32_t z, bool generated, bool populated, ChunkLoadPath path) {
+    if (mOwner == nullptr)
+        return;
+
+    const LevelAfterSignals &signals = mOwner->getEventBus().after();
+    if (!signals.mChunkLoad.hasSubscribers() && !(populated && signals.mChunkPopulate.hasSubscribers()))
+        return;
+
+    ChunkLoadNotification notification{mChunkLoadNotification, _packChunk(x, z), path};
+    mChunkLoadNotification = &notification;
+    struct Release {
+        ChunkLoadNotification *&mCurrent;
+        ChunkLoadNotification *mPrevious;
+        ~Release() { mCurrent = mPrevious; }
+    } release{mChunkLoadNotification, notification.mPrevious};
+
+    emitChunkEvent(*this, &LevelAfterSignals::mChunkLoad, x, z, generated);
+    if (populated && !notification.mRemoved && isChunkPopulated(x, z))
+        emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, x, z, true);
+}
+
+bool Level::_isNotifyingSynchronousChunk(int64_t key) const {
+    // a synchronous caller still needs the resident reference when the callbacks return
+    for (const ChunkLoadNotification *notice = mChunkLoadNotification; notice != nullptr; notice = notice->mPrevious) {
+        if (notice->mKey == key && notice->mPath == ChunkLoadPath::Synchronous)
+            return true;
+    }
+    return false;
 }
 
 void Level::_refreshChunkShapes(int32_t chunkX, int32_t chunkZ) {
@@ -915,7 +944,7 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
     const int64_t key = _packChunk(chunkX, chunkZ);
 
     auto it = mChunks.find(key);
-    if (it == mChunks.end()) {
+    if (it == mChunks.end() || _isNotifyingSynchronousChunk(key)) {
         LevelChunk empty(chunkX, chunkZ);
         empty.setDimension(mDimension);
         return empty;
@@ -932,6 +961,9 @@ LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {
 
 void Level::dropChunk(int32_t chunkX, int32_t chunkZ) {
     const int64_t key = _packChunk(chunkX, chunkZ);
+    if (_isNotifyingSynchronousChunk(key))
+        return;
+
     _trackActiveChunk(key, nullptr);
     mChunks.erase(key);
     if (mTerrainCache != nullptr && mOwner == nullptr) {
@@ -1544,8 +1576,8 @@ size_t Level::processChunkUnloads() {
             continue;
         }
 
-        // a load or populate in flight would insert it again after the free: wait for the drain
-        if (mPendingChunks.find(key) != mPendingChunks.end()) {
+        // keep the column while generation or a synchronous load notification still uses it
+        if (mPendingChunks.find(key) != mPendingChunks.end() || _isNotifyingSynchronousChunk(key)) {
             ++it;
             continue;
         }
@@ -1784,6 +1816,12 @@ bool Level::isColumnActive(int32_t chunkX, int32_t chunkZ) const {
 }
 
 void Level::_trackActiveChunk(int64_t column, const LevelChunk *chunk) {
+    if (chunk == nullptr) {
+        for (ChunkLoadNotification *notice = mChunkLoadNotification; notice != nullptr; notice = notice->mPrevious) {
+            if (notice->mKey == column)
+                notice->mRemoved = true;
+        }
+    }
     if (mActiveColumnOrder.empty())
         return;
 
@@ -1972,7 +2010,9 @@ size_t Level::drainCompletedChunks() {
         if (added >= MAX_CHUNK_INSERTS_PER_TICK && std::chrono::steady_clock::now() >= extraInsertDeadline)
             break;
 
-        ChunkLoadResult &result = mCompletedChunks.front();
+        // a callback can drain the worker again: consume this result before publishing it
+        ChunkLoadResult result = std::move(mCompletedChunks.front());
+        mCompletedChunks.pop_front();
         const int64_t key = _packChunk(result.mX, result.mZ);
         mPendingChunks.erase(key);
         mPregenKeys.erase(key);
@@ -1981,13 +2021,13 @@ size_t Level::drainCompletedChunks() {
         const bool canInsert = resident == mChunks.end();
         const bool canReplace = !canInsert && result.mReplacesResident && !resident->second.isPopulated();
 
-        if (result.mChunk != nullptr && (canInsert || canReplace)) {
-            const bool populated = result.mChunk->isPopulated() && (canReplace || result.mGenerated);
+        const bool installed = result.mChunk != nullptr && (canInsert || canReplace);
+        const bool populated = installed && result.mChunk->isPopulated() && (canReplace || result.mGenerated);
+        if (installed) {
             if (canInsert) {
                 LevelChunk &inserted = mChunks.emplace(key, std::move(*result.mChunk)).first->second;
                 _trackActiveChunk(key, &inserted);
                 _loadPendingTicks(inserted);
-                emitChunkEvent(*this, &LevelAfterSignals::mChunkLoad, result.mX, result.mZ, result.mGenerated);
             } else {
                 resident->second = std::move(*result.mChunk);
                 _loadPendingTicks(resident->second);
@@ -1998,21 +2038,21 @@ size_t Level::drainCompletedChunks() {
 
             _refreshChunkShapes(result.mX, result.mZ);
             if (mOwner != nullptr) {
-                // A chunk load listener can remove the column before circuit registration.
                 if (const LevelChunk *chunk = peekChunkPtr(result.mX, result.mZ))
                     RedstoneSystem::onChunkLoaded(*mOwner, *this, *chunk);
             }
             _queueCompletedSaves(result.mX, result.mZ);
             _storeGeneratedContent(result);
-            if (populated)
-                emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, result.mX, result.mZ, true);
         } else {
             // overtaken by a synchronous getChunk(), or discarded at shutdown: keep the spilled blocks it carried
             _restoreSpilledChanges(key, std::move(result.mSpilledChanges));
         }
 
         _replayPendingChanges(key);
-        mCompletedChunks.pop_front();
+        if (installed && canInsert && isChunkResident(result.mX, result.mZ))
+            _notifyChunkLoad(result.mX, result.mZ, result.mGenerated, populated, ChunkLoadPath::Asynchronous);
+        else if (populated && isChunkPopulated(result.mX, result.mZ))
+            emitChunkEvent(*this, &LevelAfterSignals::mChunkPopulate, result.mX, result.mZ, true);
     }
 
     return added;

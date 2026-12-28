@@ -316,6 +316,8 @@ public:
 
     void clearEnchantOptions();
 
+    void syncRepairInputs();
+
     // kept until the player enchants: taking the item out and back offers the same options
     int32_t getEnchantSeed() const {
         return mEnchantSeed;
@@ -349,18 +351,33 @@ public:
     // the player left: every open window closes now, no ContainerClose will come
     void closeAllWindows();
 
-    void dispatchPluginClose();
-
     int getCurrentWindowId() const {
         return mWindowId != CONTAINER_ID_NONE ? mWindowId : mLastInventoryNetworkId;
     }
 
 private:
+    struct BlockWindow {
+        Level *mLevel;
+        Vector3i mPosition;
+    };
+
+    struct BlockScreen {
+        BlockWindow mBlock;
+        int mWindowId;
+        ContainerType mType;
+    };
+
     void _finishVirtualContainer(VirtualContainerCloseReason reason);
 
     int _getNewWindowId();
 
     bool _allowPluginOpen(const Vector3i &position);
+
+    int _beginBlockWindow(WindowKind kind, ContainerType type, const Vector3i &position);
+
+    std::optional<BlockWindow> _closeCurrentWindow(bool serverInitiated);
+
+    void _notifyBlockWindowClosed(const BlockWindow &window);
 
     // one window at a time, and none while the client still has to confirm a close
     bool _hasOpenWindow() const;
@@ -449,8 +466,11 @@ private:
     bool mHasPendingCloseWindow;
     int mPendingCloseWindowId;
     bool mHasPendingOpenMainInventory;
-    bool mPluginOpen = false;
-    Vector3i mPluginOpenPosition;
+    bool mOpeningBlockWindow = false;
+    bool mClosingWindow = false;
+    bool mClosingAllWindows = false;
+    std::optional<BlockWindow> mBlockWindow;
+    std::vector<BlockScreen> mBlockScreens;
     std::shared_ptr<VirtualContainer> mVirtualContainer;
     std::function<void(VirtualContainerCloseReason)> mVirtualClosed;
     int mVirtualWindowId = CONTAINER_ID_NONE;

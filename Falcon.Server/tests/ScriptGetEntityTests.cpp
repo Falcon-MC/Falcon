@@ -1,6 +1,8 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Debug/ILogEndPoint.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
@@ -63,7 +65,16 @@ system.run(() => {
 });
 
 world.beforeEvents.entityRemove.subscribe((event) => {
-    console.warn("beforeRemove:" + event.removedEntity.typeId);
+    console.warn("beforeRemove:" + event.removedEntity.typeId + ":" + event.removedEntity.isValid);
+});
+world.afterEvents.entityRemove.subscribe((event) => {
+    console.warn("afterRemove:" + event.typeId + ":" + (world.getEntity(event.removedEntityId) === undefined));
+});
+world.afterEvents.entitySpawn.subscribe((event) => {
+    console.warn("entitySpawn:" + event.entity.typeId + ":" + event.cause + ":" + event.entity.isValid);
+});
+world.afterEvents.entityLoad.subscribe((event) => {
+    console.warn("entityLoad:" + event.entity.typeId + ":" + event.entity.isValid);
 });
 
 // a dropped item is an entity like another, and a removed entity is gone within the same callback
@@ -168,7 +179,21 @@ system.run(() => {
                                  "|2|2|false,false||0|0|InvalidEntityError|InvalidEntityError;") == 0,
                     "the queries or the removal differ: " + removal);
             ServerTickProbe::runMainThreadTasks(owner);
-            require(!waitFor("beforeRemove:minecraft:cow").empty(), "the remove event did not hand the cow out");
+            ItemActorHandler::tickItemActors(owner);
+            require(!waitFor("beforeRemove:minecraft:cow:true").empty(), "the cow was missing before removal");
+            require(!waitFor("afterRemove:minecraft:cow:true").empty(), "the cow was still loaded after removal");
+            require(!waitFor("beforeRemove:minecraft:item:true").empty(), "the item was missing before removal");
+            require(!waitFor("afterRemove:minecraft:item:true").empty(), "the item was still loaded after removal");
+            require(!waitFor("entitySpawn:minecraft:item:Spawned:true").empty(), "the fresh item did not report its spawn");
+
+            std::vector<Tag> savedItems;
+            for (const std::unique_ptr<ItemActor> &item: owner.getItemEntities())
+                savedItems.push_back(item->saveNbt());
+            require(savedItems.size() == 1, "expected the surviving stick to be saved");
+            ItemActorHandler::unloadItemsInChunk(owner, level, 0, 0);
+            owner.spawnStoredActors(level, savedItems);
+            require(!waitFor("entitySpawn:minecraft:item:Loaded:true").empty(), "the restored item did not report its spawn");
+            require(!waitFor("entityLoad:minecraft:item:true").empty(), "the restored item did not report its load");
             engine.shutdown();
         }
         BedrockLog::removeEndPoint(collect);

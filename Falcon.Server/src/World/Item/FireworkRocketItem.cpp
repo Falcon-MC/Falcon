@@ -82,27 +82,26 @@ namespace {
 FireworkRocketItem::FireworkRocketItem(const Item &base) : Item(base) {}
 
 bool FireworkRocketItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
-    (void) item;
-
     if (!player.getFlags().get(ActorFlag::Gliding) || !ElytraItem::isWearingElytra(player))
         return false;
 
     ServerActor *rocket = owner.spawnActor(owner.getLevelFor(player), FIREWORK_ACTOR, player.getPosition());
-    if (rocket != nullptr) {
-        rocket->setProjectile(true);
-        rocket->setOwnerUniqueId(player.getUniqueId());
-        rocket->getProjectileData().mFireworkData = buildFireworkData(item);
-        const int32_t lifetime = rollLifetime(rocket->getProjectileData().mFireworkData);
-        rocket->getProjectileData().mFireworkLifetime = lifetime;
-        owner.syncActorFirework(*rocket);
-        rocket->getProjectileData().mFireworkAttached = true;
+    if (rocket == nullptr)
+        return false;
 
-        // the client boosts itself from the input it clicked on, the one after the last received here, but it does
-        // not know for how long
-        const ServerPlayerMovementComponent &inputs = player.getMovementInputs();
-        player.startMovementEffect(owner, MovementEffectType::GlideBoost, lifetime,
-                                   std::max(inputs.lastReceivedTick(), inputs.lastProcessedTick()));
-    }
+    rocket->setProjectile(true);
+    rocket->setOwnerUniqueId(player.getUniqueId());
+    rocket->getProjectileData().mFireworkData = buildFireworkData(item);
+    const int32_t lifetime = rollLifetime(rocket->getProjectileData().mFireworkData);
+    rocket->getProjectileData().mFireworkLifetime = lifetime;
+    owner.syncActorFirework(*rocket);
+    rocket->getProjectileData().mFireworkAttached = true;
+
+    // the client boosts itself from the input it clicked on, the one after the last received here, but it does
+    // not know for how long
+    const ServerPlayerMovementComponent &inputs = player.getMovementInputs();
+    player.startMovementEffect(owner, MovementEffectType::GlideBoost, lifetime,
+                               std::max(inputs.lastReceivedTick(), inputs.lastProcessedTick()));
 
     owner.playLevelSound(owner.getLevelFor(player), LevelSoundEvent::LAUNCH, player.getPosition(), "minecraft:player");
     player.consumeOneHeldItem();

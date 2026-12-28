@@ -5,6 +5,7 @@
 class ServerNetworkHandler;
 class ServerPlayer;
 struct CustomItemDefinition;
+enum class ItemReleaseResult;
 
 // minecraft:shooter and minecraft:throwable on a behavior pack item, as the game runs them on use and release
 class PackShooter {
@@ -15,7 +16,6 @@ public:
     static Use use(ServerNetworkHandler &owner, ServerPlayer &player, const CustomItemDefinition &item,
                    int32_t &duration);
 
-    // false when neither component draws: the release is not the item's
-    static bool release(ServerNetworkHandler &owner, ServerPlayer &player, const CustomItemDefinition &item,
-                        int32_t elapsedTicks);
+    static ItemReleaseResult release(ServerNetworkHandler &owner, ServerPlayer &player,
+                                     const CustomItemDefinition &item, int32_t elapsedTicks);
 };

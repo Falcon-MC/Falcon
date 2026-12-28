@@ -20,11 +20,11 @@ bool SpyglassItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &playe
     return true;
 }
 
-bool SpyglassItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                               int32_t elapsedTicks) const {
+ItemReleaseResult SpyglassItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                            int32_t elapsedTicks) const {
     (void) item;
     (void) elapsedTicks;
     owner.playLevelSound(owner.getLevelFor(player), "item.spyglass.stop_using", player.getPosition(),
                          "minecraft:player");
-    return true;
+    return ItemReleaseResult::Stopped;
 }

@@ -189,8 +189,17 @@ void PluginBusEvents::hookBlock(PluginManager &plugins, EventBus &bus) {
                         event.mCustomData = original;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
-                        if (event.mCancelled || event.mCustomData == original)
+                        if (event.mCancelled)
                             return;
+                        if (event.mCustomData == original) {
+                            if (event.mAmount != source.mStrength && std::isfinite(event.mAmount)) {
+                                source.mStrength = (int32_t) std::clamp(event.mAmount, 0.0, 15.0);
+                                Tag states = source.mUpdated.mStates;
+                                states.putInt("redstone_signal", source.mStrength);
+                                source.mUpdated = BlockState(source.mUpdated.mName, states);
+                            }
+                            return;
+                        }
                         const auto value = json::parse(event.mCustomData);
                         const auto *block = value != nullptr ? value->get("block") : nullptr;
                         // an unreadable state drops the update without a recheck
@@ -311,6 +320,7 @@ void PluginBusEvents::hookBlock(PluginManager &plugins, EventBus &bus) {
                         event.mCancelled = source.isCancelled();
                         event.mLevel = &source.mLevel;
                         event.mBlocks = &shown;
+                        event.mBlocksReadOnly = true;
                         plugins.dispatch(event);
                         source.setCancelled(event.mCancelled);
                     });

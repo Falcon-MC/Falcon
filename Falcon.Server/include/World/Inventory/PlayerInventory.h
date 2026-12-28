@@ -58,7 +58,23 @@ public:
     static const int ARMOR_LEGS = 2;
     static const int ARMOR_FEET = 3;
 
+    struct ItemChange {
+        ContainerSlotType mContainer;
+        int mSlot;
+        ItemStack mBefore;
+        ItemStack mAfter;
+    };
+
     PlayerInventory();
+
+    void trackItemChanges(bool inventory, bool cursor);
+    bool tracksInventoryChanges() const { return mItemChanges.mInventory; }
+    bool tracksCursorChanges() const { return mItemChanges.mCursor; }
+    std::vector<ItemChange> takeItemChanges();
+    void recordInventorySlotChange(int slot, const ItemStack &before);
+    void commitItemChanges(PlayerInventory &&next);
+
+    bool matchesSnapshot(const PlayerInventory &snapshot) const;
 
     static const ItemStack &getEmptyItem();
 
@@ -249,6 +265,19 @@ public:
     static int getMaxStackSize(const ItemStack &item);
 
 private:
+    // request and save copies have their own contents; the journal belongs to the live inventory
+    struct ItemChanges {
+        ItemChanges() = default;
+        ItemChanges(const ItemChanges &) {}
+        ItemChanges &operator=(const ItemChanges &) { return *this; }
+
+        bool mInventory = false;
+        bool mCursor = false;
+        std::vector<ItemChange> mPending;
+    };
+
+    void _recordItemChange(ContainerSlotType container, int slot, const ItemStack &before, const ItemStack &after);
+    ItemChanges mItemChanges;
     std::vector<ItemStack> mItems;
     std::vector<ItemStack> mArmor;
     std::vector<ItemStack> mCrafting;

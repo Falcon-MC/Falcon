@@ -514,7 +514,9 @@ bool ServerPlayer::_attackProjectile(ServerNetworkHandler &owner, ServerActor &t
         return false;
     if (_attackCancelled(owner, target))
         return false;
-    return projectile->onMeleeHit(owner, *this);
+    owner.getScriptEngine().onEntityHitEntity(*this, target);
+    _emitHitEntity(owner, target);
+    return target.isAlive() && projectile->onMeleeHit(owner, *this);
 }
 
 void ServerPlayer::_reportAttackSwing(ServerNetworkHandler &owner) {
@@ -618,7 +620,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             if (hurt && magic)
                 broadcastAnimation(owner, target, AnimatePacket::Action::MagicCriticalHit);
             if (target.isAlive())
-                target.onMeleeEnchantmentHit(weapon);
+                target.onMeleeEnchantmentHit(weapon, owner, *this);
             if (weaponType != nullptr && landed)
                 weaponType->onPostAttack(owner, *this, target, attackDamage, weapon);
 
@@ -695,7 +697,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
         return true;
 
     const bool wasOnFire = victim->isOnFire();
-    victim->onMeleeEnchantmentHit(held);
+    victim->onMeleeEnchantmentHit(held, owner, *this);
     if (wasOnFire != victim->isOnFire())
         owner._sendEntityData(*victim);
 
@@ -1512,7 +1514,7 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
             effect.mAmbient = value.getByte("Ambient", 0) != 0;
             effect.mParticles = value.getByte("ShowParticles", 1) != 0;
             effect.mInfinite = effect.mDuration < 0;
-            addEffect(effect);
+            getEffects().add(effect, nullptr);
         }
     }
     getAttributes().setClamped("minecraft:health", storedHealth);

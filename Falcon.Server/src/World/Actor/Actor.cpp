@@ -35,6 +35,12 @@ namespace {
     const float DEFAULT_KNOCKBACK_SLOWDOWN = 0.5f;
     const float FIRE_PROTECTION_SHARE = 0.15f;
     const int32_t FIRE_ASPECT_SECONDS = 4;
+
+    int burnDuration(const Actor &actor, int seconds) {
+        const float share = std::max(0.0f, 1.0f - FIRE_PROTECTION_SHARE * (float) actor.getArmorFireProtection());
+        return (int) std::lround((float) (seconds * 20) * share);
+    }
+
     const char *const UNDEAD_ACTORS[] = {"minecraft:bogged",
                                          "minecraft:drowned",
                                          "minecraft:husk",
@@ -108,8 +114,7 @@ void Actor::setFireTicks(int fireTicks) {
 }
 
 void Actor::burnFor(int seconds) {
-    const float share = std::max(0.0f, 1.0f - FIRE_PROTECTION_SHARE * (float) getArmorFireProtection());
-    const int ticks = (int) std::lround((float) (seconds * 20) * share);
+    const int ticks = burnDuration(*this, seconds);
     if (ticks > getFireTicks())
         setFireTicks(ticks);
 }
@@ -331,7 +336,7 @@ void Actor::knockBack(float x, float z, float horizontalPower, float verticalPow
             return;
         mKnockbackOverrideUsed = true;
         horizontalPower = mKnockbackHorizontal;
-        verticalPower = mKnockbackHorizontal;
+        verticalPower = mKnockbackVertical;
         verticalCap = mKnockbackVertical;
     }
     // a negative resistance pushes harder; the game weakens both powers alike
@@ -512,10 +517,16 @@ float Actor::applyAttackEffects(float damage) const {
     return std::max(0.0f, damage);
 }
 
-void Actor::onMeleeEnchantmentHit(const ItemStack &weapon) {
+void Actor::onMeleeEnchantmentHit(const ItemStack &weapon, ServerNetworkHandler &owner, Actor &attacker) {
     const int32_t fireAspect = ItemEnchantments::getLevel(weapon, EnchantmentIds::FIRE_ASPECT);
-    if (fireAspect > 0)
-        burnFor(fireAspect * FIRE_ASPECT_SECONDS);
+    if (fireAspect > 0) {
+        const int ticks = burnDuration(*this, fireAspect * FIRE_ASPECT_SECONDS);
+        if (ticks > getFireTicks()) {
+            const int allowed = owner.allowCombustion(*this, ticks, &attacker);
+            if (allowed > getFireTicks())
+                setFireTicks(allowed);
+        }
+    }
 
     const int32_t baneOfArthropods = ItemEnchantments::getLevel(weapon, EnchantmentIds::BANE_OF_ARTHROPODS);
     if (baneOfArthropods <= 0 || !isArthropod())

@@ -220,10 +220,11 @@ namespace {
             user: { ip_address: "0.0.0.0" },
             sdk: { name: "mojang.minecraft.javascript", version: c.info.version },
         };
-        native.send(JSON.stringify({ type: "event" }) + "\n" + JSON.stringify(payload));
+        if (!native.send(JSON.stringify({ type: "event" }) + "\n" + JSON.stringify(payload)))
+            return;
         c.sent++;
         if (c.debug)
-            native.log("Submitted error to Sentry");
+            native.log("Queued Sentry report");
     });
 
     const sentry = new Sentry(token);
@@ -411,11 +412,11 @@ namespace {
     JSValue diagSend(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         if (argc < 1 || api->diagnosticsUrl().empty())
-            return JS_UNDEFINED;
+            return JS_FALSE;
         size_t length = 0;
         const char *items = JS_ToCStringLen(ctx, &length, argv[0]);
         if (items == nullptr)
-            return JS_UNDEFINED;
+            return JS_EXCEPTION;
 
         // a new event id and the dsn in the envelope header, then the event item
         HttpsClient::Request request;
@@ -432,16 +433,16 @@ namespace {
         if (ScriptNetBinding::checkUri(config, request.mUrl, false) != ScriptNetBinding::UriCheck::Allowed) {
             LOG_WARN(LogAreaID::Script, "[%s] Sentry report not sent: its address is not allowed by the pack's "
                      "server-net configuration", api->packName().c_str());
-            return JS_UNDEFINED;
+            return JS_FALSE;
         }
         if (config.mMaxBodyBytes.has_value() && request.mBody.size() > *config.mMaxBodyBytes) {
             LOG_WARN(LogAreaID::Script, "[%s] Sentry report not sent: larger than the pack's max_body_bytes",
                      api->packName().c_str());
-            return JS_UNDEFINED;
+            return JS_FALSE;
         }
 
         api->netService().startRequest(api->nextUntrackedRequestId(), std::move(request));
-        return JS_UNDEFINED;
+        return JS_TRUE;
     }
 
     void addFunction(JSContext *ctx, JSValue object, const char *name, JSCFunction *function, int length) {

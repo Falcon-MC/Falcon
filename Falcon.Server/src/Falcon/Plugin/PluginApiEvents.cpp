@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -83,8 +84,21 @@ namespace {
 
     void eventSetAmount(FalconEvent *target, double amount) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || !std::isfinite(amount))
+        if (source->mMonitor)
             return;
+        if (source->mType == FALCON_EVENT_ANVIL_USE) {
+            const bool valid = amount >= 0 && amount <= std::numeric_limits<int32_t>::max()
+                               && amount == std::trunc(amount);
+            source->mAmount = valid ? amount : -1.0;
+            return;
+        }
+        if (!std::isfinite(amount))
+            return;
+        if (source->mType == FALCON_EVENT_PLAYER_LOGIN_ATTEMPT) {
+            // a later listener cannot waive a requirement set by the server or an earlier listener
+            source->mState = source->mState || amount != 0.0;
+            amount = source->mState ? 1.0 : 0.0;
+        }
         source->mAmount = amount;
     }
 
@@ -184,6 +198,7 @@ namespace {
         if (source->mMonitor || source->mBlocks == nullptr || source->mBlocksReadOnly)
             return;
 
+        source->mBlocksReplaced = true;
         source->mBlocks->clear();
         if (positions == nullptr)
             return;
@@ -256,9 +271,10 @@ namespace {
 
     void eventSetResult(FalconEvent *target, FalconItem *result) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || source->mResult == nullptr || source->mResultReadOnly || result == nullptr)
+        if (source->mMonitor || source->mResultReadOnly || result == nullptr)
             return;
-        *source->mResult = *item(result);
+        if (ItemStack *output = PluginApiGuard::writableItem(toHandle(source->mResult)))
+            *output = *item(result);
     }
 
     const char *eventWorldName(FalconEvent *target) {
@@ -348,7 +364,8 @@ namespace {
 
     void eventSetDrops(FalconEvent *target, FalconItem *const *items, uint32_t count) {
         PluginEvent *source = event(target);
-        if (source->mMonitor || source->mDrops == nullptr || (items == nullptr && count > 0))
+        if (source->mType == FALCON_EVENT_CRAFT_ITEM || source->mDrops == nullptr
+            || (items == nullptr && count > 0) || !PluginApiGuard::canReplaceDrops(*source))
             return;
         std::vector<ItemStack> drops;
         drops.reserve(count);
@@ -363,6 +380,7 @@ namespace {
                 drops.push_back(*item(items[index]));
         }
         *source->mDrops = std::move(drops);
+        source->mDropsReplaced = true;
     }
 
     int32_t eventExperience(FalconEvent *target) {

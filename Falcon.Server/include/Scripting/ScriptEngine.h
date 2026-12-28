@@ -4,6 +4,7 @@
 #include "Core/Math/Vector3i.h"
 #include "Network/NetworkIdentifier.h"
 #include "Protocol/MinecraftPacketIds.h"
+#include "Protocol/Packets/GraphicsOverrideParameterPacket.h"
 #include "Scripting/AimAssistRegistry.h"
 #include "Scripting/Binding/PlayerHandleRegistry.h"
 #include "Scripting/GameTestRunner.h"
@@ -28,6 +29,7 @@ struct JSRuntime;
 struct JSContext;
 struct BehaviorPack;
 struct MobEffectInstance;
+struct ProjectileHit;
 struct CustomComponentUse;
 class BlockState;
 class Actor;
@@ -42,6 +44,8 @@ class SyncWorldClocksPacket;
 class ServerNetworkHandler;
 class ServerActor;
 class ServerPlayer;
+class PackSettingValue;
+struct Uuid;
 
 // who ran /scriptevent or sent the event; a ScriptEventSource value and its optional actors and block
 struct ScriptEventOrigin {
@@ -90,25 +94,27 @@ public:
     void tick(int64_t currentTick);
 
 
-    // from: where the projectile was, to: where it ended inside the block
-    void onProjectileHitBlock(ServerActor &projectile, int32_t x, int32_t y, int32_t z, const Vector3f &from,
-                              const Vector3f &to);
+    bool onProjectileHit(ServerActor &projectile, Level &level, const ProjectileHit &hit, const Vector3f &motion,
+                         const std::function<bool()> &strike);
 
-    // clickPosition: the face location, relative to the block's bottom north-west corner
-    void onItemUseOnBlock(ServerPlayer &player, const Vector3i &position, int32_t face, const Vector3f &clickPosition);
+    bool beforeItemUseOnBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use, const ItemStack &item);
 
-    void onProjectileHitEntity(ServerActor &projectile, Actor &hitEntity, const Vector3f &location);
+    void onItemUseOnBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use, const ItemStack &item);
+
+    bool onCustomItemUseOnBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use,
+                                const ItemStack &item, const BlockState &clicked);
 
     void onEntityHitBlock(Actor &damagingEntity, const Vector3i &position, int32_t face);
 
     void onEntityHitEntity(Actor &damagingEntity, Actor &hitEntity);
 
-    void onEntityItemDrop(Actor &entity, ItemActor *dropped);
+    void onEntityItemDrop(Actor &entity, ItemActor &dropped);
 
-    void onPlayerInteractWithBlock(ServerPlayer &player, const std::string &blockId, const ItemUseTransaction &use);
+    void onPlayerInteractWithBlock(ServerPlayer &player, Level &level, const ItemUseTransaction &use,
+                                   const ItemStack &before, const ItemStack &after);
 
     // the custom block's onPlayerInteract, without the world's playerInteractWithBlock event
-    void onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position, int32_t face,
+    bool onCustomBlockUse(ServerPlayer &player, const std::string &blockId, const Vector3i &position, int32_t face,
                           const Vector3f &clickPosition);
 
     void onCustomBlockTick(Level &level, const std::string &blockId, const Vector3i &position);
@@ -156,7 +162,7 @@ public:
     void onCustomBlockBreak(Level &level, const Vector3i &position, const BlockState &broken, const Actor *entitySource,
                             const Vector3i *blockSource = nullptr);
 
-    void onItemUse(ServerPlayer &player);
+    bool onCustomItemUse(ServerPlayer &player, const ItemStack &used);
 
     // the used stack, read before the game decrements it; useDuration: ticks left of the charge
     void onItemCompleteUse(ServerPlayer &player, const ItemStack &used, int32_t useDuration = 0);
@@ -216,13 +222,13 @@ public:
     void createCustomDimensions();
 
     // cause: an EntityInitializationCause value
-    void onEntitySpawn(ServerActor &entity, const char *cause = "Spawned");
+    void onEntitySpawn(Actor &entity, const char *cause = "Spawned");
 
-    void beforeEntityRemove(ServerActor &entity);
+    void beforeEntityRemove(Actor &entity);
 
-    void onEntityRemove(ServerActor &entity);
+    void onEntityRemove(const Actor &entity);
 
-    void onEntityLoad(ServerActor &entity);
+    void onEntityLoad(Actor &entity);
 
     bool beforePlayerInteractWithBlock(ServerPlayer &player, const ItemUseTransaction &use);
 
@@ -247,6 +253,7 @@ public:
     void onPlayerInteractWithEntity(ServerPlayer &player, Actor &target, const ItemStack &before);
 
     // after a grid recipe was crafted; blockPosition is the crafting table, nullptr for the inventory grid
+    void trackPlayerItems(ServerPlayer *player = nullptr);
     void onPlayerCraftRecipe(ServerPlayer &player, const ItemStack &crafted, const Vector3i *blockPosition);
 
     void onEntitySneak(Actor &entity, bool started);
@@ -331,6 +338,10 @@ public:
     void onWeatherChange(const std::string &dimension, const std::string &previousWeather,
                          const std::string &newWeather);
 
+    void onClientScriptMessage(ServerPlayer &player, const std::string &id, const std::string &message);
+
+    void onPackSettingChange(const Uuid &packId, const std::string &name, const PackSettingValue &value);
+
     // system.afterEvents.scriptEventReceive in every pack, filtered by each subscriber's namespaces
     void emitScriptEvent(const std::string &id, const std::string &message,
                          const ScriptEventOrigin &origin = ScriptEventOrigin());
@@ -367,6 +378,10 @@ public:
     void broadcastAimAssist(const CameraAimAssistPresetsPacket &packet);
 
     void sendAimAssist(ServerPlayer &player);
+    void setGraphicsOverride(const GraphicsOverrideParameterPacket &packet, ServerPlayer *target);
+    void sendGraphicsOverrides(ServerPlayer &player);
+
+    void stopGameTest(ScriptApi &api, int32_t id);
 
     // world.structureManager of every pack
     ScriptStructureRegistry &structures() {
@@ -387,6 +402,8 @@ public:
     ScriptPackConfigurationManager &packConfigs() {
         return mPackConfigs;
     }
+
+    void reloadPackConfigs(ScriptApi &caller);
 
     // asyncPlayerJoin: true when a pack holds the join; done runs once every subscriber settled and no script
     // refused the player, with the player still connected
@@ -429,6 +446,7 @@ private:
     void _pumpJobs();
 
     void _arm();
+    void _emitPlayerItemChanges();
 
     // in the interrupt handler: the pack whose code ran past the deadline, read from the running frames
     void _noteHang();
@@ -461,11 +479,11 @@ private:
 
     // fill(api, event) builds the payload, read(api, event) reads it back once every handler ran
     template <typename Fill, typename Read>
-    void _fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
+    bool _fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
                         const char *eventClass, Fill fill, Read read);
 
     template <typename Fill>
-    void _fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
+    bool _fireComponent(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
                         const char *eventClass, Fill fill);
 
     friend int _scriptInterruptHandler(JSRuntime *runtime, void *opaque);
@@ -488,6 +506,7 @@ private:
     GameTestRunner mGameTests;
     ScriptSoundRegistry mSounds;
     AimAssistRegistry mAimAssist;
+    std::map<std::pair<std::string, GraphicsOverrideParameterType>, GraphicsOverrideParameterPacket> mGraphicsOverrides;
     int64_t mLastClockSync = 0;
     // last power each redstone consumer custom block received, per level
     std::unordered_map<const Level *, std::unordered_map<int64_t, int32_t>> mRedstonePower;

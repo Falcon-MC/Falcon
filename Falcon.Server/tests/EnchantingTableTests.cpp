@@ -1,4 +1,7 @@
+#include "Falcon/Plugin/PluginManager.h"
+#include "Falcon/Plugin/PluginServerApi.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/EnchantmentData.h"
@@ -73,14 +76,14 @@ namespace {
     }
 
     // the third option of a table: three levels and three of the material
-    int32_t registerOption() {
+    int32_t registerOption(int32_t enchantment = EnchantmentIds::SHARPNESS) {
         std::vector<EnchantOptionData> options(3);
         for (EnchantOptionData &option: options) {
             option.mCost = 30;
-            EnchantEntry sharpness;
-            sharpness.mType = EnchantmentIds::SHARPNESS;
-            sharpness.mLevel = 1;
-            option.mEnchants0.push_back(sharpness);
+            EnchantEntry entry;
+            entry.mType = enchantment;
+            entry.mLevel = 1;
+            option.mEnchants0.push_back(entry);
         }
         EnchantmentHelper::registerOptions(options);
         EnchantmentHelper::discardOptions({options[0].mEnchantNetId, options[1].mEnchantNetId});
@@ -137,12 +140,123 @@ namespace {
                 "an enchanted item was enchanted again");
         EnchantmentHelper::discardOptions({again});
     }
+
+    void enchantEvent(ServerNetworkHandler &owner) {
+        const NetworkIdentifier id("enchant-event", 4001);
+        ServerPlayer player(id, 4001);
+        player.getExperience().setXpLevel(30);
+        PlayerInventory &inventory = player.getInventory();
+        auto &input = *inventory.resolveSlot(Slot::EnchantingInput, 0);
+        auto &lapis = *inventory.resolveSlot(Slot::EnchantingMaterial, 0);
+        const ItemStack helmet = makeItem(owner, "minecraft:diamond_helmet", 1);
+        const ItemStack material = makeItem(owner, "minecraft:lapis_lazuli", 3);
+        input = helmet;
+        lapis = material;
+
+        int32_t levels = -1;
+        bool replaced = false;
+        std::vector<ItemStack> drops;
+        ItemStackRequestContext context;
+        context.mInventory = &inventory;
+        context.mCreativeItems = &owner.getCreativeItems();
+        context.mRecipeOutputs = &owner.getRecipeOutputs();
+        context.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
+        context.mCodecContext = &owner.getCodecContext();
+        context.mPlayerXpLevel = 30;
+        context.mOutEnchantLevelsConsumed = &levels;
+        context.mOutEnchantResultChanged = &replaced;
+        context.mOutDroppedItems = &drops;
+        context.mEventPlayer = &player;
+        context.mEventBus = &owner.getEventBus();
+
+        const ItemStack pickaxe = makeItem(owner, "minecraft:diamond_pickaxe", 1);
+        struct Decision {
+            PlayerInventory &mInventory;
+            const ItemStack &mMaterial;
+            int mCalls = 0;
+            uint32_t mResultCount = 1;
+            bool mCancel = true;
+            bool mMutateInventory = false;
+            bool mPayloadValid = true;
+        } decision{inventory, material};
+        LoadedPlugin listener;
+        listener.mDescription.mName = "Enchanting fixture";
+        listener.mEnabled = true;
+        const FalconServerApi &api = PluginServerApi::get();
+        const auto subscription = api.subscribe(
+                PluginManager::toHandle(listener), FALCON_EVENT_ITEM_ENCHANT, FALCON_PRIORITY_NORMAL, 0,
+                [](FalconEvent *event, void *data) {
+                    const FalconServerApi &api = PluginServerApi::get();
+                    auto &decision = *static_cast<Decision *>(data);
+                    ++decision.mCalls;
+                    const char *inputType = api.itemIdentifier(api.eventItem(event));
+                    auto *result = api.eventResult(event);
+                    decision.mPayloadValid = decision.mPayloadValid && inputType != nullptr
+                            && std::string(inputType) == "minecraft:diamond_helmet"
+                            && api.eventAmount(event) == 3 && api.eventPreviousAmount(event) == 30
+                            && api.itemEnchantmentLevel(result, EnchantmentIds::PROTECTION) == 1;
+                    auto *replacement = api.itemCreate("minecraft:diamond_pickaxe", 1);
+                    decision.mPayloadValid &= replacement != nullptr;
+                    api.itemSetCount(replacement, decision.mResultCount);
+                    api.eventSetResult(event, replacement);
+                    api.itemDestroy(replacement);
+                    api.eventSetCancelled(event, decision.mCancel);
+                    if (decision.mMutateInventory)
+                        decision.mInventory.setItem(7, decision.mMaterial);
+                }, &decision);
+        require(subscription != 0, "could not subscribe to the enchantment event");
+
+        const int32_t option = registerOption(EnchantmentIds::PROTECTION);
+        const ItemStackRequest request = enchant(option);
+        const auto rejectedWithoutPayment = [&](const ItemStackRequest &attempt) {
+            require(ItemStackRequestHandler::execute(context, attempt).mResult == ItemStackRequestHandler::RESULT_ERROR
+                            && input == helmet && lapis == material && inventory.getArmor(0).isAir() && drops.empty()
+                            && levels == -1 && !replaced,
+                    "a rejected enchantment changed its ingredients, output, or payment");
+        };
+
+        ItemStackRequest incomplete = request;
+        incomplete.mActions.pop_back();
+        rejectedWithoutPayment(incomplete);
+        require(decision.mCalls == 0, "an incomplete enchantment fired the event");
+        rejectedWithoutPayment(request);
+        require(decision.mCalls == 1, "the cancelled enchantment did not fire exactly once");
+
+        decision.mCancel = false;
+        decision.mResultCount = 2;
+        rejectedWithoutPayment(request);
+        require(decision.mCalls == 2, "the oversized replacement did not fire exactly once");
+
+        decision.mResultCount = 1;
+        ItemStackRequest incompatible = request;
+        incompatible.mActions.back() = move(Action::Take, Slot::CreatedOutput, 50, Slot::Armor, 0, 1);
+        rejectedWithoutPayment(incompatible);
+        require(decision.mCalls == 3, "the original helmet was not accepted in the armor slot during preparation");
+
+        decision.mMutateInventory = true;
+        rejectedWithoutPayment(request);
+        require(inventory.getItem(7).mDefinition == material.mDefinition,
+                "the transaction overwrote a callback's inventory change");
+        decision.mMutateInventory = false;
+
+        const auto entry = ItemStackRequestHandler::execute(context, request);
+        require(entry.mResult == ItemStackRequestHandler::RESULT_OK && replaced && levels == 3
+                        && decision.mCalls == 5 && decision.mPayloadValid,
+                "the enchantment event had incorrect data or failed to commit the replacement exactly once");
+        require(input.mDefinition == pickaxe.mDefinition && input.mCount == 1 && input.mUsingNetId
+                        && lapis.isAir() && drops.empty(),
+                "the replacement did not commit with the original payment");
+        int32_t cost = 0;
+        require(!EnchantmentHelper::peekOptionCost(option, cost), "a committed enchantment kept its option");
+        api.unsubscribe(subscription);
+    }
 }
 
 int main() {
     try {
         ServerNetworkHandler owner("Enchanting table", "", 1);
         run(owner);
+        enchantEvent(owner);
     } catch (const std::exception &error) {
         std::clog << "Enchanting table regression failed: " << error.what() << '\n';
         return 1;

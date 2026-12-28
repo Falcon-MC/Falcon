@@ -34,6 +34,7 @@ struct ProjectileData {
     struct WaitingHit {
         uint64_t mTargetRuntimeId = 0;
         Vector3f mPosition;
+        Vector3f mMotion;
         int32_t mTicks = 0;
     };
     std::optional<WaitingHit> mWaitingHit;

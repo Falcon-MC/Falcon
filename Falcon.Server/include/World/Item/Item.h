@@ -19,6 +19,8 @@ struct DispenseSource;
 struct Vector3f;
 struct Vector3i;
 
+enum class ItemReleaseResult { Unhandled, Stopped, Completed };
+
 class Item {
 public:
     virtual ~Item() = default;
@@ -173,13 +175,13 @@ public:
         (void) elapsedTicks;
     }
 
-    virtual bool onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                             int32_t elapsedTicks) const {
+    virtual ItemReleaseResult onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                         int32_t elapsedTicks) const {
         (void) owner;
         (void) player;
         (void) item;
         (void) elapsedTicks;
-        return false;
+        return ItemReleaseResult::Unhandled;
     }
 
     // 0: the item's minecraft:use_duration

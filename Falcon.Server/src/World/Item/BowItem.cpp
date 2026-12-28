@@ -50,21 +50,21 @@ bool BowItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player, co
     return findArrowSlot(player) >= 0;
 }
 
-bool BowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                          int32_t elapsedTicks) const {
+ItemReleaseResult BowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                       int32_t elapsedTicks) const {
     const bool finiteResources = hasFiniteResources(player);
     const int arrowSlot = findArrowSlot(player);
     if (finiteResources && arrowSlot < 0)
-        return false;
+        return ItemReleaseResult::Stopped;
 
     // the draw scales the player arrow's power
     const float draw = chargeForce(elapsedTicks, 1.0f);
     if (draw < 0.1f || elapsedTicks < BOW_MINIMUM_TICKS)
-        return false;
+        return ItemReleaseResult::Stopped;
 
     ServerActor *arrow = owner.spawnProjectile(player, ARROW_ACTOR, draw, 0.0f, &item);
     if (arrow == nullptr)
-        return false;
+        return ItemReleaseResult::Stopped;
 
     ProjectileData &data = arrow->getProjectileData();
     data.mCritical = draw >= 1.0f;
@@ -87,5 +87,5 @@ bool BowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, con
         owner.damagePlayerHeldItem(player, 1);
     }
 
-    return true;
+    return ItemReleaseResult::Completed;
 }

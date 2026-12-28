@@ -423,38 +423,50 @@ std::vector<int64_t> ServerNetworkHandler::_actorsOnWay(const ServerActor &proje
 
 bool ServerNetworkHandler::_strikeBlock(ServerActor &projectile, Level &level, const BlockClipHit &blockHit,
                                         const Vector3f &from) {
+    const int64_t projectileId = projectile.getUniqueId();
+    const Vector3f motion = projectile.getMotion();
     const Vector3i block = blockHit.mBlock;
     if (!allowProjectileHit(*this, projectile, level, blockHit.mPosition, nullptr, &block))
         return true;
+    if (getActor(projectileId) != &projectile)
+        return false;
 
-    const BlockState struck = level.getBlockState(block.x, block.y, block.z);
-    // from where the projectile is, with the block it hit: wool takes it in
-    level.postGameEvent(GameEvents::PROJECTILE_LAND, blockHit.mPosition, &projectile, &struck);
-    const bool arrowLike = dynamic_cast<const ArrowActor *>(&projectile) != nullptr;
-    if (!level.isSpawnProtected(block) && DetectorSystem::isTarget(struck))
-        DetectorSystem::onTargetHit(*this, level, block, blockHit.mPosition, from, projectile, arrowLike);
-    const Block *behavior = VanillaBlocks::fromIdentifier(struck.mName);
-    if (behavior != nullptr && !level.isSpawnProtected(block)
-        && behavior->onProjectileHit(*this, level, block, struck, projectile))
-        return true;
-
-    mScriptEngine.onProjectileHitBlock(projectile, block.x, block.y, block.z, from, blockHit.mPosition);
     ProjectileHit hit;
     hit.mPosition = blockHit.mPosition;
     hit.mBlock = blockHit;
-    return ProjectileHitSystem::strike(*this, projectile, hit);
+    return mScriptEngine.onProjectileHit(projectile, level, hit, motion, [&] {
+        const BlockState struck = level.getBlockState(block.x, block.y, block.z);
+        // from where the projectile is, with the block it hit: wool takes it in
+        level.postGameEvent(GameEvents::PROJECTILE_LAND, blockHit.mPosition, &projectile, &struck);
+        const bool arrowLike = dynamic_cast<const ArrowActor *>(&projectile) != nullptr;
+        if (!level.isSpawnProtected(block) && DetectorSystem::isTarget(struck))
+            DetectorSystem::onTargetHit(*this, level, block, blockHit.mPosition, from, projectile, arrowLike);
+        if (getActor(projectileId) != &projectile)
+            return false;
+        const Block *behavior = VanillaBlocks::fromIdentifier(struck.mName);
+        if (behavior != nullptr && !level.isSpawnProtected(block)
+            && behavior->onProjectileHit(*this, level, block, struck, projectile))
+            return true;
+        if (getActor(projectileId) != &projectile)
+            return false;
+        return ProjectileHitSystem::strike(*this, projectile, hit);
+    });
 }
 
 bool ServerNetworkHandler::_strikeActor(ServerActor &projectile, Level &level, Actor &target,
-                                        const Vector3f &position) {
+                                        const Vector3f &position, const Vector3f &motion) {
+    const int64_t projectileId = projectile.getUniqueId();
+    const int64_t targetId = target.getUniqueId();
     if (!allowProjectileHit(*this, projectile, level, position, &target, nullptr))
         return true;
+    if (getActor(projectileId) != &projectile || getEntity(targetId) != &target)
+        return false;
 
-    mScriptEngine.onProjectileHitEntity(projectile, target, position);
     ProjectileHit hit;
     hit.mPosition = position;
     hit.mTarget = &target;
-    return ProjectileHitSystem::strike(*this, projectile, hit);
+    return mScriptEngine.onProjectileHit(projectile, level, hit, motion,
+                                         [&] { return ProjectileHitSystem::strike(*this, projectile, hit); });
 }
 
 bool ServerNetworkHandler::_tickProjectile(ServerActor &projectile, Level &level) {
@@ -477,7 +489,7 @@ bool ServerNetworkHandler::_tickProjectile(ServerActor &projectile, Level &level
         projectile.getProjectileData().mWaitingHit.reset();
         ServerPlayer *target = getPlayerByRuntimeId(hit.mTargetRuntimeId);
         if (target != nullptr && target->isSpawned() && !target->isDead() && target->sharesLevelWith(projectile)) {
-            if (_strikeActor(projectile, level, *target, hit.mPosition))
+            if (_strikeActor(projectile, level, *target, hit.mPosition, hit.mMotion))
                 return true;
             if (gone())
                 return false;
@@ -563,6 +575,7 @@ bool ServerNetworkHandler::_tickProjectile(ServerActor &projectile, Level &level
                 ProjectileData::WaitingHit waiting;
                 waiting.mTargetRuntimeId = target->getRuntimeId();
                 waiting.mPosition = contact;
+                waiting.mMotion = motion;
                 projectile.getProjectileData().mWaitingHit = waiting;
                 if (several)
                     continue;
@@ -580,7 +593,7 @@ bool ServerNetworkHandler::_tickProjectile(ServerActor &projectile, Level &level
                 stopped = true;
                 break;
             }
-            if (_strikeActor(projectile, level, *target, contact))
+            if (_strikeActor(projectile, level, *target, contact, motion))
                 return true;
             if (gone())
                 return false;

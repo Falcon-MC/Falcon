@@ -56,8 +56,8 @@ public:
     void onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                      int32_t elapsedTicks) const override;
 
-    bool onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                     int32_t elapsedTicks) const override;
+    ItemReleaseResult onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                  int32_t elapsedTicks) const override;
 
     // the game jabs instead of breaking the block, even in creative where the item data allows it
     bool canBreakBlocks(const ItemStack &item) const override {

@@ -862,9 +862,10 @@ namespace {
     }
 
     // the session headers first, then the script's headers whose name is still free
-    HttpsClient::Headers mergeHeaders(ScriptApi &api, JSContext *ctx, JSValueConst list) {
+    HttpsClient::Headers mergeHeaders(ScriptApi &api, const ScriptNetModuleConfig &netConfig, JSContext *ctx,
+                                      JSValueConst list) {
         HttpsClient::Headers headers;
-        for (const auto &header: api.netConfig().mSessionHeaders) {
+        for (const auto &header: netConfig.mSessionHeaders) {
             if (!hasHeader(headers, header.first))
                 headers.push_back(header);
         }
@@ -967,7 +968,7 @@ namespace {
         uint32_t id = 0;
         JS_ToUint32(ctx, &id, argv[0]);
         const std::string uri = stringOf(ctx, argv[1]);
-        const ScriptNetModuleConfig &config = api.netConfig();
+        const ScriptNetModuleConfig config = api.netConfig();
 
         JSValue invalid = validateUri(ctx, config, uri, false);
         if (!JS_IsUndefined(invalid))
@@ -987,7 +988,7 @@ namespace {
         // read on a worker outside the script heap: a body it could never hold is refused there
         outgoing.mMaxResponseBytes = ScriptEngine::SCRIPT_MEMORY_LIMIT_BYTES;
         outgoing.mMethod = wireMethod(stringOf(ctx, argv[2]));
-        outgoing.mHeaders = mergeHeaders(api, ctx, argv[3]);
+        outgoing.mHeaders = mergeHeaders(api, config, ctx, argv[3]);
         double timeout = 0.0;
         JS_ToFloat64(ctx, &timeout, argv[5]);
         outgoing.mTimeoutSeconds = std::isfinite(timeout) && timeout > 0.0 ? (uint32_t) std::min(timeout, 4294967295.0)
@@ -1069,7 +1070,7 @@ namespace {
         uint32_t id = 0;
         JS_ToUint32(ctx, &id, argv[0]);
         const std::string uri = stringOf(ctx, argv[1]);
-        const ScriptNetModuleConfig &config = api.netConfig();
+        const ScriptNetModuleConfig config = api.netConfig();
         ScriptNetService &service = api.netService();
 
         // the socket limit comes before the uri check
@@ -1086,7 +1087,7 @@ namespace {
         uint64_t maxMessage = ScriptEngine::SCRIPT_MEMORY_LIMIT_BYTES;
         if (config.mMaxWebsocketPayloadSize.has_value())
             maxMessage = std::min<uint64_t>(maxMessage, *config.mMaxWebsocketPayloadSize);
-        service.openSocket(id, uri, mergeHeaders(api, ctx, argv[2]), maxMessage);
+        service.openSocket(id, uri, mergeHeaders(api, config, ctx, argv[2]), maxMessage);
         service.mSocketUris[id] = uri;
         return JS_UNDEFINED;
     }
@@ -1100,9 +1101,14 @@ namespace {
         const ScriptNetModuleConfig &config = api.netConfig();
         if (config.mMaxBodyBytes.has_value() && payload.size() > *config.mMaxBodyBytes)
             return bodyTooLarge(ctx, *config.mMaxBodyBytes, payload.size());
-        WebSocketClient *socket = api.netService().findSocket(id);
-        if (socket == nullptr)
+        ScriptNetService &service = api.netService();
+        WebSocketClient *socket = service.findSocket(id);
+        const auto uri = service.mSocketUris.find(id);
+        if (socket == nullptr || uri == service.mSocketUris.end())
             return refusal(ctx, "WebSocketNotConnectedError", "This web socket is not connected.");
+        JSValue invalid = validateUri(ctx, config, uri->second, true);
+        if (!JS_IsUndefined(invalid))
+            return invalid;
         socket->send(payload);
         return JS_UNDEFINED;
     }

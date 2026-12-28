@@ -568,6 +568,95 @@ namespace {
                 return false;
         }
     }
+
+    bool prepareRequest(PlayerInventory &working, RequestContext &context, const ItemStackRequest &request,
+                        std::vector<TouchedSlot> &touched) {
+        for (const ItemStackRequestAction &action: request.mActions) {
+            if (!applyAction(working, context, action, touched))
+                return false;
+        }
+
+        // a craft must consume exactly the matched recipe's ingredients and take the whole output;
+        // a leftover means a forged or desynced request
+        if (context.mCraftingActive) {
+            if (context.mCraftingRequired.size() != context.mCraftingConsumed.size())
+                return false;
+            for (size_t slot = 0; slot < context.mCraftingRequired.size(); ++slot) {
+                if (context.mCraftingRequired[slot] != context.mCraftingConsumed[slot])
+                    return false;
+            }
+        }
+
+        if (context.mEnchantActive
+            && (context.mEnchantInputConsumed != 1
+                || context.mEnchantMaterialConsumed < context.mEnchantMaterialRequired)) {
+            return false;
+        }
+
+        if (context.mAnvilActive
+            && (context.mAnvilInputConsumed != context.mAnvilInputRequired
+                || context.mAnvilMaterialConsumed != context.mAnvilMaterialRequired)) {
+            return false;
+        }
+
+        if (context.mCartographyActive
+            && (context.mCartographyInputConsumed != context.mCartographyInputRequired
+                || context.mCartographyAdditionalConsumed != context.mCartographyAdditionalRequired)) {
+            return false;
+        }
+
+        if (context.mStonecutterActive && context.mStonecutterInputConsumed != context.mStonecutterInputRequired)
+            return false;
+
+        if (context.mSmithingActive && !std::all_of(context.mSmithingConsumed.begin(), context.mSmithingConsumed.end(),
+                                                     [](int count) { return count == 1; })) {
+            return false;
+        }
+
+        if (context.mLoomActive
+            && (context.mLoomConsumed[0] != context.mLoomRequired || context.mLoomConsumed[1] != context.mLoomRequired
+                || context.mLoomConsumed[2] != 0)) {
+            return false;
+        }
+
+        if (context.mGrindstoneActive
+            && std::any_of(context.mGrindstoneOwed.begin(), context.mGrindstoneOwed.end(), [](bool owed) { return owed; })) {
+            return false;
+        }
+
+        if (context.mChemistryActive
+            && (context.mCompoundConsumed != context.mCompoundRequired
+                || context.mReducerConsumed != context.mReducerRequired || !context.mChemistryOutputs.empty())) {
+            return false;
+        }
+
+        // one item pays: none, or one taken without a payment, means a forged request
+        if (context.mBeaconActive ? context.mBeaconConsumed != 1 : context.mBeaconConsumed != 0)
+            return false;
+
+        if (context.mTradeActive && context.mTradeConsumed != context.mTradeRequired)
+            return false;
+
+        // the rest of a creative stack is thrown away: the player may take a part of it only
+        const bool craftLeft = !context.mCreatedOutput.isAir() && !context.mCreatedOutputCreative;
+        if (context.mCreatedOutputActive && (craftLeft
+            || std::any_of(context.mAutoCraftAdditionalOutputs.begin(), context.mAutoCraftAdditionalOutputs.end(),
+                           [](const ItemStack &item) { return !item.isAir(); }))) {
+            return false;
+        }
+
+        for (const std::unique_ptr<BundleView> &view: context.mBundles) {
+            ItemStack *owner = findBundleOwner(working, context, view->mId, view->mOwnerContainer, view->mOwnerSlot);
+            if (owner == nullptr || isBundleIdShared(working, context, view->mId))
+                return false;
+
+            FullContainerName ownerName;
+            ownerName.mContainer = view->mOwnerContainer;
+            BundleInventory::writeContents(*owner, view->mContents);
+            markTouched(touched, ownerName, view->mOwnerSlot);
+        }
+        return true;
+    }
 }
 
 ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext &inputs,
@@ -616,36 +705,6 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
     std::vector<TouchedSlot> touched;
     std::vector<ItemStack> localDroppedItems;
 
-    RequestContext context;
-    context.mCreativeItems = &creativeItems;
-    context.mRecipeOutputs = &recipeOutputs;
-    context.mRecipeSourceIndices = &recipeSourceIndices;
-    context.mCreatedOutput = ItemStack::air();
-    context.mDroppedItems = &localDroppedItems;
-    context.mCraftingTableOpen = craftingTableOpen;
-    context.mFurnaceOpen = furnaceOpen;
-    context.mOpenContainer = openContainer;
-    context.mCodecContext = codecContext;
-    context.mPlayerXpLevel = playerXpLevel;
-    context.mCreativeMode = creativeMode;
-    context.mRequest = &request;
-    context.mAnvilOpen = anvilOpen;
-    context.mGrindstoneOpen = grindstoneOpen;
-    context.mLoomOpen = loomOpen;
-    context.mCartographyMaps = cartographyMaps;
-    context.mCraftingMaps = craftingMaps;
-    context.mStonecutterRecipes = stonecutterRecipes;
-    context.mSmithingRecipes = smithingRecipes;
-    context.mClientProtocol = clientProtocol;
-    context.mOffhandParity = offhandParity;
-    context.mTradeOffers = tradeOffers;
-    context.mBeaconLevels = beaconLevels;
-    context.mChemistryTable = chemistryTable;
-    context.mObserveCraft = eventPlayer != nullptr && eventBus != nullptr
-                            && eventBus->before().mCraftItem.hasSubscribers();
-    context.mObserveEnchant = eventPlayer != nullptr && eventBus != nullptr
-                              && eventBus->before().mItemEnchant.hasSubscribers();
-
     // moving stacks between player slots never reads or commits the open window
     const auto withinInventory = [](const ItemStackRequestAction &action) {
         return (action.mType == ItemStackRequestActionType::Take || action.mType == ItemStackRequestActionType::Place
@@ -659,159 +718,136 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
     if (request.mActions.size() != 1 || !withinInventory(request.mActions.front()))
         snapshot.emplace(inventory);
     PlayerInventory &working = snapshot ? *snapshot : inventory;
-
-    if (openContainer != nullptr && !std::all_of(request.mActions.begin(), request.mActions.end(), withinInventory)) {
-        const int containerSize = openContainer->getContainerSize();
-        context.mContainerSlots.reserve((size_t) containerSize);
-        for (int slot = 0; slot < containerSize; ++slot)
-            context.mContainerSlots.push_back(openContainer->getContainerItem(slot));
+    std::optional<std::pair<ItemStack, ItemStack>> directBefore;
+    if (!snapshot && inventory.tracksInventoryChanges()) {
+        const auto &action = request.mActions.front();
+        directBefore.emplace(inventory.getItem(action.mSource.mSlot), inventory.getItem(action.mDestination.mSlot));
     }
 
-    for (const ItemStackRequestAction &action: request.mActions) {
-        if (!applyAction(working, context, action, touched)) {
-            entry.mResult = RESULT_ERROR;
-            entry.mContainers.clear();
-            return entry;
+    const auto makeContext = [&] {
+        RequestContext context;
+        context.mCreativeItems = &creativeItems;
+        context.mRecipeOutputs = &recipeOutputs;
+        context.mRecipeSourceIndices = &recipeSourceIndices;
+        context.mCreatedOutput = ItemStack::air();
+        context.mDroppedItems = &localDroppedItems;
+        context.mCraftingTableOpen = craftingTableOpen;
+        context.mFurnaceOpen = furnaceOpen;
+        context.mOpenContainer = openContainer;
+        context.mCodecContext = codecContext;
+        context.mPlayerXpLevel = playerXpLevel;
+        context.mCreativeMode = creativeMode;
+        context.mRequest = &request;
+        context.mAnvilOpen = anvilOpen;
+        context.mGrindstoneOpen = grindstoneOpen;
+        context.mLoomOpen = loomOpen;
+        context.mCartographyMaps = cartographyMaps;
+        context.mCraftingMaps = craftingMaps;
+        context.mStonecutterRecipes = stonecutterRecipes;
+        context.mSmithingRecipes = smithingRecipes;
+        context.mClientProtocol = clientProtocol;
+        context.mOffhandParity = offhandParity;
+        context.mTradeOffers = tradeOffers;
+        context.mBeaconLevels = beaconLevels;
+        context.mChemistryTable = chemistryTable;
+        context.mObserveCraft = eventPlayer != nullptr && eventBus != nullptr
+                                && eventBus->before().mCraftItem.hasSubscribers();
+        context.mObserveEnchant = eventPlayer != nullptr && eventBus != nullptr
+                                  && eventBus->before().mItemEnchant.hasSubscribers();
+        context.mObserveAnvil = eventPlayer != nullptr && eventBus != nullptr && inputs.mAnvilLevel != nullptr
+                                && eventBus->before().mAnvilUse.hasSubscribers();
+
+        if (openContainer != nullptr && !std::all_of(request.mActions.begin(), request.mActions.end(), withinInventory)) {
+            const int containerSize = openContainer->getContainerSize();
+            context.mContainerSlots.reserve((size_t) containerSize);
+            for (int slot = 0; slot < containerSize; ++slot)
+                context.mContainerSlots.push_back(openContainer->getContainerItem(slot));
         }
+        return context;
+    };
+    RequestContext context = makeContext();
+
+    if (!prepareRequest(working, context, request, touched)) {
+        entry.mResult = RESULT_ERROR;
+        return entry;
     }
 
-    // a craft must consume exactly the matched recipe's ingredients and take the whole output;
-    // a leftover means a forged or desynced request
-    if (context.mCraftingActive) {
-        if (context.mCraftingRequired.size() != context.mCraftingConsumed.size()) {
-            entry.mResult = RESULT_ERROR;
-            return entry;
-        }
-        for (size_t slot = 0; slot < context.mCraftingRequired.size(); ++slot) {
-            if (context.mCraftingRequired[slot] != context.mCraftingConsumed[slot]) {
+    bool enchantResultChanged = false;
+    const bool notifyCraft = context.mObserveCraft && context.mCraftingActive;
+    const bool notifyEnchant = context.mObserveEnchant && context.mEnchantActive;
+    const bool notifyAnvil = context.mObserveAnvil && context.mAnvilActive;
+    if (notifyCraft || notifyEnchant || notifyAnvil) {
+        const PlayerInventory original = inventory;
+        const uint64_t containerRevision = openContainer == nullptr ? 0 : openContainer->getRevision();
+        const int32_t gameType = eventPlayer->getGameType();
+        const bool wasDead = eventPlayer->isDead();
+        const auto canCommit = [&] {
+            return Actor::exists(eventPlayer) && (!inputs.mCanCommitAfterEvent || inputs.mCanCommitAfterEvent())
+                   && eventPlayer->getGameType() == gameType && eventPlayer->isDead() == wasDead
+                   && inventory.matchesSnapshot(original)
+                   && (openContainer == nullptr || openContainer->getRevision() == containerRevision);
+        };
+
+        if (notifyCraft) {
+            ItemStack output = context.mCraftedRecipeOutput;
+            output.mCount *= context.mCraftRepetitions;
+            const auto *recipe = context.mCraftingMatch.mRecipe;
+            CraftItemBeforeEvent event(*eventPlayer, output, context.mCraftRepetitions, context.mCraftRecipeId,
+                                       context.mCraftInputs, context.mCraftingGridWidth,
+                                       recipe != nullptr ? recipe->mWidth : 0, context.mCraftSlots);
+            eventBus->before().mCraftItem.emit(event);
+            if (!canCommit() || event.isCancelled()) {
                 entry.mResult = RESULT_ERROR;
-                entry.mContainers.clear();
                 return entry;
             }
         }
-    }
 
-    if (context.mEnchantActive
-        && (context.mEnchantInputConsumed != 1
-            || context.mEnchantMaterialConsumed < context.mEnchantMaterialRequired)) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
+        if (notifyEnchant) {
+            ItemStack result = context.mEnchantOutput;
+            ItemEnchantBeforeEvent event(*eventPlayer, context.mEnchantInput, result, context.mEnchantCost,
+                                         context.mEnchantRequiredLevel);
+            eventBus->before().mItemEnchant.emit(event);
+            if (!canCommit() || event.isCancelled() || result.isAir() || result.mCount != 1
+                || (!creativeMode && eventPlayer->getExperience().getXpLevel()
+                                     < std::max(context.mEnchantRequiredLevel, context.mEnchantLevelsConsumed))) {
+                entry.mResult = RESULT_ERROR;
+                return entry;
+            }
 
-    if (context.mAnvilActive
-        && (context.mAnvilInputConsumed != context.mAnvilInputRequired
-            || context.mAnvilMaterialConsumed != context.mAnvilMaterialRequired)) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
+            enchantResultChanged = result != context.mEnchantOutput;
+            if (enchantResultChanged) {
+                // the new stack must pass the same slot and capacity checks as the predicted one
+                result.mNetId = 0;
+                result.mUsingNetId = false;
+                working = original;
+                context = makeContext();
+                context.mEnchantReplacement = &result;
+                touched.clear();
+                localDroppedItems.clear();
+                const bool valid = prepareRequest(working, context, request, touched);
+                context.mEnchantReplacement = nullptr;
+                if (!valid) {
+                    entry.mResult = RESULT_ERROR;
+                    return entry;
+                }
+            }
+        }
 
-    if (context.mCartographyActive
-        && (context.mCartographyInputConsumed != context.mCartographyInputRequired
-            || context.mCartographyAdditionalConsumed != context.mCartographyAdditionalRequired)) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mStonecutterActive && context.mStonecutterInputConsumed != context.mStonecutterInputRequired) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mSmithingActive && !std::all_of(context.mSmithingConsumed.begin(), context.mSmithingConsumed.end(),
-                                                 [](int count) { return count == 1; })) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mLoomActive
-        && (context.mLoomConsumed[0] != context.mLoomRequired || context.mLoomConsumed[1] != context.mLoomRequired
-            || context.mLoomConsumed[2] != 0)) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mGrindstoneActive
-        && std::any_of(context.mGrindstoneOwed.begin(), context.mGrindstoneOwed.end(), [](bool owed) { return owed; })) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mChemistryActive
-        && (context.mCompoundConsumed != context.mCompoundRequired
-            || context.mReducerConsumed != context.mReducerRequired || !context.mChemistryOutputs.empty())) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    // one item pays: none, or one taken without a payment, means a forged request
-    if (context.mBeaconActive ? context.mBeaconConsumed != 1 : context.mBeaconConsumed != 0) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mTradeActive && context.mTradeConsumed != context.mTradeRequired) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    // the rest of a creative stack is thrown away: the player may take a part of it only
-    const bool craftLeft = !context.mCreatedOutput.isAir() && !context.mCreatedOutputCreative;
-    if (context.mCreatedOutputActive && (craftLeft
-        || std::any_of(context.mAutoCraftAdditionalOutputs.begin(), context.mAutoCraftAdditionalOutputs.end(),
-                       [](const ItemStack &item) { return !item.isAir(); }))) {
-        entry.mResult = RESULT_ERROR;
-        entry.mContainers.clear();
-        return entry;
-    }
-
-    if (context.mObserveCraft && context.mCraftingActive) {
-        ItemStack output = context.mCraftedRecipeOutput;
-        output.mCount *= context.mCraftRepetitions;
-        const auto *recipe = context.mCraftingMatch.mRecipe;
-        CraftItemBeforeEvent event(*eventPlayer, output, context.mCraftRepetitions, context.mCraftRecipeId,
-                                   context.mCraftInputs, context.mCraftingGridWidth,
-                                   recipe != nullptr ? recipe->mWidth : 0, context.mCraftSlots);
-        eventBus->before().mCraftItem.emit(event);
-        if (event.isCancelled()) {
-            entry.mResult = RESULT_ERROR;
-            return entry;
+        if (notifyAnvil) {
+            AnvilUseBeforeEvent event(*eventPlayer, *inputs.mAnvilLevel, inputs.mAnvilPosition,
+                                      context.mAnvilLevelsConsumed);
+            eventBus->before().mAnvilUse.emit(event);
+            if (!canCommit() || event.mLevelCost < 0
+                || (!creativeMode && event.mLevelCost > eventPlayer->getExperience().getXpLevel())) {
+                entry.mResult = RESULT_ERROR;
+                return entry;
+            }
+            context.mAnvilLevelsConsumed = creativeMode ? 0 : event.mLevelCost;
         }
     }
 
-    if (context.mObserveEnchant && context.mEnchantActive) {
-        ItemEnchantBeforeEvent event(*eventPlayer, context.mEnchantInput, context.mEnchantOutput, context.mEnchantCost,
-                                     context.mEnchantRequiredLevel);
-        eventBus->before().mItemEnchant.emit(event);
-        if (event.isCancelled()) {
-            entry.mResult = RESULT_ERROR;
-            return entry;
-        }
-    }
-
-    for (const std::unique_ptr<BundleView> &view: context.mBundles) {
-        ItemStack *owner = findBundleOwner(working, context, view->mId, view->mOwnerContainer, view->mOwnerSlot);
-        if (owner == nullptr || isBundleIdShared(working, context, view->mId)) {
-            entry.mResult = RESULT_ERROR;
-            entry.mContainers.clear();
-            return entry;
-        }
-
-        FullContainerName ownerName;
-        ownerName.mContainer = view->mOwnerContainer;
-        BundleInventory::writeContents(*owner, view->mContents);
-        markTouched(touched, ownerName, view->mOwnerSlot);
-
-        if (outBundles != nullptr) {
+    if (outBundles != nullptr) {
+        for (const auto &view: context.mBundles) {
             BundleSyncData data;
             data.mBundleId = view->mId;
             data.mOwnerContainer = view->mOwnerContainer;
@@ -826,13 +862,21 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
             openContainer->setContainerItem((int) slot, context.mContainerSlots[slot]);
     }
 
-    if (snapshot)
-        inventory = std::move(*snapshot);
+    if (snapshot) {
+        inventory.commitItemChanges(std::move(*snapshot));
+    } else if (directBefore.has_value()) {
+        const auto &action = request.mActions.front();
+        inventory.recordInventorySlotChange(action.mSource.mSlot, directBefore->first);
+        inventory.recordInventorySlotChange(action.mDestination.mSlot, directBefore->second);
+    }
     if (context.mEnchantActive)
         EnchantmentHelper::discardOptions({context.mEnchantOptionId});
     if (outDroppedItems != nullptr) {
         outDroppedItems->insert(outDroppedItems->end(), localDroppedItems.begin(), localDroppedItems.end());
     }
+
+    if (inputs.mOutEnchantResultChanged != nullptr)
+        *inputs.mOutEnchantResultChanged = enchantResultChanged;
 
     if (outEnchantLevelsConsumed != nullptr)
         *outEnchantLevelsConsumed = context.mEnchantLevelsConsumed;
@@ -846,8 +890,12 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
     if (outGrindstoneXpCost != nullptr && context.mGrindstoneActive)
         *outGrindstoneXpCost = context.mGrindstoneXpCost;
 
-    if (outCraftedRecipeItem != nullptr && context.mCraftedRecipe)
-        *outCraftedRecipeItem = context.mCraftedRecipeOutput;
+    if (context.mCraftedRecipe) {
+        if (outCraftedRecipeItem != nullptr)
+            *outCraftedRecipeItem = context.mCraftedRecipeOutput;
+        if (inputs.mOutCraftGridWidth != nullptr)
+            *inputs.mOutCraftGridWidth = context.mCraftingGridWidth;
+    }
 
     if (outCartographyLock != nullptr)
         *outCartographyLock = context.mCartographyLock;

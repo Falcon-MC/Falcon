@@ -15,6 +15,7 @@ class ItemStack;
 class Level;
 class ServerPlayer;
 struct HitKnockback;
+struct LoadedPlugin;
 struct ResourcePackOffer;
 
 // registered while it exists: a handle kept past its dispatch is refused, not read
@@ -32,13 +33,17 @@ struct PluginEvent {
     // whether the item is one this event lends: its item, its result or one of its drops
     bool lends(const ItemStack *item) const;
 
+    bool lendsDrop(const ItemStack *item) const;
+
     FalconEventType mType = 0;
+    const LoadedPlugin *mSubjectPlugin = nullptr;
     bool mCancellable = false;
     bool mCancelled = false;
     bool mMonitor = false;
     // fields shown to plugins that the game does not read back: their setters do nothing
     bool mResultReadOnly = false;
     bool mBlocksReadOnly = false;
+    bool mBlocksReplaced = false;
     bool mDataReadOnly = false;
     bool mPacketReadOnly = false;
     ServerPlayer *mPlayer = nullptr;
@@ -94,6 +99,7 @@ struct PluginEvent {
     FalconEffect mEffect{};
     // what a break or a death drops, and the experience; null for the events that drop nothing
     std::vector<ItemStack> *mDrops = nullptr;
+    bool mDropsReplaced = false;
     int32_t *mExperience = nullptr;
     // a death: whether the player keeps their items and experience
     bool *mKeepInventory = nullptr;

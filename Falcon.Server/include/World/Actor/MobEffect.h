@@ -9,6 +9,7 @@
 #include <vector>
 
 class Actor;
+class EventBus;
 class Level;
 
 enum class MobEffectId : int32_t {
@@ -213,6 +214,8 @@ public:
     }
 
     bool add(const MobEffectInstance &instance);
+    // a null outcome bus skips the outcome signal when restoring saved effects
+    bool add(const MobEffectInstance &instance, EventBus *outcomes);
     bool remove(MobEffectId id);
     void clear();
     bool tick(int32_t tickDiff = 1);

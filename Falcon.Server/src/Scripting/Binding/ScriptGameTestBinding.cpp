@@ -1,6 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
 
-#include "Core/Debug/BedrockLog.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/Binding/ScriptGameTestBootstrap.h"
@@ -95,9 +94,11 @@ namespace {
     }
 
     JSValue gtLog(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
-        ScriptApi *api = ScriptApi::fromContext(ctx);
-        if (argc >= 1)
-            LOG_ERROR(LogAreaID::Script, "[%s] %s", api->packName().c_str(), toString(ctx, argv[0]).c_str());
+        if (argc >= 1) {
+            JS_Throw(ctx, JS_DupValue(ctx, argv[0]));
+            ScriptApi::fromContext(ctx)->logPendingException("GameTest runOnFinish");
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
         return JS_UNDEFINED;
     }
 

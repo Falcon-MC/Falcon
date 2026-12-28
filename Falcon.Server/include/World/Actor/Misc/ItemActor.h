@@ -84,4 +84,5 @@ private:
     int mPickupDelay = DEFAULT_PICKUP_DELAY;
     int mAge = 0;
     bool mRemoved = false;
+    bool mRemoving = false;
 };

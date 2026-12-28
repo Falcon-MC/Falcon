@@ -100,6 +100,44 @@ namespace {
                 "creative did not keep the one item that fit and consume the rest");
     }
 
+    void directItemDropsHonorSpawnAndRemoveEvents() {
+        ServerNetworkHandler owner("Item events", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const Vector3f position(1.0f, 100.0f, 1.0f);
+        const ItemStack diamond = owner.createItemStack("minecraft:diamond", 1);
+
+        int attempts = 0;
+        owner.getEventBus().before().mItemSpawn.subscribe([&](ItemSpawnBeforeEvent &event) {
+            require(&event.mLevel == &level && event.mPosition == position, "item spawn lost its location");
+            if (++attempts == 1)
+                event.cancel();
+            else
+                event.mItem = owner.createItemStack("minecraft:emerald", 3);
+        });
+        require(ItemActorHandler::dropItem(owner, level, position, diamond, Vector3f(), 0) == nullptr
+                        && owner.getItemEntities().empty(),
+                "a direct drop bypassed spawn cancellation");
+        ItemActor *item = owner.dropItem(level, position, diamond, Vector3f(), 0);
+        require(item != nullptr && item->getItem().mCount == 3 && attempts == 2, "wrong drop event count or result");
+        const int64_t uniqueId = item->getUniqueId();
+        int removals = 0;
+        owner.getEventBus().before().mActorRemove.subscribe([&](ActorRemoveBeforeEvent &event) {
+            ++removals;
+            require(&event.mActor == owner.getItemEntity(uniqueId), "the item was gone during the before remove event");
+        });
+        auto &despawn = owner.getEventBus().before().mItemDespawn;
+        const auto veto = despawn.subscribe([](ItemDespawnBeforeEvent &event) { event.cancel(); });
+        item->setAge(ItemActor::LIFETIME_TICKS);
+        ItemActorHandler::tickItemActors(owner);
+        require(owner.getItemEntity(uniqueId) == item && removals == 0, "a vetoed despawn announced a removal");
+        despawn.unsubscribe(veto);
+
+        item->setAge(ItemActor::LIFETIME_TICKS);
+        ItemActorHandler::tickItemActors(owner);
+        require(owner.getItemEntity(uniqueId) == nullptr && removals == 1, "an expired drop did not leave exactly once");
+    }
+
     void restoredItemsKeepUniqueIds() {
         ServerNetworkHandler owner("Item restoration", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -185,6 +223,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         partiallyFullInventoryPicksUpAvailableItems();
+        directItemDropsHonorSpawnAndRemoveEvents();
         restoredItemsKeepUniqueIds();
         contestedPickupKeepsPlayerOrderAcrossChunks();
         unloadedChunkTakesEveryItem();

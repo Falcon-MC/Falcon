@@ -12,6 +12,8 @@ class ItemStack {
 public:
     static ItemStack air();
 
+    bool operator==(const ItemStack &other) const = default;
+
     bool isAir() const {
         return mDefinition == nullptr;
     }

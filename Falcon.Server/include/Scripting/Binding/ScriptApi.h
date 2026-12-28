@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -121,8 +122,14 @@ public:
     }
 
     void setTimingWarningsDisabled(bool disabled) {
+        if (mTimingWarningsDisabled == disabled)
+            return;
         mTimingWarningsDisabled = disabled;
+        mTimingSampleCount = 0;
+        mTimingSampleTotalMs = 0;
     }
+
+    void recordTickTiming(int64_t elapsedMs);
 
     // the runner's side of @minecraft/server-gametest; nothing without the module
     std::vector<GameTestRunner::Descriptor> gameTestList();
@@ -265,7 +272,6 @@ public:
 
     JSValue makeItemStack(const std::string &typeId, int32_t amount);
 
-    JSValue makeHeldItemStack(ServerPlayer &player, const std::string &identifier);
 
     JSValue makeBlock(const Level &level, int32_t x, int32_t y, int32_t z);
 
@@ -344,17 +350,12 @@ public:
     // ObservableString.getFilteredText: undefined when the player is gone, else a promise for the text or its errors
     JSValue filterText(JSValueConst playerValue, const std::string &text);
 
-    void addSubscriber(const std::string &key, JSValue callback);
+    JSValue addSubscriber(const std::string &key, JSValueConst callback, JSValueConst options);
 
     void removeSubscriber(const std::string &key, JSValueConst callback);
 
     bool hasSubscribers(const std::string &key) const;
-
-    // the namespaces option of scriptEventReceive.subscribe; the callback must already be subscribed
-    void filterScriptEvents(JSValueConst callback, std::vector<std::string> namespaces);
-
-    // clock and marker: the subscribe options a callback must match, empty for any
-    void filterClockEvents(JSValueConst callback, std::string clock, std::string marker);
+    void emitInventoryItemChange(ServerPlayer &player, int slot, const ItemStack &before, const ItemStack &after);
 
     // emit for a world clock signal: callbacks whose options name another clock or marker are skipped
     bool emitClockEvent(const std::string &key, JSValue eventObject, const std::string &clock,
@@ -367,11 +368,6 @@ public:
 
     // before events run restricted, startup early; true when a subscriber set cancel
     bool emit(const std::string &key, JSValue eventObject);
-
-    // signals whose subscribe options decide, per callback, which events it gets
-    static bool keepsSubscribeOptions(const std::string &key);
-
-    void keepSubscribeOptions(JSValueConst callback, JSValueConst options);
 
     // Entity.matches against an EntityFilter; a missing filter matches
     static bool entityMatches(JSContext *ctx, JSValueConst entity, JSValueConst filter);
@@ -434,6 +430,10 @@ public:
         return mPackSettings;
     }
 
+    const PackSetting *applyPackSetting(const std::string &name, const PackSettingValue &value);
+
+    JSValue makePackSettingValue(const PackSetting &setting);
+
     // the manifest's script module uuid: names its config/ folder
     void setScriptModuleUuid(std::string uuid) {
         mScriptModuleUuid = std::move(uuid);
@@ -486,7 +486,8 @@ public:
         return mNetSurface;
     }
 
-    // module_permissions of @minecraft/server-net, read when the module was installed
+    void refreshNetConfig();
+
     const ScriptNetModuleConfig &netConfig() const {
         return mNetConfig;
     }
@@ -589,10 +590,6 @@ public:
     // VirtualContainerEventOptions: containers names it, or the options name none
     bool acceptsVirtualContainer(JSValueConst options, const VirtualContainer &container);
 
-    void emitProjectileHitBlock(ServerActor &projectile, int32_t x, int32_t y, int32_t z, const Vector3f &from,
-                                const Vector3f &to);
-
-    void emitItemUseOnBlock(ServerPlayer &player, int32_t x, int32_t y, int32_t z);
 
     // the custom block the actor now stands on, or an empty id: fires onStepOff then onStepOn on a change
     void emitBlockStep(Actor &actor, const Level &level, const CustomBlockDefinition *block, const Vector3i &position);
@@ -755,10 +752,6 @@ private:
 
     void _subscribeGameEvents();
 
-    void _emitInventoryChanges();
-
-    void _emitCursorChanges();
-
     void _resolveForm(uint32_t formId, const std::string &response, const char *status);
 
     void _resolveFilteredTexts();
@@ -768,9 +761,25 @@ private:
 
     JSValue _makeSignalHolder(const char *className, const char *signalOwner, const char *keyPrefix);
 
-    bool _acceptsScriptEvent(JSValueConst callback, const std::string &eventNamespace) const;
+    struct Subscription {
+        Subscription(JSContext *context, JSValueConst callback);
+        ~Subscription();
 
-    bool _acceptsClockEvent(JSValueConst callback) const;
+        JSContext *mContext;
+        JSValue mCallback;
+        JSValue mOptions = JS_UNDEFINED;
+        std::optional<std::vector<std::string>> mNamespaces;
+        std::string mClock;
+        std::string mMarker;
+    };
+
+    static bool _keepsSubscribeOptions(const std::string &key);
+
+    JSValue _snapshotSubscribeOptions(JSValueConst options, int depth);
+
+    bool _emitEvent(const std::string &key, JSValue eventObject,
+                    const std::function<bool(JSValueConst)> *accepts = nullptr,
+                    std::string_view clock = "", std::string_view marker = "");
 
     // signals whose kept options the event object itself answers: entity, block, input, hotbar and swing filters
     static bool _readsEventOptions(const std::string &key);
@@ -888,6 +897,8 @@ private:
     JSValue mSimulatedPlayerPrototype = JS_UNDEFINED;
     std::shared_ptr<ScriptHandleCounts> mHandleCounts = std::make_shared<ScriptHandleCounts>();
     bool mTimingWarningsDisabled = false;
+    int mTimingSampleCount = 0;
+    int64_t mTimingSampleTotalMs = 0;
     JSValue mDebugTick = JS_UNDEFINED;
 
     // same entity, same object: scripts compare and key maps by them
@@ -928,13 +939,7 @@ private:
     std::unordered_map<const VirtualContainer *, JSValue> mVirtualContainerObjects;
     std::vector<std::shared_ptr<ScriptSoundState>> mTrackedSounds;
 
-    std::unordered_map<std::string, std::vector<JSValue>> mSubscribers;
-    std::unordered_map<void *, std::vector<std::string>> mScriptEventNamespaces;
-    std::unordered_map<void *, std::pair<std::string, std::string>> mClockFilters;
-    std::unordered_map<void *, JSValue> mSubscribeOptions;
-    const std::function<bool(JSValueConst)> *mEmitAccepts = nullptr;
-    std::string mEmitClock;
-    std::string mEmitMarker;
+    std::unordered_map<std::string, std::vector<std::shared_ptr<const Subscription>>> mSubscribers;
     std::unordered_map<std::string, JSValue> mClockObjects;
     JSValue mClockRegistry = JS_UNDEFINED;
     JSValue mDimensionRegistry = JS_UNDEFINED;
@@ -947,8 +952,6 @@ private:
     std::unordered_map<std::string, JSValue> mBlockComponents;
     std::unordered_map<std::string, JSValue> mItemComponents;
     bool mRegistrationOpen = false;
-    std::unordered_map<uint64_t, std::vector<ItemStack>> mInventorySnapshots;
-    std::unordered_map<uint64_t, ItemStack> mCursorSnapshots;
 
     uint32_t mNextFormId = 1;
     std::unordered_map<uint32_t, JSValue> mFormResolvers;

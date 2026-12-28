@@ -499,7 +499,7 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
         const Vector3f position = getPosition();
         for (const ItemStack &drop: mDeathDrops)
             owner.dropItem(level, position, drop, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
+                           ItemActorHandler::DROP_PICKUP_DELAY, this);
         owner.spawnExperienceOrbs(level, position, mDeathExperience);
         mDeathDrops.clear();
         mDeathExperience = 0;

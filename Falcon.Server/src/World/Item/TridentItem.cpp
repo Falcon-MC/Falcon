@@ -98,22 +98,22 @@ bool TridentItem::onStartUsing(ServerNetworkHandler &owner, ServerPlayer &player
     return true;
 }
 
-bool TridentItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                              int32_t elapsedTicks) const {
+ItemReleaseResult TridentItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                           int32_t elapsedTicks) const {
     const int32_t riptide = ItemEnchantments::getLevel(item, EnchantmentIds::RIPTIDE);
     if (riptide > 0) {
         if (elapsedTicks < TRIDENT_MINIMUM_TICKS)
-            return false;
-        return applyRiptide(owner, player, riptide);
+            return ItemReleaseResult::Stopped;
+        return applyRiptide(owner, player, riptide) ? ItemReleaseResult::Completed : ItemReleaseResult::Stopped;
     }
 
     // the game throws it at its full power once drawn long enough, the draw time does not scale it
     if (elapsedTicks < TRIDENT_MINIMUM_TICKS)
-        return false;
+        return ItemReleaseResult::Stopped;
 
     ServerActor *trident = owner.spawnProjectile(player, TRIDENT_ACTOR);
     if (trident == nullptr)
-        return false;
+        return ItemReleaseResult::Stopped;
 
     ProjectileData &data = trident->getProjectileData();
     data.mLoyaltyLevel = ItemEnchantments::getLevel(item, EnchantmentIds::LOYALTY);
@@ -142,5 +142,5 @@ bool TridentItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player,
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, inventory.getSelectedSlot());
     }
 
-    return true;
+    return ItemReleaseResult::Completed;
 }

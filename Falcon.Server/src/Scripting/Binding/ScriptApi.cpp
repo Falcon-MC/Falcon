@@ -226,50 +226,31 @@ namespace {
         return binding.mFunction(ctx, thisVal, argc, argv);
     }
 
+    bool isPlayerItemSignal(const std::string &key) {
+        return key == "after.playerInventoryItemChange" || key == "after.playerCursorItemGrab"
+               || key == "after.playerCursorItemRelease";
+    }
+
     JSValue signalSubscribe(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptSignalRef *signal = api->native<ScriptSignalRef>(thisVal);
         if (signal == nullptr || argc < 1 || !JS_IsFunction(ctx, argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
-        api->addSubscriber(signal->mKey, JS_DupValue(ctx, argv[0]));
-        if (signal->mKey == ScriptApi::SCRIPT_EVENT_KEY && argc >= 2 && JS_IsObject(argv[1])) {
-            JSValue list = JS_GetPropertyStr(ctx, argv[1], "namespaces");
-            if (JS_IsArray(list)) {
-                std::vector<std::string> namespaces;
-                uint32_t length = 0;
-                JSValue lengthValue = JS_GetPropertyStr(ctx, list, "length");
-                JS_ToUint32(ctx, &length, lengthValue);
-                JS_FreeValue(ctx, lengthValue);
-                for (uint32_t index = 0; index < length; ++index) {
-                    JSValue item = JS_GetPropertyUint32(ctx, list, index);
-                    namespaces.push_back(toString(ctx, item));
-                    JS_FreeValue(ctx, item);
-                }
-                api->filterScriptEvents(argv[0], std::move(namespaces));
-            }
-            JS_FreeValue(ctx, list);
-        }
-        // WorldClockEventOptions and WorldClockTimeMarkerEventOptions
-        if (signal->mKey.find(".worldClock") != std::string::npos && argc >= 2 && JS_IsObject(argv[1])) {
-            JSValue clock = JS_GetPropertyStr(ctx, argv[1], "clock");
-            JSValue marker = JS_GetPropertyStr(ctx, argv[1], "timeMarker");
-            api->filterClockEvents(argv[0], JS_IsString(clock) ? toString(ctx, clock) : std::string(),
-                                   JS_IsString(marker) ? toString(ctx, marker) : std::string());
-            JS_FreeValue(ctx, clock);
-            JS_FreeValue(ctx, marker);
-        }
-        // options the emitting side reads back per callback
-        if (ScriptApi::keepsSubscribeOptions(signal->mKey) && argc >= 2 && JS_IsObject(argv[1]))
-            api->keepSubscribeOptions(argv[0], argv[1]);
-        return JS_DupValue(ctx, argv[0]);
+        JSValue result = api->addSubscriber(signal->mKey, argv[0], argc >= 2 ? argv[1] : JS_UNDEFINED);
+        if (!JS_IsException(result) && isPlayerItemSignal(signal->mKey))
+            api->host().getScriptEngine().trackPlayerItems();
+        return result;
     }
 
     JSValue signalUnsubscribe(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptSignalRef *signal = api->native<ScriptSignalRef>(thisVal);
-        if (signal != nullptr && argc >= 1)
+        if (signal != nullptr && argc >= 1) {
             api->removeSubscriber(signal->mKey, argv[0]);
+            if (isPlayerItemSignal(signal->mKey))
+                api->host().getScriptEngine().trackPlayerItems();
+        }
         return JS_UNDEFINED;
     }
 
@@ -386,6 +367,15 @@ namespace {
         return JS_UNDEFINED;
     }
 
+    JSValue uiReportObservableError(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        if (argc != 0) {
+            JS_Throw(ctx, JS_DupValue(ctx, argv[0]));
+            ScriptApi::fromContext(ctx)->logPendingException("Observable subscriber");
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+        return JS_UNDEFINED;
+    }
+
     JSValue uiHas(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         return JS_NewBool(ctx, argc >= 1 && api->uiSurface().has(toString(ctx, argv[0])));
@@ -476,15 +466,7 @@ namespace {
             }
         }
 
-        ServerNetworkHandler &host = api->host();
-        if (target != nullptr) {
-            host.getNetworkHandler().send(target->getNetworkIdentifier(), packet, host.getCodecContext());
-            return JS_UNDEFINED;
-        }
-        for (auto &entry: host.getPlayers()) {
-            if (entry.second.isSpawned())
-                host.getNetworkHandler().send(entry.first, packet, host.getCodecContext());
-        }
+        api->host().getScriptEngine().setGraphicsOverride(packet, target);
         return JS_UNDEFINED;
     }
 
@@ -699,12 +681,7 @@ ScriptApi::~ScriptApi() {
     mTickJobs.clear();
     JS_FreeValue(mContext, mDebugTick);
 
-    for (auto &entry: mSubscribers) {
-        for (JSValue callback: entry.second)
-            JS_FreeValue(mContext, callback);
-    }
-    for (auto &entry: mSubscribeOptions)
-        JS_FreeValue(mContext, entry.second);
+    mSubscribers.clear();
     for (auto &entry: mBlockComponents)
         JS_FreeValue(mContext, entry.second);
     for (auto &entry: mItemComponents)
@@ -1079,12 +1056,7 @@ Actor *ScriptApi::resolveEntity(const ScriptEntityRef &ref) {
             break;
         }
         case ScriptEntityRef::Kind::Item:
-            for (const std::unique_ptr<ItemActor> &item: mHost.getItemEntities()) {
-                if ((int64_t) item->getRuntimeId() == ref.mId && !item->isRemoved()) {
-                    actor = item.get();
-                    break;
-                }
-            }
+            actor = mHost.getItemEntityByRuntimeId((uint64_t) ref.mId);
             break;
     }
     if (actor != nullptr)
@@ -1248,13 +1220,6 @@ void ScriptApi::readItemStack(const ItemStack &item, ScriptItemData &data) {
     }
 }
 
-JSValue ScriptApi::makeHeldItemStack(ServerPlayer &player, const std::string &identifier) {
-    const ItemStack &stack = player.getInventory().getItemInHand();
-    if (!stack.isAir() && stack.mDefinition != nullptr)
-        return makeItem(stack);
-    return makeItemStack(identifier, 1);
-}
-
 bool ScriptApi::toItemStack(const ScriptItemData &data, ItemStack &stack) {
     Item item;
     if (!StringToItemParser::getInstance().parse(data.mTypeId, item))
@@ -1306,30 +1271,74 @@ bool ScriptApi::setBlock(Level &level, int32_t x, int32_t y, int32_t z, const Bl
     return ScriptBlockActions::setBlock(mHost, level, x, y, z, state);
 }
 
-void ScriptApi::addSubscriber(const std::string &key, JSValue callback) {
-    mSubscribers[key].push_back(callback);
+ScriptApi::Subscription::Subscription(JSContext *context, JSValueConst callback)
+    : mContext(context), mCallback(JS_DupValue(context, callback)) {}
+
+ScriptApi::Subscription::~Subscription() {
+    JS_FreeValue(mContext, mCallback);
+    JS_FreeValue(mContext, mOptions);
+}
+
+JSValue ScriptApi::addSubscriber(const std::string &key, JSValueConst callback, JSValueConst options) {
+    auto entry = std::make_shared<Subscription>(mContext, callback);
+    if (JS_IsObject(options)) {
+        if (key == SCRIPT_EVENT_KEY) {
+            JSValue list = JS_GetPropertyStr(mContext, options, "namespaces");
+            if (JS_IsArray(list)) {
+                auto &namespaces = entry->mNamespaces.emplace();
+                uint32_t length = 0;
+                JSValue lengthValue = JS_GetPropertyStr(mContext, list, "length");
+                const int read = JS_ToUint32(mContext, &length, lengthValue);
+                JS_FreeValue(mContext, lengthValue);
+                for (uint32_t index = 0; read == 0 && index < length; ++index) {
+                    JSValue item = JS_GetPropertyUint32(mContext, list, index);
+                    if (!JS_IsException(item))
+                        namespaces.push_back(toString(mContext, item));
+                    JS_FreeValue(mContext, item);
+                    if (JS_HasException(mContext))
+                        break;
+                }
+            }
+            JS_FreeValue(mContext, list);
+        } else if (key.find(".worldClock") != std::string::npos) {
+            JSValue clock = JS_GetPropertyStr(mContext, options, "clock");
+            if (JS_IsException(clock))
+                return clock;
+            entry->mClock = JS_IsString(clock) ? toString(mContext, clock) : std::string();
+            JS_FreeValue(mContext, clock);
+            if (JS_HasException(mContext))
+                return JS_EXCEPTION;
+            JSValue marker = JS_GetPropertyStr(mContext, options, "timeMarker");
+            entry->mMarker = JS_IsString(marker) ? toString(mContext, marker) : std::string();
+            JS_FreeValue(mContext, marker);
+        } else if (_keepsSubscribeOptions(key)) {
+            entry->mOptions = _snapshotSubscribeOptions(options, 0);
+            if (JS_IsException(entry->mOptions))
+                return JS_EXCEPTION;
+        }
+        if (JS_HasException(mContext))
+            return JS_EXCEPTION;
+    }
+    mSubscribers[key].push_back(std::move(entry));
+    return JS_DupValue(mContext, callback);
 }
 
 void ScriptApi::removeSubscriber(const std::string &key, JSValueConst callback) {
-    auto it = mSubscribers.find(key);
+    if (!JS_IsFunction(mContext, callback))
+        return;
+    const auto it = mSubscribers.find(key);
     if (it == mSubscribers.end())
         return;
 
-    std::vector<JSValue> &list = it->second;
-    for (auto entry = list.begin(); entry != list.end(); ++entry) {
-        if (JS_VALUE_GET_PTR(*entry) == JS_VALUE_GET_PTR(callback)) {
-            if (key == SCRIPT_EVENT_KEY)
-                mScriptEventNamespaces.erase(JS_VALUE_GET_PTR(callback));
-            const auto options = mSubscribeOptions.find(JS_VALUE_GET_PTR(callback));
-            if (options != mSubscribeOptions.end()) {
-                JS_FreeValue(mContext, options->second);
-                mSubscribeOptions.erase(options);
-            }
-            JS_FreeValue(mContext, *entry);
-            list.erase(entry);
-            return;
-        }
-    }
+    auto &list = it->second;
+    const auto entry = std::find_if(list.begin(), list.end(), [callback](const auto &subscription) {
+        return JS_VALUE_GET_PTR(subscription->mCallback) == JS_VALUE_GET_PTR(callback);
+    });
+    if (entry == list.end())
+        return;
+    list.erase(entry);
+    if (list.empty())
+        mSubscribers.erase(it);
 }
 
 bool ScriptApi::hasSubscribers(const std::string &key) const {
@@ -1337,25 +1346,12 @@ bool ScriptApi::hasSubscribers(const std::string &key) const {
     return it != mSubscribers.end() && !it->second.empty();
 }
 
-void ScriptApi::filterScriptEvents(JSValueConst callback, std::vector<std::string> namespaces) {
-    mScriptEventNamespaces[JS_VALUE_GET_PTR(callback)] = std::move(namespaces);
-}
-
-void ScriptApi::filterClockEvents(JSValueConst callback, std::string clock, std::string marker) {
-    mClockFilters[JS_VALUE_GET_PTR(callback)] = {std::move(clock), std::move(marker)};
-}
-
 bool ScriptApi::emitClockEvent(const std::string &key, JSValue eventObject, const std::string &clock,
                                const std::string &marker) {
-    mEmitClock = clock;
-    mEmitMarker = marker;
-    const bool cancelled = emit(key, eventObject);
-    mEmitClock.clear();
-    mEmitMarker.clear();
-    return cancelled;
+    return _emitEvent(key, eventObject, nullptr, clock, marker);
 }
 
-bool ScriptApi::keepsSubscribeOptions(const std::string &key) {
+bool ScriptApi::_keepsSubscribeOptions(const std::string &key) {
     return key == "after.playerInventoryItemChange" || key == "after.entityItemPickup"
            || key == "before.entityItemPickup" || key == "after.entityContainerOpened"
            || key == "after.entityContainerClosed" || key == "after.blockContainerOpened"
@@ -1365,38 +1361,79 @@ bool ScriptApi::keepsSubscribeOptions(const std::string &key) {
            || _readsEventOptions(key);
 }
 
-void ScriptApi::keepSubscribeOptions(JSValueConst callback, JSValueConst options) {
-    JSValue &kept = mSubscribeOptions[JS_VALUE_GET_PTR(callback)];
-    JS_FreeValue(mContext, kept);
-    kept = JS_DupValue(mContext, options);
+JSValue ScriptApi::_snapshotSubscribeOptions(JSValueConst options, int depth) {
+    JSContext *ctx = mContext;
+    if (!JS_IsObject(options) || native<ScriptNative>(options) != nullptr || JS_IsFunction(ctx, options))
+        return JS_DupValue(ctx, options);
+
+    // the data bootstrap's value objects carry private fields that a dictionary copy would lose
+    const bool array = JS_IsArray(options);
+    if (depth > 0 && !array) {
+        for (const auto &[name, type]: mServerExports) {
+            if (name != "BlockPermutation" && name != "BlockType" && name != "ItemType")
+                continue;
+            const int instance = JS_IsInstanceOf(ctx, options, type);
+            if (instance != 0)
+                return instance < 0 ? JS_EXCEPTION : JS_DupValue(ctx, options);
+        }
+    }
+    if (depth == 16)
+        return JS_ThrowTypeError(ctx, "Event options are nested too deeply.");
+
+    JSValue copy = array ? JS_NewArray(ctx) : JS_NewObject(ctx);
+    if (JS_IsException(copy))
+        return copy;
+    JSValue base = JS_GetPrototype(ctx, copy);
+    bool ok = !JS_IsException(base) && JS_SetPrototype(ctx, copy, JS_NULL) >= 0;
+    if (ok && array) {
+        JSValue length = JS_GetPropertyStr(ctx, options, "length");
+        ok = !JS_IsException(length) && JS_SetPropertyStr(ctx, copy, "length", length) >= 0;
+    }
+
+    JSValue object = JS_DupValue(ctx, options);
+    while (ok && JS_IsObject(object) && JS_VALUE_GET_PTR(object) != JS_VALUE_GET_PTR(base)) {
+        JSPropertyEnum *properties = nullptr;
+        uint32_t count = 0;
+        ok = JS_GetOwnPropertyNames(ctx, &properties, &count, object, JS_GPN_STRING_MASK) == 0;
+        for (uint32_t i = 0; i < count && ok; ++i) {
+            const JSAtom name = properties[i].atom;
+            if (JS_HasProperty(ctx, copy, name) != 0)
+                continue;
+            JSValue value = JS_GetProperty(ctx, options, name);
+            JSValue captured = JS_IsException(value) ? value : _snapshotSubscribeOptions(value, depth + 1);
+            JS_FreeValue(ctx, value);
+            ok = !JS_IsException(captured)
+                 && JS_DefinePropertyValue(ctx, copy, name, captured, JS_PROP_ENUMERABLE | JS_PROP_THROW) >= 0;
+        }
+        JS_FreePropertyEnum(ctx, properties, count);
+        if (!ok)
+            break;
+
+        JSValue next = JS_GetPrototype(ctx, object);
+        JS_FreeValue(ctx, object);
+        object = next;
+        ok = !JS_IsException(object);
+    }
+    JS_FreeValue(ctx, object);
+    JS_FreeValue(ctx, base);
+    if (ok)
+        return copy;
+    JS_FreeValue(ctx, copy);
+    return JS_EXCEPTION;
 }
 
 bool ScriptApi::emitFiltered(const std::string &key, JSValue eventObject,
                              const std::function<bool(JSValueConst options)> &accepts) {
-    const std::function<bool(JSValueConst)> *previous = mEmitAccepts;
-    mEmitAccepts = &accepts;
-    const bool cancelled = emit(key, eventObject);
-    mEmitAccepts = previous;
-    return cancelled;
-}
-
-bool ScriptApi::_acceptsClockEvent(JSValueConst callback) const {
-    const auto filter = mClockFilters.find(JS_VALUE_GET_PTR(callback));
-    if (filter == mClockFilters.end())
-        return true;
-    if (!filter->second.first.empty() && filter->second.first != mEmitClock)
-        return false;
-    return filter->second.second.empty() || filter->second.second == mEmitMarker;
-}
-
-bool ScriptApi::_acceptsScriptEvent(JSValueConst callback, const std::string &eventNamespace) const {
-    const auto filter = mScriptEventNamespaces.find(JS_VALUE_GET_PTR(callback));
-    if (filter == mScriptEventNamespaces.end())
-        return true;
-    return std::find(filter->second.begin(), filter->second.end(), eventNamespace) != filter->second.end();
+    return _emitEvent(key, eventObject, &accepts);
 }
 
 bool ScriptApi::emit(const std::string &key, JSValue eventObject) {
+    return _emitEvent(key, eventObject);
+}
+
+bool ScriptApi::_emitEvent(const std::string &key, JSValue eventObject,
+                           const std::function<bool(JSValueConst)> *accepts,
+                           std::string_view clock, std::string_view marker) {
     auto it = mSubscribers.find(key);
     if (it == mSubscribers.end() || it->second.empty()) {
         JS_FreeValue(mContext, eventObject);
@@ -1416,40 +1453,39 @@ bool ScriptApi::emit(const std::string &key, JSValue eventObject) {
     const ScriptPrivilege previous = mPrivilege;
     mPrivilege = privilege;
 
+    // a handler may unsubscribe itself or a later one: keep the registration and its filters alive
+    const auto snapshot = it->second;
+
     std::string eventNamespace;
-    const bool filtered = key == SCRIPT_EVENT_KEY;
-    if (filtered) {
+    if (key == SCRIPT_EVENT_KEY) {
         JSValue id = JS_GetPropertyStr(mContext, eventObject, "id");
         const std::string text = toString(mContext, id);
         JS_FreeValue(mContext, id);
         eventNamespace = text.substr(0, text.find(':'));
     }
 
-    // a handler may unsubscribe itself or a later one: each keeps its own reference until the loop ends
-    std::vector<JSValue> snapshot;
-    snapshot.reserve(it->second.size());
-    for (JSValue callback: it->second)
-        snapshot.push_back(JS_DupValue(mContext, callback));
-    for (JSValue callback: snapshot) {
-        if (filtered && !_acceptsScriptEvent(callback, eventNamespace))
+    for (const auto &entry: snapshot) {
+        if (entry->mNamespaces && std::find(entry->mNamespaces->begin(), entry->mNamespaces->end(),
+                                            eventNamespace) == entry->mNamespaces->end())
             continue;
-        if (!mEmitClock.empty() && !_acceptsClockEvent(callback))
+        if ((!entry->mClock.empty() && entry->mClock != clock) || (!entry->mMarker.empty() && entry->mMarker != marker))
             continue;
-        const auto options = mSubscribeOptions.find(JS_VALUE_GET_PTR(callback));
-        if (options != mSubscribeOptions.end()) {
-            const bool accepted = mEmitAccepts != nullptr ? (*mEmitAccepts)(options->second)
-                                                          : _acceptsEventOptions(key, options->second, eventObject);
+        if (!JS_IsUndefined(entry->mOptions)) {
+            const bool accepted = accepts != nullptr ? (*accepts)(entry->mOptions)
+                                                      : _acceptsEventOptions(key, entry->mOptions, eventObject);
+            if (JS_HasException(mContext)) {
+                logException(mContext, mPackName, "event filter (" + key + ")");
+                continue;
+            }
             if (!accepted)
                 continue;
         }
 
-        JSValue result = JS_Call(mContext, callback, JS_UNDEFINED, 1, &eventObject);
+        JSValue result = JS_Call(mContext, entry->mCallback, JS_UNDEFINED, 1, &eventObject);
         if (JS_IsException(result))
             logException(mContext, mPackName, "event handler (" + key + ")");
         JS_FreeValue(mContext, result);
     }
-    for (JSValue callback: snapshot)
-        JS_FreeValue(mContext, callback);
 
     mPrivilege = previous;
 
@@ -1916,7 +1952,7 @@ void ScriptApi::_installBootstraps() {
     if (mModules.find("@minecraft/diagnostics") != nullptr)
         _installDiagnostics();
     if (mModules.find("@minecraft/server-net") != nullptr) {
-        mNetConfig = mHost.getScriptEngine().packConfigs().get(mScriptModuleUuid).netConfig();
+        refreshNetConfig();
         JSValue secretOf =
                 JS_IsObject(mAdminHooks) ? JS_GetPropertyStr(mContext, mAdminHooks, "secretOf") : JS_UNDEFINED;
         JSValue netExports = ScriptNetBinding::install(*this, secretOf);
@@ -1941,6 +1977,7 @@ void ScriptApi::_installBootstraps() {
     addFunction(mContext, ui, "isPlayer", uiIsPlayer, 1);
     addFunction(mContext, ui, "filterText", uiFilterText, 2);
     addFunction(mContext, ui, "has", uiHas, 1);
+    addFunction(mContext, ui, "reportObservableError", uiReportObservableError, 1);
     JS_SetPropertyStr(mContext, ui, "errors", JS_DupValue(mContext, mErrors));
     JSValue uiExports = runBootstrap(mContext, mPackName, ScriptBootstraps::ui(), "<ui>", ui);
     for (const char *name:
@@ -2097,6 +2134,41 @@ bool ScriptApi::emitPlayerJoin(uint32_t token, const std::string &name, const st
     const bool emitted = JS_ToBool(mContext, result) == 1;
     JS_FreeValue(mContext, result);
     return emitted;
+}
+
+JSValue ScriptApi::makePackSettingValue(const PackSetting &setting) {
+    switch (setting.mType) {
+        case PackSetting::Type::Boolean:
+            return JS_NewBool(mContext, setting.mBoolean);
+        case PackSetting::Type::Number:
+            return JS_NewFloat64(mContext, setting.mNumber);
+        case PackSetting::Type::String:
+            return string(mContext, setting.mString);
+        case PackSetting::Type::StringArray: {
+            JSValue array = JS_NewArray(mContext);
+            uint32_t index = 0;
+            for (const std::string &option: setting.mStringArray)
+                JS_SetPropertyUint32(mContext, array, index++, string(mContext, option));
+            return array;
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+const PackSetting *ScriptApi::applyPackSetting(const std::string &name, const PackSettingValue &value) {
+    auto setting = std::find_if(mPackSettings.begin(), mPackSettings.end(),
+                                [&](const PackSetting &entry) { return entry.mName == name; });
+    return setting != mPackSettings.end() && setting->apply(value) ? &*setting : nullptr;
+}
+
+void ScriptApi::refreshNetConfig() {
+    const ScriptPackConfig &config = mHost.getScriptEngine().packConfigs().get(mScriptModuleUuid);
+    if (config.allowsModule("@minecraft/server-net")) {
+        mNetConfig = config.netConfig();
+    } else {
+        mNetConfig = ScriptNetModuleConfig();
+        mNetConfig.mAllowedUris.emplace();
+    }
 }
 
 ScriptNetService &ScriptApi::netService() {

@@ -431,11 +431,18 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 )JS";
 
     const char *const TLS = R"JS(
-import { world } from "@minecraft/server";
+import { world, system } from "@minecraft/server";
+import { DedicatedServerUtils } from "@minecraft/server-admin";
 import { http } from "@minecraft/server-net";
+const request = () => http.get("http://127.0.0.1:1/").then(() => "resolved", (e) => e.name + ": " + e.message + "|" + e.uri);
 world.afterEvents.worldLoad.subscribe(async () => {
-    const result = await http.get("http://127.0.0.1:1/").then(() => "resolved", (e) => e.name + ": " + e.message + "|" + e.uri);
-    world.setDynamicProperty("tls", result);
+    world.setDynamicProperty("tls", await request());
+});
+system.afterEvents.scriptEventReceive.subscribe(async (event) => {
+    if (event.id !== "net:reload")
+        return;
+    DedicatedServerUtils.reloadScriptingConfig();
+    world.setDynamicProperty("tlsReload", await request());
 });
 )JS";
 
@@ -517,6 +524,14 @@ world.afterEvents.worldLoad.subscribe(async () => {
                         == "TLSOnlyError: HTTPS is required for HTTP requests and WSS is required for Web Sockets."
                            "|http://127.0.0.1:1/",
                 "force_https false: " + tls->second.mString);
+
+        writeFile(directory / "config" / TLS_UUID / "permissions.json",
+                  R"({"allowed_modules": ["*"], "module_permissions": {"@minecraft/server-net": {"allowed_uris": []}}})");
+        engine.emitScriptEvent("net:reload", "");
+        const auto reloaded = owner.getWorldDynamicProperties().find("tlsReload");
+        require(reloaded != owner.getWorldDynamicProperties().end() && reloaded->second.mString
+                        == "UriNotAllowedError: Request URI is not permitted by configuration.|http://127.0.0.1:1/",
+                "the loaded net module did not read the reloaded URI rules");
 
         engine.emitScriptEvent("net:packets", "");
         require(engine.beforePacketSend({guest}, MinecraftPacketIds::Text), "a cancelled packetSend went out");

@@ -72,7 +72,7 @@ public:
 
     // a click on a block face with the held item: the client's ItemUse transaction
     bool interactWithBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block, int32_t face,
-                           const Vector3f &clickPosition);
+                           const Vector3f &clickPosition, bool blockOnly = false);
 
     bool useBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block, int32_t face);
 

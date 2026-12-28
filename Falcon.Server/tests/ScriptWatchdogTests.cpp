@@ -1,3 +1,4 @@
+#include "Core/Debug/BedrockLog.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -13,6 +14,16 @@
 #include <string>
 
 namespace {
+    class WatchdogLog final : public ILogEndPoint {
+    public:
+        void log(const LogDetails &details) override {
+            if (details.mArea == LogAreaID::Script && details.mMessage.starts_with("[Watchdog] Spike from 'bystander'"))
+                ++mSpikes;
+        }
+
+        int mSpikes = 0;
+    };
+
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
@@ -26,6 +37,7 @@ namespace {
     // the handler runs restricted: it can only schedule the write
     const char *const HUNG = R"JS(
 import { world, system, WatchdogTerminateBeforeEvent } from "@minecraft/server";
+import { disableWatchdogTimingWarnings } from "@minecraft/debug-utilities";
 
 const r = { events: [], after: 0 };
 const save = () => world.setDynamicProperty("hung", JSON.stringify(r));
@@ -34,16 +46,27 @@ system.beforeEvents.watchdogTerminate.subscribe((event) => {
     event.cancel = true;
     system.run(save);
 });
-system.runTimeout(() => { for (;;) {} }, 1);
+system.runTimeout(() => {
+    disableWatchdogTimingWarnings(true);
+    for (;;) {}
+}, 1);
 system.runTimeout(() => { r.after++; save(); }, 3);
 )JS";
 
     const char *const BYSTANDER = R"JS(
 import { world, system } from "@minecraft/server";
+import { disableWatchdogTimingWarnings } from "@minecraft/debug-utilities";
 
 const r = { events: 0, ticks: 0 };
 system.beforeEvents.watchdogTerminate.subscribe(() => r.events++);
 system.runInterval(() => { r.ticks++; world.setDynamicProperty("bystander", JSON.stringify(r)); }, 1);
+const spike = (disabled) => {
+    disableWatchdogTimingWarnings(disabled);
+    const end = Date.now() + 120;
+    while (Date.now() < end) {}
+};
+system.runTimeout(() => spike(true), 2);
+system.runTimeout(() => spike(false), 4);
 )JS";
 
     void writePack(const std::filesystem::path &packs, const std::string &name, const std::string &index,
@@ -56,7 +79,8 @@ system.runInterval(() => { r.ticks++; world.setDynamicProperty("bystander", JSON
                             " \"uuid\": \"00000000-0000-4000-9000-7000000000"
                           + index
                           + "\", \"entry\": \"scripts/main.js\", \"version\": [1, 0, 0]}], \"dependencies\":"
-                            " [{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"}]}\n");
+                            " [{\"module_name\": \"@minecraft/server\", \"version\": \"beta\"},"
+                            " {\"module_name\": \"@minecraft/debug-utilities\", \"version\": \"1.0.0-beta\"}]}\n");
         writeFile(packs / name / "scripts" / "main.js", script);
     }
 
@@ -70,20 +94,27 @@ system.runInterval(() => { r.ticks++; world.setDynamicProperty("bystander", JSON
         const std::filesystem::path packs = directory / "packs";
         writePack(packs, "hung", "01", HUNG);
         writePack(packs, "bystander", "02", BYSTANDER);
+        writeFile(directory / "config" / "default" / "permissions.json",
+                  R"({"allowed_modules": ["@minecraft/server", "@minecraft/debug-utilities"]})");
 
         ServerNetworkHandler owner("Script watchdog", "", 1);
         ScriptEngine &engine = owner.getScriptEngine();
         engine.bindHost(owner);
-        engine.setWatchdogMs(200);
+        engine.setWatchdogMs(500);
         BehaviorPackManager manager;
         manager.discover(packs.string());
         CustomContentRegistry::getInstance().load(manager, owner.getItemDefinitions(), owner.getBlockDefinitions());
         require(engine.loadPacks(manager.getPacks()) == 2, "the watchdog packs did not start");
         engine.startup();
 
+        auto log = std::make_shared<WatchdogLog>();
+        BedrockLog::addEndPoint(log);
         for (int64_t tick = 0; tick <= 5; ++tick)
             engine.tick(tick);
+        BedrockLog::flush();
+        BedrockLog::removeEndPoint(log);
 
+        require(log->mSpikes == 1, "disabling timing warnings did not suppress exactly one spike");
         // one event for the hang, in the hung pack only; both packs keep running
         const std::string hung = result(owner, "hung");
         require(hung == "{\"events\":[\"Hang:false:true\"],\"after\":1}", "hung pack: got " + hung);

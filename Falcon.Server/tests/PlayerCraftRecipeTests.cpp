@@ -1,4 +1,10 @@
+#include "Core/Event/EventBus.h"
+#include "Falcon/Plugin/PluginManager.h"
+#include "Falcon/Plugin/PluginServerApi.h"
+#include "Network/Handler/InventoryHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/CraftingEventPacket.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/CraftingRecipeTable.h"
@@ -61,6 +67,81 @@ namespace {
         return false;
     }
 
+    void legacyCraftEvent(ServerNetworkHandler &owner, const ItemStack &ingredient, const ItemStack &output) {
+        const NetworkIdentifier id("legacy-craft", 4001);
+        ServerPlayer player(id, 4001);
+        player.moveToLevel(owner.getLevel());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &owner);
+        PlayerInventory &inventory = player.getInventory();
+        inventory.setCraftingItem(0, ingredient);
+        for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot)
+            inventory.setItem(slot, makeItem(owner, "minecraft:stone", 64));
+
+        CraftingEventPacket packet;
+        packet.mOutputs.push_back(output);
+        auto &events = owner.getEventBus().before().mCraftItem;
+        int callbacks = 0;
+        bool cancel = true;
+        bool changeGrid = false;
+        const auto subscription = events.subscribe([&](CraftItemBeforeEvent &event) {
+            ++callbacks;
+            require(event.mInputs.size() == 1 && event.mInputs.front().mCount == 1
+                            && event.mSlots.size() == 1 && event.mSlots.front().second == 1,
+                    "the event did not report the consumed ingredient");
+            event.setCancelled(cancel);
+            if (changeGrid)
+                inventory.setCraftingItem(0, ItemStack::air());
+        });
+
+        bool payloadReadOnly = true;
+        LoadedPlugin listener;
+        listener.mDescription.mName = "Craft fixture";
+        listener.mEnabled = true;
+        const FalconServerApi &api = PluginServerApi::get();
+        const auto pluginSubscription = api.subscribe(
+                PluginManager::toHandle(listener), FALCON_EVENT_CRAFT_ITEM, FALCON_PRIORITY_NORMAL, 0,
+                [](FalconEvent *event, void *data) {
+                    const FalconServerApi &api = PluginServerApi::get();
+                    auto &payloadReadOnly = *static_cast<bool *>(data);
+                    FalconItem *ingredient = api.eventDropAt(event, 0);
+                    FalconItem *result = api.eventResult(event);
+                    const uint32_t resultCount = api.itemCount(result);
+                    api.itemSetCount(ingredient, 7);
+                    api.itemSetCount(result, resultCount + 1);
+                    api.eventSetDrops(event, nullptr, 0);
+                    payloadReadOnly = payloadReadOnly && api.eventDropCount(event) == 1
+                                      && api.itemCount(ingredient) == 1 && api.itemCount(result) == resultCount;
+                }, &payloadReadOnly);
+        require(pluginSubscription != 0, "could not subscribe to the craft event");
+
+        InventoryHandler::handleCraftingEvent(owner, player, packet);
+        require(callbacks == 0 && inventory.getCraftingItem(0).mCount == 1,
+                "a craft with no room for its output fired an event or consumed its input");
+
+        inventory.setItem(0, ItemStack::air());
+        InventoryHandler::handleCraftingEvent(owner, player, packet);
+        require(callbacks == 1 && inventory.getCraftingItem(0).mCount == 1 && inventory.getItem(0).isAir(),
+                "cancelling the legacy craft changed the inventory");
+
+        cancel = false;
+        changeGrid = true;
+        InventoryHandler::handleCraftingEvent(owner, player, packet);
+        require(callbacks == 2 && inventory.getCraftingItem(0).isAir() && inventory.getItem(0).isAir(),
+                "a legacy craft committed after the callback removed its ingredient");
+
+        changeGrid = false;
+        inventory.setCraftingItem(0, ingredient);
+        InventoryHandler::handleCraftingEvent(owner, player, packet);
+        require(callbacks == 3 && inventory.getCraftingItem(0).isAir()
+                        && inventory.getItem(0).mDefinition == output.mDefinition
+                        && inventory.getItem(0).mCount == output.mCount,
+                "a validated legacy craft did not commit once");
+        require(payloadReadOnly, "a plugin changed the validated inputs or output of a craft event");
+        api.unsubscribe(pluginSubscription);
+        events.unsubscribe(subscription);
+    }
+
     void run(ServerNetworkHandler &owner) {
         int32_t netId = 0;
         int32_t outputCount = 0;
@@ -68,6 +149,8 @@ namespace {
         std::string output;
         require(findSimpleRecipe(owner, netId, ingredient, output, outputCount),
                 "no one-ingredient shapeless crafting recipe was loaded");
+
+        legacyCraftEvent(owner, makeItem(owner, ingredient, 1), owner.getRecipeOutputs()[(size_t) netId - 1]);
 
         PlayerInventory inventory;
         // the 2x2 grid, local slot 0 = network slot 28
@@ -102,7 +185,7 @@ namespace {
         requestContext.mCreativeItems = &creative;
         requestContext.mRecipeOutputs = &owner.getRecipeOutputs();
         requestContext.mRecipeSourceIndices = &owner.getRecipeSourceIndices();
-        requestContext.mCraftingTableOpen = false;
+        requestContext.mCraftingTableOpen = true;
         requestContext.mFurnaceOpen = false;
         requestContext.mOpenContainer = nullptr;
         requestContext.mOutDroppedItems = nullptr;
@@ -117,7 +200,9 @@ namespace {
         requestContext.mCartographyMaps = nullptr;
         requestContext.mOutCartographyLock = nullptr;
         requestContext.mStonecutterRecipes = nullptr;
+        int craftedGridWidth = 0;
         requestContext.mOutCraftedRecipeItem = &crafted;
+        requestContext.mOutCraftGridWidth = &craftedGridWidth;
         const ItemStackResponseEntry entry = ItemStackRequestHandler::execute(requestContext, request);
 
         require(entry.mResult == ItemStackRequestHandler::RESULT_OK, "a valid grid craft was refused");
@@ -125,6 +210,7 @@ namespace {
                         && crafted.mDefinition->getIdentifier() == output,
                 "the crafted item reported to scripts is not the recipe output");
         require(crafted.mCount == outputCount, "the crafted item count is not the recipe output count");
+        require(craftedGridWidth == CraftingGrid::SMALL_WIDTH, "the event did not record the actual craft grid");
 
         ItemStackRequest batch;
         batch.mRequestId = -4;

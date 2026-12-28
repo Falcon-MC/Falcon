@@ -1444,6 +1444,163 @@ namespace {
         api.unsubscribe(spawnId);
     }
 
+    void monitorSpawnItems(const FalconServerApi &api, Fixture &fixture) {
+        LoadedPlugin listener;
+        listener.mDescription.mName = "ItemMonitor";
+        listener.mEnabled = true;
+        FalconPlugin *plugin = PluginManager::toHandle(listener);
+        struct SpawnProbe {
+            FalconPlugin *plugin;
+            bool editsRefused = false;
+            bool copiesEditable = false;
+            uint32_t observed = 0;
+        };
+        SpawnProbe probe{plugin};
+        const uint64_t normal = api.subscribe(plugin, FALCON_EVENT_ITEM_SPAWN, FALCON_PRIORITY_NORMAL, 0,
+            [](FalconEvent *event, void *) {
+                const FalconServerApi &api = PluginServerApi::get();
+                api.itemSetCount(api.eventItem(event), 2);
+            }, nullptr);
+        const uint64_t monitor = api.subscribe(plugin, FALCON_EVENT_ITEM_SPAWN, FALCON_PRIORITY_MONITOR, 0,
+            [](FalconEvent *event, void *data) {
+                const FalconServerApi &api = PluginServerApi::get();
+                auto &state = *static_cast<SpawnProbe *>(data);
+                FalconItem *item = api.eventItem(event);
+                FalconItem *result = api.eventResult(event);
+                FalconItem *copy = api.itemCopy(result);
+                FalconItem *created = api.itemCreate("minecraft:stone", 1);
+                api.itemSetCount(copy, 5);
+                api.itemSetCustomName(copy, "copy");
+                api.itemSetCount(created, 3);
+                state.copiesEditable = api.itemCount(copy) == 5 && api.itemCustomName(copy) != nullptr
+                                       && api.itemCount(created) == 3;
+                api.eventSetResult(event, created);
+                api.itemSetCount(item, 7);
+                api.itemSetCount(result, 8);
+                api.itemSetDamage(item, 9);
+                api.itemSetCustomName(item, "changed");
+                const char *lore[]{"changed"};
+                api.itemSetLore(result, lore, 1);
+                api.itemSetEnchantmentLevel(result, 0, 1);
+                const char *blocks[]{"minecraft:stone"};
+                int edits = api.itemSetNbt(result, nullptr, 0);
+                edits += api.itemSetData(state.plugin, item, "monitor", "changed");
+                edits += api.itemSetFlag(item, FALCON_ITEM_UNBREAKABLE, 1);
+                edits += api.itemSetLockMode(result, FALCON_ITEM_LOCK_INVENTORY);
+                edits += api.itemSetBlockList(result, FALCON_ITEM_CAN_DESTROY, blocks, 1);
+                edits += api.itemSetDyeColor(item, 0x112233);
+                state.editsRefused = edits == 0;
+                api.itemDestroy(created);
+                api.itemDestroy(copy);
+            }, &probe);
+        const uint64_t observer = api.subscribe(plugin, FALCON_EVENT_ITEM_SPAWN, FALCON_PRIORITY_MONITOR, 0,
+            [](FalconEvent *event, void *data) {
+                const FalconServerApi &api = PluginServerApi::get();
+                static_cast<SpawnProbe *>(data)->observed = api.itemCount(api.eventResult(event));
+            }, &probe);
+
+        ItemStack stack = fixture.owner.createItemStack("minecraft:leather_helmet", 1);
+        stack.mTag = Tag::ofCompound();
+        stack.mTag.putString("test", "original tag");
+        const Tag originalTag = stack.mTag;
+        ItemSpawnBeforeEvent spawn(*fixture.level, Vector3f(2.5f, 101.0f, 2.5f), stack);
+        fixture.owner.getEventBus().before().mItemSpawn.emit(spawn);
+        api.unsubscribe(observer);
+        api.unsubscribe(monitor);
+        api.unsubscribe(normal);
+
+        require(probe.editsRefused, "an item setter reported success in MONITOR");
+        require(probe.copiesEditable, "a monitor could not edit an owned item");
+        require(probe.observed == 2 && stack.mCount == 2 && stack.mDamage == 0 && stack.mTag == originalTag
+                        && stack.mCanBreak.empty(),
+                "a monitor changed the pending item spawn");
+    }
+
+    void monitorBlockDrops(const FalconServerApi &api, Fixture &fixture) {
+        LoadedPlugin listener;
+        listener.mDescription.mName = "DropMonitor";
+        listener.mEnabled = true;
+        FalconPlugin *plugin = PluginManager::toHandle(listener);
+        std::vector<ItemStack> drops{fixture.owner.createItemStack("minecraft:melon_slice", 3)};
+        ItemStack unrelated = fixture.owner.createItemStack("minecraft:stone", 1);
+        struct DropProbe {
+            PluginManager &manager;
+            std::vector<ItemStack> &drops;
+            ItemStack &unrelated;
+            FalconEvent *outer = nullptr;
+            uint32_t normalSaw = 0;
+            uint32_t monitorSaw = 0;
+        };
+        DropProbe probe{fixture.owner.getPluginManager(), drops, unrelated};
+
+        const uint64_t innerNormal = api.subscribe(plugin, FALCON_EVENT_CAMPFIRE_COOK, FALCON_PRIORITY_NORMAL, 0,
+            [](FalconEvent *event, void *) {
+                const FalconServerApi &api = PluginServerApi::get();
+                if (FalconItem *result = api.eventResult(event)) {
+                    FalconItem *other = api.eventItem(event);
+                    api.itemSetCount(other, 5);
+                    api.itemSetCount(result, 8);
+                    api.eventSetResult(event, other);
+                    api.eventSetDrops(event, &other, 1);
+                }
+            }, nullptr);
+        const uint64_t innerMonitor = api.subscribe(plugin, FALCON_EVENT_CAMPFIRE_COOK, FALCON_PRIORITY_MONITOR, 0,
+            [](FalconEvent *, void *data) {
+                const FalconServerApi &api = PluginServerApi::get();
+                FalconEvent *outer = static_cast<DropProbe *>(data)->outer;
+                api.itemSetCount(api.eventDropAt(outer, 0), 9);
+                api.eventSetDrops(outer, nullptr, 0);
+            }, &probe);
+        const uint64_t normal = api.subscribe(plugin, FALCON_EVENT_BLOCK_BREAK, FALCON_PRIORITY_NORMAL, 0,
+            [](FalconEvent *event, void *data) {
+                const FalconServerApi &api = PluginServerApi::get();
+                auto &state = *static_cast<DropProbe *>(data);
+                state.outer = event;
+                PluginEvent nested;
+                nested.mType = FALCON_EVENT_CAMPFIRE_COOK;
+                state.manager.dispatch(nested);
+                FalconItem *drop = api.eventDropAt(event, 0);
+                state.normalSaw = api.itemCount(drop);
+                api.itemSetCount(drop, 4);
+            }, &probe);
+        const uint64_t monitor = api.subscribe(plugin, FALCON_EVENT_BLOCK_BREAK, FALCON_PRIORITY_MONITOR, 0,
+            [](FalconEvent *event, void *data) {
+                const FalconServerApi &api = PluginServerApi::get();
+                auto &state = *static_cast<DropProbe *>(data);
+                if (state.drops.empty())
+                    return;
+                state.outer = event;
+                PluginEvent nested;
+                nested.mType = FALCON_EVENT_CAMPFIRE_COOK;
+                nested.mItem = &state.unrelated;
+                nested.mResult = &state.drops.front();
+                nested.mDrops = &state.drops;
+                state.manager.dispatch(nested);
+                api.itemSetCount(api.eventDropAt(event, 0), 10);
+            }, &probe);
+        const uint64_t observer = api.subscribe(plugin, FALCON_EVENT_BLOCK_BREAK, FALCON_PRIORITY_MONITOR, 0,
+            [](FalconEvent *event, void *data) {
+                const FalconServerApi &api = PluginServerApi::get();
+                static_cast<DropProbe *>(data)->monitorSaw = api.itemCount(api.eventDropAt(event, 0));
+            }, &probe);
+
+        const BlockState block = VanillaBlocks::fromIdentifier("minecraft:melon_block")->toBlockState();
+        int32_t experience = 0;
+        PlayerDestroyBlockBeforeEvent breaking(*fixture.player, Vector3i(2, 100, 2), block, drops, experience);
+        fixture.owner.getEventBus().before().mPlayerDestroyBlock.emit(breaking);
+        api.unsubscribe(observer);
+        api.unsubscribe(monitor);
+        api.unsubscribe(normal);
+        api.unsubscribe(innerMonitor);
+        api.unsubscribe(innerNormal);
+
+        require(probe.normalSaw == 3, "a nested monitor changed the enclosing normal handler's drops");
+        require(unrelated.mCount == 5, "a nested normal handler could not change its own item");
+        require(probe.monitorSaw == 4 && drops.size() == 1 && !drops.front().isAir() && drops.front().mCount == 4
+                        && drops.front().mDefinition->getIdentifier() == "minecraft:melon_slice",
+                "a nested callback or a monitor changed the block drops");
+    }
+
     // packets such as UpdateAbilities name the player by this id, which outlives the session's runtime id
     void windowClosed(FalconPlayer *, uint32_t window, void *userData) {
         auto &closes = *static_cast<std::vector<uint32_t> *>(userData);
@@ -2319,6 +2476,53 @@ namespace {
         api.itemDestroy(kept);
     }
 
+    void eventChanges(const FalconServerApi &api, Fixture &fixture) {
+        PluginEvent value;
+        auto *event = reinterpret_cast<FalconEvent *>(&value);
+        value.mType = FALCON_EVENT_PLAYER_LOGIN_ATTEMPT;
+        api.eventSetAmount(event, 1.0);
+        require(api.eventState(event) == 1, "an authentication requirement was invisible to the next handler");
+        api.eventSetAmount(event, 0.0);
+        require(api.eventAmount(event) == 1.0, "a later handler waived authentication");
+
+        value.mType = FALCON_EVENT_ENTITY_PRE_EXPLODE;
+        api.eventSetData(event, R"({"breakBlocks":false,"fireChance":0.5})");
+        require(!api.eventState(event) && api.eventPreviousAmount(event) == 0.5,
+                "the explosion getters did not reflect the new options");
+
+        value.mType = FALCON_EVENT_PLAYER_CHANGE_SKIN;
+        value.mCustomData = R"([["a","","","",""],["b","","","",""]])";
+        api.eventSetData(event, R"(["c","","","",""])");
+        require(value.mCustomData == R"([["a","","","",""],["c","","","",""]])",
+                "replacing the skin hid the original");
+        api.eventSetData(event, R"([["x","","","",""],["d","","","",""]])");
+        require(value.mCustomData == R"([["a","","","",""],["d","","","",""]])",
+                "the skin pair did not preserve the current skin");
+
+        LoadedPlugin listener;
+        listener.mDescription.mName = "Subject";
+        listener.mEnabled = true;
+        int calls = 0;
+        const auto token = api.subscribe(PluginManager::toHandle(listener), FALCON_EVENT_PLUGIN_ENABLE,
+                                         FALCON_PRIORITY_NORMAL, 0, [](FalconEvent *, void *data) {
+                                             ++*static_cast<int *>(data);
+                                         }, &calls);
+        value.mType = FALCON_EVENT_PLUGIN_ENABLE;
+        value.mSubjectPlugin = &listener;
+        fixture.owner.getPluginManager().dispatch(value);
+        require(calls == 0, "a plugin received its own enable event");
+        value.mSubjectPlugin = nullptr;
+        fixture.owner.getPluginManager().dispatch(value);
+        api.unsubscribe(token);
+        require(calls == 1, "an unrelated enable event was lost");
+
+        std::vector<ItemStack> drops;
+        value.mType = FALCON_EVENT_PLAYER_DEATH;
+        value.mDrops = &drops;
+        api.eventSetDrops(event, nullptr, 0);
+        require(value.mDropsReplaced && drops.empty(), "an explicit empty drop list was treated as no edit");
+    }
+
     void countTeleports(FalconEvent *event, void *userData) {
         (void) event;
         ++*static_cast<int *>(userData);
@@ -2725,6 +2929,8 @@ namespace {
         administration(api, fixture);
         playerAndEntityEvents(api, fixture);
         worldEvents(api, fixture);
+        monitorSpawnItems(api, fixture);
+        monitorBlockDrops(api, fixture);
         simulatedPlayers(api, fixture);
         uniqueId(api, fixture);
         pluginWindows(api, fixture);
@@ -2735,6 +2941,7 @@ namespace {
         permissionGroups(api, fixture);
         playerCompatibility(api, fixture);
         pluginResourcePacks(api, fixture);
+        eventChanges(api, fixture);
         dropsAndTypes(api, fixture);
         pluginDrawnEntities(api, fixture);
         wasmParityAndTraps(api, fixture);

@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Inventory/PlayerInventory.h"
@@ -25,6 +26,11 @@ namespace {
     const char *const DISPLAY_TAG = "display";
     const char *const NAME_TAG = "Name";
     const char *const LORE_TAG = "Lore";
+
+    bool editable(FalconItem *handle) {
+        const ItemStack *stack = PluginApiGuard::writableItem(handle);
+        return stack != nullptr && !stack->isAir();
+    }
 
     const Tag *displayOf(const ItemStack &stack) {
         if (!stack.mTag.isCompound())
@@ -136,7 +142,7 @@ namespace {
     }
 
     void itemSetCount(FalconItem *handle, uint32_t count) {
-        if (handle == nullptr || item(handle)->isAir())
+        if (!editable(handle))
             return;
         // the wire carries 16 bits of count
         item(handle)->mCount = (int) std::min<uint32_t>(count, 0xFFFF);
@@ -149,7 +155,7 @@ namespace {
     }
 
     void itemSetDamage(FalconItem *handle, int32_t damage) {
-        if (handle == nullptr || item(handle)->isAir())
+        if (!editable(handle))
             return;
         item(handle)->mDamage = damage < 0 ? 0 : damage;
     }
@@ -164,7 +170,7 @@ namespace {
     }
 
     void itemSetCustomName(FalconItem *handle, const char *name) {
-        if (handle == nullptr || item(handle)->isAir())
+        if (!editable(handle))
             return;
 
         ItemStack &stack = *item(handle);
@@ -192,7 +198,7 @@ namespace {
     }
 
     void itemSetLore(FalconItem *handle, const char *const *lines, uint32_t count) {
-        if (handle == nullptr || item(handle)->isAir())
+        if (!editable(handle))
             return;
 
         ItemStack &stack = *item(handle);
@@ -215,7 +221,7 @@ namespace {
     }
 
     void itemSetEnchantmentLevel(FalconItem *handle, uint32_t enchantment, int32_t level) {
-        if (handle == nullptr || item(handle)->isAir())
+        if (!editable(handle))
             return;
 
         ItemStack &stack = *item(handle);
@@ -286,9 +292,7 @@ namespace {
         if (slot >= (uint32_t) PlayerInventory::HOTBAR_SIZE)
             return;
 
-        ServerPlayer *source = player(target);
-        source->getInventory().setSelectedSlot((int) slot);
-        InventoryHandler::sendHeldItem(owner(), *source);
+        InventoryHandler::selectHotbarSlot(owner(), *player(target), (int) slot);
     }
 
     FalconItem *playerArmorItem(FalconPlayer *target, FalconArmorSlot slot) {
@@ -297,14 +301,31 @@ namespace {
         return copyOf(player(target)->getInventory().getArmor((int) slot));
     }
 
+    void changeArmor(ServerPlayer &source, const auto &change) {
+        auto &armorChange = owner().getEventBus().after().mPlayerArmorChange;
+        if (!armorChange.hasSubscribers()) {
+            change();
+            return;
+        }
+
+        const PlayerInventory &inventory = source.getInventory();
+        const ItemStack before[PlayerInventory::ARMOR_SIZE] = {inventory.getArmor(0), inventory.getArmor(1),
+                                                               inventory.getArmor(2), inventory.getArmor(3)};
+        change();
+        PlayerArmorChangeAfterEvent event(source, before);
+        armorChange.emit(event);
+    }
+
     void playerSetArmorItem(FalconPlayer *target, FalconArmorSlot slot, FalconItem *handle) {
         if (slot >= (uint32_t) PlayerInventory::ARMOR_SIZE)
             return;
 
         ServerPlayer *source = player(target);
-        source->getInventory().setArmor((int) slot, valueOf(handle));
-        source->getInventoryManager().syncSlot(InventoryManager::InventoryId::Armor, (int) slot);
-        InventoryHandler::sendArmorContent(owner(), *source);
+        changeArmor(*source, [&] {
+            source->getInventory().setArmor((int) slot, valueOf(handle));
+            source->getInventoryManager().syncSlot(InventoryManager::InventoryId::Armor, (int) slot);
+            InventoryHandler::sendArmorContent(owner(), *source);
+        });
     }
 
     FalconItem *playerOffhandItem(FalconPlayer *target) {
@@ -320,19 +341,17 @@ namespace {
 
     void playerClearInventory(FalconPlayer *target) {
         ServerPlayer *source = player(target);
-        source->getInventory().clear();
-        source->getInventoryManager().syncAll();
-        InventoryHandler::sendArmorContent(owner(), *source);
-        InventoryHandler::sendOffhandContent(owner(), *source);
-        InventoryHandler::sendHeldItem(owner(), *source);
+        changeArmor(*source, [&] {
+            source->getInventory().clear();
+            source->getInventoryManager().syncAll();
+            InventoryHandler::sendArmorContent(owner(), *source);
+            InventoryHandler::sendOffhandContent(owner(), *source);
+            InventoryHandler::sendHeldItem(owner(), *source);
+        });
     }
 }
 
 namespace {
-    bool editable(FalconItem *handle) {
-        return handle != nullptr && !item(handle)->isAir();
-    }
-
     // an item tag left empty goes, as a fresh stack has none
     void tidyTag(ItemStack &stack) {
         if (stack.mTag.isCompound() && stack.mTag.getKeys().empty())
@@ -439,7 +458,7 @@ namespace {
     // ItemEnchantableComponent.canAddEnchantment: tried on a copy
     int itemCanEnchant(FalconItem *handle, uint32_t enchantment, int32_t level) {
         const EnchantmentData *data = EnchantmentTable::findById((int32_t) enchantment);
-        if (!editable(handle) || data == nullptr)
+        if (handle == nullptr || item(handle)->isAir() || data == nullptr)
             return 0;
         ItemStack copy = *item(handle);
         return ItemEnchantments::apply(copy, *data, level, nullptr) == EnchantmentApplyResult::Success ? 1 : 0;

@@ -16,7 +16,6 @@ FALCON_REGISTER_ITEM_CUSTOM(
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
-#include "Scripting/ScriptEngine.h"
 
 using namespace RangedWeaponHelpers;
 
@@ -79,7 +78,7 @@ bool CrossbowItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
         return false;
 
     if (owner.getCurrentTick() - crossbowLoadTick(item) <= CROSSBOW_FIRE_DELAY_TICKS)
-        return true;
+        return false;
 
     const int32_t multishot = ItemEnchantments::getLevel(item, EnchantmentIds::MULTISHOT);
     const int32_t piercing = ItemEnchantments::getLevel(item, EnchantmentIds::PIERCING);
@@ -90,12 +89,14 @@ bool CrossbowItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
                                      ? ItemStackNbt::read(*loaded, owner.getCodecContext())
                                      : ItemStack::air();
 
+    bool fired = false;
     for (int32_t index = 0; index < shots; ++index) {
         const float spread = index == 0 ? 0.0f : index == 1 ? -MULTISHOT_SPREAD_DEGREES : MULTISHOT_SPREAD_DEGREES;
         ServerActor *arrow = owner.spawnProjectile(player, ARROW_ACTOR, 1.0f, 0.0f, nullptr, spread);
         if (arrow == nullptr)
             continue;
 
+        fired = true;
         ProjectileData &data = arrow->getProjectileData();
         data.mCritical = true;
         arrow->getFlags().set(ActorFlag::Critical, true);
@@ -111,6 +112,9 @@ bool CrossbowItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
         if (index > 0)
             data.mPickupCreativeOnly = true;
     }
+
+    if (!fired)
+        return false;
 
     ItemStack updated = item;
     if (updated.mTag.getType() == Tag::Type::Compound)
@@ -177,7 +181,9 @@ void CrossbowItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player
     if (finiteResources && arrowSlot < 0)
         return;
 
-    ItemStack updated = item;
+    const ItemStack used = item;
+    const int32_t duration = player.getItemUseDuration();
+    ItemStack updated = used;
     putChargedArrow(owner, updated, arrowSlot >= 0 ? &arrowAt(player, arrowSlot) : nullptr);
     player.getInventory().setItemInHand(std::move(updated));
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
@@ -189,22 +195,22 @@ void CrossbowItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player
     }
 
     owner.playLevelSound(owner.getLevelFor(player),
-                         ItemEnchantments::getLevel(item, EnchantmentIds::QUICK_CHARGE) > 0
+                         ItemEnchantments::getLevel(used, EnchantmentIds::QUICK_CHARGE) > 0
                                  ? LevelSoundEvent::CROSSBOW_QUICK_CHARGE_END
                                  : LevelSoundEvent::CROSSBOW_LOADING_END,
                          player.getPosition(), "minecraft:player");
 
     // the game ends the use once the charge time runs out: kept on, each shot would reload at once
-    player.getFlags().set(ActorFlag::UsingItem, false);
-    owner._sendEntityData(player);
-    owner.getScriptEngine().onItemStopUse(player, player.getInventory().getItemInHand(), 0, false);
+    owner.stopItemUse(player);
+    owner.completeItemUse(player, used, duration);
+    owner.emitItemUse(player, used);
 }
 
-bool CrossbowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
-                               int32_t elapsedTicks) const {
+ItemReleaseResult CrossbowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                            int32_t elapsedTicks) const {
     (void) owner;
     (void) player;
     (void) item;
     (void) elapsedTicks;
-    return true;
+    return ItemReleaseResult::Stopped;
 }

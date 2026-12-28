@@ -174,8 +174,7 @@ bool ChestBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, c
         other->unpackLoot(owner);
 
     ChestContainerManagerModel model;
-    model.open(owner, player, position);
-    return true;
+    return model.open(owner, player, position);
 }
 
 // ChestBlock::getComparatorSignal: a double chest counts both halves

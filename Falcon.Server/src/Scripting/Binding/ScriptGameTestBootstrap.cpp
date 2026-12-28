@@ -279,23 +279,27 @@ namespace {
     const instances = new Map();
     const testOf = new WeakMap();
 
-    const finish = (inst, error) => {
+    const cleanup = (inst) => {
         if (inst.done)
             return;
         inst.done = true;
-        inst.error = error;
         inst.cleaning = true;
         for (const callback of inst.onFinish.splice(0)) {
             try {
                 callback();
             } catch (e) {
-                native.log(String(e && e.stack ? e.stack : e));
+                native.log(e);
             }
         }
         inst.cleaning = false;
         // the test's simulated players leave with it
         for (const player of inst.players.splice(0))
             native.sp.remove(player);
+    };
+    const finish = (inst, error) => {
+        if (inst.done)
+            return;
+        cleanup(inst);
         native.finished(inst.id, error === undefined ? undefined : describeError(inst, error));
     };
     const succeed = (inst) => finish(inst, undefined);
@@ -1231,7 +1235,7 @@ namespace {
                 return false;
             // the first tick after the setup ticks is tick 0, when the test function runs
             const inst = { id, reg, origin, rotation, size, dimension, tickCount: -reg.setupTicks - 1, runAt: [],
-                sequences: [], onFinish: [], players: [], done: false, cleaning: false, error: undefined };
+                sequences: [], onFinish: [], players: [], done: false, cleaning: false };
             inst.test = new Test(token);
             testOf.set(inst.test, inst);
             instances.set(id, inst);
@@ -1242,9 +1246,7 @@ namespace {
             if (inst === undefined)
                 return;
             instances.delete(id);
-            inst.done = true;
-            for (const player of inst.players.splice(0))
-                native.sp.remove(player);
+            cleanup(inst);
         },
         batch: (kind, name) => {
             const callback = batchCallbacks[kind].get(name);

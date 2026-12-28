@@ -333,6 +333,14 @@ ItemActor *ServerNetworkHandler::getItemEntity(int64_t uniqueId) {
     return nullptr;
 }
 
+ItemActor *ServerNetworkHandler::getItemEntityByRuntimeId(uint64_t runtimeId) {
+    for (const std::unique_ptr<ItemActor> &item: mItemEntities) {
+        if (item->getRuntimeId() == runtimeId && !item->isRemoved())
+            return item.get();
+    }
+    return nullptr;
+}
+
 int64_t ServerNetworkHandler::allocateActorUniqueId() {
     return (int64_t) (((uint64_t) getLevel().getWorldStartCount() << 32) | ++mActorUniqueIdCounter);
 }
@@ -356,11 +364,30 @@ ServerActor *ServerNetworkHandler::_registerActor(std::unique_ptr<ServerActor> a
     return result;
 }
 
-void ServerNetworkHandler::_unregisterActor(int64_t uniqueId) {
-    auto it = mActors.find(uniqueId);
-    if (it == mActors.end())
+void ServerNetworkHandler::_unregisterActor(int64_t uniqueId, ActorRemoval reason) {
+    ServerActor *actor = getActor(uniqueId);
+    if (actor == nullptr || !mRemovingActors.insert(uniqueId).second)
         return;
 
+    struct RemovalGuard {
+        std::unordered_set<int64_t> &mRemoving;
+        int64_t mId;
+        ~RemovalGuard() { mRemoving.erase(mId); }
+    } guard{mRemovingActors, uniqueId};
+
+    if (reason != ActorRemoval::WorldClosing)
+        notifyEntityRemoving(*actor);
+    if (reason == ActorRemoval::Removed) {
+        RideSystem::ejectAll(*this, *actor);
+        if (actor->isRiding())
+            RideSystem::dismount(*this, *actor, false);
+    }
+
+    broadcastActorRemove(*actor);
+    if (reason == ActorRemoval::Removed)
+        getLevelFor(*actor).eraseEntity(uniqueId);
+
+    auto it = mActors.find(uniqueId);
     if (mJoinedTracked)
         mActorChanges.push_back(ActorChange{it->second.get(), it->second->getPosition(), false});
     mVehiclesWithPendingPassengers.erase(uniqueId);
@@ -373,12 +400,13 @@ void ServerNetworkHandler::_unregisterActor(int64_t uniqueId) {
         for (auto &bucket: mActorIndex)
             std::replace(bucket.second.begin(), bucket.second.end(), removed, (ServerActor *) nullptr);
     }
-    // a caller may have skipped its own remove broadcast: the id is unresolvable after the erase
-    broadcastActorRemove(*removed);
+    std::unique_ptr<ServerActor> entity = std::move(it->second);
     mActors.erase(it);
     mActorIndexDirty = true;
     ++mActorSetSerial;
     ++mActorIndexSerial;
+    if (reason != ActorRemoval::WorldClosing)
+        mScriptEngine.onEntityRemove(*entity);
 }
 
 void ServerNetworkHandler::_refreshActorIndex() {
@@ -855,29 +883,15 @@ void ServerNetworkHandler::_applyCloudEffects(ServerActor &actor, const std::vec
 }
 
 void ServerNetworkHandler::removeActor(int64_t uniqueId) {
-    auto it = mActors.find(uniqueId);
-    if (it == mActors.end())
-        return;
+    _unregisterActor(uniqueId, ActorRemoval::Removed);
+}
 
-    mScriptEngine.onEntityRemove(*it->second);
-    it = mActors.find(uniqueId);
-    if (it == mActors.end())
-        return;
+void ServerNetworkHandler::notifyEntityRemoving(Actor &actor) {
+    mScriptEngine.beforeEntityRemove(actor);
     if (mEventBus.before().mActorRemove.hasSubscribers()) {
-        ActorRemoveBeforeEvent event(*it->second);
+        ActorRemoveBeforeEvent event(actor);
         mEventBus.before().mActorRemove.emit(event);
-        it = mActors.find(uniqueId);
-        if (it == mActors.end())
-            return;
     }
-
-    RideSystem::ejectAll(*this, *it->second);
-    if (it->second->isRiding())
-        RideSystem::dismount(*this, *it->second, false);
-
-    broadcastActorRemove(*it->second);
-    getLevelFor(*it->second).eraseEntity(uniqueId);
-    _unregisterActor(uniqueId);
 }
 
 namespace {
@@ -2432,11 +2446,11 @@ void ServerNetworkHandler::tickActors() {
                     apply.emit(event);
                     if (getActor(cloudId) == nullptr)
                         continue;
-                    if (event.mEffectsChanged)
-                        cloud.mEffects = std::move(event.mEffects);
                     if (event.isCancelled()) {
                         insidePlayers.clear();
                         inside.clear();
+                    } else if (event.mEffectsChanged) {
+                        cloud.mEffects = std::move(event.mEffects);
                     }
                 }
             }

@@ -82,16 +82,16 @@ std::string PluginPackets::encode(uint32_t header, const std::string &payload) {
     return stream.getBuffer();
 }
 
-bool PluginPackets::onReceive(PluginManager &manager, const NetworkIdentifier &id, std::string &data) {
+bool PluginPackets::onReceive(PluginManager &manager, const NetworkIdentifier &id, std::string &data, bool cancelled) {
     if (!manager.hasSubscribers(FALCON_EVENT_DATA_PACKET_RECEIVE))
-        return true;
-    return _dispatch(manager, FALCON_EVENT_DATA_PACKET_RECEIVE, id, data, nullptr);
+        return !cancelled;
+    return _dispatch(manager, FALCON_EVENT_DATA_PACKET_RECEIVE, id, data, nullptr, cancelled);
 }
 
 bool PluginPackets::onSend(PluginManager &manager, const NetworkIdentifier &id, std::string &data, bool *rewritten) {
     if (!manager.hasSubscribers(FALCON_EVENT_DATA_PACKET_SEND))
         return true;
-    return _dispatch(manager, FALCON_EVENT_DATA_PACKET_SEND, id, data, rewritten);
+    return _dispatch(manager, FALCON_EVENT_DATA_PACKET_SEND, id, data, rewritten, false);
 }
 
 void PluginPackets::followBlocks(ServerNetworkHandler &owner, const NetworkIdentifier &id, const std::string &data,
@@ -160,7 +160,7 @@ bool PluginPackets::send(ServerNetworkHandler &owner, const NetworkIdentifier &i
 }
 
 bool PluginPackets::_dispatch(PluginManager &manager, uint32_t type, const NetworkIdentifier &id, std::string &data,
-                              bool *rewritten) {
+                              bool *rewritten, bool cancelled) {
     ReadOnlyBinaryStream stream(data);
     const uint32_t header = stream.getUnsignedVarInt();
     const size_t headerSize = stream.getOffset();
@@ -174,6 +174,7 @@ bool PluginPackets::_dispatch(PluginManager &manager, uint32_t type, const Netwo
     PluginEvent event;
     event.mType = type;
     event.mCancellable = true;
+    event.mCancelled = cancelled;
     event.mPlayer = found == players.end() ? nullptr : &found->second;
     event.mPacketId = header & 0x3ff;
     event.mPacketData = &payload;

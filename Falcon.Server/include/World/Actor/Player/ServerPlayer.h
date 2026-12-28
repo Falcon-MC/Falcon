@@ -918,14 +918,6 @@ public:
         return std::exchange(mHeldItemChanged, false);
     }
 
-    int64_t getLastItemUseTick() const {
-        return mLastItemUseTick;
-    }
-
-    void setLastItemUseTick(int64_t tick) {
-        mLastItemUseTick = tick;
-    }
-
     InventoryManager &getInventoryManager() {
         return mInventoryManager;
     }
@@ -1059,10 +1051,15 @@ public:
     }
 
     // the slot, hand and item a use started with
-    void setItemUseSource(int slot, const ItemStack &item, bool offhand) {
+    void setItemUseSource(int slot, const ItemStack &item, bool offhand, int32_t durationTicks) {
         mItemInUse->mSlot = slot;
         mItemInUse->mItem = item;
         mItemInUse->mOffhand = offhand;
+        mItemInUse->mDurationTicks = durationTicks;
+    }
+
+    int32_t getItemUseDuration() const {
+        return mItemInUse->mDurationTicks;
     }
 
     bool isItemUseOffhand() const {
@@ -1736,7 +1733,6 @@ private:
     UserEntityIdentifierComponent *mIdentity = nullptr;
     DynamicPropertiesComponent *mDynamicPropertiesComponent;
     PropertyComponent *mPropertyComponent;
-    int64_t mLastItemUseTick = -1000;
     int64_t mLastArmSwingTick = -1000;
     bool mHeldItemChanged = false;
     int mBuildPlatform = -1;

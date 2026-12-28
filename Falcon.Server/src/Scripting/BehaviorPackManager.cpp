@@ -4,10 +4,12 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Json/PackJson.h"
 #include "Core/Text/StringUtil.h"
+#include "Protocol/Packets/ServerboundPackSettingChangePacket.h"
 #include "Resources/PackDependencies.h"
 #include "Server/ServerPaths.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -43,6 +45,42 @@ namespace {
         }
         return text;
     }
+}
+
+bool PackSetting::apply(const PackSettingValue &value) {
+    switch (mType) {
+        case Type::Boolean:
+            if (value.mType != PackSettingValueType::Bool || mBoolean == value.mBoolValue)
+                return false;
+            mBoolean = value.mBoolValue;
+            return true;
+        case Type::Number:
+            if (value.mType != PackSettingValueType::Float || !std::isfinite(value.mFloatValue)
+                || (mMin && value.mFloatValue < *mMin) || (mMax && value.mFloatValue > *mMax)
+                || (float) mNumber == value.mFloatValue)
+                return false;
+            mNumber = value.mFloatValue;
+            return true;
+        case Type::String:
+            if (value.mType != PackSettingValueType::String || mString == value.mStringValue
+                || std::find(mOptions.begin(), mOptions.end(), value.mStringValue) == mOptions.end())
+                return false;
+            mString = value.mStringValue;
+            return true;
+        case Type::StringArray: {
+            if (value.mType != PackSettingValueType::StringArray || value.mStringArrayValue == mStringArray
+                || value.mStringArrayValue.size() > mOptions.size())
+                return false;
+            std::unordered_set<std::string_view> remaining(mOptions.begin(), mOptions.end());
+            for (const std::string &option: value.mStringArrayValue) {
+                if (remaining.erase(option) == 0)
+                    return false;
+            }
+            mStringArray = value.mStringArrayValue;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool BehaviorPackManager::_readManifest(const std::string &manifest, BehaviorPack &out) {
@@ -93,13 +131,31 @@ bool BehaviorPackManager::_readManifest(const std::string &manifest, BehaviorPac
             } else if (value->isNumber()) {
                 setting.mType = PackSetting::Type::Number;
                 setting.mNumber = value->mNumber;
+                if (const auto *min = entry->get("min"); min != nullptr && min->isNumber())
+                    setting.mMin = (float) min->mNumber;
+                if (const auto *max = entry->get("max"); max != nullptr && max->isNumber())
+                    setting.mMax = (float) max->mNumber;
             } else if (value->isString()) {
                 setting.mType = PackSetting::Type::String;
                 setting.mString = value->mString;
+            } else if (const auto *type = entry->get("type");
+                       value->isArray() && type != nullptr && type->string() == "multiselect") {
+                setting.mType = PackSetting::Type::StringArray;
+                for (const auto &option: value->mArray) {
+                    if (option->isString())
+                        setting.mStringArray.push_back(option->mString);
+                }
             } else {
                 continue;
             }
-            out.mSettings.push_back(setting);
+            if (const auto *options = entry->get("options"); options != nullptr && options->isArray()) {
+                for (const auto &option: options->mArray) {
+                    const auto *optionName = option->isObject() ? option->get("name") : nullptr;
+                    if (optionName != nullptr && optionName->isString())
+                        setting.mOptions.push_back(optionName->mString);
+                }
+            }
+            out.mSettings.push_back(std::move(setting));
         }
     }
 

@@ -457,6 +457,12 @@ namespace {
                     "combat and spawn immunity did not advance independently of fire");
             actor.knockBack(1.0f, 0.0f);
             require(actor.getMotion() != pushed, "tickCombat did not forget the knockback override");
+            actor.setMotion(Vector3f());
+            actor.setKnockbackOverride(0.0f, 0.5f);
+            actor.knockBack(1.0f, 0.0f);
+            require(actor.getMotion().x == 0.0f && actor.getMotion().y == 0.5f,
+                    "a vertical override used the horizontal strength");
+            actor.clearKnockbackOverride();
             actor.setMotion(pushed);
         }
 

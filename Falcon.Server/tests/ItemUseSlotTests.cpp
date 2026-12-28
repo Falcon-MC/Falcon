@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Core/Json/Json.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/MovementHandler.h"
@@ -388,6 +389,103 @@ namespace {
         require(burp == !silent, "unexpected burp behaviour");
     }
 
+    void checkUseOutcomes(ServerNetworkHandler &owner, ServerPlayer &player) {
+        auto &inventory = player.getInventory();
+        auto &events = owner.getEventBus();
+        player.setGameType((int32_t) GameType::Survival);
+        owner.setDifficulty("normal");
+        player.setFood(10.0f);
+        player.clearAwaitingConsumableRelease();
+        owner.stopItemUse(player);
+
+        std::vector<std::string> trace;
+        const auto started = events.after().mItemStartUse.subscribe([&](ItemStartUseAfterEvent &e) {
+            require(e.mSource.getFlags().get(ActorFlag::UsingItem) && e.mUseDuration > 0,
+                    "start notification preceded the use");
+            trace.push_back("start:" + e.mItemIdentifier);
+        });
+        const auto completed = events.after().mItemCompleteUse.subscribe([&](ItemCompleteUseAfterEvent &e) {
+            require(!e.mSource.getFlags().get(ActorFlag::UsingItem) && e.mUseDuration > 0,
+                    "completion preceded the end of the use");
+            if (e.mItemIdentifier == "minecraft:apple")
+                require(e.mSource.getFood() > 10.0f && inventory.getItemInHand().isAir(),
+                        "meal completion preceded nutrition or inventory consumption");
+            if (e.mItemIdentifier == "minecraft:bow")
+                require(inventory.getItem(9).mCount == 1 && e.mUseDuration == 20,
+                        "bow completion preceded the shot or lost its draw duration");
+            trace.push_back("complete:" + e.mItemIdentifier);
+        });
+        const auto used = events.after().mItemUse.subscribe([&](ItemUseAfterEvent &e) {
+            if (e.mItemIdentifier == "minecraft:ender_pearl")
+                require(e.mItemStack.mCount == 2 && inventory.getItemInHand().mCount == 1,
+                        "pearl use lost its original stack or preceded consumption");
+            trace.push_back("use:" + e.mItemIdentifier);
+        });
+
+        inventory.setItemInHand(ItemStack::air());
+        owner._useHeldItem(player);
+        inventory.setItemInHand(owner.createItemStack("minecraft:diamond_sword", 1));
+        owner._useHeldItem(player);
+        require(trace.empty(), "an empty hand or a sword click reported item use");
+
+        inventory.setItemInHand(owner.createItemStack("minecraft:ender_pearl", 2));
+        owner._useHeldItem(player);
+        ServerTickProbe::advance(owner, 5);
+        owner._useHeldItem(player);
+        require(trace == std::vector<std::string>{"use:minecraft:ender_pearl"},
+                "an ender pearl on cooldown reported a successful use");
+
+        trace.clear();
+        inventory.setItemInHand(owner.createItemStack("minecraft:apple", 1));
+        owner._useHeldItem(player);
+        require(trace == std::vector<std::string>{"start:minecraft:apple"}, "starting a meal reported completion");
+        ServerTickProbe::advance(owner, player.getItemUseDuration());
+        owner._completeItemUse(player, inventory.getItemInHand().mDefinition->getRuntimeId());
+        require(trace == std::vector<std::string>{"start:minecraft:apple", "complete:minecraft:apple",
+                                                  "use:minecraft:apple"},
+                "the meal did not notify in start, complete, use order");
+
+        trace.clear();
+        const auto veto = events.before().mPlayerItemConsume.subscribe([](PlayerItemConsumeBeforeEvent &event) {
+            event.cancel();
+        });
+        player.setFood(10.0f);
+        player.clearAwaitingConsumableRelease();
+        inventory.setItemInHand(owner.createItemStack("minecraft:apple", 1));
+        owner._useHeldItem(player);
+        ServerTickProbe::advance(owner, player.getItemUseDuration());
+        owner._completeItemUse(player, inventory.getItemInHand().mDefinition->getRuntimeId());
+        events.before().mPlayerItemConsume.unsubscribe(veto);
+        require(trace == std::vector<std::string>{"start:minecraft:apple"} && player.getFood() == 10.0f
+                        && inventory.getItemInHand().mCount == 1,
+                "a cancelled meal changed food or inventory, or reported success");
+
+        trace.clear();
+        inventory.setItemInHand(owner.createItemStack("minecraft:bow", 1));
+        inventory.setItem(9, owner.createItemStack("minecraft:arrow", 2));
+        InventoryTransactionPacket release;
+        release.mTransactionType = InventoryTransactionType::ItemRelease;
+        release.mActionType = 0;
+        owner._useHeldItem(player);
+        ServerTickProbe::advance(owner, 1);
+        InventoryHandler::handleTransaction(owner, player, release);
+        require(trace == std::vector<std::string>{"start:minecraft:bow"}
+                        && !player.getFlags().get(ActorFlag::UsingItem) && inventory.getItem(9).mCount == 2,
+                "letting go too early completed a bow use");
+
+        owner._useHeldItem(player);
+        ServerTickProbe::advance(owner, 20);
+        InventoryHandler::handleTransaction(owner, player, release);
+        InventoryHandler::handleTransaction(owner, player, release);
+        require(trace == std::vector<std::string>{"start:minecraft:bow", "start:minecraft:bow",
+                                                  "complete:minecraft:bow", "use:minecraft:bow"},
+                "a successful shot did not complete exactly once");
+
+        events.after().mItemStartUse.unsubscribe(started);
+        events.after().mItemCompleteUse.unsubscribe(completed);
+        events.after().mItemUse.unsubscribe(used);
+    }
+
     // a drawn bow switched for a golden apple must not hand the apple its elapsed time
     void run() {
         ServerNetworkHandler owner("Item use slot", "", 1);
@@ -434,6 +532,7 @@ namespace {
         checkFoodEffects(owner, player, true);
         checkFoodEffects(owner, player, false);
         checkEatingWhenFull(owner, player);
+        checkUseOutcomes(owner, player);
     }
 }
 

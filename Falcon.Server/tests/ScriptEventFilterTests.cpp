@@ -9,6 +9,7 @@
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
+#include "Scripting/WorldClockSystem.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorDamageSource.h"
@@ -52,13 +53,14 @@ namespace {
 
     void writePack(const std::filesystem::path &root, const std::string &name, const std::string &version,
                    const std::string &script) {
+        const char *id = version == "beta" ? "03" : version[0] == '2' ? "02" : "01";
         writeFile(root / name / "manifest.json",
                   "{\"format_version\": 2, \"header\": {\"name\": \"" + name
-                          + "\", \"uuid\": \"00000000-0000-4000-8000-5000000000" + (version[0] == '2' ? "02" : "01")
+                          + "\", \"uuid\": \"00000000-0000-4000-8000-5000000000" + id
                           + "\", \"version\": [1, 0, 0], \"min_engine_version\": [1, 21, 0]},"
                             " \"modules\": [{\"type\": \"script\", \"language\": \"javascript\","
                             " \"uuid\": \"00000000-0000-4000-9000-5000000000"
-                          + (version[0] == '2' ? "02" : "01")
+                          + id
                           + "\", \"entry\": \"scripts/main.js\", \"version\": [1, 0, 0]}],"
                             " \"dependencies\": [{\"module_name\": \"@minecraft/server\", \"version\": \""
                           + version + "\"}]}\n");
@@ -155,10 +157,176 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
 });
 )JS";
 
+    const char *const SUBSCRIPTIONS = R"JS(
+import { world, system, BlockPermutation, ItemTypes } from "@minecraft/server";
+
+const after = world.afterEvents;
+const receive = system.afterEvents.scriptEventReceive;
+let events = "";
+const log = (entry) => {
+    events += entry + ";";
+    world.setDynamicProperty("subscriptions", events);
+};
+const block = (event) => log(event.brokenBlockPermutation ? "break" : "place");
+const receiveNamespace = ({ id }) => log(id);
+const clockMarker = ({ clock, timeMarker }) => log(clock.name + "/" + timeMarker.name);
+
+system.beforeEvents.startup.subscribe(({ worldClockRegistry }) => {
+    worldClockRegistry.registerClock("filters:a", { timeMarkers: [
+        { name: "filters:mark", time: 10 },
+        { name: "filters:other", time: 11 },
+    ] });
+    worldClockRegistry.registerClock("filters:b", { timeMarkers: [{ name: "filters:mark", time: 20 }] });
+});
+
+receive.subscribe(({ id }) => {
+    if (id === "filters:remove") {
+        log(after.playerBreakBlock.unsubscribe(block) === undefined ? "removed" : "bad return");
+        receive.unsubscribe(receiveNamespace);
+        after.worldClockOnTimeMarker.unsubscribe(clockMarker);
+        return;
+    }
+    if (id === "filters:reset-clock") {
+        after.worldClockOnTimeMarker.unsubscribe(clockMarker);
+        after.worldClockOnTimeMarker.subscribe(clockMarker);
+        return;
+    }
+    if (id !== "filters:subscriptions")
+        return;
+
+    const types = ["stone"];
+    const options = Object.create({ blockTypes: types });
+    log(after.playerBreakBlock.subscribe(block, options) === block ? "armed" : "bad identity");
+    types[0] = "dirt";
+    after.playerPlaceBlock.subscribe(block, { permutations: [BlockPermutation.resolve("dirt")] });
+
+    const namespaces = ["first"];
+    receive.subscribe(receiveNamespace, { namespaces });
+    namespaces[0] = "third";
+    receive.subscribe(receiveNamespace, { namespaces: ["second"] });
+    receive.subscribe(() => log("empty namespace filter"), { namespaces: [] });
+
+    const slot = after.playerHotbarSelectedSlotChange;
+    const later = () => log("later");
+    const added = () => log("added");
+    const changeListeners = () => {
+        slot.unsubscribe(changeListeners);
+        slot.unsubscribe(later);
+        slot.subscribe(added, { allowedSlots: [4] });
+        throw new Error("expected exception after changing subscriptions");
+    };
+    slot.subscribe(changeListeners, { allowedSlots: [4] });
+    slot.subscribe(later, { allowedSlots: [4] });
+    slot.subscribe(later, { allowedSlots: [1] });
+    try {
+        slot.subscribe(() => log("failed subscription"), {
+            get allowedSlots() { throw new Error("invalid slot filter"); },
+        });
+        log("missing filter error");
+    } catch (error) {
+        if (error.message !== "invalid slot filter")
+            throw error;
+    }
+
+    const itemFilter = { includeTypes: [ItemTypes.get("diamond")] };
+    after.entityItemPickup.subscribe(({ entity }) => {
+        log("pickup");
+        entity.addEffect("minecraft:jump_boost", 40);
+    }, { itemFilter });
+    itemFilter.includeTypes[0] = ItemTypes.get("stone");
+    after.effectAdd.subscribe(() => log("effect"), { entityTypes: ["player"] });
+    after.effectAdd.subscribe(() => log("wrong effect"), { entityTypes: ["cow"] });
+
+    const a = { clock: "filters:a", timeMarker: "filters:mark" };
+    after.worldClockOnTimeMarker.subscribe(() => { world.getClock("filters:b").time = 20; }, a);
+    after.worldClockOnTimeMarker.subscribe(clockMarker, a);
+    after.worldClockOnTimeMarker.subscribe(clockMarker, { clock: "filters:b", timeMarker: "filters:mark" });
+});
+)JS";
+
     std::string result(ServerNetworkHandler &owner, const char *key) {
         const auto it = owner.getWorldDynamicProperties().find(key);
         require(it != owner.getWorldDynamicProperties().end(), std::string("no result under ") + key);
         return it->second.mString;
+    }
+
+    void runSubscriptionRegressions(ServerNetworkHandler &owner, ScriptEngine &engine, Level &level,
+                                    ServerPlayer &player) {
+        std::string expected;
+        const auto expect = [&](const char *added) {
+            expected += added;
+            const std::string actual = result(owner, "subscriptions");
+            require(actual == expected, "subscriptions: expected \"" + expected + "\", got \"" + actual + "\"");
+        };
+        const Vector3i position(1, 100, 1);
+        const auto breakBlock = [&](const char *type) {
+            PlayerBreakBlockAfterEvent event(player, position, type);
+            owner.getEventBus().after().mPlayerBreakBlock.emit(event);
+        };
+        const auto placeBlock = [&](const char *type) {
+            level.setBlock(position, VanillaBlocks::fromIdentifier(type)->toBlockState(), false);
+            PlayerPlaceBlockAfterEvent event(player, position, type);
+            owner.getEventBus().after().mPlayerPlaceBlock.emit(event);
+        };
+        const auto selectSlot = [&](int slot) {
+            PlayerHotbarSelectedSlotChangeAfterEvent event(player, slot, 0, "");
+            owner.getEventBus().after().mPlayerHotbarSelectedSlotChange.emit(event);
+        };
+
+        engine.emitScriptEvent("filters:subscriptions", "");
+        expect("armed;");
+        breakBlock("minecraft:dirt");
+        placeBlock("minecraft:stone");
+        expect("");
+        breakBlock("minecraft:stone");
+        placeBlock("minecraft:dirt");
+        expect("break;place;");
+
+        engine.emitScriptEvent("third:miss", "");
+        engine.emitScriptEvent("first:hit", "");
+        engine.emitScriptEvent("second:hit", "");
+        expect("first:hit;second:hit;");
+
+        selectSlot(4);
+        expect("later;");
+        selectSlot(4);
+        expect("added;");
+        selectSlot(1);
+        expect("later;");
+
+        engine.onEntityItemPickup(player, owner.createItemStack("minecraft:stone", 1));
+        expect("");
+        engine.onEntityItemPickup(player, owner.createItemStack("minecraft:diamond", 1));
+        expect("pickup;effect;");
+
+        auto &clocks = engine.worldClocks();
+        WorldClock *a = clocks.find("filters:a");
+        WorldClock *b = clocks.find("filters:b");
+        require(a != nullptr && b != nullptr, "the clock filter fixtures were not registered");
+        clocks.setTime(*a, 11);
+        expect("");
+        clocks.setTime(*a, 10);
+        expect("filters:b/filters:mark;filters:a/filters:mark;");
+
+        engine.emitScriptEvent("filters:remove", "");
+        expect("removed;");
+        breakBlock("minecraft:stone");
+        placeBlock("minecraft:stone");
+        engine.emitScriptEvent("first:miss", "");
+        clocks.setTime(*a, 9);
+        clocks.setTime(*a, 10);
+        expect("");
+        placeBlock("minecraft:dirt");
+        engine.emitScriptEvent("second:again", "");
+        clocks.setTime(*b, 19);
+        clocks.setTime(*b, 20);
+        expect("place;second:again;filters:b/filters:mark;");
+
+        engine.emitScriptEvent("filters:reset-clock", "");
+        clocks.setTime(*a, 11);
+        clocks.setTime(*b, 19);
+        clocks.setTime(*b, 20);
+        expect("filters:a/filters:other;filters:b/filters:mark;");
     }
 
     void run(const std::filesystem::path &directory) {
@@ -167,6 +335,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         stable2.replace(stable2.find("{ world, system }"), 17, "{ world, system, BlockPermutation }");
         writePack(packs, "filters", "2.11.0", stable2);
         writePack(packs, "legacy", "1.19.0", STABLE1);
+        writePack(packs, "subscriptions", "beta", SUBSCRIPTIONS);
 
         ServerNetworkHandler owner("Script filters", "", 1);
         ScriptEngine &engine = owner.getScriptEngine();
@@ -174,7 +343,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         BehaviorPackManager manager;
         manager.discover(packs.string());
         CustomContentRegistry::getInstance().load(manager, owner.getItemDefinitions(), owner.getBlockDefinitions());
-        require(engine.loadPacks(manager.getPacks()) == 2, "the filter packs did not start");
+        require(engine.loadPacks(manager.getPacks()) == 3, "the filter packs did not start");
 
         engine.startup();
         EntityDefinitions::initialize();
@@ -210,11 +379,15 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         engine.onEntitySneak(player, true);
         engine.onEntityTamed(*cow, player);
         engine.onDataDrivenEntityTrigger(*mob, "minecraft:ageable_grow_up", {}, {});
-        ItemActor *diamond = ItemActorHandler::dropItem(owner, level, Vector3f(0.5f, 100.0f, 1.5f),
-                                                        owner.createItemStack("minecraft:diamond", 1),
-                                                        Vector3f(0.0f, 0.0f, 0.0f), 0);
-        require(diamond != nullptr, "no fixture item entity");
-        engine.onEntityItemDrop(player, diamond);
+        const Vector3f dropPosition(0.5f, 100.0f, 1.5f);
+        const ItemStack diamond = owner.createItemStack("minecraft:diamond", 1);
+        auto &itemSpawn = owner.getEventBus().before().mItemSpawn;
+        const auto veto = itemSpawn.subscribe([](ItemSpawnBeforeEvent &event) { event.cancel(); });
+        require(owner.dropItem(level, dropPosition, diamond, Vector3f(), 0, &player) == nullptr,
+                "a cancelled throw created an item");
+        itemSpawn.unsubscribe(veto);
+        require(owner.dropItem(level, dropPosition, diamond, Vector3f(), 0, &player) != nullptr,
+                "no fixture item entity");
         player.setHealth(10.0f);
         player.heal(2.0f, HealCause::Regeneration);
         engine.onPlayerButtonInput(player, "Jump", true);
@@ -245,7 +418,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         speed.mId = MobEffectId::Speed;
         speed.mDuration = 40;
         engine.onEffectAdd(player, speed);
-        engine.onEntityRemove(*cow);
+        owner.removeActor(cow->getUniqueId());
 
         const std::unique_ptr<json::Value> parsed = json::parse(result(owner, "filters"));
         require(parsed != nullptr && parsed->get("events") != nullptr, "the filter pack wrote no JSON");
@@ -325,6 +498,8 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         ServerTickProbe::loadPlayer(owner, victim);
         require(victim.getUniqueId() == ahead && owner.allocateActorUniqueId() != ahead,
                 "a restored player id was reused by the next spawn");
+
+        runSubscriptionRegressions(owner, engine, level, player);
     }
 }
 

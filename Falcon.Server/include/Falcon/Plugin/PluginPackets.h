@@ -11,7 +11,7 @@ class PluginPackets {
 public:
     static std::string encode(uint32_t header, const std::string &payload);
 
-    static bool onReceive(PluginManager &manager, const NetworkIdentifier &id, std::string &data);
+    static bool onReceive(PluginManager &manager, const NetworkIdentifier &id, std::string &data, bool cancelled);
 
     // rewritten: set when a plugin changed the bytes
     static bool onSend(PluginManager &manager, const NetworkIdentifier &id, std::string &data,
@@ -27,5 +27,5 @@ public:
 
 private:
     static bool _dispatch(PluginManager &manager, uint32_t type, const NetworkIdentifier &id, std::string &data,
-                          bool *rewritten);
+                          bool *rewritten, bool cancelled);
 };

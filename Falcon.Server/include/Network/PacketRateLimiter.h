@@ -20,6 +20,7 @@ enum class RateLimitedPacket : uint8_t {
     PackResponse,
     Npc,
     Toggle,
+    ScriptMessage,
     Count
 };
 

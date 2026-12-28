@@ -44,7 +44,8 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                     if (const BlockState *block = event.mLevel->peekBlockPtr(position.x, position.y, position.z))
                         event.mBlockName = block->mName;
                 }
-                if (damage.mAttacker != nullptr)
+                const Actor *damager = damage.mDamager != nullptr ? damage.mDamager : damage.mAttacker;
+                if (damager && damager != &source.mActor && (damage.mKnocksBack || damage.mProjectile))
                     event.mKnockback = &source.mKnockback;
                 plugins.dispatch(event);
                 source.setCancelled(event.mCancelled);
@@ -75,6 +76,7 @@ void PluginBusEvents::hookActor(PluginManager &plugins, EventBus &bus) {
                         event.mKeepInventory = &source.mKeepInventory;
                         event.mKeepExperience = &source.mKeepExperience;
                         plugins.dispatch(event);
+                        source.mDropsReplaced = source.mDropsReplaced || event.mDropsReplaced;
                     });
 
     plugins.hookBus(plugins.hasSubscribers(FALCON_EVENT_PLAYER_RESPAWN), before.mPlayerRespawn,

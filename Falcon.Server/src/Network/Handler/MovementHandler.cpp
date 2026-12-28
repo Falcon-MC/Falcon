@@ -470,31 +470,39 @@ bool MovementHandler::requestFlight(ServerNetworkHandler &owner, const NetworkId
         return true;
     }
 
-    if (flying != player.isFlying()) {
-        EventSignal<PlayerToggleBeforeEvent> &toggleFlight = owner.getEventBus().before().mPlayerToggleFlight;
-        if (toggleFlight.hasSubscribers()) {
-            PlayerToggleBeforeEvent flightEvent(player, flying);
-            toggleFlight.emit(flightEvent);
-            if (flightEvent.isCancelled() || !player.canToggleFlight()) {
-                owner._sendAbilities(player);
-                return false;
-            }
-        }
+    return setFlight(owner, player, flying, true);
+}
+
+bool MovementHandler::setFlight(ServerNetworkHandler &owner, ServerPlayer &player, bool flying, bool fromClient) {
+    const bool ready = fromClient || player.getLoginState() >= ServerPlayer::LoginState::StartGameSent;
+    const bool willFly = flying || player.isSpectator();
+    BeforeEvents &before = owner.getEventBus().before();
+    // starting flight requires leaving the swimming pose in the same transition
+    if (willFly != player.isFlying()
+        && (!allowPlayerState(before.mPlayerToggleFlight, player, willFly)
+            || (willFly && player.getFlags().get(ActorFlag::Swimming)
+                && !allowPlayerState(before.mPlayerToggleSwim, player, false))
+            || (fromClient && !player.canToggleFlight()))) {
+        if (ready)
+            owner._sendAbilities(player);
+        return false;
     }
 
     player.setFlying(flying);
-    if (flying) {
+    if (player.isFlying()) {
         player.setSimulatedSwimming(false);
         if (player.getFlags().get(ActorFlag::Swimming)) {
             player.getFlags().set(ActorFlag::Swimming, false);
-            owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
+            if (ready)
+                owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
         }
     }
 
-    if (!flying)
-        player.setOnGround(MovementHandler::checkGroundState(owner.getLevelFor(player), player.getPosition(), &player));
-
-    owner._sendAbilities(player);
+    if (ready) {
+        if (!player.isFlying())
+            player.setOnGround(checkGroundState(owner.getLevelFor(player), player.getPosition(), &player));
+        owner._sendAbilities(player);
+    }
     return true;
 }
 
@@ -720,31 +728,31 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         sneaking = player.isSimulatedSneaking();
     flags.set(ActorFlag::Sneaking, sneaking);
 
-    if (player.isFlying()) {
-        flags.set(ActorFlag::Swimming, false);
-    } else if (player.hasSimulatedVelocity()) {
-        flags.set(ActorFlag::Swimming, player.isSimulatedSwimming());
-    } else {
-        if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSwimming))
-            flags.set(ActorFlag::Swimming, true);
-        if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopSwimming))
-            flags.set(ActorFlag::Swimming, false);
+    const bool wasSwimming = previous.get(ActorFlag::Swimming);
+    bool swimming = false;
+    if (!player.isFlying()) {
+        swimming = player.hasSimulatedVelocity()
+                ? player.isSimulatedSwimming()
+                : (wasSwimming || packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSwimming))
+                  && !packet.hasInputFlag((int32_t) PlayerAuthInputData::StopSwimming);
+        if (swimming != wasSwimming && !allowPlayerState(before.mPlayerToggleSwim, player, swimming))
+            swimming = wasSwimming;
     }
+    swimming = swimming && !player.isFlying();
+    player.setSimulatedSwimming(swimming);
+    player.getFlags().set(ActorFlag::Swimming, swimming);
 
     // the client sets StartGliding itself; no elytra, no gliding; the flag also disables crits and lunges,
     // and changes the liquid probe
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StartGliding) && ElytraItem::isWearingElytra(player))
-        flags.set(ActorFlag::Gliding, true);
+        player.getFlags().set(ActorFlag::Gliding, true);
     if (packet.hasInputFlag((int32_t) PlayerAuthInputData::StopGliding))
-        flags.set(ActorFlag::Gliding, false);
+        player.getFlags().set(ActorFlag::Gliding, false);
 
-    for (const auto &[flag, toggle]: {std::pair{ActorFlag::Swimming, &before.mPlayerToggleSwim},
-                                      std::pair{ActorFlag::Gliding, &before.mPlayerToggleGlide}}) {
-        const bool wasActive = previous.get(flag);
-        const bool active = player.getFlags().get(flag);
-        if (active != wasActive && !allowPlayerState(*toggle, player, active))
-            player.getFlags().set(flag, wasActive);
-    }
+    const bool wasGliding = previous.get(ActorFlag::Gliding);
+    const bool gliding = player.getFlags().get(ActorFlag::Gliding);
+    if (gliding != wasGliding && !allowPlayerState(before.mPlayerToggleGlide, player, gliding))
+        player.getFlags().set(ActorFlag::Gliding, wasGliding);
 
     // read again: a toggle handler can move the player to another world, which moves its flags
     ActorFlags &current = player.getFlags();
@@ -827,7 +835,7 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     }
     // the input starting a use also stops the sprint: flags sent before the use clear UsingItem and the client
     // drops the use it just began
-    if (flagsChanged || (player.isFlying() && packet.hasInputFlag((int32_t) PlayerAuthInputData::StartSwimming)))
+    if (flagsChanged || player.getClientFlags().get(ActorFlag::Swimming) != player.getFlags().get(ActorFlag::Swimming))
         owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
 
     // the input flag and the player action carry the same key press: one swap per input

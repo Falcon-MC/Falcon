@@ -23,7 +23,7 @@ bool GoatHornItem::matches(const std::string &identifier) {
 
 bool GoatHornItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const {
     if (player.hasItemCooldown(item, owner.getCurrentTick()))
-        return true;
+        return false;
 
     const int32_t variant = std::max(0, std::min(MAX_VARIANT, item.mDamage));
     owner.playLevelSound(owner.getLevelFor(player), HORN_CALL_SOUND + std::to_string(variant), player.getPosition(),
@@ -38,6 +38,11 @@ bool GoatHornItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, cons
 // the game ends the use when its duration runs out, held or not
 void GoatHornItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                                int32_t elapsedTicks) const {
-    if (elapsedTicks >= getUseDuration(item))
-        owner.stopItemUse(player);
+    if (elapsedTicks < player.getItemUseDuration())
+        return;
+
+    const ItemStack used = item;
+    const int32_t duration = player.getItemUseDuration();
+    owner.stopItemUse(player);
+    owner.completeItemUse(player, used, duration);
 }

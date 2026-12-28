@@ -664,7 +664,8 @@ namespace {
     }
 
     JSValue reloadScripting(JSContext *ctx, JSValueConst, int, JSValueConst *) {
-        apiOf(ctx).host().getScriptEngine().packConfigs().reload();
+        ScriptApi &api = apiOf(ctx);
+        api.host().getScriptEngine().reloadPackConfigs(api);
         return JS_UNDEFINED;
     }
 
