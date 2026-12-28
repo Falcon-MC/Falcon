@@ -412,6 +412,30 @@ namespace {
     }
 }
 
+namespace {
+    // six steps from the log by a path the search also crosses the long way round
+    void leavesHoldToTheirLog(Arena &arena) {
+        const Vector3i log(36, 66, 5);
+        const Vector3i leaf(39, 66, 2);
+        BlockState leaves = arena.block("minecraft:oak_leaves");
+        leaves.mStates.putByte("update_bit", 1);
+        arena.set(log, arena.block("minecraft:oak_log"));
+        for (const Vector3i &position: {Vector3i(37, 66, 5), Vector3i(38, 66, 5), Vector3i(38, 66, 4),
+                                        Vector3i(38, 66, 3), Vector3i(39, 66, 3), leaf})
+            arena.set(position, leaves);
+
+        const Block *block = VanillaBlocks::fromIdentifier("minecraft:oak_leaves");
+        block->onRandomTick(arena.mOwner, *arena.mLevel, leaf, arena.at(leaf));
+        require(arena.at(leaf).mName == leaves.mName && arena.at(leaf).mStates.getByte("update_bit") == 0,
+                "leaves six steps from their log decayed");
+
+        arena.set(log, arena.block("minecraft:air"));
+        arena.set(leaf, leaves);
+        block->onRandomTick(arena.mOwner, *arena.mLevel, leaf, arena.at(leaf));
+        require(arena.at(leaf).mName == "minecraft:air", "leaves without a log stayed");
+    }
+}
+
 int main() {
     const std::filesystem::path originalRoot = ServerPaths::getRoot();
     const std::filesystem::path directory =
@@ -426,6 +450,7 @@ int main() {
         attached(arena);
         heldByNothing(arena);
         plants(arena);
+        leavesHoldToTheirLog(arena);
         columns(arena);
         stacks(arena);
         placedOnWalls(arena);
