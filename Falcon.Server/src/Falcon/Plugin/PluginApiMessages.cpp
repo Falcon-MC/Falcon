@@ -1,6 +1,7 @@
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/Commands/CommandLists.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/Localization.h"
 #include "Server/MessageChannels.h"
@@ -70,6 +71,8 @@ namespace {
         if (texts == 0)
             texts = localization.openSource();
         localization.registerSource(texts, locale, content);
+        // command descriptions may be keys of these texts
+        owner().getCommandLists().refresh();
         return 1;
     }
 

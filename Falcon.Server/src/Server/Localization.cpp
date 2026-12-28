@@ -267,6 +267,14 @@ std::string Localization::translate(const std::string &locale, const std::string
     return translate(resolveLocale(locale), key, views);
 }
 
+std::string Localization::translateAdded(const LocaleId locale, const std::string &text) const {
+    for (const LocaleId candidate: fallbackChain(locale)) {
+        if (const std::string *added = _findAdded(candidate, text); added != nullptr)
+            return _format(locale, *added, {});
+    }
+    return text;
+}
+
 std::string Localization::resolveTranslatable(const Translatable &translatable, const LocaleId locale) const {
     return _resolveTranslatable(translatable, locale, 0);
 }
@@ -324,28 +332,35 @@ std::string Localization::_inlineKey(const LocaleId locale, const std::string_vi
 
 const std::string *Localization::_findText(const LocaleId id, const std::string_view key) const {
     for (const LocaleId candidate: fallbackChain(id)) {
-        // the disk, pack and plugin texts are kept by normalized locale, the registry keeps the canonical case
-        const std::string name = normalizeLocale(localeName(candidate));
-
-        if (const auto disk = mDiskLanguages.find(name); disk != mDiskLanguages.end()) {
-            if (const auto text = disk->second.find(key); text != disk->second.end())
-                return &text->second;
-        }
-
-        if (const auto pack = mPackLanguages.find(name); pack != mPackLanguages.end()) {
-            if (const auto text = pack->second.find(key); text != pack->second.end())
-                return &text->second;
-        }
-
-        for (const auto &[source, languages]: mPluginSources) {
-            if (const auto plugin = languages.find(name); plugin != languages.end()) {
-                if (const auto text = plugin->second.find(key); text != plugin->second.end())
-                    return &text->second;
-            }
-        }
+        if (const std::string *added = _findAdded(candidate, key); added != nullptr)
+            return added;
 
         if (const Entries *embedded = _embeddedEntries(candidate); embedded != nullptr) {
             if (const auto text = embedded->find(key); text != embedded->end())
+                return &text->second;
+        }
+    }
+
+    return nullptr;
+}
+
+const std::string *Localization::_findAdded(const LocaleId id, const std::string_view key) const {
+    // the disk, pack and plugin texts are kept by normalized locale, the registry keeps the canonical case
+    const std::string name = normalizeLocale(localeName(id));
+
+    if (const auto disk = mDiskLanguages.find(name); disk != mDiskLanguages.end()) {
+        if (const auto text = disk->second.find(key); text != disk->second.end())
+            return &text->second;
+    }
+
+    if (const auto pack = mPackLanguages.find(name); pack != mPackLanguages.end()) {
+        if (const auto text = pack->second.find(key); text != pack->second.end())
+            return &text->second;
+    }
+
+    for (const auto &[source, languages]: mPluginSources) {
+        if (const auto plugin = languages.find(name); plugin != languages.end()) {
+            if (const auto text = plugin->second.find(key); text != plugin->second.end())
                 return &text->second;
         }
     }

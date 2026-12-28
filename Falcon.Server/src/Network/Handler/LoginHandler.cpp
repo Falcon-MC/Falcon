@@ -79,6 +79,7 @@
 #include "Server/AllowList.h"
 #include "Server/BanList.h"
 #include "Server/Commands/CommandLists.h"
+#include "Server/Localization.h"
 #include "Server/MessageChannels.h"
 #include "Server/MuteList.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -1744,6 +1745,8 @@ void LoginHandler::sendCreativeContent(ServerNetworkHandler &owner, ServerPlayer
 void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlayer &player) {
     AvailableCommandsPacket availableCommands;
     const PluginPermissions &permissions = owner.getPluginManager().getPermissions();
+    const Localization &localization = Localization::getInstance();
+    const Localization::LocaleId locale = localization.resolveLocale(player.getLocale());
 
     for (Command *command: owner.getCommands().getCommands()) {
         if (!owner.getCommandLists().shows(player, *command))
@@ -1751,7 +1754,7 @@ void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlay
 
         CommandData data;
         data.mName = command->getName();
-        data.mDescription = command->getDescription();
+        data.mDescription = localization.translateAdded(locale, command->getDescription());
         data.mPermission = permissions.commandPermission(player, *command) == true ? CommandPermission::Any
                                                                                    : command->getRequiredPermission();
         // <name>CommandAliases, the name then its aliases
