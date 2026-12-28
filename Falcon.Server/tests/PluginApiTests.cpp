@@ -123,6 +123,24 @@ namespace {
         }
     };
 
+    void customBlockStates(const FalconServerApi &api, Fixture &fixture) {
+        CustomBlockDefinition lamp;
+        lamp.mIdentifier = "test:lamp";
+        lamp.mStates.push_back({"test:level", {Tag::ofInt(0), Tag::ofInt(1)}});
+        require(CustomContentRegistry::getInstance().registerBlock(lamp, fixture.owner.getItemDefinitions(),
+                                                                   fixture.owner.getBlockDefinitions()) != nullptr,
+                "the pack block was not registered");
+        const FalconBlockPos position{6, 101, 6};
+        require(api.levelSetBlock(fixture.levelHandle(), position, "test:lamp", R"({"test:level":1})") == 1,
+                "a pack block was refused with one of its states");
+        require(std::string(api.levelGetBlockStates(fixture.levelHandle(), position)) == R"({"test:level":1})",
+                "a pack block was placed in another state");
+        require(api.levelSetBlock(fixture.levelHandle(), position, "test:lamp", R"({"test:level":2})") == 0,
+                "a pack block took a value it does not declare");
+        require(api.levelSetBlock(fixture.levelHandle(), position, "minecraft:air", nullptr) == 1,
+                "the pack block was not removed");
+    }
+
     void customItems(const FalconServerApi &api, Fixture &fixture) {
         LoadedPlugin plugin;
         plugin.mDescription.mName = "CustomItems";
@@ -135,6 +153,10 @@ namespace {
         require(api.registerCustomItem(handle, &legacy) == 1, "legacy descriptor was rejected");
         require(CustomContentRegistry::getInstance().findItem(legacy.identifier)->mMaxStackSize == 12,
                 "legacy descriptor defaults changed");
+        FalconItemInfo legacyInfo{};
+        require(api.serverItemInfo(legacy.identifier, &legacyInfo) == 1 && legacyInfo.maxStackSize == 12
+                        && legacyInfo.maxDurability == 31,
+                "the custom item type has no info");
         FalconItem *legacyStack = api.itemCreate(legacy.identifier, 1);
         require(api.itemMaxStackSize(legacyStack) == 12 && api.itemMaxDurability(legacyStack) == 31,
                 "the custom item instance did not use its descriptor limits");
@@ -2476,6 +2498,7 @@ namespace {
         entityGeometry(api, fixture);
         levelHeights(api, fixture);
         customItems(api, fixture);
+        customBlockStates(api, fixture);
         wasmCustomItems();
         attributes(api, fixture);
         playerReadings(api, fixture);

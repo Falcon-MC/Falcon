@@ -15,6 +15,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Block/BlockTags.h"
 #include "Protocol/Types/ItemStack.h"
 #include "World/Level/Block/BlockNames.h"
@@ -101,16 +102,15 @@ namespace {
     }
 
     bool isKnownPermutation(const std::string &identifier, const Tag &states) {
-        const std::vector<Tag> *permutations = BlockPaletteRegistry::getInstance().getPermutations(identifier);
-        if (permutations == nullptr)
+        if (const std::vector<Tag> *permutations = BlockPaletteRegistry::getInstance().getPermutations(identifier))
+            return std::find(permutations->begin(), permutations->end(), states) != permutations->end();
+
+        // the palette only has the blocks of the game
+        const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
+        if (custom == nullptr)
             return false;
-
-        for (const Tag &permutation: *permutations) {
-            if (permutation == states)
-                return true;
-        }
-
-        return false;
+        const std::vector<Tag> permutations = CustomContentRegistry::permutationsOf(*custom);
+        return std::find(permutations.begin(), permutations.end(), states) != permutations.end();
     }
 
     bool resolveState(const std::string &name, const char *statesJson, BlockState &out) {
@@ -267,9 +267,19 @@ namespace {
     int serverItemInfo(const char *identifier, FalconItemInfo *out) {
         if (identifier == nullptr || out == nullptr)
             return 0;
-        const ItemData *data = ItemDataTable::find(withNamespace(identifier));
-        if (data == nullptr)
-            return 0;
+        const std::string name = withNamespace(identifier);
+        const ItemData *data = ItemDataTable::find(name);
+        if (data == nullptr) {
+            const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(name);
+            if (custom == nullptr)
+                return 0;
+            *out = {};
+            out->name = custom->mDisplayName.c_str();
+            out->maxStackSize = (uint32_t) std::max(1, custom->mMaxStackSize);
+            out->maxDurability = custom->mMaxDurability;
+            out->attackDamage = std::max(0, custom->mDamage);
+            return 1;
+        }
         out->name = data->mName;
         out->maxStackSize = (uint32_t) std::max(1, data->mMaxStackSize);
         out->maxDurability = data->mMaxDurability;
