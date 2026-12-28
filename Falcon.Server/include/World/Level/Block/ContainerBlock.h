@@ -8,6 +8,7 @@
 #include <vector>
 
 class BlockActor;
+class BlockActorStore;
 class ItemStack;
 class Level;
 class ServerNetworkHandler;
@@ -51,6 +52,8 @@ public:
     static bool isShulkerBoxItem(const ItemStack &item);
 
     static std::unique_ptr<BlockActor> createBlockActor(ContainerBlockKind kind);
+
+    static bool ensureBlockActor(BlockActorStore &blockActors, const Vector3i &position, ContainerBlockKind kind);
 
     bool onInteractAt(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                       const BlockState &state, int face, const Vector3f &clickPosition) const override;

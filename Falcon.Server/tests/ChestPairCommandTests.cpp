@@ -1,3 +1,4 @@
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Commands/Command.h"
 #include "Server/Commands/CommandMap.h"
@@ -5,6 +6,8 @@
 #include "Server/ServerPaths.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/Actor/FurnaceBlockActor.h"
+#include "World/Level/Block/Actor/HopperBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -41,6 +44,29 @@ namespace {
         ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
         return chest != nullptr && chest->isPaired() && chest->getPairPosition() == other
                && chest->getContainer()->getContainerSize() == 54 && chest->getSpawnCompound().get("pairx") != nullptr;
+    }
+
+    // no player places or opens anything: the item still goes from the ground to the furnace
+    void hopperOverFurnace() {
+        ServerNetworkHandler owner("HopperCommand", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        RecordingOrigin console(&owner);
+        require(owner.getCommands().dispatch(console, "setblock 8 64 8 blast_furnace")
+                        && owner.getCommands().dispatch(console, "fill 8 65 8 8 65 8 hopper"),
+                "the furnace and the hopper were not placed: " + console.mLast);
+        ItemActorHandler::dropItem(owner, level, Vector3f(8.5f, 66.0f, 8.5f),
+                                   owner.createItemStack("minecraft:raw_iron", 1), Vector3f(0.0f, 0.0f, 0.0f), 0);
+        for (int tick = 0; tick < HopperBlockActor::COOLDOWN_TICKS * 3; ++tick)
+            level.getBlockActors().tick(owner);
+
+        FurnaceBlockActor *furnace = level.getBlockActors().find<FurnaceBlockActor>(Vector3i(8, 64, 8));
+        require(furnace != nullptr && furnace->mKind == FurnaceKind::BlastFurnace,
+                "a furnace set by /setblock has no contents of its kind");
+        require(!furnace->getContainer()->getContainerItem(FurnaceInventory::SLOT_INPUT).isAir(),
+                "a hopper set by /fill did not carry the item over it to the furnace below");
     }
 
     void run() {
@@ -99,6 +125,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         run();
+        hopperOverFurnace();
         std::cout << "chest pair command checks passed\n";
     } catch (const std::exception &error) {
         std::clog << "Chest pair command regression failed: " << error.what() << '\n';
