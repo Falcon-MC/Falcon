@@ -1,13 +1,19 @@
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Codec/ProtocolCodec.h"
+#include "Protocol/Packets/AddItemActorPacket.h"
+#include "Protocol/Packets/PlayerActionPacket.h"
+#include "Protocol/Types/StartGameTypes.h"
 #include "Server/PropertiesSettings.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 
 #include <chrono>
@@ -17,6 +23,13 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+
+class ServerTickProbe {
+public:
+    static void advance(ServerNetworkHandler &owner, int64_t ticks) {
+        owner.mCurrentTick += ticks;
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -231,6 +244,68 @@ namespace {
         owner.getLevelFor(player).setBlockState(0, 251, 0, BlockState("minecraft:air"));
     }
 
+    void checkMelonBreak(const std::filesystem::path &directory, bool authoritative) {
+        ServerNetworkHandler owner("Melon", "", 1);
+        const std::string config = "spawn-protection=0\nserver-authoritative-block-breaking=";
+        owner.setProperties(settings(directory, config + (authoritative ? "true\n" : "false\n")));
+        const NetworkIdentifier id("melon", 9011);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1001).first->second;
+        Level &level = owner.getLevelFor(player);
+        level.dropChunk(0, 0);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(0.5f, 250.0f, 0.5f));
+        player.setRotation(Vector3f(0, 0, 0));
+        player.setOnGround(true);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setGameType((int32_t) GameType::Survival);
+        player.getInventoryManager().attach(&player, &owner);
+        player.getInventory().setItemInHand(ItemStack::air());
+        player.rememberSentChunk(0);
+        const Vector3i block(0, 251, 2);
+        level.setBlockState(block.x, block.y, block.z, BlockState("minecraft:melon_block"));
+        int sent = 0;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) == MinecraftPacketIds::AddItemActor) {
+                ReadOnlyBinaryStream body(bytes);
+                AddItemActorPacket spawn;
+                spawn.readHeader(body);
+                spawn.read(body, owner.getCodecContext());
+                const ItemStack &item = spawn.mItemInHand;
+                if (!item.isAir() && item.mDefinition->getIdentifier() == "minecraft:melon_slice")
+                    sent += item.mCount;
+            }
+            return false;
+        });
+        PlayerActionPacket action;
+        action.mRuntimeActorId = player.getRuntimeId();
+        action.mBlockPosition = block;
+        action.mFace = 2;
+        action.mAction = PlayerActionType::StartBreak;
+        action.handle(id, owner);
+        require(player.isBreakingBlock(), "The hand break did not start");
+        for (int tick = 1; tick <= 30; ++tick) {
+            ServerTickProbe::advance(owner, 1);
+            BlockActionHandler::continueBreakingBlock(owner, player);
+            if (tick < 30 || !authoritative)
+                require(player.isBreakingBlock() && sent == 0, "The melon broke too soon");
+        }
+        if (authoritative)
+            require(!player.isBreakingBlock() && sent > 0, "The server did not finish the melon on tick 30");
+        else
+            require(player.hasCompletedBreakProgress(), "The simulated miner would wait another tick");
+        action.mAction = PlayerActionType::BlockPredictDestroy;
+        action.handle(id, owner);
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(level.getBlockState(block.x, block.y, block.z).mName == "minecraft:air", "The melon remained");
+        require(sent >= 3 && sent <= 7 && owner.getItemEntities().size() == 1
+                        && owner.getItemEntities().front()->getItem().mCount == sent,
+                "The miner did not receive exactly the spawned melon slices");
+    }
+
     void checkMining(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Block regression", "", 1);
         NetworkIdentifier id;
@@ -305,6 +380,8 @@ int main() {
         ServerPaths::setRoot(directory);
         checkSettings(directory);
         checkMining(directory);
+        checkMelonBreak(directory, false);
+        checkMelonBreak(directory, true);
     } catch (const std::exception &error) {
         std::clog << "Block breaking regression failed: " << error.what() << '\n';
         result = 1;

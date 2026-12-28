@@ -1267,7 +1267,7 @@ void BlockActionHandler::continueBreakingBlock(ServerNetworkHandler &owner, Serv
 
     player.addBreakProgress(player.getBreakSpeed());
 
-    if (owner.getProperties().getServerAuthoritativeBlockBreaking() && player.getBreakProgress() >= 1.0) {
+    if (owner.getProperties().getServerAuthoritativeBlockBreaking() && player.hasCompletedBreakProgress()) {
         completeBreakingBlock(owner, player, position);
     }
 }

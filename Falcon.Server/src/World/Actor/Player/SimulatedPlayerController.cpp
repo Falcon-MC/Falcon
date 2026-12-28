@@ -376,7 +376,7 @@ void SimulatedPlayerController::_breakingActions(ServerNetworkHandler &owner, Se
         packet.mPlayerActions.push_back(action);
         return;
     }
-    if (player.getBreakProgress() < 1.0)
+    if (!player.hasCompletedBreakProgress())
         return;
     action.mAction = PlayerActionType::BlockPredictDestroy;
     packet.mPlayerActions.push_back(action);

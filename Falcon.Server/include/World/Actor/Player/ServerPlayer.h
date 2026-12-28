@@ -1474,6 +1474,11 @@ public:
         return mBreakProgress;
     }
 
+    bool hasCompletedBreakProgress() const {
+        // thirty additions of 1/30 land just below one
+        return mBreakProgress >= 1.0 - 1e-12;
+    }
+
     double getBreakSpeed() const {
         return mBreakSpeed;
     }
