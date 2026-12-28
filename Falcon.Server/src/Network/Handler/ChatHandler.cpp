@@ -69,6 +69,8 @@ bool ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &playe
     const ServerPlayer::ChatStyle &style = player.getChatStyle();
     TextPacket chat;
     chat.mType = TextPacket::Type::Chat;
+    // Use the same account identity as the player list, independently of display-name formatting.
+    chat.mXuid = player.getXuid();
     chat.mSourceName = channels.prefixOf(channel) + style.mNamePrefix + player.getName() + style.mNameSuffix;
     chat.mMessage = style.mMessagePrefix + finalMessage;
 

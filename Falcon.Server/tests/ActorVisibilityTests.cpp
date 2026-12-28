@@ -7,6 +7,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandlerState.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
+#include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
 #include "Server/ServerPaths.h"
@@ -149,6 +150,28 @@ namespace {
                     mover.attackActor(owner, 0, false);
                 },
                 2);
+        mover.setName("Alex");
+        mover.setXuid("1234567890123456");
+        TextPacket incoming;
+        incoming.mType = TextPacket::Type::Chat;
+        incoming.mSourceName = "Other";
+        incoming.mXuid = "9999";
+        incoming.mMessage = "hello";
+        recipients.clear();
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &data) {
+            ReadOnlyBinaryStream stream(data);
+            TextPacket delivered;
+            delivered.readHeader(stream);
+            delivered.read(stream, owner.getCodecContext());
+            require(delivered.mType == TextPacket::Type::Chat && delivered.mMessage == "hello"
+                            && delivered.mSourceName == mover.getName() && delivered.mXuid == mover.getXuid(),
+                    "public chat lost the sender's login identity or trusted the incoming packet");
+            recipients.push_back(id);
+            return false;
+        });
+        incoming.handle(mover.getNetworkIdentifier(), owner);
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(recipients.size() == players.size(), "public chat did not reach every spawned player");
         checkBroadcast([&]() { ChatHandler::broadcastChat(owner, mover, "visibility test"); }, 4);
         SetActorMotionPacket motion;
         motion.mRuntimeActorId = mover.getRuntimeId();
