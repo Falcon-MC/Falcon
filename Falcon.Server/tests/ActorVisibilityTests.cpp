@@ -159,21 +159,46 @@ namespace {
         incoming.mSourceName = "Other";
         incoming.mXuid = "9999";
         incoming.mMessage = "hello";
+        int echoes = 0;
         recipients.clear();
         owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &data) {
             ReadOnlyBinaryStream stream(data);
             TextPacket delivered;
             delivered.readHeader(stream);
             delivered.read(stream, owner.getCodecContext());
-            require(delivered.mType == TextPacket::Type::Chat && delivered.mMessage == "hello"
-                            && delivered.mSourceName == mover.getName() && delivered.mXuid == mover.getXuid(),
-                    "public chat lost the sender's login identity or trusted the incoming packet");
+            if (id == mover.getNetworkIdentifier()) {
+                ++echoes;
+                require(delivered.mType == TextPacket::Type::Translation && delivered.mNeedsTranslation
+                                && delivered.mMessage == "chat.type.text"
+                                && delivered.mParameters == std::vector<std::string>{"Alex", "hello"},
+                        "the author did not receive a formatted echo");
+            } else {
+                require(delivered.mType == TextPacket::Type::Chat && delivered.mMessage == "hello"
+                                && delivered.mSourceName == mover.getName() && delivered.mXuid == mover.getXuid(),
+                        "public chat lost the sender's login identity or trusted the incoming packet");
+            }
             recipients.push_back(id);
             return false;
         });
         incoming.handle(mover.getNetworkIdentifier(), owner);
         owner.getNetworkHandler().setOutboundFilter(nullptr);
-        require(recipients.size() == players.size(), "public chat did not reach every spawned player");
+        require(echoes == 1 && recipients.size() == players.size(), "public chat did not reach each player once");
+        echoes = 0;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &data) {
+            if (id == mover.getNetworkIdentifier()) {
+                ++echoes;
+                ReadOnlyBinaryStream stream(data);
+                TextPacket delivered;
+                delivered.readHeader(stream);
+                delivered.read(stream, owner.getCodecContext());
+                require(delivered.mType == TextPacket::Type::Raw && delivered.mMessage == "<Alex> 100%",
+                        "the sender's percent sign was interpreted as a translation");
+            }
+            return false;
+        });
+        ChatHandler::broadcastChat(owner, mover, "100%");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(echoes == 1, "the sender got a missing or duplicate literal echo");
         checkBroadcast([&]() { ChatHandler::broadcastChat(owner, mover, "visibility test"); }, 4);
         SetActorMotionPacket motion;
         motion.mRuntimeActorId = mover.getRuntimeId();

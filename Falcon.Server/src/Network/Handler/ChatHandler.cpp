@@ -86,12 +86,26 @@ bool ChatHandler::broadcastChat(ServerNetworkHandler &owner, ServerPlayer &playe
     if (!individualHooks)
         recipients.reserve(audience.size());
     for (const ServerPlayer *recipient: audience) {
-        if (individualHooks)
+        if (recipient == &player) {
+            // Echo only to the author, after channel membership and cancellation checks.
+            // Other clients still need the authenticated sender for player chat.
+            TextPacket echo;
+            if (canTranslate(chat.mSourceName, chat.mMessage)) {
+                echo.mType = TextPacket::Type::Translation;
+                echo.mNeedsTranslation = true;
+                echo.mMessage = "chat.type.text";
+                echo.mParameters = {chat.mSourceName, chat.mMessage};
+            } else {
+                echo.mType = TextPacket::Type::Raw;
+                echo.mMessage = "<" + chat.mSourceName + "> " + chat.mMessage;
+            }
+            owner.getNetworkHandler().send(recipient->getNetworkIdentifier(), echo, owner.getCodecContext());
+        } else if (individualHooks)
             owner.getNetworkHandler().send(recipient->getNetworkIdentifier(), chat, owner.getCodecContext());
         else
             recipients.push_back(recipient->getNetworkIdentifier());
     }
-    if (!individualHooks)
+    if (!individualHooks && !recipients.empty())
         owner.getNetworkHandler().sendToMany(recipients, chat, owner.getCodecContext());
 
     PlayerChatAfterEvent after(player, finalMessage);
