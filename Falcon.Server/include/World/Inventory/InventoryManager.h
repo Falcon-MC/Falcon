@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <cstdint>
@@ -218,10 +219,11 @@ public:
     int openPluginWindow(std::shared_ptr<Container> container, ContainerType type, const Vector3i &position,
                          int64_t actorId, std::function<void(int)> onClosed);
 
-    // a chest style screen onto a script's virtual container, refused as the game refuses it; onClosed runs once
-    // the screen is gone, after the client closed it unless the player left
+    // a chest style screen onto a virtual container, refused as the game refuses it; title replaces the container's
+    // own; onClosed runs once the screen is gone, after the client closed it unless the player left
     VirtualContainerOpenResult openVirtualContainer(std::shared_ptr<VirtualContainer> container,
-                                                   std::function<void(VirtualContainerCloseReason)> onClosed);
+                                                   std::function<void(VirtualContainerCloseReason)> onClosed,
+                                                   const std::optional<std::string> &title = std::nullopt);
 
     // asks the client to close the virtual container screen; false without one, or while it is already closing
     bool closeVirtualContainer(VirtualContainerCloseReason reason);

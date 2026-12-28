@@ -30,6 +30,7 @@ public:
         EntityTick,
         EntityInteract,
         WindowClose,
+        ContainerClose,
         Count
     };
 
@@ -48,6 +49,7 @@ public:
         std::string mResponse;
     };
 
+    // of a window or of a container screen
     struct WindowClose {
         WasmPlugin &mPlugin;
         uint32_t mHandler;
@@ -56,6 +58,14 @@ public:
     std::shared_ptr<WindowClose> addWindowClose(uint32_t handler);
 
     std::shared_ptr<WindowClose> takeWindowClose(WindowClose *close);
+
+    // the id the guest knows a container by, 0 past the limit
+    uint32_t addContainer(FalconContainer *container);
+
+    // null for an id this plugin was not given
+    FalconContainer *findContainer(uint32_t id) const;
+
+    void forgetContainer(uint32_t id);
 
     WasmPlugin(LoadedPlugin &plugin, wasmtime_store_t *store, uint64_t fuel, uint64_t diskLimit = 0);
 
@@ -221,6 +231,8 @@ private:
     FalconCommandSender *mSender = nullptr;
 
     std::unordered_map<WindowClose *, std::shared_ptr<WindowClose>> mWindowCloses;
+    std::unordered_map<uint32_t, FalconContainer *> mContainers;
+    uint32_t mLastContainer = 0;
     std::vector<std::unique_ptr<Binding>> mBindings;
     std::unordered_map<uint64_t, std::unique_ptr<Binding>> mTasks;
 
@@ -231,6 +243,7 @@ private:
     // bindings outlive unsubscribe: caps keep a looping plugin from growing host memory
     static constexpr size_t MAX_BINDINGS = 65536;
     static constexpr size_t MAX_TASKS = 65536;
+    static constexpr size_t MAX_CONTAINERS = 4096;
     static constexpr uint32_t DROPPED_SCOPED_ITEM = UINT32_MAX;
     std::vector<uint32_t> mScopedItems;
 };
@@ -342,7 +355,7 @@ private:
 
 namespace WasmImports {
     // newest first; a module built for an older version only misses the functions added since
-    inline constexpr const char *PACKAGE_VERSIONS[] = {"1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0",
+    inline constexpr const char *PACKAGE_VERSIONS[] = {"1.1.6", "1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0",
                                                        "1.0.8", "1.0.7", "1.0.6", "1.0.5"};
 
     struct Definition {

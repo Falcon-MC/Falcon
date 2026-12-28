@@ -257,6 +257,18 @@ namespace {
         close->mPlugin.call(Export::WindowClose, values, 3);
     }
 
+    void runContainerClose(FalconPlayer *player, FalconContainerCloseReason reason, void *userData) {
+        auto *target = static_cast<WasmPlugin::WindowClose *>(userData);
+        const auto close = target->mPlugin.takeWindowClose(target);
+        if (!close)
+            return;
+        wasmtime_val_raw_t values[3];
+        values[0].i32 = (int32_t) close->mHandler;
+        values[1].i64 = (int64_t) idOf(player);
+        values[2].i32 = (int32_t) reason;
+        close->mPlugin.call(Export::ContainerClose, values, 3);
+    }
+
     // block-filter: two string lists, then the exclude flag; filter points into the lists, so it is never copied
     struct GuestBlockFilter {
         std::vector<std::string> mTypes;
@@ -799,6 +811,90 @@ namespace {
                     FalconPlayer *target = player(call.u64(0));
                     if (target != nullptr)
                         api().playerCloseWindow(target, call.u32(1));
+                }},
+                {"players", "container-create", "i:i", [](Call &call) {
+                    FalconContainer *container = api().containerCreate(self(call), call.u32(0));
+                    const uint32_t id = container == nullptr ? 0 : call.plugin().addContainer(container);
+                    if (container != nullptr && id == 0)
+                        api().containerDestroy(self(call), container);
+                    call.resultS32((int32_t) id);
+                }},
+                {"players", "container-destroy", "i:i", [](Call &call) {
+                    WasmPlugin &plugin = call.plugin();
+                    FalconContainer *container = plugin.findContainer(call.u32(0));
+                    plugin.forgetContainer(call.u32(0));
+                    call.resultS32(container != nullptr && api().containerDestroy(self(call), container) != 0);
+                }},
+                {"players", "container-size", "i:i", [](Call &call) {
+                    FalconContainer *container = call.plugin().findContainer(call.u32(0));
+                    call.resultS32(container == nullptr ? 0 : (int32_t) api().containerSize(container));
+                }},
+                {"players", "container-item", "iii:", [](Call &call) {
+                    FalconContainer *container = call.plugin().findContainer(call.u32(0));
+                    returnItem(call, 2, container == nullptr ? nullptr : api().containerItem(container, call.u32(1)),
+                               true);
+                }},
+                {"players", "container-set-item", "iiii:i", [](Call &call) {
+                    FalconContainer *container = call.plugin().findContainer(call.u32(0));
+                    FalconItem *stack = nullptr;
+                    const bool valid = optionalItem(call, 2, stack);
+                    call.resultS32(valid && container != nullptr
+                                   && api().containerSetItem(container, call.u32(1), stack) != 0);
+                }},
+                {"players", "player-supports-containers", "I:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerSupportsContainers(target) != 0);
+                }},
+                {"players", "player-open-container", "Iiiiiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    bool hasTitle = false;
+                    std::string title;
+                    bool hasClose = false;
+                    if (!optionalString(call, 2, hasTitle, title) || !call.option(call.u32(5), hasClose))
+                        return;
+                    WasmPlugin &plugin = call.plugin();
+                    FalconContainer *container = plugin.findContainer(call.u32(1));
+                    if (target == nullptr || container == nullptr
+                        || (hasClose && !plugin.hasExport(Export::ContainerClose))) {
+                        call.resultS32(FALCON_CONTAINER_INVALID);
+                        return;
+                    }
+
+                    const auto close = hasClose ? plugin.addWindowClose(call.u32(6)) : nullptr;
+                    const FalconContainerOpenResult result = api().playerOpenContainer(
+                            self(call), target, container, hasTitle ? title.c_str() : nullptr,
+                            hasClose ? &runContainerClose : nullptr, close.get());
+                    if (result != FALCON_CONTAINER_OPENED && close)
+                        plugin.takeWindowClose(close.get());
+                    call.resultS32((int32_t) result);
+                }},
+                {"players", "player-open-container-window", "IiiiiiIiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    bool hasClose = false;
+                    if (!call.option(call.u32(8), hasClose))
+                        return;
+                    WasmPlugin &plugin = call.plugin();
+                    FalconContainer *container = plugin.findContainer(call.u32(1));
+                    if (target == nullptr || container == nullptr
+                        || (hasClose && !plugin.hasExport(Export::WindowClose))) {
+                        call.resultS32(0);
+                        return;
+                    }
+
+                    const auto close = hasClose ? plugin.addWindowClose(call.u32(9)) : nullptr;
+                    const FalconWindowDescriptor descriptor{call.u32(2), blockPos(call, 3), call.s64(6),
+                                                            call.u32(7), hasClose ? &runWindowClose : nullptr,
+                                                            close.get()};
+                    const uint32_t window = api().playerOpenContainerWindow(self(call), target, container, &descriptor);
+                    if (window == 0 && close)
+                        plugin.takeWindowClose(close.get());
+                    call.resultS32((int32_t) window);
+                }},
+                {"players", "player-close-container", "Ii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    FalconContainer *container = call.plugin().findContainer(call.u32(1));
+                    call.resultS32(target != nullptr && container != nullptr
+                                   && api().playerCloseContainer(target, container) != 0);
                 }},
                 {"players", "player-has-chunk", "Iii:i", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
