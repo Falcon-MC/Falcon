@@ -13,7 +13,7 @@ class PlayerAuthInputPacket;
 class ServerNetworkHandler;
 class ServerPlayer;
 
-// experimental-predicted-knockback: a player a hit pushes flies off for the others at once, not a round trip later.
+// predicted-knockback: a player a hit pushes flies off for the others at once, not a round trip later.
 // each tick the push is replayed from the last place its client reported, for the ticks that client is late; the
 // lead is given back once it has landed. the pushed player itself is told nothing of it
 class PredictedKnockback {

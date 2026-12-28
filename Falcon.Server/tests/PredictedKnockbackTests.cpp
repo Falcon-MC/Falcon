@@ -112,7 +112,7 @@ namespace {
         explicit Arena(bool predicted, Around around = Around::Air) {
             mClient.mAround = mInstant.mAround = around;
             PropertiesSettings settings;
-            settings.setProperty("experimental-predicted-knockback", predicted ? "true" : "false");
+            settings.setProperty("predicted-knockback", predicted ? "true" : "false");
             mOwner.setProperties(settings);
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t chunkX = -1; chunkX <= 1; ++chunkX) {
@@ -334,7 +334,7 @@ namespace {
         for (const int ping: {0, 49, 501, 2000})
             require(!still.helpsAtPing(ping, maxPing), "a prediction at a ping of " + std::to_string(ping));
 
-        settings.setProperty("experimental-predicted-knockback-max-ping", "300");
+        settings.setProperty("predicted-knockback-max-ping", "300");
         require(settings.getPredictedKnockbackMaxPing() == 300, "the longest ping is not read from the settings");
 
         Arena arena(true);

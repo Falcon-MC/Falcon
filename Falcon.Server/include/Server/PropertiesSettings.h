@@ -421,6 +421,8 @@ private:
 
     static void _writeDefault(const std::string &path);
 
+    static void _renameFormerKeys(const std::string &path);
+
     static bool _isValidValue(const PropertyDefinition &definition, const std::string &value);
 
     std::vector<std::string> _getList(const std::string &key) const;

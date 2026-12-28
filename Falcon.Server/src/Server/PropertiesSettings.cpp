@@ -199,12 +199,12 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "ticks a late player may catch up on, -1 for no limit"},
             {"player-movement-action-direction-threshold", "0.85", PropertyKind::Float, 0, 0, nullptr,
              "how straight a player must look at what they attack, from 0 to 1"},
-            {"experimental-predicted-knockback", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only, experimental: on, the others see a player with a ping of 50 ms or more fly off as soon as "
+            {"predicted-knockback", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "Falcon only: on, the others see a player with a ping of 50 ms or more fly off as soon as "
              "it is hit, then slide to where it really is; hits follow what the attacker sees"},
-            {"experimental-predicted-knockback-max-ping", "500", PropertyKind::Int, 50, 1000, nullptr,
-             "ping in milliseconds over which a player is shown where it really is, as without "
-             "experimental-predicted-knockback: the higher, the more of its way is a guess"},
+            {"predicted-knockback-max-ping", "500", PropertyKind::Int, 50, 1000, nullptr,
+             "ping in milliseconds over which a player is shown where it really is, as without predicted-knockback: the "
+             "higher, the more of its way is a guess"},
             {"allow-inbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
              "accepted for the files of the official server, no effect yet"},
             {"allow-outbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
@@ -386,8 +386,8 @@ void PropertiesSettings::_resolveTickSettings() {
     mServerPerformanceWarningCooldownMinutes = getInt("server-performance-warning-cooldown-minutes");
     mPlayerPositionAcceptanceThreshold = getFloat("player-position-acceptance-threshold");
     mPlayerMovementActionDirectionThreshold = getFloat("player-movement-action-direction-threshold");
-    mPredictedKnockback = getBool("experimental-predicted-knockback");
-    mPredictedKnockbackMaxPing = getInt("experimental-predicted-knockback-max-ping");
+    mPredictedKnockback = getBool("predicted-knockback");
+    mPredictedKnockbackMaxPing = getInt("predicted-knockback-max-ping");
     mPlayerTickThrottledInputBatchSize = getInt("player-tick-throttled-input-batch-size");
     mPlayerTickThrottledMaxTickCredits = getInt("player-tick-throttled-max-tick-credits");
     mDisabledCommands = _getList("disabled-commands");
@@ -431,10 +431,68 @@ TransportLayer PropertiesSettings::getTransportLayer() const {
     return TransportLayer::Unknown;
 }
 
+namespace {
+    // settings that changed name, rewritten in the file at the next start
+    const std::map<std::string, std::string, std::less<>> RENAMED = {
+            {"experimental-predicted-knockback", "predicted-knockback"},
+            {"experimental-predicted-knockback-max-ping", "predicted-knockback-max-ping"}};
+}
+
+void PropertiesSettings::_renameFormerKeys(const std::string &path) {
+    std::ifstream input(path);
+    if (!input.is_open())
+        return;
+
+    std::vector<std::string> lines;
+    std::set<std::string> keys;
+    bool renamed = false;
+    const auto keyOf = [](const std::string &line) {
+        const std::string trimmed = _trim(line);
+        const size_t separator = trimmed.find('=');
+        return trimmed.empty() || trimmed[0] == '#' || separator == std::string::npos
+                       ? std::string()
+                       : _trim(trimmed.substr(0, separator));
+    };
+    for (std::string line; std::getline(input, line);) {
+        const std::string key = keyOf(line);
+        keys.insert(key);
+        renamed |= RENAMED.contains(key);
+        lines.push_back(std::move(line));
+    }
+    input.close();
+    if (!renamed)
+        return;
+
+    std::vector<std::string> kept;
+    for (const std::string &line: lines) {
+        const auto former = RENAMED.find(keyOf(line));
+        if (former == RENAMED.end()) {
+            kept.push_back(line);
+            continue;
+        }
+        // the description over it names the old setting
+        const bool described = !kept.empty() && kept.back().starts_with("# ")
+                               && kept.back().find("experimental") != std::string::npos;
+        if (described)
+            kept.pop_back();
+        // already there under its new name: that one was written last
+        if (!keys.insert(former->second).second)
+            continue;
+        if (described)
+            kept.push_back(std::string("# ") + findDefinition(former->second)->mDescription);
+        kept.push_back(former->second + line.substr(line.find('=')));
+    }
+
+    std::ofstream output(path, std::ios::trunc);
+    for (const std::string &line: kept)
+        output << line << "\n";
+}
+
 bool PropertiesSettings::load(const std::string &path) {
     mPath = path;
     mProperties.clear();
     mLoaded = false;
+    _renameFormerKeys(path);
 
     std::ifstream file(path);
     if (!file.is_open()) {
@@ -461,7 +519,12 @@ bool PropertiesSettings::load(const std::string &path) {
         if (key.empty())
             continue;
 
-        mProperties[key] = _trim(trimmed.substr(separator + 1));
+        const std::string value = _trim(trimmed.substr(separator + 1));
+        // still there when the file could not be written
+        if (const auto renamed = RENAMED.find(key); renamed != RENAMED.end())
+            mProperties.try_emplace(renamed->second, value);
+        else
+            mProperties[key] = value;
     }
 
     _validate();

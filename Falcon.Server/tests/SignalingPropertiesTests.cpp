@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 
 namespace {
@@ -62,6 +63,38 @@ namespace {
         require(read.getInvalidProperties().empty(), "the written file has values the server refuses");
     }
 
+    std::string textOf(const std::filesystem::path &path) {
+        std::ifstream file(path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    }
+
+    // a setting that changed name keeps its value, and the file is written with the new one
+    void checkRenamed(const std::filesystem::path &directory) {
+        const auto file = directory / "test.properties";
+        const PropertiesSettings old = settings(directory, "max-players=42\n"
+                                                           "# Falcon only, experimental: on, the others see\n"
+                                                           "experimental-predicted-knockback=true\n"
+                                                           "# mine\n"
+                                                           "experimental-predicted-knockback-max-ping = 300\n"
+                                                           "view-distance=16\n");
+        require(old.getPredictedKnockback() && old.getPredictedKnockbackMaxPing() == 300, "a former name lost its value");
+        const std::string written = textOf(file);
+        require(written.find("experimental") == std::string::npos, "a former name stayed in the file");
+        require(written.starts_with("max-players=42\n# Falcon only: on,")
+                        && written.ends_with("\npredicted-knockback=true\n# mine\npredicted-knockback-max-ping= 300\n"
+                                             "view-distance=16\n"),
+                "the rest of the file was not kept");
+        const PropertiesSettings again(file.string());
+        require(again.getPredictedKnockback() && again.getPredictedKnockbackMaxPing() == 300
+                        && textOf(file) == written,
+                "a renamed file does not read the same");
+
+        const PropertiesSettings both = settings(directory, "experimental-predicted-knockback=true\n"
+                                                            "predicted-knockback=false\n");
+        require(!both.getPredictedKnockback() && textOf(file) == "predicted-knockback=false\n",
+                "the former name won over the new one");
+    }
+
     void checkValues(const std::filesystem::path &directory) {
         require(!settings(directory, "plugin-resource-packs-required=false\n").getPluginResourcePacksRequired(),
                 "plugin packs cannot be made optional");
@@ -108,6 +141,7 @@ int main() {
         std::filesystem::create_directories(directory);
         checkDefaults();
         checkContents(directory);
+        checkRenamed(directory);
         checkValues(directory);
     } catch (const std::exception &error) {
         std::clog << "Signaling properties regression failed: " << error.what() << '\n';
