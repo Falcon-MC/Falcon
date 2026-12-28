@@ -59,6 +59,8 @@ struct CustomItemDefinition {
     bool mIsFood = false;
     int32_t mCooldownTicks = 0;
     std::string mCooldownCategory;
+    std::string mCooldownType = "use";
+    float mCooldownDuration = 0.0f;
     int32_t mNutrition = 0;
     float mSaturationModifier = 0.6f;
     bool mCanAlwaysEat = false;

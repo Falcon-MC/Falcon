@@ -1010,8 +1010,12 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
     if (cooldown != nullptr && cooldown->isObject()) {
         if (cooldown->get("category") != nullptr)
             definition.mCooldownCategory = cooldown->get("category")->string();
-        if (cooldown->get("duration") != nullptr)
-            definition.mCooldownTicks = (int32_t) (duration(cooldown->get("duration")) * 20.0f);
+        if (cooldown->get("duration") != nullptr) {
+            definition.mCooldownDuration = duration(cooldown->get("duration"));
+            definition.mCooldownTicks = (int32_t) (definition.mCooldownDuration * 20.0f);
+        }
+        if (cooldown->get("type") != nullptr && cooldown->get("type")->string() == "attack")
+            definition.mCooldownType = "attack";
     }
 
     const json::Value *food = components->get("minecraft:food");
@@ -1552,6 +1556,14 @@ Tag CustomContentRegistry::_buildItemComponentData(const CustomItemDefinition &i
         shooter.putBool("scale_power_by_draw_duration", item.mShooterScalePowerByDraw);
         shooter.putBool("charge_on_draw", item.mChargeOnDraw);
         components.put("minecraft:shooter", shooter);
+    }
+
+    if (!item.mCooldownCategory.empty() || item.mCooldownDuration > 0.0f) {
+        Tag cooldown = Tag::ofCompound();
+        cooldown.putString("category", item.mCooldownCategory);
+        cooldown.putFloat("duration", item.mCooldownDuration);
+        cooldown.putString("type", item.mCooldownType);
+        components.put("minecraft:cooldown", cooldown);
     }
 
     if (item.mHasFuel) {

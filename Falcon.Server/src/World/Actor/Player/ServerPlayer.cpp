@@ -1057,8 +1057,13 @@ void ServerPlayer::startItemCooldown(const ItemStack &item, int64_t currentTick,
 
     const std::string &identifier = item.mDefinition->getIdentifier();
     const CooldownItemComponent *cooldown = ItemDataTable::getComponents(identifier).get<CooldownItemComponent>();
-    startCooldown(cooldownCategory(identifier, cooldown), currentTick,
-                  ticks > 0 ? ticks : (cooldown != nullptr ? cooldown->getDurationTicks() : 0));
+    if (ticks <= 0) {
+        if (cooldown != nullptr)
+            ticks = cooldown->getDurationTicks();
+        else if (const auto *custom = CustomContentRegistry::getInstance().findItem(identifier))
+            ticks = custom->mCooldownTicks;
+    }
+    startCooldown(cooldownCategory(identifier, cooldown), currentTick, ticks);
 }
 
 void ServerPlayer::startCooldown(const std::string &category, int64_t currentTick, int ticks) {

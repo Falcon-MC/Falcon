@@ -189,6 +189,7 @@ namespace {
             "minecraft:use_modifiers": {"use_duration": 1.0},
             "minecraft:use_animation": "eat",
             "minecraft:max_stack_size": 8,
+            "minecraft:cooldown": {"category": "test:snack", "duration": 1.25},
             "minecraft:durability": {"max_durability": 37}
         })";
         snack.components = components;
@@ -209,6 +210,10 @@ namespace {
         api.itemDestroy(snackStack);
 
         ServerPlayer &player = *fixture.player;
+        const Tag *cooldown = wireComponents->get("minecraft:cooldown");
+        require(cooldown != nullptr && cooldown->getString("category") == "test:snack"
+                        && cooldown->getFloat("duration") == 1.25f && cooldown->getString("type") == "use",
+                "the client did not receive the cooldown component");
         player.getInventory().setItemInHand(stack);
         player.setFood(20.0f);
         ServerTickProbe::useItem(fixture.owner, player);
@@ -225,6 +230,10 @@ namespace {
         require(player.getFood() == 16.0f && player.getSaturation() == 4.0f
                         && player.getInventory().getItemInHand().mCount == 1,
                 "the snack did not apply its food component and consume one item");
+        player.startItemCooldown(stack, 100);
+        require(player.getItemCooldownRemaining(stack, 100) == 25, "custom cooldown duration ignored");
+        player.startItemCooldown(stack, 100, 8);
+        require(player.getCooldownRemaining("test:snack", 100) == 8, "explicit cooldown duration ignored");
         player.getInventory().clear();
     }
 
