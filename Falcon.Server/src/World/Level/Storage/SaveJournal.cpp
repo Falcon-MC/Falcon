@@ -314,6 +314,11 @@ void SaveJournal::waitForWorlds() {
         worlds.wait();
 }
 
+bool SaveJournal::isWritingWorlds() {
+    std::lock_guard lock(writerMutex);
+    return pendingWorlds.valid() && pendingWorlds.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+}
+
 void SaveJournal::waitForPlayer(const std::string &path) {
     {
         std::lock_guard lock(writerMutex);

@@ -58,6 +58,7 @@ public:
     bool isWriting() const {
         return mWriter.valid();
     }
+    static bool isWritingWorlds();
     void commit(SaveTransaction transaction, bool wait);
     std::optional<std::string> read(const std::string &key);
 

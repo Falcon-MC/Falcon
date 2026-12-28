@@ -444,7 +444,8 @@ void ServerNetworkHandler::saveCheckpoint(SaveTransaction transaction, bool wait
     getSaveJournal().finish();
     for (auto &entry: mPlayers) {
         const ServerPlayer &player = entry.second;
-        if (!player.getName().empty() && !player.isSimulated())
+        // a plugin can save while a player leaves: its ender chest is gone by then, the data taken before counts
+        if (!player.getName().empty() && !player.isSimulated() && !_hasDepartedSave(player))
             _savePlayerData(player, transaction);
     }
     for (const DepartedPlayer &departed: mState->mDepartedPlayers) {
@@ -480,15 +481,20 @@ void ServerNetworkHandler::_saveDepartedPlayers() {
     }
 }
 
-void ServerNetworkHandler::flushDepartedPlayer(const ServerPlayer &player) {
+bool ServerNetworkHandler::_hasDepartedSave(const ServerPlayer &player) const {
+    const std::vector<DepartedPlayer> &players = mState->mDepartedPlayers;
+    if (players.empty())
+        return false;
     const std::string name = StringUtil::toLowerCase(player.getName());
-    for (const DepartedPlayer &departed: mState->mDepartedPlayers) {
-        if (departed.mXuid == player.getXuid()
-            && (!departed.mXuid.empty() || StringUtil::toLowerCase(departed.mName) == name)) {
-            saveCheckpoint({}, false);
-            return;
-        }
-    }
+    return std::any_of(players.begin(), players.end(), [&](const DepartedPlayer &departed) {
+        return departed.mXuid == player.getXuid()
+               && (!departed.mXuid.empty() || StringUtil::toLowerCase(departed.mName) == name);
+    });
+}
+
+void ServerNetworkHandler::flushDepartedPlayer(const ServerPlayer &player) {
+    if (_hasDepartedSave(player))
+        saveCheckpoint({}, false);
 }
 
 bool ServerNetworkHandler::_unloadNeedsCheckpoint(const Level &level,
@@ -595,8 +601,10 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     mState->mDeferredUnloads.erase(&level);
     if (!unloaded.empty()) {
         const std::unordered_set<int64_t> leaving(unloaded.begin(), unloaded.end());
-        // a second checkpoint would hold the tick until the first is written: the columns go on a later tick
-        if (getSaveJournal().isWriting() && _unloadNeedsCheckpoint(level, leaving)) {
+        // saving them would hold the tick until the worlds are written, and a second checkpoint until all of the
+        // first is: the columns go on a later tick
+        if (getSaveJournal().isWritingWorlds()
+            || (getSaveJournal().isWriting() && _unloadNeedsCheckpoint(level, leaving))) {
             mState->mDeferredUnloads.insert(&level);
             return true;
         }

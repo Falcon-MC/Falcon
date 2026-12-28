@@ -1836,8 +1836,9 @@ void ServerNetworkHandler::_flushExplosions() {
         return;
 
     // thousands of blocks broken in a few columns: each player seeing a column is looked up once for all of them
-    const BlockActionHandler::ViewerBatch viewerBatch(*this, true);
+    // drops last, shown once the blocks they come out of are gone
     const ItemActorHandler::DropBatch dropBatch(*this);
+    const BlockActionHandler::ViewerBatch viewerBatch(*this, true);
     for (const ConfiguredExplosion &configured: std::exchange(mConfiguredExplosions, {})) {
         const PendingExplosion &pending = configured.mExplosion;
         const auto source = mActors.find(pending.mSourceId);

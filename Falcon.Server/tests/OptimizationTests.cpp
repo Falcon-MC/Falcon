@@ -1301,6 +1301,21 @@ int main() {
             leave("LeaverTwo", 5005, 22.5f);
             handler.autoSave(true);
             require(savedX("LeaverTwo") == 22.5f, "A full save missed a player who had just left");
+
+            // what a plugin does to keep its own data with the player's
+            bool savedWhileLeaving = false;
+            auto &leaves = handler.getEventBus().after().mPlayerLeave;
+            const uint32_t subscription = leaves.subscribe([&](PlayerLeaveAfterEvent &) {
+                try {
+                    handler.saveCheckpoint({}, true);
+                    savedWhileLeaving = true;
+                } catch (const std::exception &) {
+                }
+            });
+            leave("LeaverOne", 5006, 31.5f);
+            leaves.unsubscribe(subscription);
+            require(savedWhileLeaving && savedX("LeaverOne") == 31.5f,
+                    "A save asked for while a player leaves failed or missed it");
         });
         check("plugin transaction isolation and conflicts", [&]() {
             const std::string read = R"({"op":"get","key":"a"})";

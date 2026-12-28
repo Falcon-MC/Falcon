@@ -1464,6 +1464,8 @@ private:
 
     void _queueDepartedPlayer(const ServerPlayer &player);
 
+    bool _hasDepartedSave(const ServerPlayer &player) const;
+
     void _saveDepartedPlayers();
 
     // a player or an item on the ground links these columns to what a checkpoint saves with them
