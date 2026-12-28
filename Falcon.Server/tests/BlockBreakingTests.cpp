@@ -160,6 +160,30 @@ namespace {
         player.getInventory().setItemInHand(ItemStack::air());
     }
 
+    void checkSwordMining(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
+        player.setOnGround(true);
+        const auto check = [&](const char *name, double ticks) {
+            owner.getLevelFor(player).setBlockState(block.x, block.y, block.z, BlockState(name));
+            BlockActionHandler::startBreakingBlock(owner, player, block, 0);
+            require(player.isBreakingBlock() && std::abs(player.getBreakSpeed() - 1.0 / ticks) < 1e-6,
+                    "Unexpected mining rate for the held item");
+            player.stopBreakingBlock();
+        };
+
+        player.getInventory().setItemInHand(ItemStack::air());
+        check("minecraft:melon_block", 30.0);
+        for (const char *sword: {"minecraft:wooden_sword", "minecraft:iron_sword", "minecraft:netherite_sword"}) {
+            player.getInventory().setItemInHand(owner.createItemStack(sword, 1));
+            check("minecraft:melon_block", 20.0);
+            check("minecraft:pumpkin", 20.0);
+            check("minecraft:oak_leaves", 4.0);
+            check("minecraft:web", 8.0);
+            check("minecraft:bamboo", 1.0);
+            check("minecraft:dirt", 15.0);
+        }
+        player.getInventory().setItemInHand(ItemStack::air());
+    }
+
     void checkMiningEffects(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &block) {
         owner.getLevelFor(player).setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
         player.setOnGround(true);
@@ -265,6 +289,7 @@ namespace {
         checkFinishState(owner, player, block);
         checkPackBlock(owner, player, block);
         checkPackTool(owner, player, block);
+        checkSwordMining(owner, player, block);
         checkMiningEffects(owner, player, block);
     }
 }
