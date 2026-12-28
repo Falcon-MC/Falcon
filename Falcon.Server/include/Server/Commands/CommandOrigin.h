@@ -34,6 +34,9 @@ public:
 
     virtual bool canExecuteCommand(const Command &command) const;
 
+    // a permission node: the player's own, else whether the origin has an operator's level
+    bool hasPermission(const std::string &node);
+
     // the console and operators; scripts, blocks and pack functions never run server management commands
     virtual bool canManageServer() const {
         return false;

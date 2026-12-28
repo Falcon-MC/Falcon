@@ -21,6 +21,7 @@
 #include "Server/BanList.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Functions/FunctionManager.h"
+#include "Server/Commands/CommandLists.h"
 #include "Server/MessageChannels.h"
 #include "Server/MuteList.h"
 #include "Server/OpList.h"
@@ -191,4 +192,5 @@ struct ServerNetworkHandler::State {
     std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
             mLoginProgress;
     MessageChannels mChannels;
+    CommandLists mCommandLists;
 };

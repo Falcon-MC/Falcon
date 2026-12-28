@@ -6,6 +6,7 @@
 #include "Protocol/Types/AdventureSettingData.h"
 #include "Protocol/Types/CommandData.h"
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,23 @@ public:
 
     virtual std::vector<CommandOverloadData> getOverloads() const;
 
+    // whether the one who reads or runs the command holds a permission node
+    using PermissionCheck = std::function<bool(const std::string &node)>;
+
+    // the node of each overload, "" for none; empty when no overload asks for one
+    virtual std::vector<std::string> getOverloadPermissions() const {
+        return {};
+    }
+
+    // false without the node of the command, or without that of any overload
+    bool isVisible(const PermissionCheck &holds) const;
+
+    std::vector<CommandOverloadData> getVisibleOverloads(const PermissionCheck &holds) const;
+
+    virtual std::string getVisibleUsage(const PermissionCheck &) const {
+        return mUsage;
+    }
+
     virtual size_t getRawArgumentIndex() const {
         return (size_t) -1;
     }
@@ -51,6 +69,9 @@ public:
 
     // a line the overloads do not accept: the game's syntax error at the token where they stop, else the usage
     void sendUsageError(CommandOrigin &sender) const;
+
+    // the same error at a token the overloads accept but its value does not suit; token 0 is the command name
+    void sendSyntaxError(CommandOrigin &sender, size_t token) const;
 
     static std::string joinArguments(const std::vector<std::string> &arguments, size_t first);
 
@@ -84,6 +105,15 @@ public:
         return mAliases;
     }
 
+    // asked on top of the level, empty for none
+    const std::string &getPermissionNode() const {
+        return mPermissionNode;
+    }
+
+    void setPermissionNode(std::string node) {
+        mPermissionNode = std::move(node);
+    }
+
     // the command map's setAliases keeps its lookup in step
     void setAliases(std::vector<std::string> aliases) {
         mAliases = std::move(aliases);
@@ -94,4 +124,5 @@ protected:
     std::string mDescription;
     std::string mUsage;
     std::vector<std::string> mAliases;
+    std::string mPermissionNode;
 };

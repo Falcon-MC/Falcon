@@ -2,6 +2,7 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/PluginApiGuard.h"
+#include "Server/Commands/CommandSyntax.h"
 
 #include <utility>
 
@@ -20,6 +21,10 @@ PluginCommand::PluginCommand(LoadedPlugin &plugin, const std::string &name, cons
 bool PluginCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
     if (!mPlugin.mEnabled || mHandler == nullptr)
         return false;
+    if (_isRefused(sender, arguments)) {
+        sender.sendTranslation("commands.generic.error.permissions", {mName});
+        return false;
+    }
 
     std::vector<const char *> values;
     values.reserve(arguments.size());
@@ -48,4 +53,32 @@ std::vector<CommandOverloadData> PluginCommand::getOverloads() const {
 
 void PluginCommand::addOverload(CommandOverloadData overload) {
     mOverloads.push_back(std::move(overload));
+    if (!mOverloadPermissions.empty())
+        mOverloadPermissions.emplace_back();
+}
+
+bool PluginCommand::setOverloadPermission(size_t index, const std::string &node) {
+    if (index >= mOverloads.size())
+        return false;
+    mOverloadPermissions.resize(mOverloads.size());
+    mOverloadPermissions[index] = node;
+    return true;
+}
+
+bool PluginCommand::_isRefused(CommandOrigin &sender, const std::vector<std::string> &arguments) const {
+    if (mOverloadPermissions.empty())
+        return false;
+
+    std::vector<std::string> tokens = {mName};
+    tokens.insert(tokens.end(), arguments.begin(), arguments.end());
+    bool refused = false;
+    for (size_t index = 0; index < mOverloads.size(); ++index) {
+        if (!CommandSyntax::match(mOverloads[index], tokens).has_value())
+            continue;
+        const std::string &node = mOverloadPermissions[index];
+        if (node.empty() || sender.hasPermission(node))
+            return false;
+        refused = true;
+    }
+    return refused;
 }

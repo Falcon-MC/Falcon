@@ -163,9 +163,12 @@ namespace {
         size_t mStop = 0;
     };
 
-    Reach reach(const CommandOverloadData &overload, const std::vector<std::string> &tokens) {
+    Reach reach(const CommandOverloadData &overload, const std::vector<std::string> &tokens,
+                std::vector<size_t> *starts = nullptr) {
         size_t next = 1;
         for (const CommandParamData &parameter: overload.mParameters) {
+            if (starts != nullptr)
+                starts->push_back(next);
             if (next >= tokens.size())
                 return parameter.mOptional ? Reach{true, next} : Reach{false, next};
             if (readsRestOfLine(parameter))
@@ -187,6 +190,15 @@ namespace {
         }
         return next >= tokens.size() ? Reach{true, next} : Reach{false, next};
     }
+}
+
+std::optional<std::vector<size_t>> CommandSyntax::match(const CommandOverloadData &overload,
+                                                        const std::vector<std::string> &tokens) {
+    std::vector<size_t> starts;
+    if (!reach(overload, tokens, &starts).mAccepted)
+        return std::nullopt;
+    starts.resize(overload.mParameters.size(), tokens.size());
+    return starts;
 }
 
 CommandSyntaxError CommandSyntax::around(const std::string &line, size_t start, size_t end) {

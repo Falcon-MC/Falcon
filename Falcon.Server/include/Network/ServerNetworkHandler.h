@@ -68,6 +68,7 @@ class ItemStack;
 class ItemUseTransaction;
 class Level;
 class LoginPacket;
+class CommandLists;
 class MessageChannels;
 class MobActor;
 class MuteList;
@@ -241,6 +242,10 @@ public:
 
     MessageChannels &getChannels() {
         return mChannels;
+    }
+
+    CommandLists &getCommandLists() {
+        return mCommandLists;
     }
 
     // the same bytes for every player of a protocol: encoded and compressed once
@@ -1765,6 +1770,7 @@ private:
     std::unordered_map<NetworkIdentifier, std::chrono::steady_clock::time_point, NetworkIdentifier::Hasher>
             &mLoginProgress;
     MessageChannels &mChannels;
+    CommandLists &mCommandLists;
 
     // the hit hurt() is dealing while killPlayer runs: the death event reports its cause
     const ActorDamageSource *mFatalSource = nullptr;

@@ -3,66 +3,47 @@
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Player/FogStack.h"
 
-FogCommand::FogCommand(ServerNetworkHandler &handler)
-        : Command("fog", "commands.fog.description",
-                  "/fog <victim> push <fogId> <userProvidedId> | /fog <victim> <pop|remove> <userProvidedId>"),
-          mHandler(handler) {}
-
-std::vector<CommandOverloadData> FogCommand::getOverloads() const {
-    CommandOverloadData push;
-    push.mParameters.push_back(makePlayerParameter("victim"));
-    push.mParameters.push_back(makeEnumParameter("mode", "FogCommandPushMode", {"push"}));
-    push.mParameters.push_back(makeTypedParameter("fogId", CommandParamType::String));
-    push.mParameters.push_back(makeTypedParameter("userProvidedId", CommandParamType::String));
-
-    CommandOverloadData remove;
-    remove.mParameters.push_back(makePlayerParameter("victim"));
-    remove.mParameters.push_back(makeEnumParameter("mode", "FogCommandDeleteMode", {"pop", "remove"}));
-    remove.mParameters.push_back(makeTypedParameter("userProvidedId", CommandParamType::String));
-    return {push, remove};
+namespace {
+    template<typename Change>
+    bool changeStacks(ServerNetworkHandler &handler, CommandOrigin &sender, const std::vector<ServerPlayer *> &victims,
+                      const std::string &userId, const std::string &success, const std::string &failure,
+                      Change change) {
+        bool changed = false;
+        for (ServerPlayer *victim: victims) {
+            if (!change(victim->getFogStack())) {
+                sender.sendTranslation(failure, {victim->getName(), userId});
+                continue;
+            }
+            FogStack::send(handler, *victim);
+            sender.sendTranslation(success, {victim->getName(), userId});
+            changed = true;
+        }
+        return changed;
+    }
 }
 
-bool FogCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
-    const bool pushing = arguments.size() == 4 && arguments[1] == "push";
-    const bool popping = arguments.size() == 3 && arguments[1] == "pop";
-    const bool removing = arguments.size() == 3 && arguments[1] == "remove";
-    if (!pushing && !popping && !removing) {
-        sendUsageError(sender);
-        return false;
-    }
+FogCommand::FogCommand(ServerNetworkHandler &handler)
+        : LabelledCommand(handler, "fog", "commands.fog.description") {}
 
-    const std::vector<ServerPlayer *> targets = mHandler.resolveTargets(sender, arguments[0]);
-    if (targets.empty()) {
-        sender.sendTranslation("commands.generic.noTargetMatch", {});
+bool FogCommand::push(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims, const std::string &fogId,
+                      const std::string &userId) {
+    if (!FogStack::isValidId(fogId)) {
+        sender.sendTranslation("commands.fog.invalidFogId", {fogId});
         return false;
     }
-    if (pushing && !FogStack::isValidId(arguments[2])) {
-        sender.sendTranslation("commands.fog.invalidFogId", {arguments[2]});
-        return false;
-    }
+    return changeStacks(mHandler, sender, victims, userId, "commands.fog.success.push", "commands.fog.limitReached",
+                        [&](FogStack::Entries &stack) {
+                            return FogStack::push(stack, fogId,
+                                                  userId.empty() ? std::string(FogStack::UNTAGGED) : userId);
+                        });
+}
 
-    const std::string &userId = arguments.back();
-    bool changed = false;
-    for (ServerPlayer *target: targets) {
-        FogStack::Entries &stack = target->getFogStack();
-        bool done = false;
-        if (pushing)
-            done = FogStack::push(stack, arguments[2], userId.empty() ? std::string(FogStack::UNTAGGED) : userId);
-        else if (popping)
-            done = !FogStack::pop(stack, &userId).empty();
-        else
-            done = FogStack::remove(stack, &userId);
-        if (!done) {
-            sender.sendTranslation(pushing ? "commands.fog.limitReached" : "commands.fog.invalidUserId",
-                                   {target->getName(), userId});
-            continue;
-        }
-        FogStack::send(mHandler, *target);
-        sender.sendTranslation(pushing   ? "commands.fog.success.push"
-                               : popping ? "commands.fog.success.pop"
-                                         : "commands.fog.success.remove",
-                               {target->getName(), userId});
-        changed = true;
-    }
-    return changed;
+bool FogCommand::pop(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims, const std::string &userId) {
+    return changeStacks(mHandler, sender, victims, userId, "commands.fog.success.pop", "commands.fog.invalidUserId",
+                        [&](FogStack::Entries &stack) { return !FogStack::pop(stack, &userId).empty(); });
+}
+
+bool FogCommand::remove(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims, const std::string &userId) {
+    return changeStacks(mHandler, sender, victims, userId, "commands.fog.success.remove", "commands.fog.invalidUserId",
+                        [&](FogStack::Entries &stack) { return FogStack::remove(stack, &userId); });
 }

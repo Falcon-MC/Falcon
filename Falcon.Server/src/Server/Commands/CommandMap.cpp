@@ -275,7 +275,8 @@ bool CommandMap::dispatch(CommandOrigin &sender, const std::string &commandLine)
         return false;
     }
 
-    if (!sender.canExecuteCommand(*command)) {
+    if (!sender.canExecuteCommand(*command)
+        || !command->isVisible([&sender](const std::string &node) { return sender.hasPermission(node); })) {
         sender.sendTranslation("commands.generic.error.permissions", {tokens[0]});
         return false;
     }

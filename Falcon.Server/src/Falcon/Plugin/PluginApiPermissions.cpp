@@ -49,11 +49,7 @@ namespace {
         if (source == nullptr || node == nullptr)
             return 0;
 
-        CommandOrigin *origin = sender(source);
-        ServerPlayer *target = origin->permissionPlayer();
-        if (target != nullptr)
-            return permissions().hasPermission(*target, node) ? 1 : 0;
-        return (int) origin->getCommandPermission() >= (int) CommandPermission::GameDirectors ? 1 : 0;
+        return sender(source)->hasPermission(node) ? 1 : 0;
     }
 }
 

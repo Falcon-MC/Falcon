@@ -746,6 +746,38 @@ namespace {
                 "the player did not run the command");
         require(api.serverExecuteCommand("") == 0, "an empty line ran");
 
+        // the first overload takes the mode, the second any text
+        require(api.commandSetPermission(PluginManager::toHandle(other), "probe", 1, "probe.text") == 0,
+                "another plugin hid the command");
+        require(api.commandSetPermission(handle, "probe", 2, "probe.text") == 0, "a missing overload took a node");
+        const FalconCommandParameter count{"count", FALCON_COMMAND_PARAM_INT, 0, nullptr, 0};
+        LoadedPlugin hidden;
+        hidden.mDescription.mName = "Hidden";
+        hidden.mEnabled = true;
+        FalconPlugin *hiddenHandle = PluginManager::toHandle(hidden);
+        CommandProbe hiddenProbe;
+        const FalconCommandDescriptor hiddenDescriptor{"hidden", "Hidden", "/hidden", FALCON_PERMISSION_ANY,
+                                                       &probeHandler, &hiddenProbe};
+        require(api.registerCommand(hiddenHandle, &hiddenDescriptor) == 1
+                        && api.commandAddOverload(hiddenHandle, "hidden", parameters, 1) == 1
+                        && api.commandAddOverload(hiddenHandle, "hidden", &count, 1) == 1
+                        && api.commandSetPermission(hiddenHandle, "hidden", 1, "hidden.count") == 1,
+                "an overload took no node");
+        FalconPlayer *runner = fixture.playerHandle();
+        require(api.playerExecuteCommand(runner, "hidden slow") == 1 && hiddenProbe.calls == 1,
+                "the overload without a node was refused");
+        require(api.playerExecuteCommand(runner, "hidden 3") == 0 && hiddenProbe.calls == 1,
+                "the handler ran for an overload the player lacks the node of");
+        require(api.serverExecuteCommand("hidden 3") == 1 && hiddenProbe.calls == 2, "the console was refused");
+        api.playerSetPermission(hiddenHandle, runner, "hidden.count", 1);
+        require(api.playerExecuteCommand(runner, "hidden 3") == 1 && hiddenProbe.calls == 3, "the node did nothing");
+        require(api.commandSetPermission(hiddenHandle, "hidden", -1, "hidden.all") == 1
+                        && api.playerExecuteCommand(runner, "hidden slow") == 0 && hiddenProbe.calls == 3,
+                "the command ran without its own node");
+        require(api.senderArgumentText(nullptr, 0) == nullptr, "a line was given outside a command");
+        fixture.owner.getPluginManager().getPermissions().clearPlugin(hidden);
+        fixture.owner.getCommands().unregisterCommand("hidden");
+
         const char *aliases[3] = {"pr", "PROBER", "kick"};
         require(api.commandSetAliases(handle, "probe", aliases, 3) == 1, "the aliases were refused");
         require(api.commandSetAliases(PluginManager::toHandle(other), "probe", aliases, 1) == 0,
@@ -1703,6 +1735,66 @@ namespace {
         fixture.player->setSpawnChunksReady(ready);
     }
 
+    // a node of package 1.1.7 on a command, and the line its handler reads as typed
+    void wasmCommands(const FalconServerApi &api, Fixture &fixture) {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/commands@1.1.7" "register-command"
+            (func $register (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
+          (import "falcon:plugin/commands@1.1.7" "command-set-permission"
+            (func $node (param i32 i32 i32 i32 i32) (result i32)))
+          (import "falcon:plugin/commands@1.1.7" "sender-argument-text" (func $text (param i32 i32)))
+          (import "falcon:plugin/commands@1.1.7" "sender-player" (func $sender (param i32)))
+          (import "falcon:plugin/players@1.1.7" "player-set-name-tag"
+            (func $tag (param i64 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "wasmtag")
+          (data (i32.const 144) "tag.set")
+          (global $next (mut i32) (i32.const 1024))
+          (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+            (local $at i32)
+            (local.set $at (global.get $next))
+            (global.set $next (i32.add (global.get $next) (i32.add (local.get 3) (i32.const 8))))
+            (local.get $at))
+          (func (export "falcon:plugin/plugin@1.1.7#on-enable") (result i32)
+            (if (i32.eqz (call $register (i32.const 128) (i32.const 7) (i32.const 0) (i32.const 0) (i32.const 0)
+                  (i32.const 0) (i32.const 0) (i32.const 5)))
+              (then (return (i32.const 0))))
+            (if (call $node (i32.const 128) (i32.const 6) (i32.const -1) (i32.const 144) (i32.const 7))
+              (then (return (i32.const 0))))
+            (call $node (i32.const 128) (i32.const 7) (i32.const -1) (i32.const 144) (i32.const 7)))
+          (func (export "falcon:plugin/plugin@1.1.7#on-command") (param $handler i32) (param i32 i32) (result i32)
+            (call $text (i32.const 9) (i32.const 0))
+            (if (i32.load8_u (i32.const 0))
+              (then (return (i32.const 0))))
+            (call $text (i32.const 1) (i32.const 0))
+            (call $sender (i32.const 16))
+            (if (i32.eqz (i32.and (i32.eq (local.get $handler) (i32.const 5)) (i32.load8_u (i32.const 0))))
+              (then (return (i32.const 0))))
+            (call $tag (i64.load (i32.const 24)) (i32.load (i32.const 4)) (i32.load (i32.const 8))))))";
+        const auto root = ServerPaths::getRoot() / "wasm-commands";
+        const auto directory = root / "WasmCommands";
+        std::filesystem::create_directories(directory);
+        std::ofstream(directory / "plugin.json")
+                << R"({"name":"WasmCommands","version":"1.0.0","main":"commands.wasm","runtime":"wasm"})";
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the command module did not assemble");
+        std::ofstream(directory / "commands.wasm", std::ios::binary).write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+
+        auto &plugins = fixture.owner.getPluginManager();
+        plugins.loadAll(root.string());
+        plugins.enableAll();
+        FalconPlayer *runner = fixture.playerHandle();
+        require(api.playerExecuteCommand(runner, "wasmtag first two  \"words\"") == 0,
+                "a Wasm command ran without its node");
+        LoadedPlugin giver;
+        api.playerSetPermission(PluginManager::toHandle(giver), runner, "tag.set", 1);
+        require(api.playerExecuteCommand(runner, "wasmtag first two  \"words\"") == 1, "the node did nothing");
+        require(fixture.player->getPluginNameTag() == "two  \"words\"", "Wasm did not read the line as typed");
+        plugins.getPermissions().clearPlugin(giver);
+        plugins.disableAll();
+    }
+
     // functions of package 1.0.7, the level a simulated player spawn takes, and a trap dropping registrations
     void wasmParityAndTraps(const FalconServerApi &api, Fixture &fixture) {
         constexpr char module[] = R"((module
@@ -2526,6 +2618,7 @@ namespace {
         pluginContainers(api, fixture);
         wasmWindowsAndMetadata(fixture);
         wasmContainers(fixture);
+        wasmCommands(PluginServerApi::get(), fixture);
         permissionGroups(api, fixture);
         playerCompatibility(api, fixture);
         pluginResourcePacks(api, fixture);

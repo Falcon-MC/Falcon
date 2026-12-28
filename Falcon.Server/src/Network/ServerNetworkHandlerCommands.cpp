@@ -140,10 +140,6 @@ namespace {
                 sender.sendMessage("Could not update permission groups. Check the arguments and configuration.");
                 return false;
             }
-            for (auto &[id, player]: mOwner.getPlayers()) {
-                if (player.isSpawned())
-                    mOwner._sendAvailableCommands(player);
-            }
             sender.sendMessage("Permission groups updated.");
             return true;
         }

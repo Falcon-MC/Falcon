@@ -6,6 +6,7 @@
 #include "Core/Math/MathConstants.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -27,17 +28,54 @@ std::vector<CommandOverloadData> Command::getOverloads() const {
     return {overload};
 }
 
+bool Command::isVisible(const PermissionCheck &holds) const {
+    if (!mPermissionNode.empty() && !holds(mPermissionNode))
+        return false;
+    const std::vector<std::string> nodes = getOverloadPermissions();
+    return nodes.empty() || std::any_of(nodes.begin(), nodes.end(), [&holds](const std::string &node) {
+        return node.empty() || holds(node);
+    });
+}
+
+std::vector<CommandOverloadData> Command::getVisibleOverloads(const PermissionCheck &holds) const {
+    std::vector<CommandOverloadData> overloads = getOverloads();
+    const std::vector<std::string> nodes = getOverloadPermissions();
+    if (nodes.empty())
+        return overloads;
+
+    std::vector<CommandOverloadData> visible;
+    for (size_t index = 0; index < overloads.size(); ++index) {
+        if (nodes[index].empty() || holds(nodes[index]))
+            visible.push_back(std::move(overloads[index]));
+    }
+    return visible;
+}
+
 void Command::sendUsageError(CommandOrigin &sender) const {
+    const PermissionCheck holds = [&sender](const std::string &node) { return sender.hasPermission(node); };
     const CommandMap::DispatchContext *context = CommandMap::currentDispatch();
     if (context != nullptr && context->mCommand == this) {
         const std::optional<CommandSyntaxError> error = CommandSyntax::find(
-                getOverloads(), context->mLine, context->mTokens, context->mStarts, context->mEnds);
+                getVisibleOverloads(holds), context->mLine, context->mTokens, context->mStarts, context->mEnds);
         if (error.has_value()) {
             sender.sendTranslation("commands.generic.syntax", {error->mBefore, error->mToken, error->mAfter});
             return;
         }
     }
-    sender.sendTranslation("commands.generic.usage", {getUsage()});
+    sender.sendTranslation("commands.generic.usage", {getVisibleUsage(holds)});
+}
+
+void Command::sendSyntaxError(CommandOrigin &sender, size_t token) const {
+    const CommandMap::DispatchContext *context = CommandMap::currentDispatch();
+    if (context == nullptr || context->mCommand != this || token >= context->mStarts.size()) {
+        sender.sendTranslation("commands.generic.usage", {getVisibleUsage([&sender](const std::string &node) {
+            return sender.hasPermission(node);
+        })});
+        return;
+    }
+    const CommandSyntaxError error =
+            CommandSyntax::around(context->mLine, context->mStarts[token], context->mEnds[token]);
+    sender.sendTranslation("commands.generic.syntax", {error.mBefore, error.mToken, error.mAfter});
 }
 
 CommandParamData Command::makePlayerParameter(const std::string &name) {
