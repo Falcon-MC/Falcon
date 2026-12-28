@@ -549,7 +549,7 @@ namespace {
         std::ofstream(pack / "entities" / "llama_spit.json") << R"({
             "format_version":"1.21.20",
             "minecraft:entity":{
-                "description":{"identifier":"minecraft:llama_spit","is_summonable":true},
+                "description":{"identifier":"minecraft:llama_spit","is_summonable":false},
                 "components":{}
             }
         })";
@@ -581,6 +581,13 @@ namespace {
         };
         require(countOf("example:listed") == 1, "a pack entity was missing or duplicated in the entity list");
         require(countOf("minecraft:llama_spit") == 1, "a vanilla entity changed by a pack was listed twice");
+        const auto summonable = [&](const std::string &identifier) {
+            return std::any_of(list->getList().begin(), list->getList().end(), [&](const Tag &entry) {
+                return entry.getString("id", std::string()) == identifier && entry.getByte("summonable", 0) == 1;
+            });
+        };
+        require(!summonable("minecraft:llama_spit") && summonable("minecraft:pig"),
+                "the entity list does not follow what a pack says of a vanilla entity");
     }
 
     void writeNaturalSpawnPack(const std::filesystem::path &pack) {

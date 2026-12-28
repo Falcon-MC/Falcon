@@ -127,14 +127,18 @@ namespace {
         CustomBlockDefinition lamp;
         lamp.mIdentifier = "test:lamp";
         lamp.mStates.push_back({"test:level", {Tag::ofInt(0), Tag::ofInt(1)}});
+        lamp.mStates.push_back({"test:side", {Tag::ofString("left"), Tag::ofString("right")}});
         require(CustomContentRegistry::getInstance().registerBlock(lamp, fixture.owner.getItemDefinitions(),
                                                                    fixture.owner.getBlockDefinitions()) != nullptr,
                 "the pack block was not registered");
         const FalconBlockPos position{6, 101, 6};
         require(api.levelSetBlock(fixture.levelHandle(), position, "test:lamp", R"({"test:level":1})") == 1,
                 "a pack block was refused with one of its states");
-        require(std::string(api.levelGetBlockStates(fixture.levelHandle(), position)) == R"({"test:level":1})",
+        require(std::string(api.levelGetBlockStates(fixture.levelHandle(), position))
+                        == R"({"test:level":1,"test:side":"left"})",
                 "a pack block was placed in another state");
+        require(api.levelSetBlock(fixture.levelHandle(), position, "test:lamp", R"({"test:side":"up"})") == 0,
+                "a pack block took a value only its other state could have");
         require(api.levelSetBlock(fixture.levelHandle(), position, "test:lamp", R"({"test:level":2})") == 0,
                 "a pack block took a value it does not declare");
         require(api.levelSetBlock(fixture.levelHandle(), position, "minecraft:air", nullptr) == 1,

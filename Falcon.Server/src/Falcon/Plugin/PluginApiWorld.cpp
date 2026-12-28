@@ -109,8 +109,13 @@ namespace {
         const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
         if (custom == nullptr)
             return false;
-        const std::vector<Tag> permutations = CustomContentRegistry::permutationsOf(*custom);
-        return std::find(permutations.begin(), permutations.end(), states) != permutations.end();
+        // state by state: a pack block can have thousands of permutations
+        return states.getKeys().size() == custom->mStates.size()
+               && std::all_of(custom->mStates.begin(), custom->mStates.end(), [&](const CustomBlockStateValues &state) {
+                      const Tag *value = states.get(state.mName);
+                      return value != nullptr
+                             && std::find(state.mValues.begin(), state.mValues.end(), *value) != state.mValues.end();
+                  });
     }
 
     bool resolveState(const std::string &name, const char *statesJson, BlockState &out) {
@@ -274,7 +279,8 @@ namespace {
             if (custom == nullptr)
                 return 0;
             *out = {};
-            out->name = custom->mDisplayName.c_str();
+            // the registry moves its items when a plugin adds one
+            out->name = intern(custom->mDisplayName);
             out->maxStackSize = (uint32_t) std::max(1, custom->mMaxStackSize);
             out->maxDurability = custom->mMaxDurability;
             out->attackDamage = std::max(0, custom->mDamage);

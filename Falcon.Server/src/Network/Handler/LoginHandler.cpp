@@ -1064,23 +1064,25 @@ void LoginHandler::sendActorIdentifiers(ServerNetworkHandler &owner, ServerPlaye
                               Tag idlist = Tag::ofList(Tag::Type::Compound);
                               int32_t rid = 1;
 
+                              const CustomContentRegistry &custom = CustomContentRegistry::getInstance();
+                              std::unordered_set<std::string> listed;
                               const char *const *vanillaIds = VanillaActorTable::getIdentifiers();
                               for (size_t index = 0; index < VanillaActorTable::getCount(); ++index) {
+                                  // a pack that changes a vanilla actor does not add another one
+                                  const auto *changed = custom.getActorDefinition(vanillaIds[index]);
+                                  listed.insert(vanillaIds[index]);
                                   Tag entry = Tag::ofCompound();
                                   entry.putString("bid", "");
                                   entry.putByte("hasspawnegg", 0);
                                   entry.putString("id", vanillaIds[index]);
                                   entry.putInt("rid", rid++);
-                                  entry.putByte("summonable", 1);
+                                  entry.putByte("summonable", changed == nullptr || changed->mIsSummonable ? 1 : 0);
                                   entry.putByte("experimental", 0);
                                   idlist.addToList(entry);
                               }
 
-                              for (const CustomActorDefinition &actor:
-                                   CustomContentRegistry::getInstance().getActors()) {
-                                  // a pack that changes a vanilla actor does not add another one
-                                  if (std::any_of(vanillaIds, vanillaIds + VanillaActorTable::getCount(),
-                                                  [&actor](const char *id) { return actor.mIdentifier == id; }))
+                              for (const CustomActorDefinition &actor: custom.getActors()) {
+                                  if (listed.contains(actor.mIdentifier))
                                       continue;
                                   Tag entry = Tag::ofCompound();
                                   entry.putString("bid", "");
