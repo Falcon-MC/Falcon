@@ -229,6 +229,10 @@ public:
     bool closeVirtualContainer(VirtualContainerCloseReason reason);
 
     // the client closed the screen of that session, by itself or as the server asked
+    bool hasVirtualSession(uint64_t sessionId) const {
+        return mVirtualContainer != nullptr && mVirtualSessionId == sessionId;
+    }
+
     void onClientCloseVirtualContainer(uint64_t sessionId, VirtualContainerCloseCause cause);
 
     // the virtual container whose screen is open or closing, null without one

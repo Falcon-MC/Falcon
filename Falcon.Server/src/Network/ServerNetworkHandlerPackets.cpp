@@ -941,7 +941,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ContainerCl
 // the client tells it closed the screen, by itself or as asked; a request is the server's to send
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const VirtualContainerClosePacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !player->isSpawned() || packet.mKind == VirtualContainerCloseKind::Request)
+    if (player == nullptr || !player->isSpawned() || packet.mKind == VirtualContainerCloseKind::Request
+        || !player->getInventoryManager().hasVirtualSession(packet.mSessionId))
         return;
 
     player->markActive(mCurrentTick);

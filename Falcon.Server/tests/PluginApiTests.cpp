@@ -16,6 +16,7 @@
 #include "Protocol/Packets/AvailableCommandsPacket.h"
 #include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/VirtualContainerOpenPacket.h"
+#include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Structure/McStructure.h"
@@ -1430,18 +1431,43 @@ namespace {
                         == FALCON_CONTAINER_INVALID,
                 "a title past the limit was taken");
 
+        std::vector<uint32_t> windows;
+        const FalconWindowDescriptor chest{0, FalconBlockPos{2, 102, 2}, -1, 0, &windowClosed, &windows};
+        const NetworkIdentifier secondId("Second", 7003);
+        ServerPlayer &second = fixture.owner.getPlayers().try_emplace(secondId, secondId, 7003).first->second;
+        second.setName("Second");
+        second.moveToLevel(*fixture.level);
+        second.setLoginState(ServerPlayer::LoginState::Spawned);
+        second.setSpawnChunksReady(true);
+        auto &secondInventory = second.getInventoryManager();
+        secondInventory.attach(&second, &fixture.owner);
+        auto *secondViewer = reinterpret_cast<FalconPlayer *>(&second);
+        uint64_t secondSession = 0;
+        int secondCount = -1;
         std::vector<std::string> titles;
         uint64_t session = 0;
-        fixture.owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &data) {
+        fixture.owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &recipient, std::string &data) {
             ReadOnlyBinaryStream header(data);
             unsigned char sender = 0, client = 0;
-            if (Packet::peekId(header, sender, client) == MinecraftPacketIds::VirtualContainerOpen) {
+            const auto packetId = Packet::peekId(header, sender, client);
+            if (recipient == secondId && packetId == MinecraftPacketIds::InventoryContent) {
+                ReadOnlyBinaryStream stream(data);
+                InventoryContentPacket content;
+                content.readHeader(stream);
+                content.read(stream, fixture.owner.getCodecContext());
+                if (content.mContents.size() == 54)
+                    secondCount = content.mContents[53].mCount;
+            }
+            if (packetId == MinecraftPacketIds::VirtualContainerOpen) {
                 ReadOnlyBinaryStream stream(data);
                 VirtualContainerOpenPacket open;
                 open.readHeader(stream);
                 open.read(stream, fixture.owner.getCodecContext());
                 titles.push_back(open.mTitle);
-                session = open.mSessionId;
+                if (recipient == secondId)
+                    secondSession = open.mSessionId;
+                else
+                    session = open.mSessionId;
             }
             return false;
         });
@@ -1459,12 +1485,31 @@ namespace {
                 "item stack requests do not reach the container");
         require(open() == FALCON_CONTAINER_SCREEN_OPEN, "a second screen opened over the first");
 
+        require(api.playerOpenContainerWindow(handle, viewer, container, &chest) == 0,
+                "a window opened over an active virtual screen");
+        require(api.playerOpenContainer(handle, secondViewer, container, "Shared", nullptr, nullptr)
+                        == FALCON_CONTAINER_OPENED && secondCount == 5, "the second viewer missed the initial contents");
+        ItemStack changed = inventories.getContainer()->getContainerItem(53);
+        changed.mCount = 3;
+        inventories.getContainer()->setContainerItem(53, changed);
+        secondInventory.flushOpenContainer();
+        require(secondCount == 3, "the second viewer missed a slot change");
         require(api.playerCloseContainer(viewer, container) == 1, "the screen was not asked to close");
+        require(api.playerOpenContainerWindow(handle, viewer, container, &chest) == 0,
+                "a window opened over a closing virtual screen");
         require(api.playerCloseContainer(viewer, container) == 0, "a closing screen was asked again");
         require(closes.empty(), "the close handler ran before the client's answer");
         require(open() == FALCON_CONTAINER_PREVIOUS_SCREEN_CLOSING, "a screen opened over a closing one");
         answer();
         require(closes == std::vector<uint32_t>{FALCON_CONTAINER_CLOSED_BY_SERVER}, "the close reason is wrong");
+        require(secondInventory.getContainer() != nullptr && secondInventory.getContainer()->getContainerItem(53).mCount == 3,
+                "closing one screen closed the other viewer");
+        changed.mCount = 5;
+        secondInventory.getContainer()->setContainerItem(53, changed);
+        secondInventory.flushOpenContainer();
+        require(secondCount == 5, "the remaining viewer could not use the shared container");
+        secondInventory.onClientCloseVirtualContainer(secondSession, VirtualContainerCloseCause::UserClosed);
+        fixture.owner.erasePlayer(secondId);
         closes.clear();
 
         require(open() == FALCON_CONTAINER_OPENED, "the container did not open again");
@@ -1473,8 +1518,6 @@ namespace {
         closes.clear();
 
         // the same slots through a window
-        std::vector<uint32_t> windows;
-        const FalconWindowDescriptor chest{0, FalconBlockPos{2, 102, 2}, -1, 0, &windowClosed, &windows};
         const uint32_t window = api.playerOpenContainerWindow(handle, viewer, container, &chest);
         require(window != 0, "the container did not open as a window");
         require(inventories.getContainer()->getContainerItem(53).mCount == 5, "the window shows other slots");
