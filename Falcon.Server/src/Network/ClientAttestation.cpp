@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -29,11 +30,12 @@ namespace {
     const size_t MAX_EVIDENCE = 32 * 1024;
     // a flood of connections must not grow a queue of questions
     const size_t MAX_QUESTIONS = 256;
+    const size_t MAX_HOP_LIMITS = 256;
 
     // evidence is a run of sections: what it is, three bytes of length, the bytes
     enum class Section : unsigned char { TransportTranscript = 1, Offer = 2, JoinRequest = 3, Batches = 4, Candidates = 5, Channels = 6,
                                        LoginShape = 7, IdentityShape = 8, Association = 9, Checks = 10,
-                                       Join = 11 };
+                                       Join = 11, Device = 12 };
 
     void append(std::string &evidence, Section section, const std::string &bytes) {
         evidence.push_back((char) section);
@@ -224,9 +226,17 @@ void ClientAttestation::inspect(const nethernet::Connection &connection) {
     association.resize(falcon_transport_take_association(connection.getRemoteFingerprint().c_str(),
                                                          reinterpret_cast<unsigned char *>(&association[0]),
                                                          association.size()));
+    const std::string fragment = offerValue(connection.getRemoteOffer(), "a=ice-ufrag:");
+    const int hopLimit = falcon_transport_initial_hop_limit(fragment.c_str());
+    if (hopLimit != 0 && isPublicAddress(connection.getNetworkIdentifier().getAddress())) {
+        std::lock_guard<std::mutex> lock(mMutex);
+        if (mHopLimits.size() >= MAX_HOP_LIMITS)
+            mHopLimits.pop_front();
+        mHopLimits.emplace_back(connection.getNetworkIdentifier(), hopLimit);
+    }
     std::string checks(MAX_CHECKS, '\0');
-    checks.resize(falcon_transport_take_checks(offerValue(connection.getRemoteOffer(), "a=ice-ufrag:").c_str(),
-                                               reinterpret_cast<unsigned char *>(&checks[0]), checks.size()));
+    checks.resize(falcon_transport_take_checks(fragment.c_str(), reinterpret_cast<unsigned char *>(&checks[0]),
+                                               checks.size()));
 
     std::string transcript(MAX_TRANSCRIPT, '\0');
     transcript.resize(falcon_transport_take(connection.getRemoteFingerprint().c_str(),
@@ -259,14 +269,54 @@ void ClientAttestation::inspectJoin(const NetworkIdentifier &id, const JoinObser
 
 void ClientAttestation::inspectLogin(const NetworkIdentifier &id, const std::string &authJwt,
                                      const std::string &clientJwt) {
+    const std::string payload = ConnectionRequest::readJwtPayload(clientJwt);
     std::string section;
     appendDocument(section, 'i', shapeOf(authJwt, MAX_DOCUMENT_SHAPE));
     appendDocument(section, 'h', shapeOf(jwtHeader(clientJwt), MAX_DOCUMENT_SHAPE));
-    appendDocument(section, 'p', shapeOf(ConnectionRequest::readJwtPayload(clientJwt), MAX_DOCUMENT_SHAPE));
+    appendDocument(section, 'p', shapeOf(payload, MAX_DOCUMENT_SHAPE));
 
     std::string evidence;
     append(evidence, Section::LoginShape, section);
+    const std::string device = _device(id, ConnectionRequest::findJsonInt(payload, "DeviceOS", 0));
+    if (!device.empty())
+        append(evidence, Section::Device, device);
     _ask(id, std::move(evidence));
+}
+
+std::string ClientAttestation::_device(const NetworkIdentifier &id, int deviceOS) {
+    std::lock_guard<std::mutex> lock(mMutex);
+    const auto found = std::find_if(mHopLimits.begin(), mHopLimits.end(),
+                                    [&id](const auto &entry) { return entry.first == id; });
+    if (found == mHopLimits.end())
+        return std::string();
+    const int hopLimit = found->second;
+    mHopLimits.erase(found);
+
+    mHopLimitsSeen |= hopLimit == 64 ? 1 : hopLimit == 128 ? 2 : 4;
+    return std::string{(char) std::clamp(deviceOS, 0, 255), (char) hopLimit, (char) mHopLimitsSeen};
+}
+
+bool ClientAttestation::isPublicAddress(const std::string &address) {
+    if (address.find(':') != std::string::npos) {
+        std::string lower = address;
+        for (char &c: lower)
+            c = (char) std::tolower((unsigned char) c);
+        if (startsWith(lower, "::ffff:") && lower.find('.') != std::string::npos)
+            return isPublicAddress(lower.substr(7));
+        // 2000::/3 holds every address given out on the internet
+        return lower[0] == '2' || lower[0] == '3';
+    }
+
+    unsigned int parts[4];
+    char rest = 0;
+    if (std::sscanf(address.c_str(), "%3u.%3u.%3u.%3u%c", &parts[0], &parts[1], &parts[2], &parts[3], &rest) != 4)
+        return false;
+    const unsigned int first = parts[0];
+    const unsigned int second = parts[1];
+    // this host, private networks, link local, and the range providers and mesh networks share
+    return first != 0 && first != 10 && first != 127 && first < 224 && !(first == 172 && second >= 16 && second < 32)
+           && !(first == 192 && second == 168) && !(first == 169 && second == 254)
+           && !(first == 100 && second >= 64 && second < 128);
 }
 
 std::string ClientAttestation::shapeOf(const std::string &json, size_t limit) {

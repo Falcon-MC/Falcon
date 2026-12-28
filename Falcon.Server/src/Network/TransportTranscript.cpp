@@ -1,8 +1,22 @@
+// macOS declares the hop limit options only with this, set before any socket header
+#ifdef __APPLE__
+#define __APPLE_USE_RFC_3542
+#endif
+
 #include "Network/TransportTranscript.h"
 
 // before OpenSSL: it may pull in the older Windows socket header
 #ifdef _WIN32
 #include <winsock2.h>
+#else
+#include <cerrno>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+
+extern "C" {
+#include "addr.h"
+}
 #endif
 
 #include <openssl/evp.h>
@@ -28,6 +42,7 @@ namespace {
 
     struct Checks {
         std::vector<unsigned char> mTypes;
+        int mHopLimit = 0;
         uint64_t mOpened = 0;
     };
 
@@ -257,7 +272,7 @@ size_t falcon_transport_take_association(const char *fingerprint, unsigned char 
     return 0;
 }
 
-void falcon_transport_note_check(const unsigned char *datagram, size_t length) {
+void falcon_transport_note_check(const unsigned char *datagram, size_t length, int hopLimit) {
     if (datagram == nullptr || length < STUN_HEADER || big16(datagram) != STUN_BINDING_REQUEST)
         return;
     const uint32_t cookie = ((uint32_t) datagram[4] << 24) | ((uint32_t) datagram[5] << 16)
@@ -304,7 +319,24 @@ void falcon_transport_note_check(const unsigned char *datagram, size_t length) {
     }
     Checks &checks = gChecks[fragment];
     checks.mTypes = std::move(types);
+    checks.mHopLimit = hopLimit;
     checks.mOpened = gNextOpened++;
+}
+
+int falcon_transport_initial_hop_limit(const char *fragment) {
+    if (fragment == nullptr)
+        return 0;
+
+    std::lock_guard<std::mutex> lock(gMutex);
+    const auto found = gChecks.find(fragment);
+    if (found == gChecks.end() || found->second.mHopLimit <= 0)
+        return 0;
+    // systems start at one of these and every router takes one off
+    for (const int initial: {64, 128}) {
+        if (found->second.mHopLimit <= initial)
+            return initial;
+    }
+    return 255;
 }
 
 size_t falcon_transport_take_checks(const char *fragment, unsigned char *out, size_t capacity) {
@@ -331,11 +363,86 @@ typedef int FalconJuiceSocket;
 
 int udp_recvfrom(FalconJuiceSocket socket, char *buffer, size_t size, void *source);
 
+FalconJuiceSocket udp_create_socket(const void *config);
+
+void falcon_transport_report_hop_limit(FalconJuiceSocket socket) {
+#ifndef _WIN32
+    // a socket of one family refuses the option of the other: what is refused is only not reported
+    const int enabled = 1;
+    setsockopt(socket, IPPROTO_IP, IP_RECVTTL, &enabled, sizeof(enabled));
+    setsockopt(socket, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &enabled, sizeof(enabled));
+#else
+    (void) socket;
+#endif
+}
+
+// the ICE library is built to open its sockets through this
+FalconJuiceSocket falcon_juice_create_socket(const void *config) {
+    const FalconJuiceSocket socket = udp_create_socket(config);
+#ifndef _WIN32
+    if (socket >= 0)
+        falcon_transport_report_hop_limit(socket);
+#endif
+    return socket;
+}
+
+#ifndef _WIN32
+// the hop limit a datagram arrived with, 0 when the system did not say
+static int hopLimitOf(msghdr &message) {
+    for (cmsghdr *control = CMSG_FIRSTHDR(&message); control != nullptr; control = CMSG_NXTHDR(&message, control)) {
+        const bool v4 = control->cmsg_level == IPPROTO_IP
+                        && (control->cmsg_type == IP_TTL || control->cmsg_type == IP_RECVTTL);
+        const bool v6 = control->cmsg_level == IPPROTO_IPV6 && control->cmsg_type == IPV6_HOPLIMIT;
+        if (!v4 && !v6)
+            continue;
+        // an int on Linux, one byte for IPv4 on macOS
+        if (control->cmsg_len >= CMSG_LEN(sizeof(int))) {
+            int value = 0;
+            std::memcpy(&value, CMSG_DATA(control), sizeof(value));
+            return value;
+        }
+        return control->cmsg_len >= CMSG_LEN(1) ? (int) *CMSG_DATA(control) : 0;
+    }
+    return 0;
+}
+
+// what udp_recvfrom does, and the hop limit with it
+static int receiveWithHopLimit(int socket, char *buffer, size_t size, addr_record_t *source, int &hopLimit) {
+    for (;;) {
+        alignas(cmsghdr) char control[128];
+        iovec part = {buffer, size};
+        msghdr message = {};
+        message.msg_name = &source->addr;
+        message.msg_namelen = sizeof(source->addr);
+        message.msg_iov = &part;
+        message.msg_iovlen = 1;
+        message.msg_control = control;
+        message.msg_controllen = sizeof(control);
+
+        source->socktype = SOCK_DGRAM;
+        const int length = (int) recvmsg(socket, &message, 0);
+        if (length < 0 && (errno == ECONNRESET || errno == ENETRESET || errno == ECONNREFUSED))
+            continue;
+        if (length >= 0) {
+            source->len = message.msg_namelen;
+            addr_unmap_inet6_v4mapped(reinterpret_cast<sockaddr *>(&source->addr), &source->len);
+            hopLimit = hopLimitOf(message);
+        }
+        return length;
+    }
+}
+#endif
+
 // the ICE library is built to receive its datagrams through this: connectivity checks are only seen there
 int falcon_juice_recvfrom(FalconJuiceSocket socket, char *buffer, size_t size, void *source) {
+    int hopLimit = 0;
+#ifdef _WIN32
     const int length = udp_recvfrom(socket, buffer, size, source);
+#else
+    const int length = receiveWithHopLimit(socket, buffer, size, static_cast<addr_record_t *>(source), hopLimit);
+#endif
     if (length > 0)
-        falcon_transport_note_check(reinterpret_cast<const unsigned char *>(buffer), (size_t) length);
+        falcon_transport_note_check(reinterpret_cast<const unsigned char *>(buffer), (size_t) length, hopLimit);
     return length;
 }
 

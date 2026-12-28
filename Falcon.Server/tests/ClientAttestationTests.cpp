@@ -6,11 +6,64 @@
 #include <string>
 #include <vector>
 
+#ifdef __linux__
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+extern "C" {
+void falcon_transport_report_hop_limit(int socket);
+int falcon_juice_recvfrom(int socket, char *buffer, size_t size, void *source);
+}
+#endif
+
 namespace {
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
     }
+
+#ifdef __linux__
+    // an IPv4 datagram on the socket of both families the ICE library opens
+    void receivesTheHopLimit(const std::vector<unsigned char> &request) {
+        const int receiver = socket(AF_INET6, SOCK_DGRAM, 0);
+        if (receiver < 0)
+            return;
+        const int off = 0;
+        setsockopt(receiver, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
+        sockaddr_in6 bound = {};
+        bound.sin6_family = AF_INET6;
+        socklen_t boundLength = sizeof(bound);
+        require(bind(receiver, reinterpret_cast<sockaddr *>(&bound), sizeof(bound)) == 0
+                        && getsockname(receiver, reinterpret_cast<sockaddr *>(&bound), &boundLength) == 0,
+                "the receiving socket could not be bound");
+        falcon_transport_report_hop_limit(receiver);
+        const timeval patience = {5, 0};
+        setsockopt(receiver, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof(patience));
+
+        const int sender = socket(AF_INET, SOCK_DGRAM, 0);
+        const int hops = 100;
+        setsockopt(sender, IPPROTO_IP, IP_TTL, &hops, sizeof(hops));
+        sockaddr_in target = {};
+        target.sin_family = AF_INET;
+        target.sin_port = bound.sin6_port;
+        target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        sendto(sender, request.data(), request.size(), 0, reinterpret_cast<sockaddr *>(&target), sizeof(target));
+
+        char buffer[2048];
+        // the address, its length and the socket type
+        alignas(sockaddr_storage) unsigned char source[sizeof(sockaddr_storage) + 16] = {};
+        const int length = falcon_juice_recvfrom(receiver, buffer, sizeof(buffer), source);
+        close(sender);
+        close(receiver);
+        require(length == (int) request.size(), "the datagram was not received whole");
+        require(reinterpret_cast<const sockaddr *>(source)->sa_family == AF_INET, "the sender's address stayed mapped");
+        require(falcon_transport_initial_hop_limit("abcd") == 128, "the hop limit of a datagram was not read");
+        unsigned char types[64];
+        falcon_transport_take_checks("abcd", types, sizeof(types));
+    }
+#endif
 
     // only a clear removal counts; a clean client, a note or a broken answer keeps the player
     void run() {
@@ -65,13 +118,29 @@ namespace {
                                                        0x00, 0x25, 0x00, 0x00, 0x00, 0x24, 0x00, 0x04, 0, 0, 0, 0};
         request[3] = (unsigned char) attributes.size();
         request.insert(request.end(), attributes.begin(), attributes.end());
-        falcon_transport_note_check(request.data(), request.size());
+        falcon_transport_note_check(request.data(), request.size(), 116);
+        require(falcon_transport_initial_hop_limit("abcd") == 128, "the initial hop limit was not worked out");
+        require(falcon_transport_initial_hop_limit("none") == 0, "a hop limit was made up");
         unsigned char types[64];
         const size_t typeSize = falcon_transport_take_checks("abcd", types, sizeof(types));
         const std::vector<unsigned char> wantedTypes = {0x00, 0x06, 0xC0, 0x57, 0x80, 0x2A, 0x00, 0x25, 0x00, 0x24};
         require(std::vector<unsigned char>(types, types + typeSize) == wantedTypes,
                 "the connectivity check attributes were not kept by the sender's fragment");
         require(falcon_transport_take_checks("abcd", types, sizeof(types)) == 0, "a check was handed out twice");
+        require(falcon_transport_initial_hop_limit("abcd") == 0, "a check taken was still known");
+        falcon_transport_note_check(request.data(), request.size(), 0);
+        require(falcon_transport_initial_hop_limit("abcd") == 0, "an unknown hop limit was given one");
+        falcon_transport_take_checks("abcd", types, sizeof(types));
+
+        for (const char *address: {"203.0.113.7", "172.32.0.1", "100.128.0.1", "2001:db8::1", "::ffff:203.0.113.7"})
+            require(ClientAttestation::isPublicAddress(address), std::string("taken for private: ") + address);
+        for (const char *address: {"", "12345", "127.0.0.1", "10.0.0.2", "172.17.0.1", "192.168.1.4", "169.254.1.1",
+                                   "100.64.0.9", "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.4"})
+            require(!ClientAttestation::isPublicAddress(address), std::string("taken for public: ") + address);
+
+#ifdef __linux__
+        receivesTheHopLimit(request);
+#endif
     }
 }
 

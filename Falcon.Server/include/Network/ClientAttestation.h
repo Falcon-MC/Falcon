@@ -55,6 +55,9 @@ public:
     // the player is left
     static std::string shapeOf(const std::string &json, size_t limit);
 
+    // whether an address is one of the internet
+    static bool isPublicAddress(const std::string &address);
+
     // the clients the service said to remove since the last call
     std::vector<NetworkIdentifier> takeRemovals();
 
@@ -71,12 +74,19 @@ private:
 
     void _ask(const NetworkIdentifier &id, std::string evidence);
 
+    // the device a login names, the initial hop limit of its packets and those seen so far; empty when not known
+    std::string _device(const NetworkIdentifier &id, int deviceOS);
+
     void _run();
 
     std::mutex mMutex;
     std::condition_variable mWake;
     std::deque<Question> mQuestions;
     std::vector<NetworkIdentifier> mRemovals;
+    // the initial hop limit of clients that connected and did not log in yet
+    std::deque<std::pair<NetworkIdentifier, int>> mHopLimits;
+    // which initial hop limits logged in so far: 1 for 64, 2 for 128, 4 for 255
+    unsigned char mHopLimitsSeen = 0;
     std::thread mWorker;
     bool mStopping = false;
 };

@@ -244,11 +244,15 @@ target_compile_definitions(datachannel-static PRIVATE SSL_CTX_set_info_callback=
         SSL_read=falcon_transport_read)
 target_link_libraries(datachannel-static PUBLIC FalconTransportTranscript)
 # the ICE library receives every datagram in these three files: they call the receive through this library,
-# which keeps the connectivity checks a peer sent
+# which keeps the connectivity checks a peer sent. They open their sockets through it too
 get_target_property(FALCON_JUICE_SOURCE_DIR juice-static SOURCE_DIR)
+if(NOT WIN32)
+    target_include_directories(FalconTransportTranscript PRIVATE "${FALCON_JUICE_SOURCE_DIR}/src")
+endif()
 set_property(SOURCE "${FALCON_JUICE_SOURCE_DIR}/src/conn_thread.c" "${FALCON_JUICE_SOURCE_DIR}/src/conn_mux.c"
         "${FALCON_JUICE_SOURCE_DIR}/src/conn_poll.c" TARGET_DIRECTORY juice-static
-        APPEND PROPERTY COMPILE_DEFINITIONS udp_recvfrom=falcon_juice_recvfrom)
+        APPEND PROPERTY COMPILE_DEFINITIONS udp_recvfrom=falcon_juice_recvfrom
+        udp_create_socket=falcon_juice_create_socket)
 target_link_libraries(juice-static PUBLIC FalconTransportTranscript)
 target_link_libraries(FalconTransportTranscript PUBLIC juice-static)
 target_link_libraries(FalconCore PUBLIC FalconTransportTranscript)
