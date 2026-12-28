@@ -165,11 +165,11 @@ namespace {
         const int window = manager.getCurrentWindowId();
         ContainerClosePacket packet;
         packet.mWindowId = (int8_t) (window + 1);
-        InventoryHandler::handleContainerClose(player, packet);
+        InventoryHandler::handleContainerClose(owner, player, packet);
         require(closes == 0 && manager.isContainerOpen(), "a close for another window announced a chest close");
         packet.mWindowId = (int8_t) window;
-        InventoryHandler::handleContainerClose(player, packet);
-        InventoryHandler::handleContainerClose(player, packet);
+        InventoryHandler::handleContainerClose(owner, player, packet);
+        InventoryHandler::handleContainerClose(owner, player, packet);
         require(closes == 1, "close-only handler missed the chest or received a duplicate");
 
         const auto veto = before.subscribe([&](BlockContainerOpenBeforeEvent &event) {

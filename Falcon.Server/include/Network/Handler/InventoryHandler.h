@@ -88,7 +88,8 @@ public:
     static bool interactWithEntity(ServerNetworkHandler &owner, ServerPlayer &player, uint64_t runtimeId,
                                    const Vector3f &clickPosition, const Vector3f &clientPosition = Vector3f());
 
-    static void handleContainerClose(ServerPlayer &player, const ContainerClosePacket &packet);
+    static void handleContainerClose(ServerNetworkHandler &owner, ServerPlayer &player,
+                                     const ContainerClosePacket &packet);
 
     static void resetInventory(ServerNetworkHandler &owner, ServerPlayer &player);
 

@@ -78,6 +78,13 @@ namespace {
             player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
     }
 
+    // what no longer fits is thrown, as when any other station is closed: nothing shows it once the screen is gone
+    void returnOrThrow(ServerNetworkHandler &owner, ServerPlayer &player, ItemStack item) {
+        returnToInventory(player, item);
+        if (!item.isAir())
+            owner._throwItem(player, item);
+    }
+
     // ServerPlayer::attackActor bounds a hit the same way
     const float ENTITY_INTERACT_REACH = 8.0f;
 
@@ -175,7 +182,7 @@ namespace {
 
     // the enchanting table's two slots and the beacon's payment live in the player inventory: nothing else gives
     // them back
-    bool returnScreenItems(ServerPlayer &player) {
+    bool returnScreenItems(ServerNetworkHandler &owner, ServerPlayer &player) {
         bool returned = false;
         const std::pair<ContainerSlotType, int> slots[] = {
                 {ContainerSlotType::EnchantingInput, 0},
@@ -187,8 +194,8 @@ namespace {
                 continue;
 
             ItemStack item = *slot;
-            returnToInventory(player, item);
-            *slot = std::move(item);
+            *slot = ItemStack::air();
+            returnOrThrow(owner, player, std::move(item));
             returned = true;
         }
         return returned;
@@ -1288,7 +1295,8 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, sourceSlot);
 }
 
-void InventoryHandler::handleContainerClose(ServerPlayer &player, const ContainerClosePacket &packet) {
+void InventoryHandler::handleContainerClose(ServerNetworkHandler &owner, ServerPlayer &player,
+                                            const ContainerClosePacket &packet) {
     PlayerInventory &inventory = player.getInventory();
     InventoryManager &manager = player.getInventoryManager();
     int windowId = (int) packet.mWindowId;
@@ -1312,14 +1320,14 @@ void InventoryHandler::handleContainerClose(ServerPlayer &player, const Containe
             continue;
         }
 
-        returnToInventory(player, item);
         if (craftingTable) {
-            inventory.setCraftingTableItem(slot, std::move(item));
+            inventory.setCraftingTableItem(slot, ItemStack::air());
         } else if (furnace) {
-            inventory.setFurnaceItem(slot, std::move(item));
+            inventory.setFurnaceItem(slot, ItemStack::air());
         } else {
-            inventory.setCraftingItem(slot, std::move(item));
+            inventory.setCraftingItem(slot, ItemStack::air());
         }
+        returnOrThrow(owner, player, std::move(item));
 
         manager.syncSlot(craftingTable ? InventoryManager::InventoryId::CraftingTableInput
                          : furnace     ? InventoryManager::InventoryId::FurnaceInput
@@ -1329,12 +1337,12 @@ void InventoryHandler::handleContainerClose(ServerPlayer &player, const Containe
 
     if (!inventory.getCursor().isAir()) {
         ItemStack cursor = inventory.getCursor();
-        returnToInventory(player, cursor);
-        inventory.setCursor(std::move(cursor));
+        inventory.setCursor(ItemStack::air());
+        returnOrThrow(owner, player, std::move(cursor));
         manager.syncSlot(InventoryManager::InventoryId::Cursor, 0);
     }
 
-    if (returnScreenItems(player))
+    if (returnScreenItems(owner, player))
         manager.syncAll();
 
     manager.onClientRemoveWindow(windowId);
@@ -1345,11 +1353,8 @@ void InventoryHandler::resetInventory(ServerNetworkHandler &owner, ServerPlayer 
     std::vector<ItemStack> returned =
             TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerLeft);
 
-    for (ItemStack &item: returned) {
-        returnToInventory(player, item);
-        if (item.mCount > 0)
-            owner._throwItem(player, item);
-    }
+    for (ItemStack &item: returned)
+        returnOrThrow(owner, player, std::move(item));
 }
 
 void InventoryHandler::handleCraftingEvent(ServerNetworkHandler &owner, ServerPlayer &player,

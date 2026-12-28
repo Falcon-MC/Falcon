@@ -178,7 +178,7 @@ namespace {
             ContainerClosePacket packet;
             packet.mWindowId = (int8_t) player.getInventoryManager().getCurrentWindowId();
             packet.mType = ContainerType::Horse;
-            InventoryHandler::handleContainerClose(player, packet);
+            InventoryHandler::handleContainerClose(mOwner, player, packet);
             require(player.getInventoryManager().getContainer() == nullptr, "closed mount is still accessible");
         }
 
@@ -285,7 +285,7 @@ namespace {
         ContainerClosePacket close;
         close.mWindowId = arena.mOpened.mWindowId;
         close.mType = ContainerType::ChestBoat;
-        InventoryHandler::handleContainerClose(player, close);
+        InventoryHandler::handleContainerClose(arena.mOwner, player, close);
         RideSystem::dismount(arena.mOwner, player, true);
         request.handle(player.getNetworkIdentifier(), arena.mOwner);
         require(arena.mOpened.mType == ContainerType::Inventory, "out of the boat, the player's inventory did not open");

@@ -949,7 +949,7 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const ContainerCl
 
     player->markActive(mCurrentTick);
 
-    InventoryHandler::handleContainerClose(*player, packet);
+    InventoryHandler::handleContainerClose(*this, *player, packet);
 }
 
 // the client tells it closed the screen, by itself or as asked; a request is the server's to send
