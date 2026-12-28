@@ -1,6 +1,7 @@
 #include "Core/Json/Json.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetTitlePacket.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -24,6 +25,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -83,7 +85,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     if (event.id !== "fixes:run")
         return;
     const dimension = world.getDimension("overworld");
-    const player = world.getPlayers()[0];
+    const player = world.getPlayers().find((p) => p.name === "Alex");
+
+    const original = player.nameTag;
+    player.nameTag = "Nametag";
+    const changed = player.nameTag;
+    player.nameTag = "";
+    r.nameTag = [original, changed, player.nameTag, player.name].join("|");
 
     player.onScreenDisplay.setActionBar(["Kills: ", { text: "1" }]);
     world.setDynamicProperty("nul", "a\0b");
@@ -159,7 +167,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         writeFile(packs / "fixes" / "blocks" / "crate.json", CRATE_BLOCK);
         writeFile(packs / "fixes" / "blocks" / "old_crate.json", OLD_CRATE_BLOCK);
 
-        ServerNetworkHandler owner("Script fixes 26.70", "", 1);
+        ServerNetworkHandler owner("Script fixes 26.70", "", 2);
         ScriptEngine &engine = owner.getScriptEngine();
         engine.bindHost(owner);
         BehaviorPackManager manager;
@@ -177,12 +185,27 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         level.setBlock(Vector3i(0, 100, 0), BlockState("minecraft:stone"), false);
         level.setBlock(Vector3i(2, 100, 2), BlockState("test:crate"), false);
         ServerPlayer &alex = addPlayer(owner, level, "Alex", Vector3f(8.5f, 100.0f, 8.5f));
+        ServerPlayer &viewer = addPlayer(owner, level, "Steve", Vector3f(9.5f, 100.0f, 8.5f));
         engine.tick(0);
+        std::vector<std::string> nameTags;
         std::string actionBar;
         owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &bytes) {
             ReadOnlyBinaryStream header(bytes);
             unsigned char sender = 0, recipient = 0;
-            if (id == alex.getNetworkIdentifier() && Packet::peekId(header, sender, recipient) == SetTitlePacket::ID) {
+            const auto type = Packet::peekId(header, sender, recipient);
+            if (id == viewer.getNetworkIdentifier() && type == SetActorDataPacket::ID) {
+                ReadOnlyBinaryStream body(bytes);
+                SetActorDataPacket packet;
+                packet.readHeader(body);
+                packet.read(body, owner.getCodecContext());
+                if (packet.mRuntimeActorId == (int64_t) alex.getRuntimeId()) {
+                    for (const EntityDataEntry &entry: packet.mMetadata.mEntries) {
+                        if (entry.mId == 4 && entry.mFormat == EntityDataFormat::String)
+                            nameTags.push_back(entry.mStringValue);
+                    }
+                }
+            }
+            if (id == alex.getNetworkIdentifier() && type == SetTitlePacket::ID) {
                 ReadOnlyBinaryStream body(bytes);
                 SetTitlePacket packet;
                 packet.readHeader(body);
@@ -194,6 +217,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         });
         engine.emitScriptEvent("fixes:run", "");
         owner.getNetworkHandler().setOutboundFilter(nullptr);
+        expect(*result(owner), "nameTag", "Alex|Nametag||Alex");
+        require(nameTags == std::vector<std::string>{"Nametag", ""}, "the viewer missed a player name tag update");
         require(actionBar == R"({"rawtext":[{"text":"Kills: "},{"text":"1"}]})", "wrong action bar: " + actionBar);
 
         // a hopper minecart reports what it took: part of a stack, nothing once full, then a whole stack

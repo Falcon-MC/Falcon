@@ -730,14 +730,21 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (target.mServerActor != nullptr)
             return string(ctx, target.mServerActor->getNameTag());
-        if (target.mPlayer != nullptr)
+        if (target.mPlayer != nullptr) {
+            if (const auto &nameTag = target.mPlayer->getPluginNameTag())
+                return string(ctx, *nameTag);
             return string(ctx, target.mPlayer->getName());
+        }
         return JS_NewString(ctx, "");
     }
 
     JSValue entitySetNameTag(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
-        if (target.mServerActor != nullptr && argc >= 1) {
+        if (argc < 1)
+            return JS_UNDEFINED;
+        if (target.mPlayer != nullptr) {
+            target.mApi->host().updatePlayerNameTag(*target.mPlayer, toString(ctx, argv[0]));
+        } else if (target.mServerActor != nullptr) {
             target.mServerActor->setNameTag(toString(ctx, argv[0]));
             target.mApi->host().sendActorNameTag(*target.mServerActor);
         }
