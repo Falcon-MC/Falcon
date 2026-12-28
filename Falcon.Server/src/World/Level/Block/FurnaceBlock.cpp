@@ -67,6 +67,13 @@ void FurnaceBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, c
     furnace.mKind = kind(state);
 }
 
+void FurnaceBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                   const BlockState &state) const {
+    (void) owner;
+
+    level.getBlockActors().getOrCreate<FurnaceBlockActor>(position).mKind = kind(state);
+}
+
 void FurnaceBlock::onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const {
     (void) state;

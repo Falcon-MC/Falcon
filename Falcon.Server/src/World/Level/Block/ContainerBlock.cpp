@@ -708,6 +708,19 @@ std::unique_ptr<BlockActor> ContainerBlock::createBlockActor(ContainerBlockKind 
     return nullptr;
 }
 
+bool ContainerBlock::ensureBlockActor(BlockActorStore &blockActors, const Vector3i &position, ContainerBlockKind kind) {
+    if (blockActors.find(position) != nullptr)
+        return true;
+
+    std::unique_ptr<BlockActor> created = createBlockActor(kind);
+    if (created == nullptr)
+        return false;
+
+    created->setPosition(position);
+    blockActors.insert(std::move(created));
+    return true;
+}
+
 bool ContainerBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                                 const BlockState &state) const {
     const ContainerBlockDefinition *definition = findDefinition(state.mName);
@@ -724,14 +737,8 @@ bool ContainerBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &playe
     if (BlockActor *existing = blockActors.find(position))
         existing->unpackLoot(owner);
 
-    if (blockActors.find(position) == nullptr) {
-        std::unique_ptr<BlockActor> created = createBlockActor(definition->mKind);
-        if (created == nullptr)
-            return false;
-
-        created->setPosition(position);
-        blockActors.insert(std::move(created));
-    }
+    if (!ensureBlockActor(blockActors, position, definition->mKind))
+        return false;
 
     BlockContainerManagerModel model(definition->mContainerType);
     model.open(owner, player, position);
@@ -780,8 +787,12 @@ void ContainerBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player,
 void ContainerBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                      const BlockState &state) const {
     const ContainerBlockDefinition *definition = findDefinition(state.mName);
-    if (definition != nullptr
-        && (definition->mKind == ContainerBlockKind::Shelf || definition->mKind == ContainerBlockKind::Hopper))
+    if (definition == nullptr)
+        return;
+
+    // no player opens one set by a command: a hopper would stay idle, nothing could fill the others
+    ensureBlockActor(level.getBlockActors(), position, definition->mKind);
+    if (definition->mKind == ContainerBlockKind::Shelf || definition->mKind == ContainerBlockKind::Hopper)
         onRedstonePower(owner, level, position, state);
 }
 
