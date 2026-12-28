@@ -313,6 +313,56 @@ namespace {
         require(victim.getMotion().z > 0.3f, "the hit did not push away from the attacker as it sees the victim");
     }
 
+    void queuedInputBeforeTheHit(bool predicted) {
+        Arena arena(predicted);
+        PropertiesSettings settings;
+        settings.setProperty("movement-simulation", "true");
+        settings.setProperty("predicted-knockback", predicted ? "true" : "false");
+        arena.mOwner.setProperties(settings);
+        arena.tick();
+        ServerPlayer &victim = *arena.mVictim;
+        const Vector3f before = victim.getPosition();
+        arena.mOwner.knockBack(victim, 1.0f, 0.0f, 0.4f, 0.4f);
+        arena.mClient.mVelocity = victim.getMotion();
+        PlayerAuthInputPacket input;
+        input.mTick = 2;
+        input.mPosition = Vector3f(before.x, before.y + 1.62f, before.z);
+        require(victim.getMovementInputs().enqueue(input), "the pre-hit input was refused");
+        victim.getAcknowledgements().acknowledgeAll();
+        MovementInputProbe::step(arena.mOwner, victim, 2);
+        require(distance(victim.getPosition(), before) < 0.001f, "a queued input took the hit early");
+
+        arena.mClient.move(0.0f);
+        const Vector3f after = arena.mClient.mFeet;
+        input.mTick = 3;
+        input.mPosition = Vector3f(after.x, after.y + 1.62f, after.z);
+        require(victim.getMovementInputs().enqueue(input), "the post-hit input was refused");
+        MovementInputProbe::step(arena.mOwner, victim, 3);
+        require(distance(victim.getPosition(), after) < 0.001f, "the first input after the reply missed the hit");
+    }
+
+    void consecutivePushes() {
+        Arena arena(false);
+        ServerPlayer &victim = *arena.mVictim;
+        const Vector3f first(0.4f, 0.4f, 0.0f);
+        const Vector3f second(0.0f, 0.4f, 0.4f);
+        PlayerAuthInputPacket input;
+        input.mTick = 10;
+        require(victim.getMovementInputs().enqueue(input), "first input refused");
+        victim.scheduleKnockback(first);
+        victim.getAcknowledgements().acknowledgeAll();
+        input.mTick = 11;
+        require(victim.getMovementInputs().enqueue(input), "second input refused");
+        victim.scheduleKnockback(first);
+        victim.scheduleKnockback(second);
+        victim.getAcknowledgements().acknowledgeAll();
+        Vector3f motion;
+        require(!victim.takeKnockback(10, motion), "the first push arrived too soon");
+        require(victim.takeKnockback(11, motion) && motion == first, "the second push replaced the first");
+        require(victim.takeKnockback(14, motion) && motion == second, "skipping inputs lost the final velocity");
+        require(!victim.takeKnockback(15, motion), "the same push was applied twice");
+    }
+
     void teleportsEndIt() {
         Arena arena(true);
         arena.tick();
@@ -323,6 +373,9 @@ namespace {
         require(!arena.mVictim->getPredictedKnockback().isActive()
                         && distance(arena.mVictim->getShownPosition(), Vector3f(8.5f, FLOOR_Y, 8.5f)) < 0.001f,
                 "a teleported player is still shown on the way of a push");
+        arena.mVictim->getAcknowledgements().acknowledgeAll();
+        Vector3f motion;
+        require(!arena.mVictim->takeKnockback(10, motion), "a late reply restored a push after teleporting");
     }
 
     void onlyWhereItHelps() {
@@ -373,6 +426,9 @@ int main() {
         liquidsSlowThePush();
         wrongGuessesSlideBack();
         hitsFollowWhatTheAttackerSees();
+        queuedInputBeforeTheHit(false);
+        queuedInputBeforeTheHit(true);
+        consecutivePushes();
         teleportsEndIt();
         onlyWhereItHelps();
         offByDefault();

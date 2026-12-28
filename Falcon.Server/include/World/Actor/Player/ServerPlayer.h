@@ -664,7 +664,7 @@ public:
         mHasSimulatedVelocity = false;
         mHasSimulatedPosition = false;
         mHasSimulatedGround = false;
-        mHasPendingKnockback = false;
+        mPendingKnockbacks.clear();
         mSimulatedSneaking = false;
         mSimulatedCrawling = false;
         mSimulatedSwimming = false;
@@ -729,21 +729,16 @@ public:
         mJumpDelay = ticks;
     }
 
-    void queueKnockback(const Vector3f &motion) {
-        mPendingKnockback = motion;
-        mHasPendingKnockback = true;
-    }
-
-    bool takeKnockback(Vector3f &out) {
-        if (!mHasPendingKnockback)
+    bool takeKnockback(int64_t inputTick, Vector3f &out) {
+        auto next = mPendingKnockbacks.begin();
+        while (next != mPendingKnockbacks.end() && next->mAfterTick < inputTick)
+            ++next;
+        if (next == mPendingKnockbacks.begin())
             return false;
-        out = mPendingKnockback;
-        mHasPendingKnockback = false;
+        // skipped inputs can leave several pushes due together. the last velocity wins
+        out = (next - 1)->mMotion;
+        mPendingKnockbacks.erase(mPendingKnockbacks.begin(), next);
         return true;
-    }
-
-    void clearPendingKnockback() {
-        mHasPendingKnockback = false;
     }
 
     // motion due on this input tick or an earlier one (applyServerMotion)
@@ -763,7 +758,16 @@ public:
     }
 
     void scheduleKnockback(const Vector3f &motion) {
-        mAcknowledgements.add([this, motion]() { queueKnockback(motion); });
+        mAcknowledgements.add([this, motion, teleport = mTeleportCount]() {
+            if (teleport != mTeleportCount)
+                return;
+            // inputs received before the reply still describe movement before the hit
+            const int64_t after = mMovementInputs.lastReceivedTick();
+            if (!mPendingKnockbacks.empty() && mPendingKnockbacks.back().mAfterTick == after)
+                mPendingKnockbacks.back().mMotion = motion;
+            else
+                mPendingKnockbacks.push_back({after, motion});
+        });
     }
 
     // the push its client was just sent, shown to the others at once when its ping would hold it back
@@ -1888,8 +1892,11 @@ private:
     bool mSettlingAfterTeleport = false;
     uint64_t mTeleportCount = 0;
     int32_t mInputsWhilePending = 0;
-    bool mHasPendingKnockback = false;
-    Vector3f mPendingKnockback;
+    struct PendingKnockback {
+        int64_t mAfterTick;
+        Vector3f mMotion;
+    };
+    std::vector<PendingKnockback> mPendingKnockbacks;
     bool mHasPendingServerMotion = false;
     Vector3f mPendingServerMotion;
     int64_t mPendingServerMotionTick = 0;
