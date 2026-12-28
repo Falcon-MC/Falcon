@@ -3,6 +3,7 @@
 #include "Protocol/Types/ItemStack.h"
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/StartGameTypes.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -349,6 +350,34 @@ namespace {
         require(!arena.click(low, 1), "a small dripleaf was placed without room for its top");
         arena.mPlayer->setGameType((int32_t) GameType::Survival);
     }
+
+    // a pack block with no collision box grows on dry farmland as a crop does, a full one packs it down
+    void packCropOnFarmland(Arena &arena) {
+        CustomBlockDefinition crop;
+        crop.mIdentifier = "test:crop";
+        crop.mCollision.mEnabled = false;
+        CustomBlockDefinition cube;
+        cube.mIdentifier = "test:cube";
+        for (const CustomBlockDefinition *block: {&crop, &cube})
+            require(CustomContentRegistry::getInstance().registerBlock(*block, arena.mOwner.getItemDefinitions(),
+                                                                       arena.mOwner.getBlockDefinitions()) != nullptr,
+                    "a pack block was not registered");
+
+        const Vector3i soil(28, 100, -8);
+        const auto soilUnder = [&](const char *above) {
+            const BlockState farmland = arena.block("minecraft:farmland");
+            arena.mLevel->setBlock(Vector3i(soil.x, soil.y + 1, soil.z), arena.block("minecraft:air"), false);
+            arena.mLevel->setBlock(soil, farmland, false);
+            arena.mLevel->setBlock(Vector3i(soil.x, soil.y + 1, soil.z), BlockState(above), true);
+            const Block *block = VanillaBlocks::fromIdentifier("minecraft:farmland");
+            if (arena.at(soil).mName == "minecraft:farmland")
+                block->onRandomTick(arena.mOwner, *arena.mLevel, soil, arena.at(soil));
+            return arena.at(soil).mName;
+        };
+        require(soilUnder("test:crop") == "minecraft:farmland", "a pack crop lost the farmland under it");
+        require(soilUnder("test:cube") == "minecraft:dirt", "a full pack block left the farmland under it");
+        require(soilUnder("minecraft:air") == "minecraft:dirt", "bare dry farmland stayed");
+    }
 }
 
 int main() {
@@ -369,6 +398,7 @@ int main() {
         washedPlants(arena);
         vineOnTwoWalls(arena);
         smallDripleaf(arena);
+        packCropOnFarmland(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;

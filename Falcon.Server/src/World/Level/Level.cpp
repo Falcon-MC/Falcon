@@ -2065,8 +2065,11 @@ bool Level::isSolid(const BlockState &state) {
         return false;
 
     const BlockData *data = BlockDataTable::find(state.mName.c_str());
-    if (data == nullptr)
-        return true;
+    if (data == nullptr) {
+        // a pack block without a collision box, such as a crop, lets the farmland under it live
+        const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName);
+        return custom == nullptr || custom->traitsOf(state.getHash()).mCollision.mEnabled;
+    }
 
     return data->mSolid;
 }

@@ -1,5 +1,6 @@
 #include "World/Level/Block/FarmlandBlock.h"
 
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
@@ -151,7 +152,10 @@ bool FarmlandBlock::isRainingAbove(Level &level, const Vector3i &position) {
 
 bool FarmlandBlock::maintainsFarmland(Level &level, const Vector3i &position) {
     const BlockState above = level.getBlockState(position.x, position.y + 1, position.z);
-    return VanillaBlocks::getAs<CropBlock>(above.mName) != nullptr;
+    if (VanillaBlocks::getAs<CropBlock>(above.mName) != nullptr)
+        return true;
+    // the crop of a pack
+    return CustomContentRegistry::getInstance().findBlock(above.mName) != nullptr && !Level::isSolid(above);
 }
 
 void FarmlandBlock::turnToDirt(Level &level, const Vector3i &position) {
