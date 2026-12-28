@@ -262,6 +262,28 @@ namespace {
                 "an automatic portal cleared part of the protected spawn");
     }
 
+    // the same columns in another dimension hold no spawn: a portal can arrive there and players can build
+    void otherDimensionsHaveNoSpawn() {
+        Fixture fixture("spawn-protection=16\n");
+        const Vector3i arrival(4, 64, 4);
+        fixture.mLevel.setSpawnPosition(arrival);
+        require(fixture.mLevel.isSpawnProtected(arrival), "the overworld spawn lost its protection");
+        fixture.mPlayer->setOp(false);
+        for (const DimensionType dimension: {DimensionType::Nether, DimensionType::TheEnd}) {
+            Level &level = fixture.mOwner.getWorlds().getDefault().getLevel(dimension);
+            level.setOwner(&fixture.mOwner);
+            level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+            require(!level.isSpawnProtected(arrival), "0, 0 of another dimension was protected as the spawn");
+            fixture.mPlayer->moveToLevel(level);
+            require(BlockActionHandler::mayChangeBlock(fixture.mOwner, *fixture.mPlayer, arrival),
+                    "a player could not build at 0, 0 of another dimension");
+        }
+        Level &nether = fixture.mOwner.getWorlds().getDefault().getLevel(DimensionType::Nether);
+        require(PortalBlock::spawnPortal(nether, arrival, &fixture.mOwner)
+                        && nether.getBlockState(5, 65, 4).mName == "minecraft:portal",
+                "no portal could arrive near 0, 0 of the nether");
+    }
+
     void bedAcrossBoundary() {
         Fixture fixture("spawn-protection=0\n");
         Level &level = fixture.mLevel;
@@ -518,6 +540,7 @@ int main() {
         visitorsOnlyLook();
         protectedColumns();
         indirectChanges();
+        otherDimensionsHaveNoSpawn();
         bedAcrossBoundary();
         blastAtTheEdge();
         weavingDeaths();

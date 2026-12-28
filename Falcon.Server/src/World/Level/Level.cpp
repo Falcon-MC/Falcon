@@ -660,7 +660,8 @@ void Level::setOwner(ServerNetworkHandler *owner) {
 }
 
 bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
-    if (radius < 0)
+    // the world spawn is in the overworld: 0, 0 of the nether or the end is no spawn
+    if (radius < 0 || mDimension != DimensionType::Overworld)
         return false;
     const Vector3i spawn = mHasSpawnPosition ? mSpawnPosition
                            : mHasDefaultSpawnPosition ? mDefaultSpawnPosition : Vector3i(0, 0, 0);
