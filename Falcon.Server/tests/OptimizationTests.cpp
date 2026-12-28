@@ -1053,6 +1053,7 @@ int main() {
                 level.drainCompletedChunks();
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
+            require(level.isChunkResident(0, 0), "The worker did not load the circuit chunk");
             require(level.getBlockState(lever.x, lever.y, lever.z).mName == "minecraft:lever",
                     "The lever was not saved");
             RedstoneSystem::onLeverActivated(host, level, lever, level.getBlockState(lever.x, lever.y, lever.z));
@@ -1062,6 +1063,30 @@ int main() {
             }
             require(level.getBlockState(lamp.x, lamp.y, lamp.z).mName == "minecraft:lit_redstone_lamp",
                     "A lever loaded with its chunk did not light the lamp beside it");
+            level.closeStorage();
+        });
+        check("a load listener can drop a worker chunk before circuit registration", [&]() {
+            ServerNetworkHandler host("DropOnLoad", "", 1);
+            Level level("DropOnLoad", 4, 1);
+            level.setOwner(&host);
+            require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not open drop fixture");
+            LevelPersistenceProbe::saveEmpty(level, 0, 0);
+            bool dropped = false;
+            auto &signal = host.getEventBus().after().mChunkLoad;
+            const auto listener = signal.subscribe([&](ChunkAfterEvent &event) {
+                if (&event.mLevel == &level && event.mChunkX == 0 && event.mChunkZ == 0) {
+                    level.dropChunk(0, 0);
+                    dropped = true;
+                }
+            });
+            level.startWorkers(1);
+            level.requestChunkAsync(0, 0);
+            for (int wait = 0; wait < 5000 && !dropped; ++wait) {
+                level.drainCompletedChunks();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            signal.unsubscribe(listener);
+            require(dropped && !level.isChunkResident(0, 0), "The dropped chunk should stay unloaded");
             level.closeStorage();
         });
         check("failed pending write retains changes and newest states win", [&]() {
