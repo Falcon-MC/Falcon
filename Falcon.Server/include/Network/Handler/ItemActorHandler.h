@@ -20,6 +20,22 @@ public:
     static const int DROP_PICKUP_DELAY = 10;
     static const int DEATH_DROP_PICKUP_DELAY = 40;
 
+    // the items dropped while it lives are shown at its end, column by column
+    class DropBatch {
+    public:
+        explicit DropBatch(ServerNetworkHandler &owner);
+        ~DropBatch();
+
+        DropBatch(const DropBatch &) = delete;
+        DropBatch &operator=(const DropBatch &) = delete;
+
+    private:
+        friend class ItemActorHandler;
+        ServerNetworkHandler &mOwner;
+        DropBatch *mOuter;
+        std::unordered_set<uint64_t> mHeld;
+    };
+
     static Vector3f randomDropMotion();
 
     static Vector3f randomDropAroundMotion();

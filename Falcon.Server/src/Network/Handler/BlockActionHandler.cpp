@@ -50,6 +50,7 @@
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
+#include "Protocol/Packets/UpdateSubChunkBlocksPacket.h"
 #include "Protocol/Packets/BlockActorDataPacket.h"
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Protocol/Types/PlacedBlockAliases.h"
@@ -60,6 +61,7 @@
 #include "World/Level/Block/BlockNames.h"
 
 #include <algorithm>
+#include <map>
 #include <typeinfo>
 #include <unordered_map>
 #include <vector>
@@ -129,12 +131,57 @@ namespace {
     struct ColumnViewers {
         std::vector<std::reference_wrapper<const NetworkIdentifier>> mIds;
         std::vector<ServerPlayer *> mPlayers;
+        std::vector<UpdateBlockPacket> mHeldUpdates;
     };
 
     thread_local ServerNetworkHandler *viewerBatchOwner = nullptr;
+    thread_local bool viewerBatchHoldsUpdates = false;
     thread_local std::unordered_map<const Level *, std::unordered_map<int64_t, ColumnViewers>> viewerBatchColumns;
 
-    const ColumnViewers *findBlockViewers(ServerNetworkHandler &owner, Level &level, int64_t column) {
+    // the client takes many blocks in one packet, a sub-chunk each
+    std::map<int32_t, UpdateSubChunkBlocksPacket> bySubChunk(const std::vector<UpdateBlockPacket> &updates) {
+        std::map<int32_t, UpdateSubChunkBlocksPacket> packets;
+        for (const UpdateBlockPacket &update: updates) {
+            const Vector3i &position = update.mBlockPosition;
+            const auto [found, added] = packets.try_emplace(position.y >> 4);
+            UpdateSubChunkBlocksPacket &packet = found->second;
+            if (added)
+                packet.mPosition = Vector3i(position.x & ~15, position.y & ~15, position.z & ~15);
+
+            BlockChangeEntry entry;
+            entry.mPosition = position;
+            entry.mRuntimeId = update.mRuntimeId;
+            entry.mUpdateFlags = update.mFlags;
+            (update.mDataLayer == 0 ? packet.mStandardBlocks : packet.mExtraBlocks).push_back(entry);
+        }
+        return packets;
+    }
+
+    void sendHeldUpdates(ServerNetworkHandler &owner, ColumnViewers &viewers) {
+        if (viewers.mHeldUpdates.empty())
+            return;
+
+        const std::vector<UpdateBlockPacket> updates = std::exchange(viewers.mHeldUpdates, {});
+        NetworkHandler &network = owner.getNetworkHandler();
+        for (ServerPlayer *viewer: viewers.mPlayers) {
+            if (!viewer->getShownBlocks().isEmpty()) {
+                for (const UpdateBlockPacket &update: updates)
+                    forgetShownBlock(network, *viewer, update);
+            }
+            if (std::any_of(updates.begin(), updates.end(), [&](const UpdateBlockPacket &update) {
+                    const Vector3i &position = update.mBlockPosition;
+                    return BlockActionHandler::isNearPlayer(*viewer, Vector3f((float) position.x + 0.5f,
+                                                                              (float) position.y + 0.5f,
+                                                                              (float) position.z + 0.5f));
+                }))
+                viewer->awaitMovementChange();
+        }
+
+        for (const auto &[y, packet]: bySubChunk(updates))
+            network.sendToMany(viewers.mIds, packet, owner.getCodecContext());
+    }
+
+    ColumnViewers *findBlockViewers(ServerNetworkHandler &owner, Level &level, int64_t column) {
         if (viewerBatchOwner != &owner)
             return nullptr;
 
@@ -599,18 +646,24 @@ namespace {
     }
 }
 
-BlockActionHandler::ViewerBatch::ViewerBatch(ServerNetworkHandler &owner) {
+BlockActionHandler::ViewerBatch::ViewerBatch(ServerNetworkHandler &owner, bool holdsUpdates) {
     invalidateViewerBatch();
     viewerBatchOwner = &owner;
+    viewerBatchHoldsUpdates = holdsUpdates;
 }
 
 BlockActionHandler::ViewerBatch::~ViewerBatch() {
     invalidateViewerBatch();
     viewerBatchOwner = nullptr;
+    viewerBatchHoldsUpdates = false;
 }
 
 void BlockActionHandler::invalidateViewerBatch() {
-    viewerBatchColumns.clear();
+    auto held = std::exchange(viewerBatchColumns, {});
+    for (auto &[level, columns]: held) {
+        for (auto &[column, viewers]: columns)
+            sendHeldUpdates(*viewerBatchOwner, viewers);
+    }
 }
 
 void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
@@ -637,7 +690,13 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
                                               : nullptr;
     const bool individualHooks = network.hasSendHook();
     if (except == nullptr && !individualHooks && !network.hasOutboundFilter()) {
-        if (const ColumnViewers *viewers = findBlockViewers(owner, level, key)) {
+        if (ColumnViewers *viewers = findBlockViewers(owner, level, key)) {
+            if (update != nullptr && viewerBatchHoldsUpdates) {
+                viewers->mHeldUpdates.push_back(*update);
+                return;
+            }
+            // an effect or a block actor follows the blocks sent before it
+            sendHeldUpdates(owner, *viewers);
             if (update != nullptr) {
                 for (ServerPlayer *viewer: viewers->mPlayers) {
                     forgetShownBlock(network, *viewer, *update);

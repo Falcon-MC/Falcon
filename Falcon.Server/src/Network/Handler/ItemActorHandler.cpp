@@ -276,6 +276,40 @@ namespace {
             network.sendToMany(viewers, itemSpawnPacket(actor), owner.getCodecContext());
     }
 
+    // new items of one column: a player sees all of them or none
+    void showDropsOfColumn(ServerNetworkHandler &owner, int64_t column, const std::vector<const ItemActor *> &items) {
+        const IndexedItem place{items.front(), column, true};
+        std::vector<std::reference_wrapper<const NetworkIdentifier>> viewers;
+        for (auto &entry: owner.getPlayers()) {
+            ServerPlayer &player = entry.second;
+            if (!canSeeIndexedItem(player, place))
+                continue;
+            std::unordered_set<uint64_t> &visible = player.getVisibleActors();
+            visible.reserve(visible.size() + items.size());
+            for (const ItemActor *item: items)
+                visible.insert(item->getRuntimeId());
+            viewers.emplace_back(entry.first);
+        }
+        if (viewers.empty())
+            return;
+
+        std::vector<AddItemActorPacket> spawns;
+        spawns.reserve(items.size());
+        for (const ItemActor *item: items)
+            spawns.push_back(itemSpawnPacket(*item));
+        std::vector<NetworkHandler::BroadcastPacket> packets;
+        packets.reserve(spawns.size());
+        for (const AddItemActorPacket &spawn: spawns)
+            packets.push_back({spawn});
+        NetworkHandler &network = owner.getNetworkHandler();
+        if (network.sendCorkedToMany(viewers, packets, owner.getCodecContext()))
+            return;
+        for (const AddItemActorPacket &spawn: spawns)
+            network.sendToMany(viewers, spawn, owner.getCodecContext());
+    }
+
+    thread_local ItemActorHandler::DropBatch *dropBatch = nullptr;
+
     void sendToItemViewers(ServerNetworkHandler &owner, const ItemActor &actor, const Packet &packet) {
         NetworkHandler &network = owner.getNetworkHandler();
         if (network.hasSendHook() || network.hasOutboundFilter()) {
@@ -832,8 +866,39 @@ ItemActor *ItemActorHandler::dropItem(ServerNetworkHandler &owner, Level &level,
     ItemActor *result = actor.get();
     owner.getItemEntities().push_back(std::move(actor));
 
-    broadcastItemActorSpawn(owner, *result);
+    const NetworkHandler &network = owner.getNetworkHandler();
+    if (dropBatch != nullptr && &dropBatch->mOwner == &owner && !network.hasSendHook() && !network.hasOutboundFilter())
+        dropBatch->mHeld.insert(result->getRuntimeId());
+    else
+        broadcastItemActorSpawn(owner, *result);
     return result;
+}
+
+ItemActorHandler::DropBatch::DropBatch(ServerNetworkHandler &owner) : mOwner(owner), mOuter(dropBatch) {
+    dropBatch = this;
+}
+
+ItemActorHandler::DropBatch::~DropBatch() {
+    dropBatch = mOuter;
+    if (mHeld.empty())
+        return;
+
+    // by id: a listener can erase an item dropped since; the ones the next explosions destroyed are never shown
+    std::unordered_map<const Level *, std::unordered_map<int64_t, std::vector<const ItemActor *>>> places;
+    for (const std::unique_ptr<ItemActor> &item: mOwner.getItemEntities()) {
+        if (item->isRemoved() || !mHeld.contains(item->getRuntimeId()))
+            continue;
+        const Vector3f &position = item->getPosition();
+        const int32_t x = (int32_t) std::floor(position.x) >> 4;
+        const int32_t z = (int32_t) std::floor(position.z) >> 4;
+        const Level &level = mOwner.getLevelFor(*item);
+        if (level.isChunkPopulated(x, z))
+            places[&level][ChunkStreamHandler::packChunk(x, z)].push_back(item.get());
+    }
+    for (const auto &[level, columns]: places) {
+        for (const auto &[column, items]: columns)
+            showDropsOfColumn(mOwner, column, items);
+    }
 }
 
 void ItemActorHandler::collect(ServerNetworkHandler &owner, ItemActor &item, const Actor &collector) {

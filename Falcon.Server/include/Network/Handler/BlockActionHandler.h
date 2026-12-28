@@ -24,7 +24,8 @@ class BlockActionHandler {
 public:
     class ViewerBatch {
     public:
-        explicit ViewerBatch(ServerNetworkHandler &owner);
+        // holdsUpdates: the block updates of a column go out together, at the end or before what follows them there
+        explicit ViewerBatch(ServerNetworkHandler &owner, bool holdsUpdates = false);
         ~ViewerBatch();
 
         ViewerBatch(const ViewerBatch &) = delete;

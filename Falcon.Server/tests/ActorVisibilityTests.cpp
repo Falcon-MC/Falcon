@@ -14,7 +14,9 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Misc/PrimedTntActor.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Level/Block/BlockState.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -256,6 +258,60 @@ namespace {
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
+    // filtered takes the way that asks each player, the other one the viewers kept for the whole explosion pass
+    void explosionViewers(bool filtered) {
+        ServerNetworkHandler owner("Explosion viewers", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
+        for (int32_t x = -1; x <= 1; ++x) {
+            for (int32_t z = -1; z <= 1; ++z)
+                level.insertChunk(LevelChunk(x, z)).setPopulated(true);
+        }
+        for (int32_t x = 0; x < 16; ++x) {
+            for (int32_t z = 0; z < 16; ++z)
+                level.setBlockState(x, 63, z, BlockState("minecraft:dirt"));
+        }
+        owner.executeConsoleCommand("gamerule tntexplosiondropdecay false");
+
+        std::vector<ServerPlayer *> players;
+        for (uint64_t i = 0; i < 3; ++i) {
+            const NetworkIdentifier id("blast", 100 + i);
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100 + i).first->second;
+            player.getAttributes() = ActorAttributes::createPlayerDefaults();
+            player.moveToLevel(level);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            player.setPosition(Vector3f(-14.0f, 64.0f, -14.0f));
+            players.push_back(&player);
+        }
+        // the last one never received the chunk that explodes
+        players[0]->rememberSentChunk(0);
+        players[1]->rememberSentChunk(0);
+        if (filtered)
+            owner.getNetworkHandler().setOutboundFilter([](const NetworkIdentifier &, std::string &) { return true; });
+
+        // the second blast reaches a part of the drops of the first one
+        owner.spawnPrimedTnt(level, Vector3f(4.5f, 64.0f, 8.5f), Vector3f(), 1);
+        owner.spawnPrimedTnt(level, Vector3f(11.5f, 64.0f, 8.5f), Vector3f(), 1);
+        owner.tickActors();
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+
+        size_t drops = 0;
+        std::vector<size_t> seen(players.size());
+        for (const std::unique_ptr<ItemActor> &item: owner.getItemEntities()) {
+            // destroyed by the next explosion
+            const bool gone = item->isRemoved();
+            drops += gone ? 0 : 1;
+            for (size_t i = 0; i < players.size(); ++i) {
+                const bool visible = players[i]->getVisibleActors().contains(item->getRuntimeId());
+                require(filtered || !gone || !visible, "a drop destroyed in the same tick was shown");
+                seen[i] += visible && !gone ? 1 : 0;
+            }
+        }
+        require(drops != 0, "the explosions dropped nothing");
+        require(seen[0] == drops && seen[1] == drops, "a viewer of the chunk missed a drop of the explosions");
+        require(seen[2] == 0, "a player without the chunk received a drop of the explosions");
+    }
+
     void visibilityTransitions(bool filtered) {
         ServerNetworkHandler owner("Visibility transitions", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
@@ -495,6 +551,8 @@ int main() {
     check("movement batching preserves remote recipients and per-viewer hooks", movementRecipients);
     check("visibility follows chunk, login, dimension and hide transitions", [] { visibilityTransitions(false); });
     check("visibility with outbound callbacks follows the same transitions", [] { visibilityTransitions(true); });
+    check("explosions reach the viewers of their chunk only", [] { explosionViewers(false); });
+    check("explosions with outbound callbacks reach the same viewers", [] { explosionViewers(true); });
     check("a departure preserves cached visibility and pending refreshes", visibilityOnDeparture);
     check("item visibility follows item movement and changes to a stationary viewer's chunks", itemVisibilityTransitions);
     check("a player keeps its own packets after a same-tick teleport", selfDeliveryAfterTeleport);
