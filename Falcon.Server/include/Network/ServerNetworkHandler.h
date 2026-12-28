@@ -745,6 +745,11 @@ public:
 
     bool saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
+    // what the containers of a resident column nobody is near hold is only on disk: reads the columns of the box
+    // back, the next tick stores them again. Without `always`, only the columns with a block of the box that holds
+    // something. Returns whether the box has such a block
+    bool loadColumnContents(Level &level, const Vector3i &low, const Vector3i &high, bool always = false);
+
     bool saveAllActors(SaveTransaction *transaction = nullptr);
 
     SaveJournal &getSaveJournal();

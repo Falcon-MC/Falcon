@@ -3,10 +3,14 @@
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Misc/ItemActor.h"
+#include "World/Inventory/Container.h"
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/Structure/McStructure.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
@@ -63,6 +67,69 @@ namespace {
 
     std::string nameAt(Level &level, int32_t x, int32_t y, int32_t z) {
         return level.getBlockState(x, y, z).mName;
+    }
+
+    // resident columns nobody is near keep what their containers hold on disk only
+    void farContents() {
+        ServerNetworkHandler owner("Far contents", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        require(level.openStorage((ServerPaths::getRoot() / "far").string()), "could not open the storage");
+        for (int32_t x = 0; x <= 2; ++x)
+            level.insertChunk(LevelChunk(x, 0)).setPopulated(true);
+        const ItemStack diamonds = owner.createItemStack("minecraft:diamond", 5);
+        const auto fill = [&](const Vector3i &position) {
+            level.setBlockState(position.x, position.y, position.z, BlockState("minecraft:chest"));
+            level.getBlockActors().getOrCreate<ChestBlockActor>(position).getContainer()->setContainerItem(0, diamonds);
+        };
+        const auto held = [&](const Vector3i &position) {
+            ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
+            return chest == nullptr ? -1 : chest->getContainer()->getContainerItem(0).mCount;
+        };
+        const auto dropped = [&]() {
+            int32_t count = 0;
+            for (const auto &item: owner.getItemEntities()) {
+                const ItemStack &stack = item->getItem();
+                if (!item->isRemoved() && stack.mDefinition->getIdentifier() == "minecraft:diamond")
+                    count += stack.mCount;
+            }
+            return count;
+        };
+        const Vector3i moved(1, 64, 1), broken(3, 64, 1), filled(5, 64, 1), arrival(20, 64, 1);
+        for (const Vector3i &position: {moved, broken, filled})
+            fill(position);
+        require(owner.saveActorsForChunk(level, 0, 0, true) && held(moved) == -1, "the column was not stored");
+
+        RecordingOrigin console(&owner);
+        CommandMap &commands = owner.getCommands();
+        const McStructure structure = McStructure::capture(owner, level, moved, moved, true, false);
+        const Tag *captured = structure.getBlockEntity(Vector3i(0, 0, 0));
+        require(captured != nullptr && captured->contains("Items"), "a structure saved an empty chest");
+        owner.syncActorPersistence(level, {});
+        require(held(moved) == -1, "the column read for the structure stayed in memory");
+
+        require(commands.dispatch(console, "clone 1 64 1 1 64 1 20 64 1 replace move"),
+                "the chest was not moved: " + console.mLast);
+        require(held(arrival) == 5 && held(moved) == -1,
+                "a chest moved far from everybody holds " + std::to_string(held(arrival)));
+        owner.syncActorPersistence(level, {});
+        require(held(arrival) == -1, "the column of the moved chest stayed in memory");
+        for (int32_t x = 0; x <= 1; ++x)
+            owner.loadBlockActorsForChunk(level, x, 0);
+        require(held(arrival) == 5 && held(moved) == -1 && held(broken) == 5,
+                "the moved chest was not stored in its new place only");
+        for (int32_t x = 0; x <= 1; ++x)
+            level.getBlockActors().unloadChunk(x, 0);
+
+        require(commands.dispatch(console, "setblock 3 64 1 air destroy") && dropped() == 5,
+                "a chest broken far from everybody dropped " + std::to_string(dropped()));
+        owner.syncActorPersistence(level, {});
+        require(commands.dispatch(console, "fill 5 64 1 5 64 1 air destroy") && dropped() == 10,
+                "a chest filled over far from everybody left " + std::to_string(dropped()));
+        owner.syncActorPersistence(level, {});
+
+        // a block that holds nothing reads no column
+        require(commands.dispatch(console, "setblock 40 64 1 stone") && !level.getBlockActors().isChunkLoaded(2, 0),
+                "placing a stone read the contents of its column");
     }
 
     void run() {
@@ -150,6 +217,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         run();
+        farContents();
         std::cout << "clone checks passed\n";
     } catch (const std::exception &error) {
         std::clog << "Clone regression failed: " << error.what() << '\n';

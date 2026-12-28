@@ -157,6 +157,8 @@ bool FillCommand::execute(CommandOrigin &sender, const std::vector<std::string> 
         return false;
     }
 
+    mHandler.loadColumnContents(*level, minimum, maximum);
+
     const BlockState air("minecraft:air");
     const std::string placementMode = mode == "destroy" ? "destroy" : (mode == "keep" ? "keep" : "replace");
 
