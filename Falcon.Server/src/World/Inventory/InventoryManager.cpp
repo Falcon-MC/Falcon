@@ -1652,16 +1652,14 @@ VirtualContainerOpenResult InventoryManager::openVirtualContainer(
     mVirtualContainer = std::move(container);
     mVirtualClosed = std::move(onClosed);
 
-    // the screen and its contents come in one packet, no ContainerOpenPacket
+    // no ContainerOpenPacket; the client refuses items in this one (InvalidContents): they follow
     VirtualContainerOpenPacket open;
     open.mContainerId = (uint8_t) mVirtualWindowId;
     open.mSessionId = mVirtualSessionId;
     open.mTitle = mVirtualContainer->getTitle();
-    open.mSlots.reserve((size_t) mVirtualContainer->getContainerSize());
-    for (int slot = 0; slot < mVirtualContainer->getContainerSize(); ++slot)
-        open.mSlots.push_back(mVirtualContainer->getContainerItem(slot));
+    open.mSlots.assign((size_t) mVirtualContainer->getContainerSize(), ItemStack::air());
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
-    markOpenContainerSynced();
+    refreshVirtualContainer();
     return VirtualContainerOpenResult::Opened;
 }
 
