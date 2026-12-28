@@ -1,5 +1,6 @@
 #include "CircuitTicks.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Misc/ArmorStandActor.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -28,11 +29,13 @@
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemNetworkIdTable.h"
+#include "World/Item/ItemProperties.h"
 #include "World/Item/PotionEffects.h"
 #include "World/Item/ThrowableItem.h"
 #include "World/Item/VanillaItems.h"
 #include "World/Level/Storage/BlockStateUpgrades.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/WorldManager.h"
@@ -98,6 +101,37 @@ namespace {
         require(ArmorStandItem::placedYaw(-90.0f) == 90.0f, "a negative yaw wraps around");
         require(ArmorStandItem::placedYaw(22.0f) == -180.0f, "below half a step keeps the same eighth");
         require(ArmorStandItem::placedYaw(23.0f) == -135.0f, "past half a step snaps to the next eighth");
+    }
+
+    // an item without data and a locked one, both through the click a client sends
+    void armorStandTakesPlainItems() {
+        ServerNetworkHandler owner("Armor stand", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0));
+        const NetworkIdentifier id("armor-stand", 9101);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9101).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(8.5f, 100.0f, 8.5f));
+        player.getInventoryManager().attach(&player, &owner);
+
+        const Vector3f feet(9.5f, 100.0f, 8.5f);
+        const Vector3f head(9.5f, 101.8f, 8.5f);
+        auto *stand = dynamic_cast<ArmorStandActor *>(owner.spawnActor(level, ArmorStandActor::IDENTIFIER, feet));
+        require(stand != nullptr, "no armor stand");
+
+        ItemStack locked = owner.createItemStack("minecraft:iron_helmet", 1);
+        ItemProperties::setLockMode(locked.mTag, ItemLockMode::LockInInventory);
+        player.getInventory().setItemInHand(locked);
+        require(!stand->onInteractAt(owner, player, head) && !player.getInventory().getItemInHand().isAir(),
+                "an armor stand took a locked helmet");
+
+        // another stand: one answers a single click a tick
+        stand = dynamic_cast<ArmorStandActor *>(owner.spawnActor(level, ArmorStandActor::IDENTIFIER, feet));
+        player.getInventory().setItemInHand(owner.createItemStack("minecraft:iron_helmet", 1));
+        require(stand->onInteractAt(owner, player, head) && player.getInventory().getItemInHand().isAir(),
+                "an armor stand refused a helmet without data");
     }
 
     void sleepThreshold() {
@@ -613,6 +647,7 @@ int main() {
         gameplay();
         freezing();
         armorStandExchange();
+        armorStandTakesPlainItems();
         sleepThreshold();
         mendingRepairsDamagedItems();
         blockSystemStateIsPerWorld();
