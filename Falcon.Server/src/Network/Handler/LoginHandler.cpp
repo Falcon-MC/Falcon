@@ -1078,6 +1078,10 @@ void LoginHandler::sendActorIdentifiers(ServerNetworkHandler &owner, ServerPlaye
 
                               for (const CustomActorDefinition &actor:
                                    CustomContentRegistry::getInstance().getActors()) {
+                                  // a pack that changes a vanilla actor does not add another one
+                                  if (std::any_of(vanillaIds, vanillaIds + VanillaActorTable::getCount(),
+                                                  [&actor](const char *id) { return actor.mIdentifier == id; }))
+                                      continue;
                                   Tag entry = Tag::ofCompound();
                                   entry.putString("bid", "");
                                   entry.putByte("hasspawnegg", actor.mIsSpawnable ? 1 : 0);

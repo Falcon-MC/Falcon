@@ -1,3 +1,4 @@
+#include "Network/Handler/LoginHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -20,6 +21,7 @@
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Structure/McStructure.h"
 #include "World/Level/Biome/BiomeRegistry.h"
+#include "Protocol/Packets/AvailableActorIdentifiersPacket.h"
 #include "Protocol/Packets/CreativeContentPacket.h"
 
 #include <algorithm>
@@ -544,6 +546,41 @@ namespace {
         writeEntity("listed", "true");
         writeEntity("unlisted", "true");
         writeEntity("eggless", "false");
+        std::ofstream(pack / "entities" / "llama_spit.json") << R"({
+            "format_version":"1.21.20",
+            "minecraft:entity":{
+                "description":{"identifier":"minecraft:llama_spit","is_summonable":true},
+                "components":{}
+            }
+        })";
+    }
+
+    void checkActorIdentifiers(ServerNetworkHandler &handler) {
+        const NetworkIdentifier id("identifiers", 7001);
+        ServerPlayer player(id, 7001);
+        AvailableActorIdentifiersPacket identifiers;
+        handler.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            if (Packet::peekId(header, sender, client) == MinecraftPacketIds::AvailableActorIdentifiers) {
+                ReadOnlyBinaryStream stream(data);
+                identifiers.readHeader(stream);
+                identifiers.read(stream, handler.getCodecContext());
+            }
+            return false;
+        });
+        LoginHandler::sendActorIdentifiers(handler, player);
+        handler.getNetworkHandler().setOutboundFilter(nullptr);
+
+        const Tag *list = identifiers.mIdentifiers.get("idlist");
+        require(list != nullptr, "the entity list was not sent");
+        const auto countOf = [&](const std::string &identifier) {
+            return std::count_if(list->getList().begin(), list->getList().end(), [&](const Tag &entry) {
+                return entry.getString("id", std::string()) == identifier;
+            });
+        };
+        require(countOf("example:listed") == 1, "a pack entity was missing or duplicated in the entity list");
+        require(countOf("minecraft:llama_spit") == 1, "a vanilla entity changed by a pack was listed twice");
     }
 
     void writeNaturalSpawnPack(const std::filesystem::path &pack) {
@@ -698,6 +735,7 @@ namespace {
         require(CustomContentRegistry::getInstance().hasIdentifier(egg), "a pack egg left its identifier available");
         require(dynamic_cast<const SpawnEggItem *>(VanillaItems::fromIdentifier(egg)) != nullptr,
                 "the pack egg did not get spawn egg behaviour");
+        checkActorIdentifiers(handler);
         const CustomItemDefinition *newDart = CustomContentRegistry::getInstance().findItem("example:new_dart");
         const CustomItemDefinition *oldDart = CustomContentRegistry::getInstance().findItem("example:old_dart");
         require(newDart != nullptr && newDart->mMinimumCriticalPower == -1.0f,
