@@ -44,14 +44,13 @@ ItemActor *PickupItemsGoal::_findItem(ServerNetworkHandler &owner, const MobActo
     ItemActor *nearest = nullptr;
     float nearestDistance = 0.0f;
     for (const std::unique_ptr<ItemActor> &item: owner.getItemEntities()) {
-        if (!_isAvailable(owner, mob, *item))
+        // whether the mob wants it costs far more than the distance: asked last, of a closer item only
+        const float distance = distanceSquared(item->getPosition(), mob.getPosition());
+        if ((nearest != nullptr && distance >= nearestDistance) || !_isAvailable(owner, mob, *item))
             continue;
 
-        const float distance = distanceSquared(item->getPosition(), mob.getPosition());
-        if (nearest == nullptr || distance < nearestDistance) {
-            nearest = item.get();
-            nearestDistance = distance;
-        }
+        nearest = item.get();
+        nearestDistance = distance;
     }
     return nearest;
 }

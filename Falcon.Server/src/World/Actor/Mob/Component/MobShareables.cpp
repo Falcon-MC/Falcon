@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace {
     const char *const SHAREABLES_COMPONENT = "minecraft:shareables";
@@ -34,17 +36,20 @@ namespace {
         return value == nullptr ? fallback : value->integer(fallback);
     }
 
+    // kept: a mob goes through its whole list for every item around it
+    const std::string &resolvedName(const std::string &name) {
+        thread_local std::unordered_map<std::string, std::string> resolved;
+        const auto [entry, added] = resolved.try_emplace(name);
+        if (added)
+            entry->second = LegacyItemMapper::getInstance().resolveWithData(name);
+        return entry->second;
+    }
+
     // an entry names an item or an item tag
-    bool matchesName(const json::Value *name, const ItemStack &item) {
-        if (name == nullptr || !name->isString() || item.isAir())
-            return false;
-
-        const std::string identifier(item.mDefinition->getIdentifier());
-        if (LegacyItemMapper::getInstance().resolveWithData(name->mString) == identifier)
-            return true;
-
-        const std::vector<std::string> &tags = CraftingRecipeTable::getItemTags(identifier);
-        return std::find(tags.begin(), tags.end(), name->mString) != tags.end();
+    bool matchesName(const json::Value *name, const std::string &identifier, const std::vector<std::string> &tags) {
+        return name != nullptr && name->isString()
+               && (resolvedName(name->mString) == identifier
+                   || std::find(tags.begin(), tags.end(), name->mString) != tags.end());
     }
 
     const json::Value *entryItemName(const json::Value &entry) {
@@ -59,8 +64,10 @@ const json::Value *MobShareables::findEntry(const MobActor &mob, const ItemStack
 
     const json::Value *items = shareables->get("items");
     if (items != nullptr && items->isArray()) {
+        const std::string identifier(item.mDefinition->getIdentifier());
+        const std::vector<std::string> &tags = CraftingRecipeTable::getItemTags(identifier);
         for (const std::unique_ptr<json::Value> &entry: items->mArray) {
-            if (matchesName(entryItemName(*entry), item))
+            if (matchesName(entryItemName(*entry), identifier, tags))
                 return entry.get();
         }
     }
@@ -278,11 +285,13 @@ int32_t MobShareables::_priorityOf(const MobActor &mob, const ItemStack &item) {
 bool MobShareables::_isExcluded(const MobActor &mob, const ItemStack &item) {
     const json::Value *equipItem = mob.getComponent(EQUIP_ITEM_COMPONENT);
     const json::Value *excluded = equipItem == nullptr ? nullptr : equipItem->get("excluded_items");
-    if (excluded == nullptr || !excluded->isArray())
+    if (excluded == nullptr || !excluded->isArray() || item.isAir())
         return false;
 
+    const std::string identifier(item.mDefinition->getIdentifier());
+    const std::vector<std::string> &tags = CraftingRecipeTable::getItemTags(identifier);
     for (const std::unique_ptr<json::Value> &entry: excluded->mArray) {
-        if (matchesName(entryItemName(*entry), item))
+        if (matchesName(entryItemName(*entry), identifier, tags))
             return true;
     }
     return false;
