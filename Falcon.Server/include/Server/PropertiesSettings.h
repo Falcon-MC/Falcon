@@ -208,6 +208,10 @@ public:
         return getString("level-name");
     }
 
+    bool isLevelCompressionZstd() const {
+        return getString("level-compression") == "zstd";
+    }
+
     std::string getLevelSeed() const {
         return getString("level-seed");
     }

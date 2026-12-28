@@ -33,6 +33,7 @@
 
 namespace {
     std::atomic<uint64_t> gWriteCount{0};
+    std::atomic<bool> gZstdCompression{false};
 
     // every write counted: AutoCompaction waits for a quiet disk
     leveldb::Status dbWrite(leveldb::DB &db, const leveldb::WriteOptions &options, leveldb::WriteBatch *batch) {
@@ -99,14 +100,76 @@ namespace {
         return std::filesystem::path(worldsDirectory) / levelName;
     }
 
+    // in the folder of a world: its database may hold zstd blocks, unreadable by the game
+    const char *ZSTD_MARKER_FILE = "falcon-zstd";
+
+    // in place: every value is written again in the database's own compression, then the old tables are merged away.
+    // Stopped halfway, both compressions are mixed and still readable: the next opening starts over
+    leveldb::Status rewriteDatabase(leveldb::DB &db) {
+        const size_t batchSize = 1024 * 1024;
+        leveldb::ReadOptions options;
+        options.verify_checksums = true;
+        options.fill_cache = false;
+        std::unique_ptr<leveldb::Iterator> iterator(db.NewIterator(options));
+        leveldb::WriteBatch batch;
+        for (iterator->SeekToFirst(); iterator->Valid(); iterator->Next()) {
+            batch.Put(iterator->key(), iterator->value());
+            if (batch.ApproximateSize() < batchSize)
+                continue;
+            const leveldb::Status status = db.Write(leveldb::WriteOptions(), &batch);
+            if (!status.ok())
+                return status;
+            batch.Clear();
+        }
+        if (!iterator->status().ok())
+            return iterator->status();
+        // it keeps the old tables on the disk
+        iterator.reset();
+
+        leveldb::WriteOptions synced;
+        synced.sync = true;
+        const leveldb::Status status = db.Write(synced, &batch);
+        if (!status.ok())
+            return status;
+
+        // twice: a background compaction can move an old table below the last level the first one saw
+        db.CompactRange(nullptr, nullptr);
+        db.CompactRange(nullptr, nullptr);
+        // a compaction reports its failure to the next write
+        leveldb::WriteBatch empty;
+        return db.Write(synced, &empty);
+    }
+
+    void convertToZlib(leveldb::DB &db, const std::filesystem::path &root) {
+        const std::string name = root.filename().string();
+        LOG_INFO(LogAreaID::Server, "Converting level '%s' from zstd to zlib, a large one takes minutes...",
+                 name.c_str());
+        const leveldb::Status status = rewriteDatabase(db);
+        std::error_code error;
+        if (status.ok() && std::filesystem::remove(root / ZSTD_MARKER_FILE, error)) {
+            LOG_INFO(LogAreaID::Server, "Level '%s' converted, Minecraft can open it again", name.c_str());
+            return;
+        }
+        LOG_ERROR(LogAreaID::Server, "Level '%s' is not converted, do not open it in Minecraft: %s", name.c_str(),
+                  status.ok() ? error.message().c_str() : status.ToString().c_str());
+    }
+
     OpenedDatabase openDatabase(const std::filesystem::path &root) {
         std::error_code error;
         std::filesystem::create_directories(root / "db", error);
 
+        const std::filesystem::path marker = root / ZSTD_MARKER_FILE;
+        bool zstd = gZstdCompression.load();
+        // before the database opens: recovering its log already writes tables
+        if (zstd && !std::filesystem::exists(marker, error) && !std::ofstream(marker).is_open()) {
+            LOG_ERROR(LogAreaID::Server, "Could not write %s, the level is saved in zlib", marker.string().c_str());
+            zstd = false;
+        }
+
         leveldb::Options options;
         options.create_if_missing = true;
-        // raw zlib: the game's block compression, worlds stay interchangeable
-        options.compression = leveldb::kZlibRawCompression;
+        // raw zlib: the game's block compression, worlds stay interchangeable; it cannot read zstd
+        options.compression = zstd ? leveldb::kZstdCompression : leveldb::kZlibRawCompression;
         // a read decompresses its whole block: the game's 160 KB hold several chunks. Any size stays readable by it
         options.block_size = 16 * 1024;
         // chunk keys span the whole key space: every flushed table overlaps all of level 1 and rewrites it;
@@ -122,6 +185,8 @@ namespace {
         leveldb::DB *db = nullptr;
         opened.mStatus = leveldb::DB::Open(options, (root / "db").string(), &db);
         opened.mDb.reset(db);
+        if (opened.mStatus.ok() && !zstd && std::filesystem::exists(marker, error))
+            convertToZlib(*db, root);
         return opened;
     }
 
@@ -390,6 +455,10 @@ bool LevelStorage::isWriteStalled() const {
     std::string files;
     return mDb->GetProperty("leveldb.num-files-at-level0", &files)
            && std::atoi(files.c_str()) >= WRITE_SLOWDOWN_LEVEL0_FILES;
+}
+
+void LevelStorage::setZstdCompression(bool enabled) {
+    gZstdCompression.store(enabled);
 }
 
 uint64_t LevelStorage::getWriteCount() {

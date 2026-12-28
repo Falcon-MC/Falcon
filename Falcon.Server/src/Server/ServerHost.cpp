@@ -346,6 +346,7 @@ bool ServerHost::start(const ServerHostOptions &options) {
     const std::exception_ptr propertiesError = loadProperties(properties, propertiesPath, options);
     PreopenedLevelGuard preopenedLevel;
     if (propertiesError == nullptr) {
+        LevelStorage::setZstdCompression(properties.isLevelCompressionZstd());
         SaveJournal::recover();
         LevelStorage::preopen(WorldManager::getWorldsDirectory(), properties.getLevelName());
     }

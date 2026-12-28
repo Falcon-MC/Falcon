@@ -60,6 +60,9 @@ public:
 
     bool open(const std::string &worldsDirectory, const std::string &levelName, int dimensionId = 0);
 
+    // for the databases opened from then on; off, one saved in zstd is converted while it opens
+    static void setZstdCompression(bool enabled);
+
     // opens a level's database on another thread; the next open() of that level adopts it
     static void preopen(const std::string &worldsDirectory, const std::string &levelName);
 

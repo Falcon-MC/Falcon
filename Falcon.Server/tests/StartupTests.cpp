@@ -10,6 +10,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/Level.h"
+#include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
@@ -20,7 +21,9 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -100,6 +103,81 @@ namespace {
         require(reopened.open(directory.string(), "Preopened"), "Discarded database kept its lock");
         Tag loaded;
         require(reopened.loadSavedData("check", loaded) && loaded == saved, "Preopened database lost its data");
+    }
+
+    // the table files of a closed database hold a zstd frame
+    bool hasZstdBlocks(const std::filesystem::path &database) {
+        for (const auto &entry: std::filesystem::directory_iterator(database)) {
+            if (entry.path().extension() != ".ldb")
+                continue;
+            std::ifstream file(entry.path(), std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            if (bytes.find("\x28\xb5\x2f\xfd") != std::string::npos)
+                return true;
+        }
+        return false;
+    }
+
+    void checkStorageCompression(const std::filesystem::path &directory) {
+        require(!PropertiesSettings().isLevelCompressionZstd(), "Worlds are not saved in the game's compression");
+        const auto path = directory / "compression.properties";
+        std::ofstream(path) << "level-compression=zstd\n";
+        require(PropertiesSettings(path.string()).isLevelCompressionZstd(), "level-compression=zstd was ignored");
+        std::ofstream(path) << "level-compression=lz4\n";
+        const PropertiesSettings invalid(path.string());
+        require(!invalid.isLevelCompressionZstd() && invalid.getInvalidProperties().size() == 1,
+                "An unknown level compression was accepted");
+
+        Tag saved = Tag::ofCompound();
+        saved.putString("text", std::string(20000, 'a'));
+        const auto save = [&](const char *level, const char *key, bool zstd) {
+            LevelStorage::setZstdCompression(zstd);
+            LevelStorage storage;
+            require(storage.open(directory.string(), level) && storage.saveSavedData(key, saved),
+                    "Could not save with the chosen compression");
+            storage.compactionTask()();
+        };
+        const auto check = [&](const char *level, const char *key) {
+            LevelStorage storage;
+            Tag loaded;
+            require(storage.open(directory.string(), level) && storage.loadSavedData(key, loaded) && loaded == saved,
+                    "Changing the compression lost data");
+        };
+        const auto isMarked = [&](const char *level) {
+            return std::filesystem::exists(directory / level / "falcon-zstd");
+        };
+
+        save("Zlib", "first", false);
+        require(!hasZstdBlocks(directory / "Zlib" / "db") && !isMarked("Zlib"), "A zlib world holds zstd blocks");
+        save("Zstd", "first", true);
+        require(hasZstdBlocks(directory / "Zstd" / "db") && isMarked("Zstd"),
+                "A zstd world is not compressed with zstd, or not marked");
+
+        // a world begun in zlib and continued in zstd
+        save("Zlib", "second", true);
+        check("Zlib", "first");
+        require(hasZstdBlocks(directory / "Zlib" / "db") && isMarked("Zlib"), "zstd was not taken by a zlib world");
+        {
+            LevelStorage storage;
+            require(storage.open(directory.string(), "Zlib") && storage.saveSavedData("erased", saved),
+                    "Could not save with the chosen compression");
+            storage.compactionTask()();
+            require(storage.eraseSavedData("erased"), "Could not erase saved data");
+        }
+
+        // opening is enough to convert; a marker left by an interrupted conversion only starts it over
+        LevelStorage::setZstdCompression(false);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const char *level: {"Zlib", "Zstd"}) {
+                check(level, "first");
+                require(!hasZstdBlocks(directory / level / "db") && !isMarked(level), "A world kept zstd blocks");
+                std::ofstream(directory / level / "falcon-zstd").flush();
+            }
+        }
+        check("Zlib", "second");
+        LevelStorage reopened;
+        require(reopened.open(directory.string(), "Zlib") && !reopened.hasSavedData("erased"),
+                "Converting brought back erased data");
     }
 
     Tag unknownBlockActor(const char *id, const Vector3i &position) {
@@ -408,6 +486,7 @@ int main() {
         checkDimensions(directory, 67890);
         checkTickingAreas(directory);
         checkPreopenedStorage(directory);
+        checkStorageCompression(directory);
         checkUnknownBlockActors(directory);
         checkEntitySaveBatch(directory);
         checkInterruptedSave(directory);

@@ -112,6 +112,10 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "ticks between two autosaves, 0 disables"},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
              "folder of the default world under worlds/"},
+            {"level-compression", "zlib", PropertyKind::Enum, 0, 0, "zlib,zstd",
+             "Falcon only, optional: compression of the saved worlds. zlib is the game's. zstd makes the server save "
+             "faster in larger files, but Minecraft cannot read it: before opening the world in the game, set zlib "
+             "again and start the server once, which converts it"},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr,
              "seed of a new world, empty for a random one"},
             {"worlds-autoload", "", PropertyKind::String, 0, 0, nullptr,
