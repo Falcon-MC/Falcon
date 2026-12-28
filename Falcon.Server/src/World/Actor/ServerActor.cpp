@@ -442,6 +442,28 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     return true;
 }
 
+void ServerActor::fillSpawnMetadata(EntityDataMap &metadata) const {
+    // a pack projectile has no class of its own: without its flags the client never shows its name
+    const json::Value *definition = mDefinition == nullptr ? nullptr : EntityDefinitions::find(getTypeId());
+    const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+    const json::Value *nameable = components == nullptr ? nullptr : components->get("minecraft:nameable");
+    if (nameable == nullptr)
+        return;
+
+    EntityDataEntry flags;
+    flags.mId = ActorFlags::FLAGS_DATA_ID;
+    flags.mFormat = EntityDataFormat::Long;
+    flags.mLongValue = getFlags().getLowBits();
+    metadata.mEntries.push_back(flags);
+
+    const json::Value *shown = nameable->get("always_show");
+    EntityDataEntry alwaysShow;
+    alwaysShow.mId = ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID;
+    alwaysShow.mFormat = EntityDataFormat::Byte;
+    alwaysShow.mByteValue = shown != nullptr && shown->boolean(false) ? 1 : 0;
+    metadata.mEntries.push_back(alwaysShow);
+}
+
 std::string ServerActor::getPickItem() const {
     return SpawnEggItem::eggOf(getIdentifier());
 }

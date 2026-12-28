@@ -501,7 +501,8 @@ namespace {
         })";
         };
         writeEntity("animated", "{}");
-        writeEntity("animated_projectile", R"({"minecraft:projectile":{}})");
+        writeEntity("animated_projectile",
+                    R"({"minecraft:projectile":{},"minecraft:nameable":{"always_show":true}})");
         std::ofstream(pack / "animations" / "example.json") << R"({
             "format_version":"1.8.0",
             "animations":{
@@ -810,6 +811,15 @@ namespace {
                 "could not spawn actors for the pack event tests");
         require(spawned->getIntProperty("example:stage", 0) == 4,
                 "the pack actor missed its explicit spawn event");
+        EntityDataMap spawnData;
+        projectile->fillSpawnMetadata(spawnData);
+        const auto hasData = [&](int32_t id) {
+            return std::count_if(spawnData.mEntries.begin(), spawnData.mEntries.end(), [id](const auto &entry) {
+                       return entry.mId == id && (id != ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID || entry.mByteValue == 1);
+                   }) == 1;
+        };
+        require(hasData(ActorFlags::FLAGS_DATA_ID) && hasData(ActorFlags::ALWAYS_SHOW_NAME_TAG_DATA_ID),
+                "the client is not told to show the name of a nameable projectile");
         const uint64_t projectileId = projectile->getRuntimeId();
         const auto projectileStage = [&] {
             const auto *active = handler.getActorByRuntimeId(projectileId);

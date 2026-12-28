@@ -208,9 +208,7 @@ public:
         return false;
     }
 
-    virtual void fillSpawnMetadata(EntityDataMap &metadata) const {
-        (void) metadata;
-    }
+    virtual void fillSpawnMetadata(EntityDataMap &metadata) const;
 
     virtual void sendEquipmentTo(ServerNetworkHandler &owner, const ServerPlayer &player) const {
         (void) owner;
