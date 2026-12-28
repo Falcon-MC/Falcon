@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <unordered_map>
@@ -357,6 +358,43 @@ namespace {
         require(columns.size() == 1, "A reloaded area did not become active again");
         world.close();
     }
+
+    void checkGenerator(const std::filesystem::path &directory, const std::string &name, const int32_t *stored,
+                        int32_t expected) {
+        const auto root = directory / name;
+        Tag data = Tag::ofCompound();
+        data.putString("LevelName", name);
+        data.putLong("RandomSeed", 12345);
+        if (stored != nullptr)
+            data.putInt("Generator", *stored);
+        BinaryStream body;
+        NbtIo::writeTag(body, data, NbtVariant::LittleEndian);
+        BinaryStream file;
+        file.putLInt(10);
+        file.putLInt((uint32_t) body.getBuffer().size());
+        file.put(body.getBuffer());
+        std::filesystem::create_directories(root);
+        std::ofstream(root / "level.dat", std::ios::binary) << file.getBuffer();
+
+        Level level(name, 4, 12345);
+        require(level.openStorage(directory.string()), "Could not open a world for its generator");
+        level.closeStorage();
+
+        LevelStorage storage;
+        require(storage.open(directory.string(), name), "Could not inspect the generator of a world");
+        Tag saved;
+        require(storage.readLevelDat(saved) && saved.getInt("Generator", -1) == expected,
+                "The rewritten level.dat holds the wrong generator");
+    }
+
+    // the game hides the blocks outside y 0 to 127 of a world whose level.dat names no generator
+    void checkGenerators(const std::filesystem::path &directory) {
+        const int32_t old = 0;
+        const int32_t flat = 2;
+        checkGenerator(directory, "GeneratorMissing", nullptr, 1);
+        checkGenerator(directory, "GeneratorOld", &old, old);
+        checkGenerator(directory, "GeneratorFlat", &flat, flat);
+    }
 }
 
 int main() {
@@ -385,6 +423,7 @@ int main() {
             require(data.getInt("SpawnX") == generatedSpawn.x && data.getInt("SpawnY") == generatedSpawn.y
                             && data.getInt("SpawnZ") == generatedSpawn.z,
                     "Generated spawn was not persisted");
+            require(data.getInt("Generator", -1) == 1, "A new world does not name its generator");
         }
         {
             Level reopened("World", 4, 67890);
@@ -408,6 +447,7 @@ int main() {
         checkDimensions(directory, 67890);
         checkTickingAreas(directory);
         checkPreopenedStorage(directory);
+        checkGenerators(directory);
         checkUnknownBlockActors(directory);
         checkEntitySaveBatch(directory);
         checkInterruptedSave(directory);

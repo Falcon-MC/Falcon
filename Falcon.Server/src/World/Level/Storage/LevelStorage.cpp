@@ -6,6 +6,7 @@
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Dimension/Dimension.h"
+#include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/Storage/FalconDataVersion.h"
 #include "World/Level/Storage/SaveJournal.h"
 
@@ -1316,6 +1317,9 @@ void LevelStorage::writeLevelDat(const std::string &levelName, int32_t spawnX, i
         data.putInt("Difficulty", difficulty);
     if (!data.contains("commandsEnabled"))
         data.putByte("commandsEnabled", 1);
+    // missing, the game reads 0: an old limited world, only air outside y 0 to 127
+    if (!data.contains("Generator"))
+        data.putInt("Generator", (int32_t) DimensionFactory::GeneratorType::Overworld);
     data.putInt("SpawnX", spawnX);
     data.putInt("SpawnY", spawnY);
     data.putInt("SpawnZ", spawnZ);
