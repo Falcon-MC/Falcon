@@ -107,7 +107,8 @@ namespace {
         options.create_if_missing = true;
         // raw zlib: the game's block compression, worlds stay interchangeable
         options.compression = leveldb::kZlibRawCompression;
-        options.block_size = 163840;
+        // a read decompresses its whole block: the game's 160 KB hold several chunks. Any size stays readable by it
+        options.block_size = 16 * 1024;
         // chunk keys span the whole key space: every flushed table overlaps all of level 1 and rewrites it;
         // a 4 MB memtable (0.5 MB compressed) let compaction fall behind and stalled auto-saves for seconds
         options.write_buffer_size = 32 * 1024 * 1024;
