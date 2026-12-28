@@ -1,5 +1,6 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/FurnaceBlockActor.h"
 #include "World/Level/Block/Actor/HopperBlockActor.h"
@@ -12,8 +13,10 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
     const Vector3i SOURCE(8, 100, 8);
@@ -118,6 +121,36 @@ namespace {
             require(fixture.remaining() == 1 && target.getInventory().isEmpty(),
                     "a powered source transferred an item");
         }
+    }
+
+    // a hopper takes the items lying over it up to what fits and leaves the rest, and those beside it
+    void pickup() {
+        Fixture fixture(0);
+        const auto drop = [&](uint64_t id, int count, const Vector3f &position) -> ItemActor & {
+            auto item = std::make_unique<ItemActor>(id, fixture.mOwner.createItemStack("minecraft:dirt", count));
+            item->moveToLevel(fixture.mLevel);
+            item->setPosition(position);
+            return *fixture.mOwner.getItemEntities().emplace_back(std::move(item));
+        };
+        const ItemActor &beside = drop(901, 10, Vector3f(10.5f, 101.2f, 8.5f));
+        const ItemActor &first = drop(902, 10, Vector3f(8.5f, 101.2f, 8.5f));
+        const ItemActor &second = drop(903, 5, Vector3f(8.2f, 101.2f, 8.8f));
+
+        auto &inventory = fixture.mSource->getInventory();
+        for (int slot = 0; slot < HopperBlockActor::SIZE; ++slot)
+            inventory.setContainerItem(slot, fixture.mOwner.createItemStack("minecraft:dirt", slot == 4 ? 60 : 64));
+        fixture.tick();
+        require(inventory.getContainerItem(4).mCount == 64 && first.getItem().mCount == 6 && !first.isRemoved()
+                        && second.getItem().mCount == 5,
+                "a hopper with room for four items did not take four");
+        fixture.tick();
+        require(first.getItem().mCount == 6 && second.getItem().mCount == 5, "a full hopper took an item");
+
+        inventory.clear();
+        fixture.tick();
+        require(fixture.remaining() == 11 && first.isRemoved() && second.isRemoved(),
+                "an empty hopper did not take all that lay over it");
+        require(!beside.isRemoved() && beside.getItem().mCount == 10, "a hopper took an item lying beside it");
     }
 
     void pullSpentBucket() {
@@ -242,13 +275,15 @@ int main(int argc, char **argv) {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
-        require(argc == 2, "expected horizontal, fuel or composter");
+        require(argc == 2, "expected horizontal, fuel, composter or pickup");
         if (std::string(argv[1]) == "horizontal")
             horizontal();
         else if (std::string(argv[1]) == "fuel")
             fuel();
         else if (std::string(argv[1]) == "composter")
             composter();
+        else if (std::string(argv[1]) == "pickup")
+            pickup();
         else
             throw std::runtime_error("unknown test case");
     } catch (const std::exception &error) {

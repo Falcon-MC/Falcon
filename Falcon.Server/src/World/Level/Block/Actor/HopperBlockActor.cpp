@@ -401,13 +401,13 @@ bool HopperBlockActor::pickUpItems(ServerNetworkHandler &owner, Level &level, fl
             break;
         checkCapacity = false;
 
+        // each open hopper walks every dropped item each tick: the position rules out nearly all of them
         ItemActor &actor = *entry;
-        if (actor.isRemoved() || !actor.isIn(level))
-            continue;
-
         const Vector3f &position = actor.getPosition();
-        if (position.x < minX || position.x >= maxX || position.y < minY || position.y >= maxY || position.z < minZ
-            || position.z >= maxZ)
+        if (position.x < minX || position.x >= maxX || position.z < minZ || position.z >= maxZ || position.y < minY
+            || position.y >= maxY)
+            continue;
+        if (actor.isRemoved() || !actor.isIn(level))
             continue;
 
         ItemStack remaining = actor.getItem();
