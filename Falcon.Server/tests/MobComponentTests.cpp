@@ -1,5 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
+#include "Server/Commands/ScriptCommandOrigin.h"
+#include "Server/Commands/SummonCommand.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Goal/BreedGoal.h"
@@ -114,6 +116,33 @@ namespace {
             return *mob;
         }
     };
+
+    void lightningSwitchesMooshroomsOnce(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const Vector3f at(0.5f, 100.0f, 0.5f);
+        MobActor &near = arena.spawn("minecraft:mooshroom", at);
+        MobActor &far = arena.spawn("minecraft:mooshroom", Vector3f(10.5f, 100.0f, 0.5f));
+        const float health = near.getHealth();
+
+        ScriptCommandOrigin origin(*arena.mLevel, nullptr);
+        SummonCommand summon(arena.mOwner);
+        require(summon.execute(origin, {"lightning_bolt", "0.5", "100", "0.5"}), "could not summon lightning");
+        near.startDefinition(arena.mOwner);
+        require(near.getVariant() == 1 && near.hasComponentGroup("minecraft:mooshroom_brown"),
+                "summoned lightning did not turn the red mooshroom brown");
+        require(near.getHealth() == health, "the mooshroom took direct damage from the bolt");
+        require(far.getVariant() == 0, "a distant mooshroom changed colour");
+
+        arena.mOwner.strikeLightning(*arena.mLevel, at);
+        require(near.getVariant() == 0 && !near.hasComponentGroup("minecraft:mooshroom_brown"),
+                "a second strike did not turn the brown mooshroom red");
+
+        auto &spawns = arena.mOwner.getEventBus().before().mActorSpawn;
+        const auto subscription = spawns.subscribe([](ActorSpawnBeforeEvent &event) { event.cancel(); });
+        arena.mOwner.strikeLightning(*arena.mLevel, at);
+        spawns.unsubscribe(subscription);
+        require(near.getVariant() == 0 && near.getHealth() == health, "a cancelled bolt still struck the mooshroom");
+    }
 
     void allayCollectsAndReturnsMatchingItems(const std::filesystem::path &directory) {
         Arena arena(directory);
@@ -2124,6 +2153,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
+        lightningSwitchesMooshroomsOnce(directory);
         allayCollectsAndReturnsMatchingItems(directory);
         dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);

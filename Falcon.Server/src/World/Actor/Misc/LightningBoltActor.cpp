@@ -4,6 +4,7 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/LightningRodBlock.h"
 #include "World/Level/Block/Systems/FireSystem.h"
@@ -80,6 +81,9 @@ void LightningBoltActor::strike(ServerNetworkHandler &owner) {
         ServerActor *actor = owner.getActor(id);
         if (!actor || !actor->isAlive() || !actor->isIn(level))
             continue;
+        // a mob summoned this tick would otherwise roll its spawn variant after the strike
+        if (auto *mob = dynamic_cast<MobActor *>(actor))
+            mob->startDefinition(owner);
         actor->onStruckByLightning(owner);
         if (owner.getActor(id) != actor)
             continue;
