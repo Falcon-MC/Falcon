@@ -1436,6 +1436,7 @@ namespace {
         const NetworkIdentifier secondId("Second", 7003);
         ServerPlayer &second = fixture.owner.getPlayers().try_emplace(secondId, secondId, 7003).first->second;
         second.setName("Second");
+        second.getAttributes() = ActorAttributes::createPlayerDefaults();
         second.moveToLevel(*fixture.level);
         second.setLoginState(ServerPlayer::LoginState::Spawned);
         second.setSpawnChunksReady(true);

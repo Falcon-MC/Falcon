@@ -298,8 +298,8 @@ namespace {
                 "an update at the UTF-8 byte limit was rejected or leaked");
         const auto single = scores(alexPackets);
         require(displays(alexPackets).empty() && single.size() == 2 && single[0].mInfos.size() == 1
-                        && single[1].mInfos.size() == 1 && single[0].mAction == SetScorePacket::Action::Remove
-                        && single[1].mAction == SetScorePacket::Action::Change
+                        && single[1].mInfos.size() == 1 && single[0].mInfos[0].mType == ScorerType::Invalid
+                        && single[1].mInfos[0].mType == ScorerType::Fake
                         && single[0].mInfos[0].mScoreboardId == first[1].mScoreboardId
                         && single[1].mInfos[0].mScoreboardId == first[1].mScoreboardId
                         && single[1].mInfos[0].mScore == first[1].mScore && single[1].mInfos[0].mName == limit,
