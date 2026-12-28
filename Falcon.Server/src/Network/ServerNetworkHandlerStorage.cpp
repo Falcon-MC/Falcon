@@ -100,6 +100,17 @@ std::vector<ItemStack> ServerNetworkHandler::_loadPlayerData(ServerPlayer &playe
         return {};
     }
 
+    // player files outlive a reset of the world's id counter. the ender chest already uses the id during load
+    if (data.contains("UniqueID")) {
+        const int64_t savedId = data.getLong("UniqueID");
+        if (savedId == 0 || savedId == -1
+            || (savedId != player.getUniqueId()
+                && (getEntity(savedId) != nullptr || getItemEntity(savedId) != nullptr))) {
+            data.remove("UniqueID");
+        } else if (((uint64_t) savedId >> 32) == getLevel().getWorldStartCount()) {
+            mActorUniqueIdCounter = std::max(mActorUniqueIdCounter, (uint32_t) savedId);
+        }
+    }
     player.loadNbt(data, mCodecContext);
     player.resetFallDistance();
 

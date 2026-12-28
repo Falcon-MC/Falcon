@@ -20,6 +20,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/Storage/PlayerDataProvider.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
@@ -30,6 +31,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+
+class ServerTickProbe {
+public:
+    static void loadPlayer(ServerNetworkHandler &owner, ServerPlayer &player) {
+        owner._loadPlayerData(player);
+    }
+};
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -120,6 +128,14 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     on(after.playerPlaceBlock, "placeDirt", { permutations: [BlockPermutation.resolve("minecraft:dirt")] });
     on(after.effectAdd, "effectPlayer", { entityTypes: ["player"] });
     on(after.effectAdd, "effectCow", { entityTypes: ["cow"] });
+    after.entityDie.subscribe(({ deadEntity, damageSource }) => {
+        const killer = damageSource.damagingEntity;
+        if (!killer)
+            return;
+        const kills = world.scoreboard.addObjective("kills", "Kills");
+        kills.addScore(killer, 1);
+        log([killer.name, deadEntity.name, kills.getScore(killer), kills.getScore(deadEntity) ?? 0].join(","));
+    });
     log("armed");
 });
 )JS";
@@ -168,6 +184,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         NetworkIdentifier id;
         ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 1001).first->second;
         player.setName("Alex");
+        player.setUniqueId(owner.allocateActorUniqueId());
         player.getAttributes() = ActorAttributes::createPlayerDefaults();
         player.moveToLevel(level);
         player.setLoginState(ServerPlayer::LoginState::Spawned);
@@ -285,6 +302,29 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         player.attackActor(owner, target->getRuntimeId());
         input(false);
         require(logged() == "swingEmpty;hitByPlayer;", "a swing at an entity was not reported once");
+
+        // a player file can outlive the world whose counter gave it its id
+        const NetworkIdentifier other("returning", 2);
+        ServerPlayer &victim = owner.getPlayers().try_emplace(other, other, 1002).first->second;
+        victim.setName("Steve");
+        Tag data = Tag::ofCompound();
+        data.putLong("UniqueID", player.getUniqueId());
+        data.putString(ServerPlayer::TAG_LEVEL, world.getName());
+        require(owner.getPlayerDataProvider().savePlayerData("Steve", "", data), "could not save Steve");
+        ServerTickProbe::loadPlayer(owner, victim);
+        victim.setLoginState(ServerPlayer::LoginState::Spawned);
+        victim.setGameType((int32_t) GameType::Survival);
+        victim.setHealth(1.0f);
+        require(player.attackActor(owner, victim.getRuntimeId(), false) && victim.isDead(), "the hit was not fatal");
+        const std::string death = logged();
+        require(death.find("Alex,Steve,1,0;") != std::string::npos, "wrong PvP kill credit: " + death);
+
+        const int64_t ahead = owner.allocateActorUniqueId() + 2;
+        data.putLong("UniqueID", ahead);
+        require(owner.getPlayerDataProvider().savePlayerData("Steve", "", data), "could not update Steve");
+        ServerTickProbe::loadPlayer(owner, victim);
+        require(victim.getUniqueId() == ahead && owner.allocateActorUniqueId() != ahead,
+                "a restored player id was reused by the next spawn");
     }
 }
 
