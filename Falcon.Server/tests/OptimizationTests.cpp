@@ -22,6 +22,7 @@
 #include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/BlockTickingQueue.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -1027,6 +1028,41 @@ int main() {
             completion.set_value({});
             require(outstanding == 0, "Load was queued before persistence completed");
             gate.closeStorage();
+        });
+        check("a circuit loaded by a worker answers its lever", [&]() {
+            const Vector3i lever(4, 64, 8);
+            const Vector3i lamp(5, 64, 8);
+            ServerNetworkHandler host("CircuitLoad", "", 1);
+            {
+                Level built("CircuitLoad", 4, 1);
+                require(built.openStorage(WorldManager::getWorldsDirectory()), "Could not open circuit fixture");
+                built.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+                BlockState off("minecraft:lever");
+                off.mStates.putString("lever_direction", "up_north_south");
+                off.mStates.putByte("open_bit", 0);
+                built.setBlockState(lever.x, lever.y, lever.z, off);
+                built.setBlockState(lamp.x, lamp.y, lamp.z, BlockState("minecraft:redstone_lamp"));
+                built.closeStorage();
+            }
+            Level level("CircuitLoad", 4, 1);
+            level.setOwner(&host);
+            require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not reopen circuit fixture");
+            level.startWorkers(1);
+            level.requestChunkAsync(0, 0);
+            for (int wait = 0; wait < 5000 && !level.isChunkResident(0, 0); ++wait) {
+                level.drainCompletedChunks();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            require(level.getBlockState(lever.x, lever.y, lever.z).mName == "minecraft:lever",
+                    "The lever was not saved");
+            RedstoneSystem::onLeverActivated(host, level, lever, level.getBlockState(lever.x, lever.y, lever.z));
+            for (int tick = 0; tick < 6; ++tick) {
+                RedstoneSystem::tickCircuit(host, level);
+                RedstoneSystem::tick(host, level);
+            }
+            require(level.getBlockState(lamp.x, lamp.y, lamp.z).mName == "minecraft:lit_redstone_lamp",
+                    "A lever loaded with its chunk did not light the lamp beside it");
+            level.closeStorage();
         });
         check("failed pending write retains changes and newest states win", [&]() {
             Level pending("PendingRetry", 4, 1);

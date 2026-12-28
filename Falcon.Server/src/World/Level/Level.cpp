@@ -1996,6 +1996,8 @@ size_t Level::drainCompletedChunks() {
             added++;
 
             _refreshChunkShapes(result.mX, result.mZ);
+            if (mOwner != nullptr)
+                RedstoneSystem::onChunkLoaded(*mOwner, *this, *peekChunkPtr(result.mX, result.mZ));
             _queueCompletedSaves(result.mX, result.mZ);
             _storeGeneratedContent(result);
             if (populated)
