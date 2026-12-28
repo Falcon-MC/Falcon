@@ -557,6 +557,16 @@ std::shared_ptr<const ResourcePackOffer> ResourcePackManager::getOffer(bool serv
                 offer->mPacks.push_back(pack);
         }
     }
+    // the client uses the CDN only when every pack it is missing has a url
+    const auto isHosted = [](const ResourcePack &pack) { return !pack.mCdnUrl.empty(); };
+    if (std::any_of(offer->mPacks.begin(), offer->mPacks.end(), isHosted)) {
+        for (const ResourcePack &pack: offer->mPacks) {
+            if (!isHosted(pack))
+                LOG_WARN(LogAreaID::Resource,
+                         "Resource pack %s has no CDN URL: players missing it download every pack from the server",
+                         pack.mName.c_str());
+        }
+    }
     mCachedOffer = offer;
     return offer;
 }

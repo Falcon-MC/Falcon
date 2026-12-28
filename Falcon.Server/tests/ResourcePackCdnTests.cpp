@@ -56,7 +56,8 @@ namespace {
         return request;
     }
 
-    void serverLeavesHostedPacksToTheCdn(ServerNetworkHandler &server) {
+    // the client asks for hosted packs too when the CDN fails or when another pack has no url
+    void serverStillAnswersForHostedPacks(ServerNetworkHandler &server) {
         const NetworkIdentifier id("cdn", 4330);
         ServerPlayer &player = server.getPlayers().try_emplace(id, id, 4330).first->second;
         player.setResourcePackOffer(server.getResourcePacks().getOffer(false));
@@ -70,12 +71,15 @@ namespace {
         ResourcePackClientResponsePacket response;
         response.mStatus = ResourcePackClientResponsePacket::Status::SendPacks;
         response.mPackIds = {CDN_PACK + "_1.0.0"};
-        require(answersTo(server, id, response).empty(), "the server announced a pack hosted on the cdn");
-        require(answersTo(server, id, chunkOf(CDN_PACK)).empty(), "the server sent a pack hosted on the cdn");
+        require(answersTo(server, id, response) == std::vector{MinecraftPacketIds::ResourcePackDataInfo},
+                "a client the cdn failed was not told about the pack");
+        require(answersTo(server, id, chunkOf(CDN_PACK)) == std::vector{MinecraftPacketIds::ResourcePackChunkData},
+                "a client the cdn failed did not get the pack");
 
         response.mPackIds = {CDN_PACK + "_1.0.0", LOCAL_PACK + "_1.0.0"};
-        require(answersTo(server, id, response) == std::vector{MinecraftPacketIds::ResourcePackDataInfo},
-                "the local pack was not announced alone");
+        require(answersTo(server, id, response)
+                        == std::vector(2, MinecraftPacketIds::ResourcePackDataInfo),
+                "one of the two kinds of packs was not announced");
         require(answersTo(server, id, chunkOf(LOCAL_PACK)) == std::vector{MinecraftPacketIds::ResourcePackChunkData},
                 "the local pack is no longer sent");
 
@@ -98,7 +102,7 @@ int main() {
               "{\"resource_packs\":[{\"pack_id\":\"" + CDN_PACK + "\",\"url\":\"" + CDN_URL + "\"}]}");
         ServerPaths::setRoot(directory);
         ServerNetworkHandler server("Resource pack cdn", "", 1);
-        serverLeavesHostedPacksToTheCdn(server);
+        serverStillAnswersForHostedPacks(server);
         std::cout << "resource pack cdn checks passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

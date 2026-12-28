@@ -670,15 +670,18 @@ void LoginHandler::handleResourcePackClientResponse(ServerNetworkHandler &owner,
         case ResourcePackClientResponsePacket::Status::SendPacks: {
             // a pack named twice is announced once
             std::unordered_set<const ResourcePack *> announced;
+            const bool allHosted = std::none_of(offer->mPacks.begin(), offer->mPacks.end(),
+                                                [](const ResourcePack &pack) { return pack.mCdnUrl.empty(); });
             for (const std::string &requested: packet.mPackIds) {
                 const std::string uuid = requested.substr(0, requested.find('_'));
                 const ResourcePack *pack = offer->findById(uuid);
                 if (pack == nullptr || !announced.insert(pack).second)
                     continue;
-                if (!pack->mCdnUrl.empty()) {
-                    LOG_WARN(LogAreaID::Network, "%s asked for resource pack %s, which is only served by its CDN: %s",
+                // the client turns to the server when the CDN fails it: left without an answer, it would wait there
+                if (allHosted) {
+                    LOG_WARN(LogAreaID::Network,
+                             "%s takes resource pack %s from the server, its CDN download may have failed: %s",
                              player.getName().c_str(), pack->mName.c_str(), pack->mCdnUrl.c_str());
-                    continue;
                 }
 
                 ResourcePackDataInfoPacket info;
@@ -737,8 +740,6 @@ void LoginHandler::handleResourcePackChunkRequest(ServerNetworkHandler &owner, c
         LOG_WARN(LogAreaID::Network, "Client requested unknown resource pack %s", packet.mPackId.toString().c_str());
         return;
     }
-    if (!pack->mCdnUrl.empty())
-        return;
 
     const uint64_t offset = (uint64_t) packet.mChunkIndex * (uint64_t) RESOURCE_PACK_CHUNK_SIZE;
     if (packet.mChunkIndex < 0 || offset >= pack->mSize)
