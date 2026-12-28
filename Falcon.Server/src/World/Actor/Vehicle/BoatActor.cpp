@@ -641,12 +641,14 @@ void BoatActor::_pullInMobs(ServerNetworkHandler &owner) {
     Level &level = owner.getLevelFor(*this);
     MobActor *rider = nullptr;
     owner.forEachActorNear(getPosition(), WIDTH + PULL_IN_MARGIN, [&](ServerActor &actor) {
-        MobActor *mob = dynamic_cast<MobActor *>(&actor);
-        if (rider != nullptr || mob == nullptr || !mob->isAlive() || mob->isRiding() || mob->hasPassengers()
-            || &owner.getLevelFor(*mob) != &level || !_canSeat(mob->getSize().mWidth))
+        if (rider != nullptr || !actor.hasKind<MobFlagComponent>())
             return;
-        if (RideSystem::climbsIn(*mob, *this, ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach)))
-            rider = mob;
+        auto &mob = static_cast<MobActor &>(actor);
+        if (!mob.isAlive() || mob.isRiding() || mob.hasPassengers() || &owner.getLevelFor(mob) != &level
+            || !_canSeat(mob.getSize().mWidth))
+            return;
+        if (RideSystem::climbsIn(mob, *this, ActorPushSystem::boundingBoxOf(mob).intersectsWith(reach)))
+            rider = &mob;
     });
     if (rider != nullptr)
         RideSystem::mount(owner, *rider, *this, false);
