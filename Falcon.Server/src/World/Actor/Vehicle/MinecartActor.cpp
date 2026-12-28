@@ -9,6 +9,7 @@
 #include "Protocol/Types/ItemDefinition.h"
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/ActorFlags.h"
+#include "World/Actor/Component/ActorKindComponents.h"
 #include "World/Actor/DamageCause.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -479,12 +480,13 @@ void MinecartActor::_pullInMobs(ServerNetworkHandler &owner) {
     Level &level = owner.getLevelFor(*this);
     MobActor *rider = nullptr;
     owner.forEachActorNear(getPosition(), WIDTH + PULL_IN_MARGIN, [&](ServerActor &actor) {
-        MobActor *mob = dynamic_cast<MobActor *>(&actor);
-        if (rider != nullptr || mob == nullptr || !mob->isAlive() || mob->isRiding() || mob->hasPassengers()
-            || &owner.getLevelFor(*mob) != &level)
+        if (rider != nullptr || !actor.hasKind<MobFlagComponent>())
             return;
-        if (RideSystem::climbsIn(*mob, *this, ActorPushSystem::boundingBoxOf(*mob).intersectsWith(reach)))
-            rider = mob;
+        auto &mob = static_cast<MobActor &>(actor);
+        if (!mob.isAlive() || mob.isRiding() || mob.hasPassengers() || &owner.getLevelFor(mob) != &level)
+            return;
+        if (RideSystem::climbsIn(mob, *this, ActorPushSystem::boundingBoxOf(mob).intersectsWith(reach)))
+            rider = &mob;
     });
     if (rider != nullptr)
         RideSystem::mount(owner, *rider, *this, false);
@@ -699,21 +701,29 @@ Vector3f MinecartActor::_push(ServerNetworkHandler &owner) {
         return total;
 
     const AxisAlignedBB self = ActorPushSystem::boundingBoxOf(*this);
-    const auto pushBy = [&](Actor &pusher, float pusherWidth) {
-        if (pusher.getVehicleId() == getUniqueId() || pusher.getUniqueId() == getVehicleId()
-            || !ActorPushSystem::boundingBoxOf(pusher).intersectsWith(self))
-            return;
-        const PushableByEntityPreset *preset = PushableByEntity::findPreset(owner, *this, mPushPresets, pusher);
-        if (preset == nullptr || preset->mMode != PushMode::LegacyMinecart)
+    // other: the pusher when it is no player, moved in return
+    const auto pushBy = [&](const Actor &pusher, ServerActor *other, float pusherWidth) {
+        if (pusher.getVehicleId() == getUniqueId() || pusher.getUniqueId() == getVehicleId())
             return;
         const float offsetX = pusher.getPosition().x - getPosition().x;
         const float offsetZ = pusher.getPosition().z - getPosition().z;
-        if (!PushableByEntity::inReach(*preset, offsetX, offsetZ, pusherWidth))
+        const bool byMinecart = other != nullptr && other->isMinecart();
+        if (byMinecart) {
+            // only a minecart ahead or behind on the line counts
+            const float length = std::sqrt(offsetX * offsetX + offsetZ * offsetZ);
+            const float yaw = getRotation().y * DEGREES_TO_RADIANS;
+            if (length < 0.0001f || std::fabs((offsetX * std::cos(yaw) + offsetZ * std::sin(yaw)) / length) < 0.8f)
+                return;
+        }
+
+        // the filters cost far more than the boxes and the line: asked last
+        const PushableByEntityPreset *preset = PushableByEntity::findPreset(owner, *this, mPushPresets, pusher);
+        if (preset == nullptr || preset->mMode != PushMode::LegacyMinecart
+            || !PushableByEntity::inReach(*preset, offsetX, offsetZ, pusherWidth))
             return;
 
         const Vector3f push = PushableByEntity::legacyBoatPush(*preset, offsetX, offsetZ);
-        ServerActor *other = dynamic_cast<ServerActor *>(&pusher);
-        if (other == nullptr || !other->isMinecart()) {
+        if (!byMinecart) {
             total = Vector3f(total.x + push.x, 0.0f, total.z + push.z);
             if (other == nullptr)
                 return;
@@ -723,11 +733,6 @@ Vector3f MinecartActor::_push(ServerNetworkHandler &owner) {
             return;
         }
 
-        // only a minecart ahead or behind on the line counts
-        const float length = std::sqrt(offsetX * offsetX + offsetZ * offsetZ);
-        const float yaw = getRotation().y * DEGREES_TO_RADIANS;
-        if (length < 0.0001f || std::fabs((offsetX * std::cos(yaw) + offsetZ * std::sin(yaw)) / length) < 0.8f)
-            return;
         const Vector3f mine = getMotion();
         const Vector3f theirs = other->getMotion();
         const float shareX = (mine.x + theirs.x) * 0.5f;
@@ -739,13 +744,14 @@ Vector3f MinecartActor::_push(ServerNetworkHandler &owner) {
 
     Level &level = owner.getLevelFor(*this);
     owner.forEachActorNear(getPosition(), WIDTH + owner.getWidestActorHalfWidth(), [&](ServerActor &actor) {
-        if (&actor != this && actor.isAlive() && !actor.isProjectile() && actor.isPushable()
-            && &owner.getLevelFor(actor) == &level)
-            pushBy(actor, actor.getSize().mWidth);
+        if (&actor != this && ActorPushSystem::boundingBoxOf(actor).intersectsWith(self) && actor.isAlive()
+            && !actor.isProjectile() && actor.isPushable() && &owner.getLevelFor(actor) == &level)
+            pushBy(actor, &actor, actor.getSize().mWidth);
     });
     owner.forEachPlayerNear(getPosition(), WIDTH, [&](ServerPlayer &player) {
-        if (player.isSpawned() && !player.isDead() && !player.isSpectator() && player.sharesLevelWith(*this))
-            pushBy(player, ActorClassRegistry::getSize("minecraft:player").mWidth);
+        if (player.isSpawned() && !player.isDead() && !player.isSpectator() && player.sharesLevelWith(*this)
+            && ActorPushSystem::boundingBoxOf(static_cast<const Actor &>(player)).intersectsWith(self))
+            pushBy(player, nullptr, ActorClassRegistry::getSize("minecraft:player").mWidth);
     });
     return total;
 }

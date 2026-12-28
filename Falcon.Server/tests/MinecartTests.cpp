@@ -87,6 +87,27 @@ namespace {
                 "the minecart pushes in legacy minecart mode");
     }
 
+    // the yaw of a new minecart is 0: its line runs along x
+    void minecartsPushAlongTheirLine() {
+        const auto pushed = [](const char *identifier, float offsetX, float offsetZ) {
+            Fixture fixture;
+            ServerActor *minecart = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:chest_minecart",
+                                                              Vector3f(8.5f, 64.0f, 8.5f));
+            ServerActor *other = fixture.mOwner.spawnActor(fixture.mLevel, identifier,
+                                                           Vector3f(8.5f + offsetX, 64.0f, 8.5f + offsetZ));
+            require(minecart != nullptr && other != nullptr, "the actors did not spawn");
+            minecart->tickMovement(fixture.mOwner);
+            return other->getMotion();
+        };
+        require(pushed("minecraft:minecart", 0.7f, 0.0f).x > 0.0f, "a minecart did not push the one ahead");
+        require(pushed("minecraft:minecart", -0.7f, 0.0f).x < 0.0f, "a minecart did not push the one behind");
+        const Vector3f beside = pushed("minecraft:minecart", 0.0f, 0.7f);
+        require(beside.x == 0.0f && beside.z == 0.0f, "a minecart pushed the one beside its line");
+        const Vector3f away = pushed("minecraft:minecart", 1.5f, 0.0f);
+        require(away.x == 0.0f && away.z == 0.0f, "a minecart pushed one it does not touch");
+        require(pushed("minecraft:cow", 0.0f, 0.7f).z > 0.0f, "a minecart did not push the cow beside it");
+    }
+
     void poweredRailStartsAMinecart() {
         Fixture fixture;
         // a stopped minecart on a powered rail starts away from the block beside it
@@ -197,6 +218,7 @@ int main() {
         railGeometry();
         itemsPlaceTheirMinecart();
         minecartsPushAsLegacyMinecarts();
+        minecartsPushAlongTheirLine();
         poweredRailStartsAMinecart();
         clientsPlaceItByItsMiddle();
         dispenserPutsAMinecartOnTheRail();
