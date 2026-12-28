@@ -286,10 +286,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mDeferredSaves = std::move(other.mDeferredSaves);
     mIdleSaves = std::move(other.mIdleSaves);
     mWaitingEntities = std::move(other.mWaitingEntities);
-    mQueuedEntityErasures = std::move(other.mQueuedEntityErasures);
-    mErasingEntityBatch = std::move(other.mErasingEntityBatch);
     mErasingEntities = std::move(other.mErasingEntities);
-    mEntityEraseWrite = std::move(other.mEntityEraseWrite);
     mRepopulatedChunks = std::move(other.mRepopulatedChunks);
     mSavedChunkCache = std::move(other.mSavedChunkCache);
     mMaps = std::move(other.mMaps);
@@ -456,8 +453,9 @@ void Level::saveAll(bool wait) {
     if (wait || !async) {
         mDeferredSaves.clear();
         mIdleSaves.clear();
-        _flushEntityErasures(true);
     }
+    if (wait && flushEntityErasures())
+        clearEntityErasures();
 
     for (auto &entry: mChunks) {
         _syncPendingTicks(entry.second);
@@ -545,43 +543,17 @@ bool Level::hasStoredEntity(int64_t uniqueId) const {
 }
 
 void Level::eraseEntity(int64_t uniqueId) {
-    if (!mStorage.isOpen() || !mErasingEntities.insert(uniqueId).second)
-        return;
-
-    mQueuedEntityErasures.push_back(uniqueId);
-    if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
-        _flushEntityErasures(false);
+    if (mStorage.isOpen())
+        mErasingEntities.insert(uniqueId);
 }
 
-void Level::_flushEntityErasures(bool wait) {
-    if (mEntityEraseWrite.valid()) {
-        if (!wait && mEntityEraseWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-            return;
+bool Level::flushEntityErasures() {
+    return mErasingEntities.empty()
+           || mStorage.eraseEntities({mErasingEntities.begin(), mErasingEntities.end()});
+}
 
-        if (mEntityEraseWrite.get()) {
-            for (const int64_t uniqueId: mErasingEntityBatch)
-                mErasingEntities.erase(uniqueId);
-        } else {
-            mQueuedEntityErasures.insert(mQueuedEntityErasures.end(), mErasingEntityBatch.begin(),
-                                        mErasingEntityBatch.end());
-        }
-        mErasingEntityBatch.clear();
-    }
-
-    if (mQueuedEntityErasures.empty())
-        return;
-
-    if (wait || mChunkWorker == nullptr || !mChunkWorker->isRunning()) {
-        if (mStorage.eraseEntities(mQueuedEntityErasures)) {
-            for (const int64_t uniqueId: mQueuedEntityErasures)
-                mErasingEntities.erase(uniqueId);
-            mQueuedEntityErasures.clear();
-        }
-        return;
-    }
-
-    mErasingEntityBatch.swap(mQueuedEntityErasures);
-    mEntityEraseWrite = mChunkWorker->requestEraseEntities(mErasingEntityBatch);
+void Level::clearEntityErasures() {
+    mErasingEntities.clear();
 }
 
 void Level::saveTickingArea(const std::string &id, const Tag &area) {
@@ -1612,8 +1584,6 @@ void Level::_queueCompletedSaves(int32_t chunkX, int32_t chunkZ) {
 }
 
 void Level::processDeferredSaves() {
-    _flushEntityErasures(false);
-
     // unapplied spilled blocks could still be parked next to a chunk saved now
     const bool generationIdle = mChunkWorker != nullptr && mChunkWorker->getOutstandingGenerationCount() == 0
                                 && mPendingChunks.empty() && mCompletedChunks.empty() && mIncomingChanges.empty();

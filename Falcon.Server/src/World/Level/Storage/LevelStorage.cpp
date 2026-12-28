@@ -905,12 +905,17 @@ bool LevelStorage::eraseEntity(int64_t uniqueId) {
 }
 
 bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
-    SaveJournal::waitForWorlds();
+    if (!_isBatching())
+        SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
     leveldb::WriteBatch batch;
     for (const int64_t uniqueId: uniqueIds)
         batch.Delete(ACTOR_PREFIX + _makeActorStorageId(uniqueId));
+    if (_isBatching()) {
+        mBatch->Append(batch);
+        return true;
+    }
     return _recordWrite(dbWrite(*mDb, leveldb::WriteOptions(), &batch).ok());
 }
 

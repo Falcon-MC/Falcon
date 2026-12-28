@@ -310,7 +310,13 @@ public:
 
     std::vector<Tag> loadEntities(int32_t chunkX, int32_t chunkZ);
 
+    // leaves the storage with the next checkpoint: sooner, a crash would lose an item just picked up
     void eraseEntity(int64_t uniqueId);
+
+    bool flushEntityErasures();
+
+    // once the save holding them is accepted: an abandoned one has to ask for them again
+    void clearEntityErasures();
 
     // saved in an unloaded chunk
     bool hasStoredEntity(int64_t uniqueId) const;
@@ -956,16 +962,10 @@ private:
     std::deque<int64_t> mDeferredSaves;
     // generated content final; saved while no generation runs
     std::deque<int64_t> mIdleSaves;
-    // on a worker: a LevelDB write can block for seconds while compacting; actors being deleted are hidden
-    // from loads, they cannot come back
     // generated entities not stored yet, by column
     std::unordered_map<int64_t, std::vector<Tag>> mWaitingEntities;
-    std::vector<int64_t> mQueuedEntityErasures;
-    std::vector<int64_t> mErasingEntityBatch;
+    // hidden from loads until the storage drops them
     std::unordered_set<int64_t> mErasingEntities;
-    std::future<bool> mEntityEraseWrite;
-
-    void _flushEntityErasures(bool wait);
     std::unordered_set<int64_t> mRepopulatedChunks;
     std::unordered_map<int64_t, std::unordered_set<uint64_t>> mChunkLoaders;
     std::unordered_set<int64_t> mUnloadQueue;
