@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/ItemStack.h"
@@ -106,6 +107,41 @@ namespace {
             return count;
         }
     };
+
+    void melonByHand(Arena &arena) {
+        const Vector3i melon(30, 101, 2);
+        arena.hold(nullptr);
+        arena.mPlayer->setOnGround(true);
+        arena.mPlayer->setRotation(Vector3f(0, 0, 0));
+        const auto harvest = [&]() {
+            arena.mLevel->setBlock(melon, arena.block("minecraft:melon_block"), false);
+            const int32_t before = arena.dropped("minecraft:melon_slice");
+            BlockActionHandler::startBreakingBlock(arena.mOwner, *arena.mPlayer, melon, 1);
+            require(arena.mPlayer->isBreakingBlock(), "empty hand could not start breaking a melon");
+            const double speed = arena.mPlayer->getBreakSpeed();
+            arena.mPlayer->startBreakingBlock(melon, 1, speed, arena.mOwner.getCurrentTick() - 30);
+            arena.mPlayer->addBreakProgress(30.0 * speed);
+            BlockActionHandler::completeBreakingBlock(arena.mOwner, *arena.mPlayer, melon);
+            require(arena.at(melon).mName == "minecraft:air", "melon remained after a full break");
+            return arena.dropped("minecraft:melon_slice") - before;
+        };
+
+        const int32_t direct = harvest();
+        require(direct >= 3 && direct <= 7, "hand-broken melon did not spawn three to seven slices");
+        auto &destroy = arena.mOwner.getEventBus().before().mPlayerDestroyBlock;
+        int32_t observed = 0;
+        const auto token = destroy.subscribe([&](PlayerDestroyBlockBeforeEvent &event) {
+            if (event.mDrops.size() == 1)
+                observed = event.mDrops.front().mCount;
+        });
+        const int32_t withListener = harvest();
+        destroy.unsubscribe(token);
+        require(withListener >= 3 && withListener <= 7 && observed == withListener,
+                "observing the break changed the melon drops");
+        arena.mLevel->getGameRules().setFromString("dotiledrops", "false");
+        require(harvest() == 0, "melon ignored disabled tile drops");
+        arena.mLevel->getGameRules().setFromString("dotiledrops", "true");
+    }
 
     // a click takes the berries of the last two stages and leaves the bush at its second one
     void sweetBerries(Arena &arena) {
@@ -424,6 +460,7 @@ int main() {
         grassOnItself(arena);
         smallDripleaf(arena);
         packCropOnFarmland(arena);
+        melonByHand(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;
