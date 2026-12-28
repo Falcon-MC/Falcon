@@ -12,6 +12,8 @@
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/Storage/SaveJournal.h"
+#include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <filesystem>

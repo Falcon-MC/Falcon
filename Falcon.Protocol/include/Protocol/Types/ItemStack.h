@@ -12,7 +12,13 @@ class ItemStack {
 public:
     static ItemStack air();
 
-    bool operator==(const ItemStack &other) const = default;
+    bool operator==(const ItemStack &other) const {
+        return mDefinition == other.mDefinition && mBlockDefinition == other.mBlockDefinition
+               && mCount == other.mCount && mDamage == other.mDamage && mTag == other.mTag
+               && mCanPlace == other.mCanPlace && mCanBreak == other.mCanBreak
+               && mBlockingTicks == other.mBlockingTicks && mUsingNetId == other.mUsingNetId
+               && mNetId == other.mNetId && mUserData == other.mUserData;
+    }
 
     bool isAir() const {
         return mDefinition == nullptr;
