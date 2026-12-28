@@ -1735,16 +1735,16 @@ namespace {
         fixture.player->setSpawnChunksReady(ready);
     }
 
-    // a node of package 1.1.7 on a command, and the line its handler reads as typed
+    // a node of package 1.2.0 on a command, and the line its handler reads as typed
     void wasmCommands(const FalconServerApi &api, Fixture &fixture) {
         constexpr char module[] = R"((module
-          (import "falcon:plugin/commands@1.1.7" "register-command"
+          (import "falcon:plugin/commands@1.2.0" "register-command"
             (func $register (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
-          (import "falcon:plugin/commands@1.1.7" "command-set-permission"
+          (import "falcon:plugin/commands@1.2.0" "command-set-permission"
             (func $node (param i32 i32 i32 i32 i32) (result i32)))
-          (import "falcon:plugin/commands@1.1.7" "sender-argument-text" (func $text (param i32 i32)))
-          (import "falcon:plugin/commands@1.1.7" "sender-player" (func $sender (param i32)))
-          (import "falcon:plugin/players@1.1.7" "player-set-name-tag"
+          (import "falcon:plugin/commands@1.2.0" "sender-argument-text" (func $text (param i32 i32)))
+          (import "falcon:plugin/commands@1.2.0" "sender-player" (func $sender (param i32)))
+          (import "falcon:plugin/players@1.2.0" "player-set-name-tag"
             (func $tag (param i64 i32 i32) (result i32)))
           (memory (export "memory") 1)
           (data (i32.const 128) "wasmtag")
@@ -1755,14 +1755,14 @@ namespace {
             (local.set $at (global.get $next))
             (global.set $next (i32.add (global.get $next) (i32.add (local.get 3) (i32.const 8))))
             (local.get $at))
-          (func (export "falcon:plugin/plugin@1.1.7#on-enable") (result i32)
+          (func (export "falcon:plugin/plugin@1.2.0#on-enable") (result i32)
             (if (i32.eqz (call $register (i32.const 128) (i32.const 7) (i32.const 0) (i32.const 0) (i32.const 0)
                   (i32.const 0) (i32.const 0) (i32.const 5)))
               (then (return (i32.const 0))))
             (if (call $node (i32.const 128) (i32.const 6) (i32.const -1) (i32.const 144) (i32.const 7))
               (then (return (i32.const 0))))
             (call $node (i32.const 128) (i32.const 7) (i32.const -1) (i32.const 144) (i32.const 7)))
-          (func (export "falcon:plugin/plugin@1.1.7#on-command") (param $handler i32) (param i32 i32) (result i32)
+          (func (export "falcon:plugin/plugin@1.2.0#on-command") (param $handler i32) (param i32 i32) (result i32)
             (call $text (i32.const 9) (i32.const 0))
             (if (i32.load8_u (i32.const 0))
               (then (return (i32.const 0))))
