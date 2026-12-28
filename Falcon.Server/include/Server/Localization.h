@@ -60,6 +60,10 @@ public:
 
     std::string translate(const std::string &key, const std::vector<std::string> &parameters = {}) const;
 
+    // text itself unless it is a key the languages folder, a pack or a plugin has a text for: the client translates
+    // the game's own keys, in more languages than the server
+    std::string translateAdded(LocaleId locale, const std::string &text) const;
+
     bool hasLocale(const std::string &locale) const;
 
     std::vector<std::string> getLocales() const;
@@ -91,6 +95,7 @@ private:
 
     const Entries *_embeddedEntries(LocaleId id) const;
     const std::string *_findText(LocaleId id, std::string_view key) const;
+    const std::string *_findAdded(LocaleId id, std::string_view key) const;
 
     std::string _resolveTranslatable(const Translatable &translatable, LocaleId locale, int depth) const;
 
