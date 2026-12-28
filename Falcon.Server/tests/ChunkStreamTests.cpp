@@ -19,6 +19,7 @@
 #include "World/Level/WorldManager.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -43,6 +44,14 @@ public:
 
     static void updateJoinBurst(ServerNetworkHandler &owner) {
         owner._updateJoinBurst();
+    }
+
+    static Tag savePlayer(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        return owner._writePlayerData(player);
+    }
+
+    static void loadPlayer(ServerNetworkHandler &owner, ServerPlayer &player) {
+        owner._loadPlayerData(player);
     }
 
     static void queueJoinWarmup(ServerNetworkHandler &owner, const ServerPlayer &player) {
@@ -307,6 +316,49 @@ namespace {
         level.closeStorage();
     }
 
+    void loginAfterWorldReplacement() {
+        ServerNetworkHandler owner("World replacement", "", 1);
+        World &world = owner.getWorlds().add("Replacement", 4, -6712010546700842132LL);
+        Level &level = world.getOverworld();
+        require(level.openStorage(ServerPaths::file("worlds")), "could not generate the replacement world");
+        const Vector3f spawn = level.getSpawnPositionForPlayer();
+        const int32_t x = (int32_t) std::floor(spawn.x), z = (int32_t) std::floor(spawn.z);
+        require(level.isStandable(x, (int32_t) spawn.y, z), "the replacement world has no room at spawn");
+        const Vector3f place(spawn.x + 4.0f, spawn.y + 10.0f, spawn.z);
+        const NetworkIdentifier id("replacement", 1);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9301, nullptr).first->second;
+        player.setName("Returning");
+        player.initializeAttributes();
+        player.moveToLevel(level);
+        player.setPosition(place);
+        player.setMotion(Vector3f(0.0f, -1.0f, 0.0f));
+        player.setSpawnPosition(Vector3i(x + 4, (int32_t) place.y, z), DimensionType::Overworld, world.getName());
+        Tag data = ServerTickProbe::savePlayer(owner, player);
+        const auto reload = [&]() {
+            require(owner.getPlayerDataProvider().savePlayerData(player.getName(), "", data), "save failed");
+            ServerTickProbe::loadPlayer(owner, player);
+        };
+        reload();
+        require(player.getPosition() == place && player.hasSpawnPoint(), "login lost a valid saved position");
+
+        require(data.getLong(PlayerDataProvider::TAG_LEVEL_SEED) == world.getSeed(), "missing saved seed");
+        data.putLong(PlayerDataProvider::TAG_LEVEL_SEED, 1234);
+        reload();
+        require(player.isIn(level) && player.getPosition() == spawn && player.getMotion() == Vector3f()
+                        && !player.hasSpawnPoint(),
+                "login kept the position, motion or spawn point of a replaced world");
+
+        data.remove(PlayerDataProvider::TAG_LEVEL_SEED);
+        reload();
+        require(player.getPosition() == place, "login moved a player with a safe older save");
+        const BlockState stone = VanillaBlocks::fromIdentifier("minecraft:stone")->toBlockState();
+        level.setBlock(Vector3i(x + 4, (int32_t) place.y, z), stone, false);
+        level.setBlock(Vector3i(x + 4, (int32_t) place.y + 1, z), stone, false);
+        reload();
+        require(player.getPosition() == spawn, "an older save left a player inside stone");
+        level.closeStorage();
+    }
+
     void loginBuildsTheChunksOfTheSavedPlace() {
         ServerNetworkHandler owner("Join warm-up", "", 2);
         World &world = owner.getWorlds().add("Far view", 10, 1);
@@ -510,6 +562,7 @@ int main() {
         saturatedGenerationGivesPlayersATurn(false);
         saturatedGenerationGivesPlayersATurn(true);
         completedChunkPassesUnrequestedCentre();
+        loginAfterWorldReplacement();
         loginBuildsTheChunksOfTheSavedPlace();
         anEvictedReadyChunkWaitsToLoadAgain();
         std::cout << "chunk stream checks passed\n";

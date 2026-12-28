@@ -50,7 +50,9 @@ namespace {
 }
 
 Tag ServerNetworkHandler::_writePlayerData(const ServerPlayer &player) {
-    Tag data = player.saveNbt(getWorldFor(player).getName());
+    const World &world = getWorldFor(player);
+    Tag data = player.saveNbt(world.getName());
+    data.putLong(PlayerDataProvider::TAG_LEVEL_SEED, world.getSeed());
     // after a crash the open screen won't exist, but its inputs still belong to the player
     PlayerInventory inventory = player.getInventory();
     auto returned = TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerLeft);
@@ -102,16 +104,34 @@ std::vector<ItemStack> ServerNetworkHandler::_loadPlayerData(ServerPlayer &playe
     player.resetFallDistance();
 
     World *savedWorld = mWorlds.find(data.getString(ServerPlayer::TAG_LEVEL, std::string()));
-    if (savedWorld != nullptr && savedWorld->hasLevel(player.getDimension())) {
-        player.moveToLevel(savedWorld->getLevel(player.getDimension()));
-    } else if (savedWorld != nullptr) {
-        // saved in a Nether or End that is now turned off: back to that world's spawn
-        player.setDimension(DimensionType::Overworld);
-        player.moveToLevel(savedWorld->getOverworld());
-        player.setPosition(savedWorld->getOverworld().getSpawnPositionForPlayer());
+    const bool hasSeed = data.contains(PlayerDataProvider::TAG_LEVEL_SEED);
+    const bool replaced = savedWorld != nullptr && hasSeed
+                          && data.getLong(PlayerDataProvider::TAG_LEVEL_SEED) != savedWorld->getSeed();
+    if (replaced && player.getSpawnWorld() == savedWorld->getName())
+        player.clearSpawnPoint();
+
+    Level *savedLevel = savedWorld != nullptr && !replaced && savedWorld->hasLevel(player.getDimension())
+                                ? &savedWorld->getLevel(player.getDimension())
+                                : nullptr;
+    // older saves lack a seed. recover only players buried at both feet and eyes
+    if (savedLevel != nullptr && !hasSeed && !player.isSpectator() && player.getHealth() > 0.0f) {
+        const Vector3f feet = player.getPosition();
+        const Vector3f eyes = player.getEyePosition();
+        if (std::abs(feet.x) <= 30000000.0f && std::abs(feet.z) <= 30000000.0f && feet.y >= savedLevel->getMinY()
+            && eyes.y <= savedLevel->getMaxY()) {
+            savedLevel->getChunk((int32_t) std::floor(feet.x) >> 4, (int32_t) std::floor(feet.z) >> 4);
+            if (_isInWall(*savedLevel, feet) && _isInWall(*savedLevel, eyes))
+                savedLevel = nullptr;
+        }
+    }
+    if (savedLevel != nullptr) {
+        player.moveToLevel(*savedLevel);
     } else {
-        player.moveToLevel(defaultWorld.getOverworld());
-        player.setPosition(defaultWorld.getOverworld().getSpawnPositionForPlayer());
+        Level &spawn = (savedWorld == nullptr ? defaultWorld : *savedWorld).getOverworld();
+        player.setDimension(DimensionType::Overworld);
+        player.moveToLevel(spawn);
+        player.setPosition(spawn.getSpawnPositionForPlayer());
+        player.setMotion(Vector3f());
     }
 
     if (player.getHealth() <= 0.0f) {

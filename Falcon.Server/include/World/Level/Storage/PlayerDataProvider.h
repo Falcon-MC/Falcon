@@ -24,6 +24,9 @@ public:
     // xuid a save was written for, kept inside it
     static constexpr const char *TAG_OWNER_XUID = "FalconOwnerXuid";
 
+    // world folders can be replaced while their player files remain
+    static constexpr const char *TAG_LEVEL_SEED = "FalconLevelSeed";
+
     bool claimData(const std::string &name, const std::string &xuid) const;
     bool loadPlayerData(const std::string &name, const std::string &xuid, Tag &outData) const;
     bool savePlayerData(const std::string &name, const std::string &xuid, const Tag &data,

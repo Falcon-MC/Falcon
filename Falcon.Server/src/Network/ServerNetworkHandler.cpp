@@ -1579,7 +1579,8 @@ void ServerNetworkHandler::_queueJoinWarmup(const ServerPlayer &player) {
             world = saved;
             const Vector3i savedSpawn = world->getOverworld().getSpawnPosition();
             position = Vector3f((float) savedSpawn.x, (float) savedSpawn.y, (float) savedSpawn.z);
-            if (saved->hasLevel(savedDimension) && place != nullptr && place->isList()
+            if (data.getLong(PlayerDataProvider::TAG_LEVEL_SEED, saved->getSeed()) == saved->getSeed()
+                && saved->hasLevel(savedDimension) && place != nullptr && place->isList()
                 && place->getList().size() == 3) {
                 dimension = savedDimension;
                 position = Vector3f(place->getList()[0].asFloat(), 0.0f, place->getList()[2].asFloat());
