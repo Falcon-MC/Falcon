@@ -66,6 +66,8 @@ namespace {
         ServerNetworkHandler mOwner{"Mount inventories", "", 1};
         Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
         ContainerOpenPacket mOpened;
+        int mOpenCount = 0;
+        int mCloseCount = 0;
         std::vector<InventoryContentPacket> mContents;
         std::vector<NetworkIdentifier> mContentRecipients;
         std::vector<ItemStackResponseEntry> mResponses;
@@ -86,8 +88,11 @@ namespace {
                 const auto type = Packet::peekId(header, sender, recipient);
                 ReadOnlyBinaryStream body(bytes);
                 if (type == MinecraftPacketIds::ContainerOpen) {
+                    ++mOpenCount;
                     mOpened.readHeader(body);
                     mOpened.read(body, mOwner.getCodecContext());
+                } else if (type == MinecraftPacketIds::ContainerClose) {
+                    ++mCloseCount;
                 } else if (type == MinecraftPacketIds::InventoryContent) {
                     InventoryContentPacket packet;
                     packet.readHeader(body);
@@ -210,6 +215,31 @@ namespace {
             }
         }
     };
+
+    void retryMainInventory(Arena &arena) {
+        auto &player = arena.player(7001);
+        InteractPacket request;
+        request.mAction = InteractPacket::Action::OpenInventory;
+        request.mRuntimeActorId = player.getRuntimeId();
+        const int opened = arena.mOpenCount;
+        const int closed = arena.mCloseCount;
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        const auto id = arena.mOpened.mWindowId;
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        require(arena.mOpenCount == opened + 2 && arena.mOpened.mType == ContainerType::Inventory
+                        && arena.mOpened.mWindowId == id && arena.mCloseCount == closed,
+                "retry did not resend the same inventory window");
+
+        auto &manager = player.getInventoryManager();
+        manager.onCurrentWindowRemove();
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        require(arena.mCloseCount == closed + 2 && arena.mOpenCount == opened + 2,
+                "retry did not wait for the pending close");
+        manager.onClientRemoveWindow(id);
+        require(arena.mOpenCount == opened + 3 && arena.mOpened.mWindowId != id,
+                "close acknowledgement did not release the queued open");
+        manager.onClientRemoveWindow(arena.mOpened.mWindowId);
+    }
 
     void horse(Arena &arena) {
         auto &player = arena.player(5001);
@@ -648,6 +678,7 @@ int main() {
         EntityDefinitions::initialize();
         Arena arena;
         horse(arena);
+        retryMainInventory(arena);
         for (int strength = 1; strength <= 5; ++strength)
             llama(arena, strength);
         bredLlama(arena);

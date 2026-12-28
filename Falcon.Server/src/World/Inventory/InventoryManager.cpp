@@ -1938,11 +1938,7 @@ void InventoryManager::onClientOpenMainInventory() {
         return;
     }
 
-    if (mWindowKind == WindowKind::MainInventory) {
-        return;
-    }
-
-    if (mWindowKind != WindowKind::None) {
+    if (mWindowKind != WindowKind::None && mWindowKind != WindowKind::MainInventory) {
         mHasPendingOpenMainInventory = true;
         onCurrentWindowRemove();
         return;
@@ -1950,16 +1946,24 @@ void InventoryManager::onClientOpenMainInventory() {
 
     if (mHasPendingCloseWindow) {
         mHasPendingOpenMainInventory = true;
+        // Retry the handshake without closing the container or returning its items twice.
+        ContainerClosePacket close;
+        close.mWindowId = (int8_t) mPendingCloseWindowId;
+        close.mType = mCurrentWindowType;
+        close.mServerInitiated = true;
+        mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), close);
         return;
     }
 
-    const int windowId = _getNewWindowId();
-    mWindowId = windowId;
-    mWindowKind = WindowKind::MainInventory;
-    mCurrentWindowType = ContainerType::Inventory;
+    // The client can retry after failing to display our first reply. Reuse the live window.
+    if (mWindowKind == WindowKind::None) {
+        mWindowId = _getNewWindowId();
+        mWindowKind = WindowKind::MainInventory;
+        mCurrentWindowType = ContainerType::Inventory;
+    }
 
     ContainerOpenPacket open;
-    open.mWindowId = (int8_t) windowId;
+    open.mWindowId = (int8_t) mWindowId;
     open.mType = mCurrentWindowType;
     open.mBlockPosition = Vector3i(0, 0, 0);
     open.mUniqueActorId = mPlayer->getUniqueId();
