@@ -1,22 +1,29 @@
 #pragma once
 
-#include "Server/Commands/Command.h"
+#include "Server/Commands/BranchedCommand.h"
 
-#include <cstdint>
-
-class ServerNetworkHandler;
-
-class TimeCommand : public Command {
+class TimeCommand : public LabelledCommand<TimeCommand> {
 public:
     explicit TimeCommand(ServerNetworkHandler &handler);
 
-    bool execute(CommandOrigin &sender, const std::vector<std::string> &arguments) override;
+    FALCON_COMMAND(add, "add <amount: int>")
+    bool add(CommandOrigin &sender, int64_t amount);
 
-    std::vector<CommandOverloadData> getOverloads() const override;
+    FALCON_COMMAND(set, "set <amount: int>")
+    bool set(CommandOrigin &sender, Ranged<0> amount);
+
+    FALCON_COMMAND(setNamed, "set <time: day|night|midnight|noon|sunrise|sunset>")
+    bool setNamed(CommandOrigin &sender, const std::string &time);
+
+    FALCON_COMMAND(query, "query <query: daytime|gametime|day>")
+    bool query(CommandOrigin &sender, const std::string &query);
+
+    FALCON_COMMAND(start, "start")
+    bool start(CommandOrigin &sender);
+
+    FALCON_COMMAND(stop, "stop")
+    bool stop(CommandOrigin &sender);
 
 private:
-    static bool parseInteger(const std::string &value, int64_t &out);
-    static bool parseTime(const std::string &value, int64_t &out);
-
-    ServerNetworkHandler &mHandler;
+    bool setDaylightCycle(CommandOrigin &sender, const std::string &running);
 };

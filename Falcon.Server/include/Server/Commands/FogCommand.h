@@ -1,17 +1,18 @@
 #pragma once
 
-#include "Server/Commands/Command.h"
+#include "Server/Commands/BranchedCommand.h"
 
-class ServerNetworkHandler;
-
-class FogCommand final : public Command {
+class FogCommand : public LabelledCommand<FogCommand> {
 public:
     explicit FogCommand(ServerNetworkHandler &handler);
 
-    bool execute(CommandOrigin &sender, const std::vector<std::string> &arguments) override;
+    FALCON_COMMAND(push, "<victim: target> push <fogId: string> <userProvidedId: string>")
+    bool push(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims, const std::string &fogId,
+              const std::string &userId);
 
-    std::vector<CommandOverloadData> getOverloads() const override;
+    FALCON_COMMAND(pop, "<victim: target> pop <userProvidedId: string>")
+    bool pop(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims, const std::string &userId);
 
-private:
-    ServerNetworkHandler &mHandler;
+    FALCON_COMMAND(remove, "<victim: target> remove <userProvidedId: string>")
+    bool remove(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims, const std::string &userId);
 };

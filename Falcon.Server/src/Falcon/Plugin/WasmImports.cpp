@@ -2749,6 +2749,13 @@ namespace {
                     const int added = api().commandAddOverload(self(call), command.c_str(), parameters.data(), count);
                     call.resultS32(added != 0 ? 1 : 0);
                 }},
+                {"commands", "command-set-permission", "iiiii:i", [](Call &call) {
+                    std::string command;
+                    std::string node;
+                    const bool read = call.string(0, command) && call.string(3, node);
+                    call.resultS32(read && api().commandSetPermission(self(call), command.c_str(), call.s32(2),
+                                                                      node.c_str()) != 0);
+                }},
                 {"commands", "command-set-aliases", "iiii:i", [](Call &call) {
                     std::string command;
                     std::vector<std::string> aliases;
@@ -2790,6 +2797,11 @@ namespace {
                     std::string node;
                     const bool read = call.string(0, node);
                     call.resultS32(read && sender != nullptr && api().senderHasPermission(sender, node.c_str()) != 0);
+                }},
+                {"commands", "sender-argument-text", "ii:", [](Call &call) {
+                    FalconCommandSender *sender = call.plugin().getSender();
+                    call.returnOptionalString(1, sender == nullptr ? nullptr
+                                                                   : api().senderArgumentText(sender, call.u32(0)));
                 }},
 
                 {"scheduler", "schedule-task", "III:I", [](Call &call) {

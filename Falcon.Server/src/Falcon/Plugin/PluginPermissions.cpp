@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 PluginPermissions::PluginPermissions() : mGroupsPath(ServerPaths::file("permission-groups.json")) {
     if (!reloadGroups())
@@ -26,8 +27,22 @@ bool PluginPermissions::registerPermission(const std::string &node, FalconPermis
         return false;
     if (owner != nullptr)
         mDefaultOwners[node] = owner;
-    ++mRevision;
+    _changed();
     return true;
+}
+
+void PluginPermissions::_changed() {
+    ++mRevision;
+    mChanges.mEveryone = true;
+}
+
+void PluginPermissions::_changed(const ServerPlayer &player) {
+    ++mRevision;
+    mChanges.mPlayers.insert(player.getName());
+}
+
+PluginPermissions::Changes PluginPermissions::takeChanges() {
+    return std::exchange(mChanges, {});
 }
 
 void PluginPermissions::forgetPlayer(const std::string &name) {
@@ -69,7 +84,7 @@ void PluginPermissions::setPermission(LoadedPlugin &plugin, const ServerPlayer &
     if (node.empty())
         return;
     mPlayers[player.getName()][node][&plugin] = value;
-    ++mRevision;
+    _changed(player);
 }
 
 void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer &player, const std::string &node) {
@@ -82,7 +97,7 @@ void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer
         return;
 
     values->second.erase(&plugin);
-    ++mRevision;
+    _changed(player);
     if (values->second.empty())
         attachments->second.erase(values);
     if (attachments->second.empty())
@@ -90,7 +105,7 @@ void PluginPermissions::unsetPermission(LoadedPlugin &plugin, const ServerPlayer
 }
 
 void PluginPermissions::clearPlugin(LoadedPlugin &plugin) {
-    ++mRevision;
+    _changed();
     for (auto it = mDefaultOwners.begin(); it != mDefaultOwners.end();) {
         if (it->second != &plugin) {
             ++it;
@@ -239,7 +254,7 @@ bool PluginPermissions::Groups::save(const std::filesystem::path &path) const {
 }
 
 bool PluginPermissions::reloadGroups() {
-    ++mRevision;
+    _changed();
     mGroupsLoaded = false;
     std::ifstream file(mGroupsPath);
     if (!file) {
@@ -291,7 +306,7 @@ bool PluginPermissions::reloadGroups() {
 }
 
 bool PluginPermissions::updateGroups(const std::vector<std::string> &arguments) {
-    ++mRevision;
+    _changed();
     if (arguments.empty())
         return false;
     if (arguments == std::vector<std::string>{"reload"})

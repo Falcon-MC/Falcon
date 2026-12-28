@@ -23,6 +23,11 @@ namespace CommandSyntax {
                                            const std::vector<std::string> &tokens, const std::vector<size_t> &starts,
                                            const std::vector<size_t> &ends);
 
+    // the token each parameter of the overload starts at, tokens.size() for an optional one left out; nothing when
+    // the overload does not accept the whole line
+    std::optional<std::vector<size_t>> match(const CommandOverloadData &overload,
+                                             const std::vector<std::string> &tokens);
+
     // the game's commands.generic.syntax parameters: ten characters before, the token, ten after
     CommandSyntaxError around(const std::string &line, size_t start, size_t end);
 }

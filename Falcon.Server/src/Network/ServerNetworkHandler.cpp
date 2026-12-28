@@ -448,7 +448,8 @@ ServerNetworkHandler::State::State(ServerNetworkHandler &owner)
         : mCodecContext(mBlockDefinitions, mItemDefinitions), mPlayerData(ServerPaths::file("players")),
           mOps(ServerPaths::file("ops.txt")), mAllowList(ServerPaths::file("allowlist.json")),
           mBanList(ServerPaths::file("banned-players.json")), mIpBanList(ServerPaths::file("banned-ips.json")),
-          mMuteList(owner, ServerPaths::file("muted-players.json")), mChannels(owner) {}
+          mMuteList(owner, ServerPaths::file("muted-players.json")), mChannels(owner),
+          mCommandLists(owner) {}
 
 MuteList &ServerNetworkHandler::getMuteList() {
     return mState->mMuteList;
@@ -481,7 +482,7 @@ ServerNetworkHandler::ServerNetworkHandler(const std::string &serverName, const 
           mBehaviorPacks(mState->mBehaviorPacks), mFunctions(mState->mFunctions),
           mSharedLoginPackets(mState->mSharedLoginPackets), mChunkPacketCache(mState->mChunkPacketCache),
           mLoginsAwaitingKeys(mState->mLoginsAwaitingKeys), mLoginProgress(mState->mLoginProgress),
-          mChannels(mState->mChannels) {
+          mChannels(mState->mChannels), mCommandLists(mState->mCommandLists) {
     mPlayerMovementRegistry = std::make_unique<PlayerMovementRegistry>();
     _reserveSimulatedSpawns();
     mWorlds.add("Bedrock level", DEFAULT_VIEW_DISTANCE, 0);
@@ -560,6 +561,7 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
         if (mNetworkHandler != nullptr)
             mNetworkHandler->setSessionCodecContext(id, nullptr);
         mChannels.forgetPlayer(player->second);
+        mCommandLists.forgetPlayer(player->second);
         mPlayers.erase(player);
     }
 }
@@ -1135,6 +1137,7 @@ void ServerNetworkHandler::tick(bool paused) {
         ServerTickAfterEvent tickEvent((uint64_t) mCurrentTick);
         serverTick.emit(tickEvent);
     }
+    mCommandLists.tick();
 
     mProfiler.endSection(ProfilerSection::Plugins);
 
@@ -2653,8 +2656,7 @@ void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermiss
     mChannels.refresh();
     _sendAbilities(player);
 
-    if (player.isSpawned())
-        _sendAvailableCommands(player);
+    mCommandLists.refresh(player);
 
     if (level != CommandPermission::Any)
         player.sendTranslation("commands.op.success", {player.getName()});

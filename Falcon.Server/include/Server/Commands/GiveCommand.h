@@ -1,21 +1,13 @@
 #pragma once
 
-#include "Server/Commands/Command.h"
+#include "Server/Commands/BranchedCommand.h"
+#include "World/Item/Item.h"
 
-class ServerNetworkHandler;
-
-class GiveCommand : public Command {
+class GiveCommand : public LabelledCommand<GiveCommand> {
 public:
     explicit GiveCommand(ServerNetworkHandler &handler);
 
-    bool execute(CommandOrigin &sender, const std::vector<std::string> &arguments) override;
-
-    std::vector<CommandOverloadData> getOverloads() const override;
-
-private:
-    static bool _parseCount(const std::string &value, int &out);
-
-    static bool _parseData(const std::string &value, int &out);
-
-    ServerNetworkHandler &mHandler;
+    FALCON_COMMAND(give, "<player: target> <itemName: item> [amount: int] [data: int]")
+    bool give(CommandOrigin &sender, const std::vector<ServerPlayer *> &targets, const Item &item,
+              std::optional<Ranged<1, 32767>> amount, std::optional<Ranged<0, 32767>> data);
 };

@@ -4,159 +4,55 @@
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 
-#include <cctype>
-#include <cerrno>
-#include <climits>
-#include <cstdlib>
+#include <unordered_map>
 
 TimeCommand::TimeCommand(ServerNetworkHandler &handler)
-        : Command("time", "commands.time.description", "/time <add|set|query|start|stop> ..."), mHandler(handler) {}
+        : LabelledCommand(handler, "time", "commands.time.description") {}
 
-bool TimeCommand::parseInteger(const std::string &value, int64_t &out) {
-    if (value.empty())
-        return false;
-    char *end = nullptr;
-    errno = 0;
-    const long long parsed = std::strtoll(value.c_str(), &end, 10);
-    if (end == value.c_str() || *end != '\0' || errno == ERANGE)
-        return false;
-    out = (int64_t) parsed;
+bool TimeCommand::add(CommandOrigin &sender, int64_t amount) {
+    World &world = mHandler.getWorldOf(sender.getLevel());
+    world.getOverworld().addTime(amount);
+    mHandler.broadcastWorldTime(world);
+    sender.sendTranslation("commands.time.added", {std::to_string(amount)});
     return true;
 }
 
-bool TimeCommand::parseTime(const std::string &value, int64_t &out) {
-    std::string lowered = value;
-    for (char &character: lowered)
-        character = (char) std::tolower((unsigned char) character);
-
-    if (lowered == "day") {
-        out = 1000;
-        return true;
-    }
-    if (lowered == "noon") {
-        out = 6000;
-        return true;
-    }
-    if (lowered == "sunset") {
-        out = 12000;
-        return true;
-    }
-    if (lowered == "night") {
-        out = 13000;
-        return true;
-    }
-    if (lowered == "midnight") {
-        out = 18000;
-        return true;
-    }
-    if (lowered == "sunrise") {
-        out = 23000;
-        return true;
-    }
-    return parseInteger(value, out);
-}
-
-std::vector<CommandOverloadData> TimeCommand::getOverloads() const {
-    const auto enumParameter = [](const std::string &name, const std::string &enumName,
-                                  const std::vector<std::string> &values) {
-        CommandParamData parameter;
-        parameter.mName = name;
-        parameter.mHasEnumData = true;
-        parameter.mEnumData.mName = enumName;
-        parameter.mEnumData.mValues = values;
-        return parameter;
-    };
-
-    CommandParamData amount;
-    amount.mName = "amount";
-    amount.mHasType = true;
-    amount.mType = CommandParamType::Int;
-
-    CommandOverloadData add;
-    add.mParameters = {enumParameter("mode", "TimeModeAdd", {"add"}), amount};
-
-    CommandOverloadData setAmount;
-    setAmount.mParameters = {enumParameter("mode", "TimeModeSet", {"set"}), amount};
-
-    CommandOverloadData setTime;
-    setTime.mParameters = {
-            enumParameter("mode", "TimeModeSet", {"set"}),
-            enumParameter("time", "TimeSpec", {"day", "night", "midnight", "noon", "sunrise", "sunset"})};
-
-    CommandOverloadData query;
-    query.mParameters = {enumParameter("mode", "TimeModeQuery", {"query"}),
-                         enumParameter("query", "TimeQuery", {"daytime", "gametime", "day"})};
-
-    CommandOverloadData daylightCycle;
-    daylightCycle.mParameters = {enumParameter("mode", "TimeMode", {"start", "stop"})};
-
-    return {add, setAmount, setTime, query, daylightCycle};
-}
-
-bool TimeCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
-    if (arguments.empty()) {
-        sendUsageError(sender);
-        return false;
-    }
-
-    std::string operation = arguments[0];
-    for (char &character: operation)
-        character = (char) std::tolower((unsigned char) character);
-
+bool TimeCommand::set(CommandOrigin &sender, Ranged<0> amount) {
     World &world = mHandler.getWorldOf(sender.getLevel());
     Level &level = world.getOverworld();
+    level.setTime(amount);
+    mHandler.broadcastWorldTime(world);
+    sender.sendTranslation("commands.time.set", {std::to_string(level.getDayTime())});
+    return true;
+}
 
-    if (operation == "start" || operation == "stop") {
-        const bool running = operation == "start";
-        mHandler.changeGameRule(world, "dodaylightcycle", running ? "true" : "false");
-        sender.sendTranslation("commands.gamerule.success", {"dodaylightcycle", running ? "true" : "false"});
-        return true;
-    }
+bool TimeCommand::setNamed(CommandOrigin &sender, const std::string &time) {
+    static const std::unordered_map<std::string, int64_t> TIMES = {
+            {"day", 1000}, {"noon", 6000}, {"sunset", 12000}, {"night", 13000}, {"midnight", 18000}, {"sunrise", 23000}};
+    return set(sender, Ranged<0>(TIMES.at(time)));
+}
 
-    if (arguments.size() < 2) {
-        sendUsageError(sender);
-        return false;
-    }
+bool TimeCommand::query(CommandOrigin &sender, const std::string &query) {
+    const Level &level = mHandler.getWorldOf(sender.getLevel()).getOverworld();
+    if (query == "daytime")
+        sender.sendTranslation("commands.time.query.daytime", {std::to_string(level.getDayTime())});
+    else if (query == "gametime")
+        sender.sendTranslation("commands.time.query.gametime", {std::to_string(level.getTime())});
+    else
+        sender.sendTranslation("commands.time.query.day", {std::to_string(level.getTime() / Level::TICKS_PER_DAY)});
+    return true;
+}
 
-    if (operation == "set") {
-        int64_t time = 0;
-        if (!parseTime(arguments[1], time) || time < 0) {
-            sender.sendTranslation("commands.generic.syntax", {"/time set ", arguments[1], ""});
-            return false;
-        }
-        level.setTime(time);
-        mHandler.broadcastWorldTime(world);
-        sender.sendTranslation("commands.time.set", {std::to_string(level.getDayTime())});
-        return true;
-    }
+bool TimeCommand::start(CommandOrigin &sender) {
+    return setDaylightCycle(sender, "true");
+}
 
-    if (operation == "add") {
-        int64_t time = 0;
-        if (!parseInteger(arguments[1], time)) {
-            sender.sendTranslation("commands.generic.syntax", {"/time add ", arguments[1], ""});
-            return false;
-        }
-        level.addTime(time);
-        mHandler.broadcastWorldTime(world);
-        sender.sendTranslation("commands.time.added", {std::to_string(time)});
-        return true;
-    }
+bool TimeCommand::stop(CommandOrigin &sender) {
+    return setDaylightCycle(sender, "false");
+}
 
-    if (operation == "query") {
-        const std::string query = arguments[1];
-        if (query == "daytime")
-            sender.sendTranslation("commands.time.query.daytime", {std::to_string(level.getDayTime())});
-        else if (query == "gametime")
-            sender.sendTranslation("commands.time.query.gametime", {std::to_string(level.getTime())});
-        else if (query == "day")
-            sender.sendTranslation("commands.time.query.day", {std::to_string(level.getTime() / Level::TICKS_PER_DAY)});
-        else {
-            sender.sendTranslation("commands.generic.syntax", {"/time query ", query, ""});
-            return false;
-        }
-        return true;
-    }
-
-    sendUsageError(sender);
-    return false;
+bool TimeCommand::setDaylightCycle(CommandOrigin &sender, const std::string &running) {
+    mHandler.changeGameRule(mHandler.getWorldOf(sender.getLevel()), "dodaylightcycle", running);
+    sender.sendTranslation("commands.gamerule.success", {"dodaylightcycle", running});
+    return true;
 }

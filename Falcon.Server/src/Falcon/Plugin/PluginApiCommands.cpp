@@ -9,6 +9,7 @@
 #include "Protocol/Codec/ProtocolCodecRegistry.h"
 #include "Protocol/Packets/CraftingDataPacket.h"
 #include "Scripting/Content/CustomContentRegistry.h"
+#include "Server/Commands/CommandLists.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/PlayerCommandOrigin.h"
 #include "Server/Commands/ServerCommandOrigin.h"
@@ -105,10 +106,7 @@ namespace {
     }
 
     void resendCommands() {
-        for (auto &entry: owner().getPlayers()) {
-            if (entry.second.isSpawned())
-                owner()._sendAvailableCommands(entry.second);
-        }
+        owner().getCommandLists().refresh();
     }
 
     int commandAddOverload(FalconPlugin *source, const char *command, const FalconCommandParameter *parameters,
@@ -150,6 +148,29 @@ namespace {
         owner().getCommands().setAliases(*target, names);
         resendCommands();
         return 1;
+    }
+
+    int commandSetPermission(FalconPlugin *source, const char *command, int32_t overload, const char *node) {
+        if (!hasText(command) || node == nullptr || overload < -1)
+            return 0;
+
+        PluginCommand *target = commandOf(*plugin(source), lower(command));
+        if (target == nullptr)
+            return 0;
+        if (overload == -1)
+            target->setPermissionNode(node);
+        else if (!target->setOverloadPermission((size_t) overload, node))
+            return 0;
+        resendCommands();
+        return 1;
+    }
+
+    const char *senderArgumentText(FalconCommandSender *, uint32_t first) {
+        const CommandMap::DispatchContext *context = CommandMap::currentDispatch();
+        // token 0 is the command
+        if (context == nullptr || (size_t) first + 1 >= context->mStarts.size())
+            return nullptr;
+        return hold(context->mLine.substr(context->mStarts[(size_t) first + 1]));
     }
 
     int playerSendCommands(FalconPlayer *target) {
@@ -341,6 +362,8 @@ void PluginServerApi::releasePlugin(LoadedPlugin &plugin) {
 void PluginServerApi::fillCommands(FalconServerApi &api) {
     api.commandAddOverload = FALCON_API_GUARD(commandAddOverload);
     api.commandSetAliases = FALCON_API_GUARD(commandSetAliases);
+    api.commandSetPermission = FALCON_API_GUARD(commandSetPermission);
+    api.senderArgumentText = FALCON_API_GUARD(senderArgumentText);
     api.serverExecuteCommand = FALCON_API_GUARD(serverExecuteCommand);
     api.playerExecuteCommand = FALCON_API_GUARD(playerExecuteCommand);
     api.playerChat = FALCON_API_GUARD(playerChat);

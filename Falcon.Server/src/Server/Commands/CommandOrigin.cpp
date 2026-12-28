@@ -1,5 +1,7 @@
 #include "Server/Commands/CommandOrigin.h"
 
+#include "Falcon/Plugin/PluginManager.h"
+#include "Falcon/Plugin/PluginPermissions.h"
 #include "Server/Commands/Command.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Server/Localization.h"
@@ -52,4 +54,11 @@ bool CommandOrigin::canExecuteCommand(const Command &command) const {
     if (command.managesServer() && !canManageServer())
         return false;
     return getCommandPermission() >= command.getRequiredPermission();
+}
+
+bool CommandOrigin::hasPermission(const std::string &node) {
+    const ServerPlayer *player = permissionPlayer();
+    if (player != nullptr)
+        return PluginManager::getInstance().getPermissions().hasPermission(*player, node);
+    return getCommandPermission() >= CommandPermission::GameDirectors;
 }

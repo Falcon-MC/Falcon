@@ -1,130 +1,31 @@
 #include "Server/Commands/GiveCommand.h"
 
-#include "Server/Commands/CommandEnums.h"
+#include "Network/ServerNetworkHandler.h"
 #include "Server/Commands/CommandItems.h"
-#include "World/Item/Item.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
-#include "Network/ServerNetworkHandler.h"
-
-#include <cstdlib>
-
-namespace {
-    const int MAX_GIVE_COUNT = 32767;
-    const int MAX_DATA_VALUE = 32767;
-}
 
 GiveCommand::GiveCommand(ServerNetworkHandler &handler)
-        : Command("give", "commands.give.description", "/give <player> <item> [amount] [data]"), mHandler(handler) {}
+        : LabelledCommand(handler, "give", "commands.give.description") {}
 
-std::vector<CommandOverloadData> GiveCommand::getOverloads() const {
-    const CommandParamData playerParameter = makePlayerParameter("player");
-
-    CommandParamData itemParameter;
-    itemParameter.mName = "itemName";
-    itemParameter.mHasEnumData = true;
-    itemParameter.mEnumData.mName = "Item";
-    itemParameter.mEnumData.mValues = CommandEnums::itemValues();
-
-    CommandParamData amountParameter;
-    amountParameter.mName = "amount";
-    amountParameter.mOptional = true;
-    amountParameter.mHasType = true;
-    amountParameter.mType = CommandParamType::Int;
-
-    CommandParamData dataParameter;
-    dataParameter.mName = "data";
-    dataParameter.mOptional = true;
-    dataParameter.mHasType = true;
-    dataParameter.mType = CommandParamType::Int;
-
-    CommandOverloadData overload;
-    overload.mParameters.push_back(playerParameter);
-    overload.mParameters.push_back(itemParameter);
-    overload.mParameters.push_back(amountParameter);
-    overload.mParameters.push_back(dataParameter);
-
-    return {overload};
-}
-
-bool GiveCommand::_parseCount(const std::string &value, int &out) {
-    if (value.empty())
-        return false;
-
-    for (char character: value) {
-        if (character < '0' || character > '9')
-            return false;
-    }
-
-    const long parsed = strtol(value.c_str(), nullptr, 10);
-    if (parsed < 1 || parsed > MAX_GIVE_COUNT)
-        return false;
-
-    out = (int) parsed;
-    return true;
-}
-
-bool GiveCommand::_parseData(const std::string &value, int &out) {
-    if (value.empty())
-        return false;
-
-    for (char character: value) {
-        if (character < '0' || character > '9')
-            return false;
-    }
-
-    const long parsed = strtol(value.c_str(), nullptr, 10);
-    if (parsed < 0 || parsed > MAX_DATA_VALUE)
-        return false;
-
-    out = (int) parsed;
-    return true;
-}
-
-bool GiveCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
-    if (arguments.size() < 2) {
-        sendUsageError(sender);
-        return false;
-    }
-
-    const std::vector<ServerPlayer *> targets = mHandler.resolveTargets(sender, arguments[0]);
-    if (targets.empty()) {
-        sender.sendTranslation("commands.generic.player.notFound", {});
-        return false;
-    }
-
-    Item item;
-    if (!CommandEnums::parseItem(arguments[1], item)) {
-        sender.sendTranslation("commands.give.item.notFound", {arguments[1]});
-        return false;
-    }
-
+bool GiveCommand::give(CommandOrigin &sender, const std::vector<ServerPlayer *> &targets, const Item &item,
+                       std::optional<Ranged<1, 32767>> amount, std::optional<Ranged<0, 32767>> data) {
     std::shared_ptr<ItemDefinition> definition = mHandler.getItemDefinitions().getDefinition(item.getIdentifier());
-
     if (definition == nullptr) {
-        sender.sendTranslation("commands.give.item.notFound", {arguments[1]});
+        sender.sendTranslation("commands.give.item.notFound", {item.getIdentifier()});
         return false;
     }
 
-    int count = item.getMaxStackSize();
-    if (arguments.size() > 2 && !_parseCount(arguments[2], count)) {
-        sendUsageError(sender);
-        return false;
-    }
-
-    int data = 0;
-    if (arguments.size() > 3 && !_parseData(arguments[3], data)) {
-        sendUsageError(sender);
-        return false;
-    }
+    const int count = amount.has_value() ? (int) *amount : item.getMaxStackSize();
+    const int damage = data.has_value() ? (int) *data : 0;
 
     for (ServerPlayer *target: targets) {
         ItemStack stack;
         stack.mDefinition = definition;
         stack.mBlockDefinition = mHandler.getBlockDefinitions().getDefinition(item.getIdentifier());
         stack.mCount = count;
-        stack.mDamage = data;
-        CommandItems::applyData(stack, data);
+        stack.mDamage = damage;
+        CommandItems::applyData(stack, damage);
 
         std::string error;
         if (!CommandItems::prepareFor(mHandler, *target, stack, error)) {

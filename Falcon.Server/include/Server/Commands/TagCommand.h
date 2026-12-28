@@ -1,17 +1,17 @@
 #pragma once
 
-#include "Server/Commands/Command.h"
+#include "Server/Commands/BranchedCommand.h"
 
-class ServerNetworkHandler;
-
-class TagCommand : public Command {
+class TagCommand : public LabelledCommand<TagCommand> {
 public:
     explicit TagCommand(ServerNetworkHandler &handler);
 
-    bool execute(CommandOrigin &sender, const std::vector<std::string> &arguments) override;
+    FALCON_COMMAND(add, "<targets: target> add <name: string>")
+    bool add(CommandOrigin &sender, const std::vector<ServerPlayer *> &targets, const std::string &name);
 
-    std::vector<CommandOverloadData> getOverloads() const override;
+    FALCON_COMMAND(remove, "<targets: target> remove <name: string>")
+    bool remove(CommandOrigin &sender, const std::vector<ServerPlayer *> &targets, const std::string &name);
 
-private:
-    ServerNetworkHandler &mHandler;
+    FALCON_COMMAND(list, "<targets: target> list")
+    bool list(CommandOrigin &sender, const std::vector<ServerPlayer *> &targets);
 };

@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class ServerPlayer;
@@ -50,6 +51,14 @@ public:
         return mRevision;
     }
 
+    // whose permissions changed since the last call
+    struct Changes {
+        bool mEveryone = false;
+        std::unordered_set<std::string> mPlayers;
+    };
+
+    Changes takeChanges();
+
     // the highest rank granted through falcon.level.<rank> nodes, Any when none holds
     CommandPermission groupLevelGrant(const ServerPlayer &player) const;
 
@@ -72,7 +81,12 @@ private:
 
     std::optional<bool> _groupPermission(const ServerPlayer &player, const std::string &node) const;
 
+    void _changed();
+
+    void _changed(const ServerPlayer &player);
+
     uint64_t mRevision = 0;
+    Changes mChanges;
     std::filesystem::path mGroupsPath;
     Groups mGroups;
     bool mGroupsLoaded = false;

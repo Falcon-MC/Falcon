@@ -78,6 +78,7 @@
 #include "Server/PropertiesSettings.h"
 #include "Server/AllowList.h"
 #include "Server/BanList.h"
+#include "Server/Commands/CommandLists.h"
 #include "Server/MessageChannels.h"
 #include "Server/MuteList.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -1742,20 +1743,17 @@ void LoginHandler::sendCreativeContent(ServerNetworkHandler &owner, ServerPlayer
 
 void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlayer &player) {
     AvailableCommandsPacket availableCommands;
+    const PluginPermissions &permissions = owner.getPluginManager().getPermissions();
 
     for (Command *command: owner.getCommands().getCommands()) {
-        auto &permissions = owner.getPluginManager().getPermissions();
-        const auto group = permissions.commandPermission(player, *command);
-        const CommandPermission effective =
-                std::max(player.getCommandPermission(), permissions.groupLevelGrant(player));
-        if (!group.value_or(effective >= command->getRequiredPermission()
-                            && !owner.isCommandDisabledFor(player, *command)))
+        if (!owner.getCommandLists().shows(player, *command))
             continue;
 
         CommandData data;
         data.mName = command->getName();
         data.mDescription = command->getDescription();
-        data.mPermission = group == true ? CommandPermission::Any : command->getRequiredPermission();
+        data.mPermission = permissions.commandPermission(player, *command) == true ? CommandPermission::Any
+                                                                                   : command->getRequiredPermission();
         // <name>CommandAliases, the name then its aliases
         if (!command->getAliases().empty()) {
             data.mHasAliases = true;
@@ -1765,12 +1763,14 @@ void LoginHandler::sendAvailableCommands(ServerNetworkHandler &owner, ServerPlay
                 data.mAliases.mValues.push_back(alias);
         }
 
-        data.mOverloads = command->getOverloads();
+        data.mOverloads = command->getVisibleOverloads(
+                [&](const std::string &node) { return permissions.hasPermission(player, node); });
 
         availableCommands.mCommands.push_back(data);
     }
 
     owner.getNetworkHandler().send(player.getNetworkIdentifier(), availableCommands, owner.getCodecContext());
+    owner.getCommandLists().sent(player);
 }
 
 void LoginHandler::sendAttributes(ServerNetworkHandler &owner, ServerPlayer &player, bool movementChange) {
