@@ -10,6 +10,7 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -96,6 +97,28 @@ namespace {
         require(!frozen(11, 11) && !frozen(5, 5) && !frozen(11, 10), "frost walker froze the corners of a square");
     }
 
+    // a fast fall reaches the bottom of one block of water in a single move: the water breaks it all the same
+    void shallowWaterLanding() {
+        Arena arena;
+        ServerPlayer &player = *arena.mPlayer;
+        const auto healthAfterLanding = [&](const BlockState &above) {
+            arena.mLevel.setBlockState(8, 63, 8, BlockState("minecraft:stone"));
+            arena.mLevel.setBlockState(8, 64, 8, above);
+            player.setHealth(20.0f);
+            player.setNoDamageTicks(0);
+            player.setOnGround(false);
+            player.setPosition(Vector3f(8.5f, 66.0f, 8.5f));
+            player.setHighestPosition(80.0f);
+            player.updateFallDistance();
+            MovementHandler::handleMovement(arena.mOwner, player, Vector3f(8.5f, 64.0f, 8.5f), player.getRotation());
+            require(player.isOnGround() && player.getFallDistance() == 0.0f, "the fall did not end on the stone");
+            return player.getHealth();
+        };
+
+        require(healthAfterLanding(BlockState(BlockNames::AIR)) < 20.0f, "a long fall onto stone did not hurt");
+        require(healthAfterLanding(WaterBlock::source()) == 20.0f, "a fall into shallow water hurt at its bottom");
+    }
+
     // the thrower lands where the pearl was the tick before it hit; the hit point when it never moved
     void enderPearlLanding() {
         Arena arena;
@@ -145,6 +168,7 @@ int main() {
         EntityDefinitions::initialize();
         teleportGround();
         frostWalkerCircle();
+        shallowWaterLanding();
         enderPearlLanding();
         dimensionChangeStopsItemUse();
     } catch (const std::exception &error) {

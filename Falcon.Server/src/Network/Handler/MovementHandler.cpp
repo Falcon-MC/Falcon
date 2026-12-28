@@ -334,6 +334,10 @@ void MovementHandler::handleMovement(ServerNetworkHandler &owner, ServerPlayer &
     if (onGround)
         freezeWaterUnderfoot(owner, level, player, feetPosition);
 
+    // one move can go from the air to the bottom of shallow water: the water breaks the fall before the landing
+    if (water.water || water.bubble)
+        player.resetFallDistance();
+
     if (onGround) {
         BlockState support;
         const bool hasSupport = findSupportBlock(BlockView(level, player), feetPosition, player.getBodyWidth() * 0.5f,
