@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Packets/InventorySlotPacket.h"
@@ -360,6 +361,39 @@ namespace {
         owner.getPlayers().erase(id);
     }
 
+    // a plugin that keeps the inventory keeps what the player had in hand and in the grid as well
+    void keptInventoryKeepsCursorAndGrid(ServerNetworkHandler &owner) {
+        const NetworkIdentifier id("death-kept", 4023);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4023).first->second;
+        player.setName("Keeper");
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(4.5f, 100.0f, 4.5f));
+        player.getInventoryManager().attach(&player, &owner);
+        PlayerInventory &inventory = player.getInventory();
+        inventory.setItem(0, owner.createItemStack("minecraft:diamond", 1));
+        inventory.setCursor(owner.createItemStack("minecraft:diamond", 5));
+        inventory.setCraftingItem(0, owner.createItemStack("minecraft:iron_ingot", 3));
+
+        inventory.takeItemChanges();
+        inventory.trackItemChanges(true, true);
+        EventSignal<PlayerDeathBeforeEvent> &death = owner.getEventBus().before().mPlayerDeath;
+        const uint32_t subscription =
+                death.subscribe([](PlayerDeathBeforeEvent &event) { event.mKeepInventory = true; });
+        owner.hurt(player, 1000.0f, ActorDamageSource::environment("death.attack.outOfWorld", player.getName()));
+        death.unsubscribe(subscription);
+        require(player.getHealth() <= 0.0f, "the lethal hit was survived");
+        require(inventory.getItem(0).mCount == 1 && inventory.getCursor().mCount == 5
+                        && inventory.getCraftingItem(0).mCount == 3 && owner.getItemEntities().empty(),
+                "an inventory kept by a plugin lost what was on the cursor or in the crafting grid");
+        bool told = false;
+        for (const PlayerInventory::ItemChange &change: inventory.takeItemChanges())
+            told = change.mContainer == ContainerSlotType::Inventory && change.mSlot == 0 ? change.mAfter.mCount == 1 : told;
+        require(told, "scripts were not told that the kept item came back");
+        owner.getPlayers().erase(id);
+    }
+
     void run() {
         ServerNetworkHandler owner("Container leave", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -484,6 +518,7 @@ namespace {
         windowsStayInTheirWorld(owner);
         sharedChestSyncsBothViewers(owner);
         deathDropsCursorAndStationItems(owner);
+        keptInventoryKeepsCursorAndGrid(owner);
     }
 }
 
