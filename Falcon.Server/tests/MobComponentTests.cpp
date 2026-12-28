@@ -681,6 +681,7 @@ namespace {
         const ItemActor *unwanted = drop("minecraft:cobblestone", 3.0f);
         const ItemActor *near = drop("minecraft:bread", 4.0f);
         const ItemActor *behind = drop("minecraft:bread", 5.0f);
+        require(far && unwanted && near && behind, "could not spawn the villager's pickup items");
 
         PickupItemsGoal pickup(0.6f, 10.0f, 2.0f, 0);
         require(pickup.canUse(arena.mOwner, villager), "the villager ignored the bread");

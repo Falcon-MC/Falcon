@@ -129,6 +129,7 @@ namespace {
 
         // another stand: one answers a single click a tick
         stand = dynamic_cast<ArmorStandActor *>(owner.spawnActor(level, ArmorStandActor::IDENTIFIER, feet));
+        require(stand != nullptr, "second armor stand did not spawn");
         player.getInventory().setItemInHand(owner.createItemStack("minecraft:iron_helmet", 1));
         require(stand->onInteractAt(owner, player, head) && player.getInventory().getItemInHand().isAir(),
                 "an armor stand refused a helmet without data");
