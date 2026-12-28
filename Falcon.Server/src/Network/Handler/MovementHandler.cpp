@@ -813,7 +813,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
     if (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1) {
         if (hasItemUse) {
             const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
-            owner._useHeldItem(player);
+            const bool repeat = packet.mItemUseTransaction.mTriggerType == ItemUseTriggerType::SimulationTick;
+            owner._useHeldItem(player, repeat && !startsUsingItem);
         }
     } else if (startsUsingItem) {
         owner._useHeldItem(player);

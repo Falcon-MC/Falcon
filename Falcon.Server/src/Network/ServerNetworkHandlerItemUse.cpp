@@ -362,12 +362,17 @@ bool ServerNetworkHandler::_equipHeldArmor(ServerPlayer &player, const Item &ite
     return true;
 }
 
-void ServerNetworkHandler::_useHeldItem(ServerPlayer &player) {
+void ServerNetworkHandler::_useHeldItem(ServerPlayer &player, bool heldRepeat) {
     if (player.isSpectator()) {
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
                                               player.getInventory().getSelectedSlot());
         return;
     }
+
+    // Continuous uses advance in _tickItemUse. Only a new press starts another custom use.
+    const ItemStack &initialItem = player.getInventory().getItemInHand();
+    if (customItemOf(initialItem) != nullptr && (heldRepeat || player.hasItemCooldown(initialItem, mCurrentTick)))
+        return;
 
     if (mScriptEngine.beforeItemUse(player)) {
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,

@@ -981,7 +981,7 @@ public:
 
     void _throwItem(ServerPlayer &player, const ItemStack &item);
 
-    void _useHeldItem(ServerPlayer &player);
+    void _useHeldItem(ServerPlayer &player, bool heldRepeat = false);
 
     // clientFinished: the client reports the end of the use, a little before or after the ticks counted here
     void _consumeHeldItem(ServerPlayer &player, bool clientFinished = false);

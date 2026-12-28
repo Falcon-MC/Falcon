@@ -1097,7 +1097,7 @@ void InventoryHandler::handleTransaction(ServerNetworkHandler &owner, ServerPlay
             transaction.mHand = packet.mHand;
             BlockActionHandler::placeBlock(owner, player, transaction);
         } else if (packet.mActionType == 1) {
-            owner._useHeldItem(player);
+            owner._useHeldItem(player, packet.mTriggerType == ItemUseTriggerType::SimulationTick);
         } else if (packet.mActionType == 2) {
             BlockActionHandler::completeBreakingBlock(owner, player, packet.mBlockPosition);
         } else if (packet.mActionType == 3) {

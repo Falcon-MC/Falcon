@@ -79,9 +79,9 @@ public:
         return owner._buildPlayerData(player);
     }
 
-    static void useItem(ServerNetworkHandler &owner, ServerPlayer &player) {
+    static void useItem(ServerNetworkHandler &owner, ServerPlayer &player, bool heldRepeat = false) {
         owner.mCurrentTick += 10;
-        owner._useHeldItem(player);
+        owner._useHeldItem(player, heldRepeat);
     }
 
     static void advanceItemUse(ServerNetworkHandler &owner, ServerPlayer &player, int64_t ticks) {
@@ -157,6 +157,12 @@ namespace {
         legacy.identifier = "test:legacy";
         legacy.maxStackSize = 12;
         legacy.maxDurability = 31;
+        int uses = 0;
+        legacy.userData = &uses;
+        legacy.onUse = [](FalconPlayer *, FalconItem *, void *data) {
+            ++*static_cast<int *>(data);
+            return 1;
+        };
         require(api.registerCustomItem(handle, &legacy) == 1, "legacy descriptor was rejected");
         require(CustomContentRegistry::getInstance().findItem(legacy.identifier)->mMaxStackSize == 12,
                 "legacy descriptor defaults changed");
@@ -168,6 +174,13 @@ namespace {
         require(api.itemMaxStackSize(legacyStack) == 12 && api.itemMaxDurability(legacyStack) == 31,
                 "the custom item instance did not use its descriptor limits");
         api.itemDestroy(legacyStack);
+        fixture.player->getInventory().setItemInHand(fixture.owner.createItemStack(legacy.identifier, 1));
+        ServerTickProbe::useItem(fixture.owner, *fixture.player);
+        ServerTickProbe::useItem(fixture.owner, *fixture.player, true);
+        ServerTickProbe::useItem(fixture.owner, *fixture.player, true);
+        require(uses == 1, "holding a custom item repeated its use");
+        ServerTickProbe::useItem(fixture.owner, *fixture.player);
+        require(uses == 2, "the next press did not use the custom item");
 
         FalconCustomItemDescriptorV2 snack{};
         snack.item.identifier = "test:snack";

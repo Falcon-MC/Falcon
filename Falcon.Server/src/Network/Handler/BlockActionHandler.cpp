@@ -1743,7 +1743,10 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     const bool bucket = BucketItem::isBucket(heldItem);
     if (heldItem.isAir() || heldItem.mCount <= 0 || heldItem.mDefinition == nullptr
         || (!bucket && heldItem.mBlockDefinition == nullptr && placerDefinition == nullptr)) {
-        if (!bucket && !heldItem.isAir() && heldItem.mDefinition != nullptr)
+        if (!bucket && !onCooldown && !heldItem.isAir() && heldItem.mDefinition != nullptr
+            && (transaction.mTriggerType != ItemUseTriggerType::SimulationTick
+                || !heldItem.mDefinition->isComponentBased()
+                || CustomContentRegistry::getInstance().findItem(heldItem.mDefinition->getIdentifier()) == nullptr))
             owner.emitItemUse(player);
         return false;
     }
