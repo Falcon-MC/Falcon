@@ -1832,6 +1832,12 @@ namespace {
 }
 
 void ServerNetworkHandler::_flushExplosions() {
+    if (mConfiguredExplosions.empty() && mPendingExplosions.empty())
+        return;
+
+    // thousands of blocks broken in a few columns: each player seeing a column is looked up once for all of them
+    const BlockActionHandler::ViewerBatch viewerBatch(*this, true);
+    const ItemActorHandler::DropBatch dropBatch(*this);
     for (const ConfiguredExplosion &configured: std::exchange(mConfiguredExplosions, {})) {
         const PendingExplosion &pending = configured.mExplosion;
         const auto source = mActors.find(pending.mSourceId);
