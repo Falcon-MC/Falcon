@@ -7,6 +7,7 @@
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Projectile/ProjectileComponent.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -51,6 +52,20 @@ namespace {
 import { world, system } from "@minecraft/server";
 
 const r = {};
+let bursts = "";
+world.beforeEvents.explosion.subscribe((e) => {
+    bursts += "before:" + e.source.typeId + ";";
+    if (e.source.typeId === "minecraft:breeze_wind_charge_projectile")
+        e.cancel = true;
+    else if (e.getImpactedBlocks().some((block) => block.typeId === "minecraft:candle")) {
+        bursts += "candle;";
+        e.setImpactedBlocks([]);
+    }
+});
+world.afterEvents.explosion.subscribe((e) => {
+    bursts += "after:" + e.source.typeId + ":" + e.getImpactedBlocks().length + ";";
+    world.setDynamicProperty("bursts", bursts);
+});
 const round = (v) => Math.round(v * 1000) / 1000;
 const fail = (f) => { try { f(); return "ok"; } catch (e) { return e.name; } };
 const read = (type) => {
@@ -180,6 +195,36 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         owner.tickActors();
         require(snowball.getPosition().y == height && snowball.getMotion().z == 0.5f,
                 "the flight ignored the script's gravity and inertia");
+
+        const Vector3f center(11.5f, 120.0f, 5.5f);
+        ServerActor *nearby = owner.spawnActor(level, "minecraft:pig", Vector3f(12.5f, 120.0f, 5.5f));
+        require(nearby != nullptr, "no pig beside the wind charge");
+        const auto strike = [&](const char *type) {
+            ServerActor &charge = spawn(owner, level, type, center.x);
+            charge.setPosition(center);
+            ProjectileHit hit;
+            hit.mPosition = center;
+            hit.mBlock = BlockClipHit{Vector3i(11, 119, 5), center, 1};
+            require(ProjectileHitSystem::strike(owner, charge, hit), "the charge survived its impact");
+            owner.removeActor(charge.getUniqueId());
+        };
+        BlockState candle("minecraft:candle");
+        candle.mStates.putByte("lit", 1);
+        level.setBlockState(11, 120, 6, candle);
+        nearby->setMotion(Vector3f());
+        strike("minecraft:breeze_wind_charge_projectile");
+        require(nearby->getMotion() == Vector3f(), "a cancelled breeze charge pushed the pig");
+        strike("minecraft:wind_charge_projectile");
+        require(nearby->getMotion().x > 0.0f, "a charge without impacted blocks lost its push");
+        require(level.getBlockState(11, 120, 6).mStates.getByte("lit", 0) == 1,
+                "a block removed from the impact list was still affected");
+        const auto bursts = owner.getWorldDynamicProperties().find("bursts");
+        require(bursts != owner.getWorldDynamicProperties().end()
+                        && bursts->second.mString
+                                   == "before:minecraft:breeze_wind_charge_projectile;"
+                                      "before:minecraft:wind_charge_projectile;"
+                                      "candle;after:minecraft:wind_charge_projectile:0;",
+                "the wind charge explosion events had the wrong order, source or blocks");
     }
 }
 

@@ -32,7 +32,8 @@ public:
     // the minecraft:explode component as the definition writes it
     static Settings fromComponent(const json::Value &component);
 
-    static void burst(ServerNetworkHandler &owner, Level &level, const Vector3f &center, const Settings &settings,
+    // false when a script cancelled the charge before the push
+    static bool burst(ServerNetworkHandler &owner, Level &level, const Vector3f &center, const Settings &settings,
                       const ServerActor *source);
 
     // the blocks its rays reach, each once, in the order first reached

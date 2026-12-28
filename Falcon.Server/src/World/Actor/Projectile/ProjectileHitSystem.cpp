@@ -527,7 +527,8 @@ namespace {
         if (const json::Value *explode = componentOf(projectile.getTypeId(), "minecraft:explode"))
             settings = WindBurst::fromComponent(*explode);
         settings.mNeedsMobGriefing = breeze;
-        WindBurst::burst(owner, level, center, settings, &projectile);
+        if (!WindBurst::burst(owner, level, center, settings, &projectile))
+            return;
 
         owner.spawnParticleEffect(level, breeze ? BREEZE_WIND_CHARGE_PARTICLE : WIND_CHARGE_PARTICLE, center);
         if (breeze)

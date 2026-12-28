@@ -4,6 +4,7 @@
 #include "Core/Math/AxisAlignedBB.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/ScriptEngine.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -145,10 +146,22 @@ std::vector<Vector3i> WindBurst::reachedBlocks(Level &level, const Vector3f &cen
     return reached;
 }
 
-void WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f &center, const Settings &settings,
+bool WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f &center, const Settings &settings,
                       const ServerActor *source) {
-    const float reach = settings.mPower * REACH_PER_POWER;
+    const bool toggles = settings.mTogglesBlocks
+                         && (!settings.mNeedsMobGriefing || level.getGameRules().getBool("mobgriefing"));
+    std::vector<Vector3i> blocks;
+    if (toggles) {
+        static std::mt19937 random(std::random_device{}());
+        blocks = reachedBlocks(level, center, settings, random);
+        std::erase_if(blocks, [&](const Vector3i &position) { return level.isSpawnProtected(position); });
+    }
 
+    // a charge has an explosion source even when it reaches no blocks. the mace uses only the push and toggles
+    if (source != nullptr && owner.getScriptEngine().beforeExplosion(level, source, blocks))
+        return false;
+
+    const float reach = settings.mPower * REACH_PER_POWER;
     for (auto &entry: owner.getPlayers()) {
         ServerPlayer &player = entry.second;
         if (!player.isSpawned() || player.isDead() || player.isSpectator() || &owner.getLevelFor(player) != &level)
@@ -200,20 +213,22 @@ void WindBurst::burst(ServerNetworkHandler &owner, Level &level, const Vector3f 
                                  motion.z + direction.z * push));
     }
 
-    if (!settings.mTogglesBlocks)
-        return;
-    if (settings.mNeedsMobGriefing && !level.getGameRules().getBool("mobgriefing"))
-        return;
-
-    static std::mt19937 random(std::random_device{}());
-    for (const Vector3i &position: reachedBlocks(level, center, settings, random)) {
-        if (level.isSpawnProtected(position))
+    size_t affected = 0;
+    for (const Vector3i &position: blocks) {
+        // scripts can replace the list, but cannot override protection or mob griefing
+        if (!toggles || level.isSpawnProtected(position))
             continue;
         const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
         if (state == nullptr)
             continue;
         const BlockState copy = *state;
-        if (const Block *block = VanillaBlocks::fromIdentifier(copy.mName))
-            block->onWindBurst(owner, level, position, copy);
+        const Block *block = VanillaBlocks::fromIdentifier(copy.mName);
+        if (block != nullptr && block->onWindBurst(owner, level, position, copy))
+            blocks[affected++] = position;
     }
+    if (source != nullptr) {
+        blocks.resize(affected);
+        owner.getScriptEngine().onExplosion(level, source, blocks);
+    }
+    return true;
 }
