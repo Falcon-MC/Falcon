@@ -84,6 +84,40 @@ namespace {
         return toVec3(entity(target)->getPosition());
     }
 
+    double entityDistanceSquared(FalconEntity *target, FalconEntity *other) {
+        if (other == nullptr || !entity(target)->sharesLevelWith(*entity(other)))
+            return -1.0;
+
+        const FalconVec3 from = entityPosition(target);
+        const FalconVec3 to = entityPosition(other);
+        const double x = from.x - to.x;
+        const double y = from.y - to.y;
+        const double z = from.z - to.z;
+        return x * x + y * y + z * z;
+    }
+
+    ActorSize collisionSize(FalconEntity *target) {
+        Actor *value = entity(target);
+        if (const ServerPlayer *player = asPlayer(value))
+            return {player->getBodyWidth(), player->getPoseHeight()};
+        if (const ServerActor *actor = asActor(value)) {
+            const ActorSize size = actor->getSize();
+            const float scale = actor->getCollisionScale();
+            const Vector3f stretch = actor->getBoxStretch();
+            return {size.mWidth * scale + std::max(std::abs(stretch.x), std::abs(stretch.z)),
+                    size.mHeight * scale + std::abs(stretch.y)};
+        }
+        return {0.0f, 0.0f};
+    }
+
+    float entityWidth(FalconEntity *target) {
+        return collisionSize(target).mWidth;
+    }
+
+    float entityHeight(FalconEntity *target) {
+        return collisionSize(target).mHeight;
+    }
+
     FalconVec3 entityRotation(FalconEntity *target) {
         return toVec3(entity(target)->getRotation());
     }
@@ -740,6 +774,9 @@ void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.serverEntity = FALCON_API_GUARD(serverEntity);
     api.entityLevel = FALCON_API_GUARD(entityLevel);
     api.entityPosition = FALCON_API_GUARD(entityPosition);
+    api.entityDistanceSquared = FALCON_API_GUARD_OR(entityDistanceSquared, -1.0);
+    api.entityWidth = FALCON_API_GUARD(entityWidth);
+    api.entityHeight = FALCON_API_GUARD(entityHeight);
     api.entityRotation = FALCON_API_GUARD(entityRotation);
     api.entityTeleport = FALCON_API_GUARD(entityTeleport);
     api.entityTeleportWithRotation = FALCON_API_GUARD(entityTeleportWithRotation);

@@ -16,21 +16,23 @@ namespace {
     }
 }
 
-bool ItemDurability::apply(ServerPlayer *player, ItemStack &item, int32_t amount, bool rollUnbreaking, EventBus *bus) {
-    if (item.isAir() || item.mDefinition == nullptr || amount <= 0)
-        return false;
-
-    if (ItemProperties::isUnbreakable(item))
-        return false;
+int32_t ItemDurability::getMaxDurability(const ItemStack &item) {
+    if (item.isAir())
+        return 0;
 
     // a pack item keeps its minecraft:durability in the content registry
     const std::string &identifier = item.mDefinition->getIdentifier();
-    const ItemData *data = ItemDataTable::find(identifier);
-    const CustomItemDefinition *custom = data == nullptr ? CustomContentRegistry::getInstance().findItem(identifier)
-                                                         : nullptr;
-    const int32_t maxDurability = data != nullptr     ? data->mMaxDurability
-                                  : custom != nullptr ? custom->mMaxDurability
-                                                      : 0;
+    if (const ItemData *data = ItemDataTable::find(identifier))
+        return data->mMaxDurability;
+    const CustomItemDefinition *custom = CustomContentRegistry::getInstance().findItem(identifier);
+    return custom == nullptr ? 0 : custom->mMaxDurability;
+}
+
+bool ItemDurability::apply(ServerPlayer *player, ItemStack &item, int32_t amount, bool rollUnbreaking, EventBus *bus) {
+    if (item.isAir() || amount <= 0 || ItemProperties::isUnbreakable(item))
+        return false;
+
+    const int32_t maxDurability = getMaxDurability(item);
     if (maxDurability <= 0)
         return false;
 

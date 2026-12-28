@@ -333,18 +333,38 @@ namespace {
         return level(handle)->isChunkResident(chunkX, chunkZ) ? 1 : 0;
     }
 
-    int32_t levelHighestBlockY(FalconLevel *handle, int32_t x, int32_t z) {
+    int32_t levelMinHeight(FalconLevel *handle) {
+        return level(handle)->getMinY();
+    }
+
+    int32_t levelMaxHeight(FalconLevel *handle) {
+        return level(handle)->getMaxY();
+    }
+
+    int levelTopBlockY(FalconLevel *handle, int32_t x, int32_t z, int solidOnly, int32_t *result) {
         Level *value = level(handle);
-        if (!isLoaded(*value, x, z))
-            return value->getMinY() - 1;
+        if (result == nullptr || !isLoaded(*value, x, z))
+            return 0;
+
+        const LevelChunk *chunk = value->peekChunkPtr(x >> 4, z >> 4);
+        if (chunk == nullptr)
+            return 0;
 
         for (int32_t y = value->getMaxY(); y >= value->getMinY(); --y) {
-            const BlockState *state = value->peekBlockPtr(x, y, z);
-            if (state != nullptr && state->mName != BlockNames::AIR)
-                return y;
+            const BlockState &state = chunk->getBlock(x & 15, y, z & 15);
+            if (solidOnly != 0 ? Level::isSolid(state) : state.mName != BlockNames::AIR) {
+                *result = y;
+                return 1;
+            }
         }
 
-        return value->getMinY() - 1;
+        return 0;
+    }
+
+    int32_t levelHighestBlockY(FalconLevel *handle, int32_t x, int32_t z) {
+        int32_t y = level(handle)->getMinY() - 1;
+        levelTopBlockY(handle, x, z, 0, &y);
+        return y;
     }
 
     World &worldOf(FalconLevel *handle) {
@@ -652,6 +672,9 @@ void PluginServerApi::fillWorld(FalconServerApi &api) {
     api.levelIsChunkLoaded = FALCON_API_GUARD(levelIsChunkLoaded);
     api.levelLoadChunk = FALCON_API_GUARD(levelLoadChunk);
     api.levelHighestBlockY = FALCON_API_GUARD_OR(levelHighestBlockY, std::numeric_limits<int32_t>::min());
+    api.levelMinHeight = FALCON_API_GUARD(levelMinHeight);
+    api.levelMaxHeight = FALCON_API_GUARD(levelMaxHeight);
+    api.levelTopBlockY = FALCON_API_GUARD(levelTopBlockY);
     api.levelTime = FALCON_API_GUARD(levelTime);
     api.levelSetTime = FALCON_API_GUARD(levelSetTime);
     api.levelIsRaining = FALCON_API_GUARD(levelIsRaining);

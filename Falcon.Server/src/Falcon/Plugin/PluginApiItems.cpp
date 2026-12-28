@@ -3,6 +3,7 @@
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Item/DyeableItems.h"
 #include "World/Item/EnchantmentData.h"
+#include "World/Item/ItemDurability.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/ItemProperties.h"
 #include "World/Level/Level.h"
@@ -120,6 +121,18 @@ namespace {
         if (handle == nullptr || item(handle)->isAir() || item(handle)->mCount < 0)
             return 0;
         return (uint32_t) item(handle)->mCount;
+    }
+
+    uint32_t itemMaxStackSize(FalconItem *handle) {
+        if (itemIsEmpty(handle))
+            return 0;
+        return (uint32_t) PlayerInventory::getMaxStackSize(*item(handle));
+    }
+
+    uint32_t itemMaxDurability(FalconItem *handle) {
+        if (itemIsEmpty(handle))
+            return 0;
+        return (uint32_t) std::max<int32_t>(0, ItemDurability::getMaxDurability(*item(handle)));
     }
 
     void itemSetCount(FalconItem *handle, uint32_t count) {
@@ -456,6 +469,8 @@ void PluginServerApi::fillItems(FalconServerApi &api) {
     api.itemIsEmpty = FALCON_API_GUARD_OR(itemIsEmpty, 1);
     api.itemIdentifier = FALCON_API_GUARD(itemIdentifier);
     api.itemCount = FALCON_API_GUARD(itemCount);
+    api.itemMaxStackSize = FALCON_API_GUARD(itemMaxStackSize);
+    api.itemMaxDurability = FALCON_API_GUARD(itemMaxDurability);
     api.itemSetCount = FALCON_API_GUARD(itemSetCount);
     api.itemDamage = FALCON_API_GUARD(itemDamage);
     api.itemSetDamage = FALCON_API_GUARD(itemSetDamage);

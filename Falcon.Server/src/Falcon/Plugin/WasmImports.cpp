@@ -955,6 +955,18 @@ namespace {
                     FalconPlayer *target = player(call.u64(0));
                     call.resultF32(target == nullptr ? 0.0f : api().playerFood(target));
                 }},
+                {"players", "player-view-distance", "I:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target == nullptr ? 0 : api().playerViewDistance(target));
+                }},
+                {"players", "player-saturation", "I:f", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultF32(target == nullptr ? 0.0f : api().playerSaturation(target));
+                }},
+                {"players", "player-exhaustion", "I:f", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultF32(target == nullptr ? 0.0f : api().playerExhaustion(target));
+                }},
                 {"players", "player-set-food", "If:", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
                     if (finite(call, call.f32(1)) && target != nullptr)
@@ -1211,6 +1223,19 @@ namespace {
                 {"entities", "entity-position", "Ii:", [](Call &call) {
                     FalconEntity *target = entity(call.u64(0));
                     call.returnVec3(1, target == nullptr ? FalconVec3{} : api().entityPosition(target));
+                }},
+                {"entities", "entity-distance-squared", "II:F", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    FalconEntity *other = entity(call.u64(1));
+                    call.resultF64(target == nullptr || other == nullptr ? -1.0 : api().entityDistanceSquared(target, other));
+                }},
+                {"entities", "entity-width", "I:f", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    call.resultF32(target == nullptr ? 0.0f : api().entityWidth(target));
+                }},
+                {"entities", "entity-height", "I:f", [](Call &call) {
+                    FalconEntity *target = entity(call.u64(0));
+                    call.resultF32(target == nullptr ? 0.0f : api().entityHeight(target));
                 }},
                 {"entities", "entity-rotation", "Ii:", [](Call &call) {
                     FalconEntity *target = entity(call.u64(0));
@@ -1544,6 +1569,21 @@ namespace {
                     const int32_t x = call.s32(1);
                     const int32_t z = call.s32(2);
                     call.resultS32(target == nullptr ? 0 : api().levelHighestBlockY(target, x, z));
+                }},
+                {"levels", "level-min-height", "i:i", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    call.resultS32(target == nullptr ? 0 : api().levelMinHeight(target));
+                }},
+                {"levels", "level-max-height", "i:i", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    call.resultS32(target == nullptr ? 0 : api().levelMaxHeight(target));
+                }},
+                {"levels", "level-top-block-y", "iiiii:", [](Call &call) {
+                    FalconLevel *target = level(call, 0);
+                    int32_t y = 0;
+                    const bool found = target != nullptr
+                        && api().levelTopBlockY(target, call.s32(1), call.s32(2), call.flag(3) ? 1 : 0, &y) != 0;
+                    returnOptionalS32(call, 4, found, y);
                 }},
                 {"levels", "level-time", "i:I", [](Call &call) {
                     FalconLevel *target = level(call, 0);
@@ -1974,6 +2014,12 @@ namespace {
                 }},
                 {"items", "item-count", "i:i", [](Call &call) {
                     call.resultS32((int32_t) api().itemCount(item(call, 0)));
+                }},
+                {"items", "item-max-stack-size", "i:i", [](Call &call) {
+                    call.resultS32((int32_t) api().itemMaxStackSize(item(call, 0)));
+                }},
+                {"items", "item-max-durability", "i:i", [](Call &call) {
+                    call.resultS32((int32_t) api().itemMaxDurability(item(call, 0)));
                 }},
                 {"items", "item-set-count", "ii:", [](Call &call) {
                     api().itemSetCount(item(call, 0), call.u32(1));

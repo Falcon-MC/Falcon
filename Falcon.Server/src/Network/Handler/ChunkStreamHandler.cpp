@@ -22,6 +22,11 @@
 #include <memory>
 #include <string>
 
+int32_t ChunkStreamHandler::streamRadius(const ChunkStreamState &state, const Level &level) {
+    const int32_t limit = level.getViewDistance();
+    return state.mRadius > 0 ? std::min(state.mRadius, limit) : limit;
+}
+
 namespace {
     const double MIN_FOV_CHECK_DISTANCE = 4.0;
     const uint64_t DESTINATION_PRIORITY_TICKS = 200;
@@ -49,10 +54,6 @@ namespace {
                           MAX_QUEUED_CHUNK_BYTES_PER_PLAYER);
     }
     const double MIN_FOV_CHECK_DISTANCE_SQUARED = MIN_FOV_CHECK_DISTANCE * MIN_FOV_CHECK_DISTANCE;
-
-    int32_t streamRadius(const ChunkStreamState &state, const Level &level) {
-        return state.mRadius > 0 ? std::min(state.mRadius, level.getViewDistance()) : level.getViewDistance();
-    }
 
     bool isInFieldOfView(const ChunkStreamState &state, int32_t dx, int32_t dz, double squaredDistance) {
         if (squaredDistance < MIN_FOV_CHECK_DISTANCE_SQUARED)
@@ -316,7 +317,7 @@ namespace {
         const bool clientSideGeneration = isClientSideGeneration(owner);
         const uint32_t worldId = level.getWorldId();
         const bool foreignTerrain = state.mTerrainOriginWorld.value_or(worldId) != worldId;
-        BuildDecision decision(owner, player, level, streamRadius(state, level));
+        BuildDecision decision(owner, player, level, ChunkStreamHandler::streamRadius(state, level));
         const auto letClientBuild = [&](int32_t x, int32_t z, int64_t hash) {
             if (!clientSideGeneration || foreignTerrain || state.mTerrainRefresh.contains(hash)
                 || decision.isServerBuilt(x, z))
@@ -447,7 +448,7 @@ namespace {
             const Vector3f position = player.getPosition();
             NetworkChunkPublisherUpdatePacket publisher;
             publisher.mPosition = Vector3i((int32_t) position.x, (int32_t) position.y, (int32_t) position.z);
-            publisher.mRadius = (uint32_t) (streamRadius(state, level) * 16);
+            publisher.mRadius = (uint32_t) (ChunkStreamHandler::streamRadius(state, level) * 16);
             owner.getNetworkHandler().send(id, publisher, owner.getCodecContext());
         }
 
@@ -631,7 +632,7 @@ namespace {
     // the update carries the chunks sent since the previous one, then the view follows it.
     void publishClientSideGeneration(ChunkStreamState &state, ServerNetworkHandler &owner, ServerPlayer &player) {
         Level &level = owner.getLevelFor(player);
-        const int32_t radius = streamRadius(state, level);
+        const int32_t radius = ChunkStreamHandler::streamRadius(state, level);
         const Vector3i position = publisherPosition(player);
         const uint32_t blockRadius = (uint32_t) (radius * 16);
         if (!ChunkStreamHandler::isPublisherUpdateDue(state, position, blockRadius, std::chrono::steady_clock::now()))

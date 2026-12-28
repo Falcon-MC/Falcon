@@ -125,13 +125,19 @@ namespace {
         FalconCustomItemDescriptor legacy{};
         legacy.identifier = "test:legacy";
         legacy.maxStackSize = 12;
+        legacy.maxDurability = 31;
         require(api.registerCustomItem(handle, &legacy) == 1, "legacy descriptor was rejected");
         require(CustomContentRegistry::getInstance().findItem(legacy.identifier)->mMaxStackSize == 12,
                 "legacy descriptor defaults changed");
+        FalconItem *legacyStack = api.itemCreate(legacy.identifier, 1);
+        require(api.itemMaxStackSize(legacyStack) == 12 && api.itemMaxDurability(legacyStack) == 31,
+                "the custom item instance did not use its descriptor limits");
+        api.itemDestroy(legacyStack);
 
         FalconCustomItemDescriptorV2 snack{};
         snack.item.identifier = "test:snack";
         snack.item.maxStackSize = 16;
+        snack.item.maxDurability = 20;
         snack.components = "[]";
         snack.componentsSize = 2;
         require(api.registerCustomItemWithComponents(handle, &snack) == 0, "a non-object was accepted");
@@ -147,7 +153,8 @@ namespace {
             "minecraft:food": {"nutrition": 4, "saturation_modifier": 0.5},
             "minecraft:use_modifiers": {"use_duration": 1.0},
             "minecraft:use_animation": "eat",
-            "minecraft:max_stack_size": 8
+            "minecraft:max_stack_size": 8,
+            "minecraft:durability": {"max_durability": 37}
         })";
         snack.components = components;
         snack.componentsSize = sizeof(components) - 1;
@@ -160,6 +167,11 @@ namespace {
         require(ServerNetworkHandler::useDurationTicksFor(stack) == 20, "use duration did not come from the component");
         require(CustomContentRegistry::getInstance().findItem(snack.item.identifier)->mMaxStackSize == 8,
                 "the explicit stack-size component did not override the descriptor");
+        FalconItem *snackStack = api.itemCreate(snack.item.identifier, 2);
+        api.itemSetDamage(snackStack, 5);
+        require(api.itemMaxStackSize(snackStack) == 8 && api.itemMaxDurability(snackStack) == 37,
+                "the item instance did not report the component overrides");
+        api.itemDestroy(snackStack);
 
         ServerPlayer &player = *fixture.player;
         player.getInventory().setItemInHand(stack);
@@ -185,15 +197,31 @@ namespace {
         constexpr char module[] = R"((module
           (import "falcon:plugin/content@1.0.6" "register-custom-item-with-components"
             (func $register (param i32) (result i32)))
+          (import "falcon:plugin/items@1.1.5" "item-create" (func $create (param i32 i32 i32 i32)))
+          (import "falcon:plugin/items@1.1.5" "item-max-stack-size" (func $stack-size (param i32) (result i32)))
+          (import "falcon:plugin/items@1.1.5" "item-max-durability" (func $durability (param i32) (result i32)))
+          (import "falcon:plugin/types@1.1.5" "[resource-drop]item" (func $drop (param i32)))
           (memory (export "memory") 1)
           (data (i32.const 128) "test:wasm_item")
-          (data (i32.const 160) "{\22minecraft:food\22:{\22nutrition\22:3}}")
+          (data (i32.const 160)
+            "{\22minecraft:food\22:{\22nutrition\22:3},\22minecraft:max_stack_size\22:8,"
+            "\22minecraft:durability\22:{\22max_durability\22:37}}")
           (func (export "falcon:plugin/plugin@1.0.6#on-enable") (result i32)
+            (local $item i32)
+            (local $matches i32)
             (i32.store (i32.const 0) (i32.const 128))
             (i32.store (i32.const 4) (i32.const 14))
             (i32.store (i32.const 60) (i32.const 160))
-            (i32.store (i32.const 64) (i32.const 34))
-            (call $register (i32.const 0))))
+            (i32.store (i32.const 64) (i32.const 108))
+            (if (i32.eqz (call $register (i32.const 0))) (then (return (i32.const 0))))
+            (call $create (i32.const 128) (i32.const 14) (i32.const 1) (i32.const 96))
+            (if (i32.eqz (i32.load8_u (i32.const 96))) (then (return (i32.const 0))))
+            (local.set $item (i32.load (i32.const 100)))
+            (local.set $matches (i32.and
+              (i32.eq (call $stack-size (local.get $item)) (i32.const 8))
+              (i32.eq (call $durability (local.get $item)) (i32.const 37))))
+            (call $drop (local.get $item))
+            (local.get $matches)))
         )";
         LoadedPlugin plugin;
         plugin.mDescription.mName = "WasmItems";
@@ -210,7 +238,7 @@ namespace {
                 .write(wasm.data, (std::streamsize) wasm.size);
         wasm_byte_vec_delete(&wasm);
         require(WasmHost::load(plugin), "the item module did not load");
-        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1, "the Wasm components were rejected");
+        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1, "the Wasm custom item checks failed");
         const auto *item = CustomContentRegistry::getInstance().findItem("test:wasm_item");
         require(item != nullptr && item->mIsFood && item->mNutrition == 3, "the Wasm food payload was not registered");
     }
@@ -286,6 +314,71 @@ namespace {
     }
 
     // nobody listens on the fixture's connection: these only have to reach the send path without failing
+    void playerReadings(const FalconServerApi &api, Fixture &fixture) {
+        FalconPlayer *handle = fixture.playerHandle();
+        ServerPlayer &player = *fixture.player;
+        const int32_t limit = fixture.level->getViewDistance();
+        ChunkStreamState &stream = player.getChunkStreamState();
+        const int32_t previousRadius = stream.mRadius;
+        const float previousSaturation = player.getSaturation();
+        const float previousExhaustion = player.getExhaustion();
+
+        stream.mRadius = 0;
+        require(api.playerViewDistance(handle) == limit, "view distance without a client radius differs from the level");
+        stream.mRadius = limit + 1;
+        require(api.playerViewDistance(handle) == limit, "view distance exceeds the level limit");
+        stream.mRadius = 1;
+        require(api.playerViewDistance(handle) == 1, "view distance ignores the granted radius");
+
+        player.setSaturation(3.5f);
+        player.setExhaustion(2.25f);
+        require(api.playerSaturation(handle) == 3.5f, "the current saturation was not returned");
+        require(api.playerExhaustion(handle) == 2.25f, "the current exhaustion was not returned");
+        require(api.playerViewDistance(nullptr) == 0 && api.playerSaturation(nullptr) == 0.0f
+                        && api.playerExhaustion(nullptr) == 0.0f,
+                "player readings did not return zero for a missing handle");
+
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/server@1.1.5" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/players@1.1.5" "player-view-distance" (func $view (param i64) (result i32)))
+          (import "falcon:plugin/players@1.1.5" "player-saturation" (func $saturation (param i64) (result f32)))
+          (import "falcon:plugin/players@1.1.5" "player-exhaustion" (func $exhaustion (param i64) (result f32)))
+          (memory (export "memory") 1)
+          (data (i32.const 128) "Tester")
+          (func (export "falcon:plugin/plugin@1.1.5#on-enable") (result i32)
+            (local $player i64)
+            (call $find (i32.const 128) (i32.const 6) (i32.const 0))
+            (local.set $player (i64.load (i32.const 8)))
+            (if (i32.ne (call $view (local.get $player)) (i32.const 1)) (then (return (i32.const 0))))
+            (if (f32.ne (call $saturation (local.get $player)) (f32.const 3.5)) (then (return (i32.const 0))))
+            (if (f32.ne (call $exhaustion (local.get $player)) (f32.const 2.25)) (then (return (i32.const 0))))
+            (if (call $view (i64.const 0)) (then (return (i32.const 0))))
+            (if (f32.ne (call $saturation (i64.const 0)) (f32.const 0)) (then (return (i32.const 0))))
+            (f32.eq (call $exhaustion (i64.const 0)) (f32.const 0)))))";
+        LoadedPlugin plugin;
+        plugin.mDescription.mName = "WasmPlayerReadings";
+        plugin.mDescription.mVersion = "1.0.0";
+        plugin.mDescription.mMain = "player-readings.wasm";
+        const auto directory = ServerPaths::getRoot() / "plugins" / "WasmPlayerReadings";
+        plugin.mDirectory = directory.string();
+        plugin.mDataFolder = (directory / "data").string();
+        std::filesystem::create_directories(plugin.mDataFolder);
+
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the player readings module did not assemble");
+        std::ofstream(directory / plugin.mDescription.mMain, std::ios::binary)
+                .write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+        require(WasmHost::load(plugin), "the player readings imports did not link");
+        const PluginApiGuard::CallScope scope(&plugin);
+        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1, "Wasm returned different player readings");
+        PluginServerApi::releasePlugin(plugin);
+
+        stream.mRadius = previousRadius;
+        player.setSaturation(previousSaturation);
+        player.setExhaustion(previousExhaustion);
+    }
+
     void soundsAndParticles(const FalconServerApi &api, Fixture &fixture) {
         const FalconVec3 at{2.5, 100.0, 2.5};
         api.playerPlaySound(fixture.playerHandle(), "random.levelup", at, 1.0f, 1.0f);
@@ -776,6 +869,82 @@ namespace {
         CustomContentRegistry::getInstance().getDisabledRecipes().clear();
     }
 
+    void wasmLevelHeights() {
+        constexpr char module[] = R"((module
+          (import "falcon:plugin/levels@1.1.5" "server-level" (func $level (param i32 i32)))
+          (import "falcon:plugin/levels@1.1.5" "level-min-height" (func $min (param i32) (result i32)))
+          (import "falcon:plugin/levels@1.1.5" "level-max-height" (func $max (param i32) (result i32)))
+          (import "falcon:plugin/levels@1.1.5" "level-top-block-y" (func $top (param i32 i32 i32 i32 i32)))
+          (memory (export "memory") 1)
+          (func (export "falcon:plugin/plugin@1.1.5#on-enable") (result i32)
+            (local $handle i32)
+            (call $level (i32.const 0) (i32.const 0))
+            (local.set $handle (i32.load (i32.const 4)))
+            (if (i32.ne (call $min (local.get $handle)) (i32.const -64)) (then (return (i32.const 0))))
+            (if (i32.ne (call $max (local.get $handle)) (i32.const 319)) (then (return (i32.const 0))))
+            (call $top (local.get $handle) (i32.const 15) (i32.const 15) (i32.const 1) (i32.const 8))
+            (if (i32.ne (i32.load8_u (i32.const 8)) (i32.const 1)) (then (return (i32.const 0))))
+            (if (i32.ne (i32.load (i32.const 12)) (i32.const -64)) (then (return (i32.const 0))))
+            (call $top (local.get $handle) (i32.const -17) (i32.const -17) (i32.const 0) (i32.const 8))
+            (i32.eqz (i32.load8_u (i32.const 8))))))";
+        LoadedPlugin plugin;
+        plugin.mDescription.mName = "WasmLevelHeights";
+        plugin.mDescription.mMain = "heights.wasm";
+        const auto directory = ServerPaths::getRoot() / "plugins" / "WasmLevelHeights";
+        plugin.mDirectory = directory.string();
+        plugin.mDataFolder = (directory / "data").string();
+        std::filesystem::create_directories(plugin.mDataFolder);
+
+        wasm_byte_vec_t wasm;
+        require(wasmtime_wat2wasm(module, sizeof(module) - 1, &wasm) == nullptr, "the heights module did not assemble");
+        std::ofstream(directory / plugin.mDescription.mMain, std::ios::binary)
+                .write(wasm.data, (std::streamsize) wasm.size);
+        wasm_byte_vec_delete(&wasm);
+        require(WasmHost::load(plugin), "the Wasm height imports did not link");
+        const PluginApiGuard::CallScope scope(&plugin);
+        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1, "Wasm returned incorrect heights");
+        PluginServerApi::releasePlugin(plugin);
+    }
+
+    void levelHeights(const FalconServerApi &api, Fixture &fixture) {
+        FalconLevel *level = fixture.levelHandle();
+        require(api.levelMinHeight(level) == -64 && api.levelMaxHeight(level) == 319,
+                "the Overworld build limits are wrong");
+        FalconLevel *nether = api.serverLevel(FALCON_DIMENSION_NETHER);
+        require(nether != nullptr && api.levelMinHeight(nether) == 0 && api.levelMaxHeight(nether) == 127,
+                "the Nether build limits are wrong");
+        FalconLevel *end = api.serverLevel(FALCON_DIMENSION_THE_END);
+        require(end != nullptr && api.levelMinHeight(end) == 0 && api.levelMaxHeight(end) == 255,
+                "the End build limits are wrong");
+
+        int32_t y = 42;
+        require(!api.levelTopBlockY(level, 15, 15, 0, &y) && y == 42,
+                "an empty loaded column returned a block");
+        require(!api.levelTopBlockY(level, -17, -17, 0, &y) && y == 42
+                && !api.levelTopBlockY(level, -17, -17, 1, &y) && y == 42
+                && !api.levelIsChunkLoaded(level, -2, -2),
+                "the query found a block or loaded an absent chunk");
+
+        LevelChunk *chunk = fixture.level->peekChunkPtr(0, 0);
+        require(chunk != nullptr, "the fixture's chunk is missing");
+        chunk->setBlock(15, 319, 15, BlockState("minecraft:water"));
+        require(!api.levelTopBlockY(level, 15, 15, 1, &y) && y == 42,
+                "a column containing only water returned a solid block");
+        chunk->setBlock(15, -64, 15, BlockState("minecraft:stone"));
+        require(api.levelTopBlockY(level, 15, 15, 0, &y) && y == 319,
+                "the non-air query missed the water at the upper limit");
+        require(api.levelTopBlockY(level, 15, 15, 1, &y) && y == -64,
+                "the solid query missed the stone at the lower limit");
+        require(!api.levelTopBlockY(level, 15, 15, 0, nullptr),
+                "the query accepted a missing output pointer");
+        require(api.levelHighestBlockY(level, 15, 15) == 319
+                && api.levelHighestBlockY(level, -17, -17) == -65,
+                "the legacy highest-block query changed");
+        wasmLevelHeights();
+        chunk->setBlock(15, 319, 15, BlockState{});
+        chunk->setBlock(15, -64, 15, BlockState{});
+    }
+
     void world(const FalconServerApi &api, Fixture &fixture) {
         FalconLevel *level = fixture.levelHandle();
         require(api.levelGameRuleCount(level) > 0, "the level has no game rules");
@@ -840,6 +1009,47 @@ namespace {
                 "a ticking area past the chunk limit was added");
         require(api.levelRemoveTickingArea(level, "missing") == 0, "a missing ticking area was removed");
         require(api.levelTickingAreaCount(level) == 0, "a ticking area appeared");
+    }
+
+    void entityGeometry(const FalconServerApi &api, Fixture &fixture) {
+        World otherWorld(fixture.level->getWorldId() + 1, "Geometry test", 4, 0);
+        NetworkIdentifier id;
+        ServerPlayer player(id, 7002);
+        player.moveToLevel(*fixture.level);
+        player.setPosition(Vector3f(2.5f, 100.0f, 2.5f));
+        FalconEntity *body = api.playerEntity(reinterpret_cast<FalconPlayer *>(&player));
+        FalconEntity *zombie = api.levelSpawnEntity(fixture.levelHandle(), "minecraft:zombie", {5.5, 104.0, 14.5});
+        require(zombie != nullptr, "no zombie spawned for the geometry test");
+        require(api.entityDistanceSquared(body, zombie) == 169.0
+                        && api.entityDistanceSquared(zombie, body) == 169.0
+                        && api.entityDistanceSquared(body, body) == 0.0,
+                "distance squared did not use all three position axes");
+        require(api.entityDistanceSquared(nullptr, body) == -1.0 && api.entityDistanceSquared(body, nullptr) == -1.0
+                        && api.entityWidth(nullptr) == 0.0f && api.entityHeight(nullptr) == 0.0f,
+                "invalid entities did not return geometry defaults");
+
+        Level &nether = fixture.owner.getWorlds().getDefault().getLevel(DimensionType::Nether);
+        player.moveToLevel(nether);
+        require(api.entityDistanceSquared(body, zombie) == -1.0, "distance crossed dimensions");
+        player.moveToLevel(otherWorld.getOverworld());
+        require(api.entityDistanceSquared(body, zombie) == -1.0, "distance crossed worlds");
+        player.moveToLevel(*fixture.level);
+
+        player.setScale(2.0f);
+        require(api.entityWidth(body) == 2.0f * MovementPhysics::PLAYER_WIDTH
+                        && api.entityHeight(body) == 2.0f * MovementPhysics::PLAYER_HEIGHT,
+                "the standing player collision dimensions ignored scale");
+        player.getFlags().set(ActorFlag::Sneaking, true);
+        require(api.entityHeight(body) == 2.0f * MovementPhysics::PLAYER_SNEAKING_HEIGHT,
+                "the player collision height ignored sneaking");
+
+        auto &actor = static_cast<ServerActor &>(*reinterpret_cast<Actor *>(zombie));
+        const ActorSize size = actor.getSize();
+        actor.setCollisionScale(0.5f);
+        require(api.entityWidth(zombie) == size.mWidth * 0.5f && api.entityHeight(zombie) == size.mHeight * 0.5f,
+                "the mob geometry ignored its collision scale");
+        fixture.owner.removeActor(actor.getUniqueId());
+        require(api.entityDistanceSquared(body, zombie) == -1.0, "distance accepted a removed entity");
     }
 
     void entitiesAndPlayers(const FalconServerApi &api, Fixture &fixture) {
@@ -1698,6 +1908,8 @@ namespace {
         require(teleports == 0 && actor->getPosition().x == 8.5f, "moving a drawn entity was taken for a teleport");
 
         require(api.entitySetSize(ghost, 3.0f, 2.0f) == 1, "the size was refused");
+        require(api.entityWidth(ghost) == 3.0f && api.entityHeight(ghost) == 2.0f,
+                "geometry did not reflect the custom entity's new collision size");
         require(api.entitySetSize(ghost, 0.0f, 2.0f) == 0 && api.entitySetSize(ghost, std::nanf(""), 1.0f) == 0,
                 "a broken size was accepted");
         require(actor->getSize().mWidth == 3.0f && actor->getSize().mHeight == 2.0f, "the size did not apply");
@@ -1850,6 +2062,8 @@ namespace {
         FalconItem *sword = api.itemCreate("minecraft:diamond_sword", 1);
         require(api.itemSetFlag(sword, FALCON_ITEM_UNBREAKABLE, 1) == 1 && api.itemFlag(sword, FALCON_ITEM_UNBREAKABLE),
                 "the sword is breakable");
+        require(api.itemMaxStackSize(sword) == 1 && api.itemMaxDurability(sword) == 1561,
+                "the unbreakable sword did not retain its maximum durability");
         require(api.itemSetLockMode(sword, FALCON_ITEM_LOCK_INVENTORY) == 1
                         && api.itemLockMode(sword) == FALCON_ITEM_LOCK_INVENTORY,
                 "the lock mode did not stay");
@@ -1921,9 +2135,16 @@ namespace {
         FalconItem *lent = api.eventDropAt(reinterpret_cast<FalconEvent *>(&breaking), 0);
         api.itemDestroy(lent);
         require(drops.size() == 1 && api.itemCount(lent) == 3, "a borrowed drop was freed");
+        require(api.itemMaxStackSize(lent) == 64 && api.itemMaxDurability(lent) == 0,
+                "the borrowed stone did not report its item limits");
         FalconItem *owned = api.itemCreate("minecraft:stone", 2);
+        api.itemSetCount(owned, 0);
+        require(api.itemMaxStackSize(owned) == 0 && api.itemMaxDurability(owned) == 0,
+                "an empty stack reported item limits");
         api.itemDestroy(owned);
         require(api.itemCount(owned) == 0, "a destroyed item was read");
+        require(api.itemMaxStackSize(owned) == 0 && api.itemMaxDurability(owned) == 0,
+                "a destroyed item reported item limits");
 
         // more than the old ring of 32 strings
         const char *first = api.levelName(fixture.levelHandle());
@@ -2024,9 +2245,12 @@ namespace {
         const FalconServerApi &api = PluginServerApi::get();
         require(api.size == sizeof(FalconServerApi), "the table size is not the header's");
         nativeStartupDiagnostics(api);
+        entityGeometry(api, fixture);
+        levelHeights(api, fixture);
         customItems(api, fixture);
         wasmCustomItems();
         attributes(api, fixture);
+        playerReadings(api, fixture);
         effects(api, fixture);
         soundsAndParticles(api, fixture);
         scoreboard(api, fixture);

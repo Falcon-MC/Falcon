@@ -75,6 +75,8 @@ public:
 
     static void tick(ServerNetworkHandler &owner, ServerPlayer &player);
 
+    static int32_t streamRadius(const ChunkStreamState &state, const Level &level);
+
     // chunks one player is sent per tick, between MAX_SENDS_PER_TICK and more when few players are online
     static unsigned getSendsPerTick(ServerNetworkHandler &owner);
 

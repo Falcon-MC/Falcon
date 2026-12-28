@@ -204,6 +204,19 @@ namespace {
         return player(target)->getFood();
     }
 
+    int32_t playerViewDistance(FalconPlayer *target) {
+        ServerPlayer &value = *player(target);
+        return ChunkStreamHandler::streamRadius(value.getChunkStreamState(), owner().getLevelFor(value));
+    }
+
+    float playerSaturation(FalconPlayer *target) {
+        return player(target)->getSaturation();
+    }
+
+    float playerExhaustion(FalconPlayer *target) {
+        return player(target)->getExhaustion();
+    }
+
     void playerSetFood(FalconPlayer *target, float food) {
         if (!std::isfinite(food))
             return;
@@ -262,6 +275,9 @@ void PluginServerApi::fillPlayers(FalconServerApi &api) {
     api.playerSendTitle = FALCON_API_GUARD(playerSendTitle);
     api.playerSendActionBar = FALCON_API_GUARD(playerSendActionBar);
     api.playerFood = FALCON_API_GUARD(playerFood);
+    api.playerViewDistance = FALCON_API_GUARD(playerViewDistance);
+    api.playerSaturation = FALCON_API_GUARD(playerSaturation);
+    api.playerExhaustion = FALCON_API_GUARD(playerExhaustion);
     api.playerSetFood = FALCON_API_GUARD(playerSetFood);
     api.playerXpLevel = FALCON_API_GUARD(playerXpLevel);
     api.playerSetXpLevel = FALCON_API_GUARD(playerSetXpLevel);
