@@ -203,7 +203,10 @@ namespace {
             definition.mExplosionResistance = descriptor->explosionResistance;
             definition.mHasExplosionResistance = true;
         }
-        if (descriptor->friction > 0.0f) {
+        // The C++ and Java descriptors default to the movement factor (0.6).
+        // Bedrock takes its complement (0.4). Explicit JSON components below take precedence.
+        constexpr float SDK_DEFAULT_FRICTION = 0.6f;
+        if (descriptor->friction > 0.0f && descriptor->friction != SDK_DEFAULT_FRICTION) {
             definition.mFriction = descriptor->friction;
             definition.mHasFriction = true;
         }

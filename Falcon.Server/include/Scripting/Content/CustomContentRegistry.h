@@ -237,7 +237,7 @@ struct CustomBlockDefinition : CustomBlockTraits {
     int32_t mNetworkHash = 0;
     int32_t mVanillaBlockId = 0;
     float mExplosionResistance = 1.0f;
-    float mFriction = 0.6f;
+    float mFriction = 0.4f;
     bool mHasExplosionResistance = false;
     bool mHasFriction = false;
     CustomBlockBox mSelection;

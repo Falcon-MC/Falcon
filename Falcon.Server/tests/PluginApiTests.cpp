@@ -148,6 +148,30 @@ namespace {
                 "the pack block was not removed");
     }
 
+    void customBlockFriction(const FalconServerApi &api) {
+        LoadedPlugin plugin;
+        plugin.mDescription.mName = "BlockFriction";
+        plugin.mEnabled = true;
+        FalconPlugin *handle = PluginManager::toHandle(plugin);
+        const auto check = [&](const char *name, float friction, const std::string &components, float expected) {
+            FalconCustomBlockDescriptorV2 descriptor{};
+            descriptor.block.identifier = name;
+            descriptor.block.friction = friction;
+            descriptor.components = components.data();
+            descriptor.componentsSize = (uint32_t) components.size();
+            require(api.registerCustomBlockWithComponents(handle, &descriptor) == 1, "custom floor rejected");
+            const auto &property = CustomContentRegistry::getInstance().getBlockProperties().back();
+            const auto *wire = property.mProperties.get("components");
+            const auto *value = wire == nullptr ? nullptr : wire->get("minecraft:friction");
+            require(property.mName == name && value != nullptr && value->getFloat("value", -1.0f) == expected,
+                    "incorrect custom floor friction sent to the client");
+        };
+        check("test:default_floor", 0.6f, "", 0.4f);
+        check("test:custom_floor", 0.2f, "", 0.2f);
+        check("test:explicit_floor", 0.6f, R"({"minecraft:friction":0.6})", 0.6f);
+        check("test:zero_floor", 0.6f, R"({"minecraft:friction":{"value":0}})", 0.0f);
+    }
+
     void customItems(const FalconServerApi &api, Fixture &fixture) {
         LoadedPlugin plugin;
         plugin.mDescription.mName = "CustomItems";
@@ -2683,6 +2707,7 @@ namespace {
         levelHeights(api, fixture);
         customItems(api, fixture);
         customBlockStates(api, fixture);
+        customBlockFriction(api);
         wasmCustomItems();
         attributes(api, fixture);
         playerReadings(api, fixture);

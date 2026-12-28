@@ -344,8 +344,10 @@ namespace {
         applyBlockTraits(components, definition.mIdentifier, definition.mVoxelShapeCollision, definition);
 
         const json::Value *friction = components.get("minecraft:friction");
-        if (friction != nullptr) {
-            definition.mFriction = (float) friction->number(0.6);
+        if (friction != nullptr && friction->isObject())
+            friction = friction->get("value");
+        if (friction != nullptr && friction->isNumber()) {
+            definition.mFriction = (float) friction->mNumber;
             definition.mHasFriction = true;
         }
 
