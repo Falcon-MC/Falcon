@@ -149,6 +149,10 @@ jobs:
       - name: Configure
         run: bash .github/scripts/configure.sh
 
+      - name: Check the plugin host against the pinned API
+        if: inputs.tests
+        run: python3 .github/scripts/check-plugin-host.py build/_deps/falcon_plugin_api-src
+
       - name: Build
         id: build
         run: |

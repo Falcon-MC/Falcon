@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,13 @@ public:
     bool active() const {
         return !mObjective.empty();
     }
+
+    bool ownedBy(const LoadedPlugin *plugin) const {
+        return active() && mPlugin == plugin;
+    }
+
+    bool setLine(ServerNetworkHandler &owner, ServerPlayer &player, const LoadedPlugin *plugin, std::size_t index,
+                 const char *text);
 
     const std::string &objective() const {
         return mObjective;

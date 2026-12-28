@@ -340,22 +340,50 @@ namespace {
 
     void wasmPersonalScoreboard(Fixture &fixture) {
         constexpr char module[] = R"((module
-          (import "falcon:plugin/server@1.1.3" "find-player" (func $find (param i32 i32 i32)))
-          (import "falcon:plugin/players@1.1.3" "player-send-scoreboard"
+          (import "falcon:plugin/server@1.1.4" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/players@1.1.4" "player-send-scoreboard"
             (func $show (param i64 i32 i32 i32 i32) (result i32)))
-          (import "falcon:plugin/players@1.1.3" "player-remove-scoreboard" (func $remove (param i64) (result i32)))
+          (import "falcon:plugin/players@1.1.4" "player-remove-scoreboard" (func $remove (param i64) (result i32)))
+          (import "falcon:plugin/players@1.1.4" "player-has-scoreboard" (func $has (param i64) (result i32)))
+          (import "falcon:plugin/players@1.1.4" "player-set-scoreboard-line"
+            (func $set (param i64 i32 i32 i32) (result i32)))
           (memory (export "memory") 1)
-          (data (i32.const 128) "Tester")
-          (data (i32.const 144) "Stats")
-          (func (export "falcon:plugin/plugin@1.1.3#on-enable") (result i32)
+          (data (i32.const 128) "Tester\00x")
+          (data (i32.const 144) "Stats\00x")
+          (data (i32.const 160) "\c3\a9")
+          (func (export "falcon:plugin/plugin@1.1.4#on-enable") (result i32)
             (local $viewer i64)
             (call $find (i32.const 128) (i32.const 6) (i32.const 0))
             (local.set $viewer (i64.load (i32.const 8)))
+            (if (call $has (local.get $viewer)) (then (return (i32.const 0))))
+            (if (call $set (local.get $viewer) (i32.const 0) (i32.const 160) (i32.const 2))
+              (then (return (i32.const 0))))
+            ;; longer slices include the embedded NUL in the line, then the title
             (i32.store (i32.const 16) (i32.const 128))
+            (i32.store (i32.const 20) (i32.const 8))
+            (if (call $show (local.get $viewer) (i32.const 144) (i32.const 5) (i32.const 16) (i32.const 1))
+              (then (return (i32.const 0))))
             (i32.store (i32.const 20) (i32.const 6))
+            (if (call $show (local.get $viewer) (i32.const 144) (i32.const 7) (i32.const 16) (i32.const 1))
+              (then (return (i32.const 0))))
+            (if (call $has (local.get $viewer)) (then (return (i32.const 0))))
             (if (i32.eqz (call $show (local.get $viewer) (i32.const 144) (i32.const 5) (i32.const 16) (i32.const 1)))
               (then (return (i32.const 0))))
+            (if (i32.eqz (call $has (local.get $viewer))) (then (return (i32.const 0))))
+            (if (call $set (local.get $viewer) (i32.const 1) (i32.const 160) (i32.const 2))
+              (then (return (i32.const 0))))
+            (if (call $set (local.get $viewer) (i32.const 0) (i32.const 128) (i32.const 8))
+              (then (return (i32.const 0))))
+            ;; a two-byte character followed by 1023 ASCII bytes exceeds the byte limit by one
+            (memory.fill (i32.const 162) (i32.const 97) (i32.const 1023))
+            (if (call $set (local.get $viewer) (i32.const 0) (i32.const 160) (i32.const 1025))
+              (then (return (i32.const 0))))
+            (if (i32.eqz (call $set (local.get $viewer) (i32.const 0) (i32.const 160) (i32.const 1024)))
+              (then (return (i32.const 0))))
             (if (i32.eqz (call $remove (local.get $viewer))) (then (return (i32.const 0))))
+            (if (call $has (local.get $viewer)) (then (return (i32.const 0))))
+            (if (call $set (local.get $viewer) (i32.const 0) (i32.const 160) (i32.const 2))
+              (then (return (i32.const 0))))
             (call $show (local.get $viewer) (i32.const 144) (i32.const 5) (i32.const 16) (i32.const 1)))))";
         LoadedPlugin plugin;
         plugin.mDescription.mName = "WasmScoreboard";
@@ -371,10 +399,17 @@ namespace {
         std::ofstream(directory / plugin.mDescription.mMain, std::ios::binary)
                 .write(wasm.data, (std::streamsize) wasm.size);
         wasm_byte_vec_delete(&wasm);
-        require(WasmHost::load(plugin), "the 1.1.3 scoreboard imports did not link");
+        require(WasmHost::load(plugin), "the 1.1.4 scoreboard imports did not link");
+        LoadedPlugin other;
+        {
+            const PluginApiGuard::CallScope otherScope(&other);
+            const char *lines[] = {"Original"};
+            require(PluginServerApi::get().playerSendScoreboard(fixture.playerHandle(), "Other", lines, 1) == 1,
+                    "the other plugin could not show its sidebar");
+        }
         const PluginApiGuard::CallScope scope(&plugin);
-        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1
-                        && fixture.player->getPersonalScoreboard().active(), "Wasm did not send a personal sidebar");
+        require(plugin.mCallbacks.onEnable(plugin.mCallbacks.userData) == 1, "Wasm failed the personal sidebar checks");
+        require(fixture.player->getPersonalScoreboard().ownedBy(&plugin), "Wasm did not take over the sidebar");
         PluginServerApi::releasePlugin(plugin);
         require(!fixture.player->getPersonalScoreboard().active(), "Wasm left its sidebar behind");
     }

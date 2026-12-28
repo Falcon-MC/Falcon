@@ -7,6 +7,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Scores/Scoreboard.h"
 
+#include <span>
 #include <utility>
 
 namespace {
@@ -17,7 +18,7 @@ namespace {
     }
 
     void sendLines(ServerNetworkHandler &owner, ServerPlayer &player, const std::string &objective,
-                   const std::vector<std::string> &before, const std::vector<std::string> &after) {
+                   std::span<const std::string> before, std::span<const std::string> after, size_t offset = 0) {
         SetScorePacket removed;
         removed.mAction = SetScorePacket::Action::Remove;
         SetScorePacket changed;
@@ -26,13 +27,13 @@ namespace {
             if (index < before.size() && index < after.size() && before[index] == after[index])
                 continue;
             ScoreInfoEntry row;
-            row.mScoreboardId = owner.getScoreboard().personalRowId(index);
+            row.mScoreboardId = owner.getScoreboard().personalRowId(offset + index);
             row.mObjectiveId = objective;
             if (index < before.size())
                 removed.mInfos.push_back(row);
             if (index < after.size()) {
                 row.mType = ScorerType::Fake;
-                row.mScore = (int32_t) index + 1;
+                row.mScore = (int32_t) (offset + index) + 1;
                 row.mName = after[index];
                 changed.mInfos.push_back(std::move(row));
             }
@@ -71,6 +72,18 @@ void PlayerScoreboard::show(ServerNetworkHandler &owner, ServerPlayer &player, c
     sync(owner, player);
 }
 
+bool PlayerScoreboard::setLine(ServerNetworkHandler &owner, ServerPlayer &player, const LoadedPlugin *plugin,
+                               std::size_t index, const char *text) {
+    if (!ownedBy(plugin) || index >= mLines.size())
+        return false;
+    if (mLines[index] == text)
+        return true;
+
+    const std::string previous = std::exchange(mLines[index], std::string(text));
+    sendLines(owner, player, mObjective, {&previous, 1}, {&mLines[index], 1}, index);
+    return true;
+}
+
 void PlayerScoreboard::sync(ServerNetworkHandler &owner, ServerPlayer &player) {
     // a shared objective may have taken the name since this sidebar was first shown
     if (!active() || owner.getScoreboard().getObjective(mObjective) != nullptr) {
@@ -92,7 +105,7 @@ void PlayerScoreboard::sync(ServerNetworkHandler &owner, ServerPlayer &player) {
 }
 
 bool PlayerScoreboard::remove(ServerNetworkHandler &owner, ServerPlayer &player, const LoadedPlugin *plugin) {
-    if (!active() || mPlugin != plugin)
+    if (!ownedBy(plugin))
         return false;
     const std::string objective = std::move(mObjective);
     *this = {};

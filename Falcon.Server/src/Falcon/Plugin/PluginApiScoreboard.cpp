@@ -1,6 +1,7 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Falcon/Plugin/PluginText.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -74,17 +75,34 @@ namespace {
         return found != nullptr && identity != 0 && scoreboard().resetScore(*found, identity) ? 1 : 0;
     }
 
+    bool validSidebarText(const char *text) {
+        if (text == nullptr)
+            return false;
+        const std::string_view value(text);
+        return value.size() <= FALCON_SCOREBOARD_MAX_TEXT_BYTES && PluginText::isUtf8(value);
+    }
+
+    int playerHasScoreboard(FalconPlayer *target) {
+        return player(target)->getPersonalScoreboard().ownedBy(PluginApiGuard::current()) ? 1 : 0;
+    }
+
+    int playerSetScoreboardLine(FalconPlayer *target, uint32_t index, const char *text) {
+        ServerPlayer &viewer = *player(target);
+        if (!viewer.isSpawned() || viewer.isSimulated() || !owner().isTransportReady() || !validSidebarText(text))
+            return 0;
+        return viewer.getPersonalScoreboard().setLine(owner(), viewer, PluginApiGuard::current(), index, text) ? 1 : 0;
+    }
+
     int playerSendScoreboard(FalconPlayer *target, const char *title, const char *const *lines, uint32_t count) {
         ServerPlayer &viewer = *player(target);
-        if (!viewer.isSpawned() || viewer.isSimulated() || !owner().isTransportReady() || title == nullptr
-            || *title == '\0' || std::string_view(title).size() > FALCON_SCOREBOARD_MAX_TEXT_BYTES
-            || count > FALCON_SCOREBOARD_MAX_LINES || (count != 0 && lines == nullptr))
+        if (!viewer.isSpawned() || viewer.isSimulated() || !owner().isTransportReady() || !validSidebarText(title)
+            || *title == '\0' || count > FALCON_SCOREBOARD_MAX_LINES || (count != 0 && lines == nullptr))
             return 0;
 
         std::vector<std::string> rows;
         rows.reserve(count);
         for (uint32_t index = 0; index < count; ++index) {
-            if (lines[index] == nullptr || std::string_view(lines[index]).size() > FALCON_SCOREBOARD_MAX_TEXT_BYTES)
+            if (!validSidebarText(lines[index]))
                 return 0;
             rows.emplace_back(lines[index]);
         }
@@ -201,6 +219,8 @@ namespace {
 }
 
 void PluginServerApi::fillScoreboard(FalconServerApi &api) {
+    api.playerHasScoreboard = FALCON_API_GUARD(playerHasScoreboard);
+    api.playerSetScoreboardLine = FALCON_API_GUARD(playerSetScoreboardLine);
     api.playerSendScoreboard = FALCON_API_GUARD(playerSendScoreboard);
     api.playerRemoveScoreboard = FALCON_API_GUARD(playerRemoveScoreboard);
     api.scoreboardAddObjective = FALCON_API_GUARD(scoreboardAddObjective);

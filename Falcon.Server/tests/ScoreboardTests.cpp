@@ -253,7 +253,9 @@ namespace {
         const char *lines[FALCON_SCOREBOARD_MAX_LINES + 1] = {"Alex", "Coins 5", "", ""};
         const std::string tooLong(FALCON_SCOREBOARD_MAX_TEXT_BYTES + 1, 'a');
         const char *invalid[] = {nullptr, tooLong.c_str()};
-        require(!api.playerSendScoreboard(alex, "", lines, 4)
+        require(!api.playerHasScoreboard(alex) && !api.playerSetScoreboardLine(alex, 0, "Hidden")
+                        && !api.playerSendScoreboard(alex, "\xc0\x80", lines, 4)
+                        && !api.playerSendScoreboard(alex, "", lines, 4)
                         && !api.playerSendScoreboard(alex, "Stats", nullptr, 1)
                         && !api.playerSendScoreboard(alex, "Stats", invalid, 1)
                         && !api.playerSendScoreboard(alex, "Stats", invalid + 1, 1)
@@ -278,6 +280,33 @@ namespace {
         alexPackets.clear();
         require(api.playerSendScoreboard(alex, "Stats", lines, 4) && alexPackets.empty(),
                 "unchanged rows were resent");
+        require(api.playerHasScoreboard(alex) && !api.playerHasScoreboard(sam)
+                        && !api.playerSetScoreboardLine(alex, 4, "Missing")
+                        && !api.playerSetScoreboardLine(alex, UINT32_MAX, "Missing")
+                        && !api.playerSetScoreboardLine(alex, 1, nullptr)
+                        && !api.playerSetScoreboardLine(alex, 1, tooLong.c_str())
+                        && !api.playerSetScoreboardLine(alex, 1, "\xed\xa0\x80")
+                        && api.playerSetScoreboardLine(alex, 1, lines[1]) && alexPackets.empty(),
+                "invalid or unchanged personal row sent packets");
+        {
+            const PluginApiGuard::CallScope next(&other);
+            require(!api.playerHasScoreboard(alex) && !api.playerSetScoreboardLine(alex, 1, "Other")
+                            && alexPackets.empty(), "another plugin overwrote a private row");
+        }
+        const std::string limit = std::string(FALCON_SCOREBOARD_MAX_TEXT_BYTES - 2, 'x') + "\xc3\xa9";
+        require(api.playerSetScoreboardLine(alex, 1, limit.c_str()) && samPackets.empty(),
+                "an update at the UTF-8 byte limit was rejected or leaked");
+        const auto single = scores(alexPackets);
+        require(displays(alexPackets).empty() && single.size() == 2 && single[0].mInfos.size() == 1
+                        && single[1].mInfos.size() == 1 && single[0].mAction == SetScorePacket::Action::Remove
+                        && single[1].mAction == SetScorePacket::Action::Change
+                        && single[0].mInfos[0].mScoreboardId == first[1].mScoreboardId
+                        && single[1].mInfos[0].mScoreboardId == first[1].mScoreboardId
+                        && single[1].mInfos[0].mScore == first[1].mScore && single[1].mInfos[0].mName == limit,
+                "single-row update changed the display, row identity, order or text");
+        alexPackets.clear();
+        require(api.playerSetScoreboardLine(alex, 1, limit.c_str()) && alexPackets.empty(),
+                "identical personal row was resent");
         lines[1] = "Coins 6";
         require(api.playerSendScoreboard(alex, "Stats", lines, 2) && samPackets.empty(),
                 "personal update leaked to another player");
@@ -298,7 +327,8 @@ namespace {
         require(api.playerSendScoreboard(sam, "Profile", samLines, 1) && alexPackets.empty(),
                 "a second personal sidebar changed the first");
         samPackets.clear();
-        require(api.playerRemoveScoreboard(alex) && !api.playerRemoveScoreboard(alex) && samPackets.empty(),
+        require(api.playerRemoveScoreboard(alex) && !api.playerHasScoreboard(alex)
+                        && !api.playerRemoveScoreboard(alex) && samPackets.empty(),
                 "clearing Alex's sidebar changed Sam's");
         const auto restored = displays(alexPackets);
         const auto restoredRows = scores(alexPackets);

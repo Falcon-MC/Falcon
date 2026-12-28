@@ -940,6 +940,17 @@ namespace {
                     FalconPlayer *target = player(call.u64(0));
                     call.resultS32(target != nullptr && api().playerRemoveScoreboard(target) != 0);
                 }},
+                {"players", "player-has-scoreboard", "I:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    call.resultS32(target != nullptr && api().playerHasScoreboard(target) != 0);
+                }},
+                {"players", "player-set-scoreboard-line", "Iiii:i", [](Call &call) {
+                    FalconPlayer *target = player(call.u64(0));
+                    std::string text;
+                    call.resultS32(target != nullptr && call.u32(3) <= FALCON_SCOREBOARD_MAX_TEXT_BYTES
+                                   && call.string(2, text) && text.find('\0') == std::string::npos
+                                   && api().playerSetScoreboardLine(target, call.u32(1), text.c_str()) != 0);
+                }},
                 {"players", "player-food", "I:f", [](Call &call) {
                     FalconPlayer *target = player(call.u64(0));
                     call.resultF32(target == nullptr ? 0.0f : api().playerFood(target));

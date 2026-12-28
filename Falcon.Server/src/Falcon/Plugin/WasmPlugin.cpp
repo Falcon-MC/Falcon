@@ -6,6 +6,7 @@
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginServerApi.h"
+#include "Falcon/Plugin/PluginText.h"
 
 #include <chrono>
 #include <cstring>
@@ -85,44 +86,6 @@ namespace {
         while (!text.empty() && text.back() == '\0')
             text.pop_back();
         return text;
-    }
-
-    bool isUtf8(const std::string &text) {
-        size_t index = 0;
-        while (index < text.size()) {
-            const auto lead = (uint8_t) text[index];
-            size_t length = 0;
-            uint32_t codePoint = 0;
-            if (lead < 0x80) {
-                index++;
-                continue;
-            }
-            if ((lead & 0xE0) == 0xC0) {
-                length = 2;
-                codePoint = lead & 0x1F;
-            } else if ((lead & 0xF0) == 0xE0) {
-                length = 3;
-                codePoint = lead & 0x0F;
-            } else if ((lead & 0xF8) == 0xF0) {
-                length = 4;
-                codePoint = lead & 0x07;
-            } else {
-                return false;
-            }
-            if (index + length > text.size())
-                return false;
-            for (size_t offset = 1; offset < length; offset++) {
-                const auto next = (uint8_t) text[index + offset];
-                if ((next & 0xC0) != 0x80)
-                    return false;
-                codePoint = (codePoint << 6) | (next & 0x3F);
-            }
-            const uint32_t minimum = length == 2 ? 0x80 : length == 3 ? 0x800 : 0x10000;
-            if (codePoint < minimum || codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
-                return false;
-            index += length;
-        }
-        return true;
     }
 }
 
@@ -545,7 +508,7 @@ const char *WasmPlugin::runService(Binding &binding, const char *request) {
     }
 
     binding.mResponse.assign(reinterpret_cast<const char *>(memory + responseAddress), responseLength);
-    if (!isUtf8(binding.mResponse)) {
+    if (!PluginText::isUtf8(binding.mResponse)) {
         _fault("on-service returned a string that is not valid UTF-8");
         return nullptr;
     }
@@ -766,7 +729,7 @@ bool WasmCall::readString(uint32_t address, uint32_t length, std::string &out) {
         return false;
     }
     out.assign(reinterpret_cast<const char *>(memory + address), length);
-    if (isUtf8(out))
+    if (PluginText::isUtf8(out))
         return true;
     fail("string is not valid UTF-8");
     return false;
