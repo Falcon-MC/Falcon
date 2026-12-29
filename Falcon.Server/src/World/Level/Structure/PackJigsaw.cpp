@@ -1,6 +1,11 @@
 #include "World/Level/Structure/PackJigsaw.h"
 
 #include "Core/Json/PackJson.h"
+#include "Network/Handler/BlockActionHandler.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/ChestBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
 #include "World/Level/Block/BlockNames.h"
@@ -10,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 
 namespace {
@@ -528,6 +534,7 @@ bool PackJigsaw::place(ServerNetworkHandler &owner, Level &level, const std::str
         place.mRotation = piece.mRotation;
         place.mEntities = options.mIncludeEntities;
         place.mKeepWorldWater = options.mApplyWaterlogging;
+        std::unordered_map<int64_t, Vector3i> placedChests;
         place.mFilter = [&](const Vector3i &target, BlockState &state) {
             if (state.mName == "minecraft:jigsaw" && !options.mKeepJigsaws) {
                 for (const Marker &marker: markers) {
@@ -579,9 +586,21 @@ bool PackJigsaw::place(ServerNetworkHandler &owner, Level &level, const std::str
                 if (apply(processor) < 0)
                     return false;
             }
+            if (VanillaBlocks::getAs<ChestBlock>(state.mName) != nullptr)
+                placedChests.emplace(BlockActorStore::packPosition(target), target);
             return true;
         };
         piece.mStructure->place(owner, level, piece.mOrigin, place);
+        // processors can omit or replace the partner after its location has been transformed
+        for (const auto &entry: placedChests) {
+            ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(entry.second);
+            if (chest != nullptr && chest->isPaired()
+                && (chest->getPair() == nullptr
+                    || !placedChests.contains(BlockActorStore::packPosition(chest->getPairPosition())))) {
+                chest->forceClose();
+                BlockActionHandler::broadcastBlockActorData(owner, level, *chest);
+            }
+        }
     }
     return true;
 }

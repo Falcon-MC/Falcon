@@ -16,6 +16,10 @@ namespace {
 
     const int32_t LID_EVENT_TYPE = 1;
 
+    bool isHorizontalNeighbour(int64_t dx, int64_t dz) {
+        return (dx == 0 && (dz == -1 || dz == 1)) || (dz == 0 && (dx == -1 || dx == 1));
+    }
+
     bool isPrimaryOf(const Vector3i &first, const Vector3i &second) {
         return (first.x + (second.z << 15)) <= (second.x + (first.z << 15));
     }
@@ -47,13 +51,45 @@ Tag ChestBlockActor::getSpawnCompound() const {
 }
 
 void ChestBlockActor::loadNbt(const Tag &data, const PacketCodecContext &context) {
-    mPaired = data.get(TAG_PAIR_X) != nullptr && data.get(TAG_PAIR_Z) != nullptr;
+    mPaired = data.contains(TAG_PAIR_X, Tag::Type::Int) && data.contains(TAG_PAIR_Z, Tag::Type::Int);
+    mForceUnpair = !mPaired && data.getByte(TAG_FORCE_UNPAIR) != 0;
     if (mPaired) {
         mPairPosition = Vector3i(data.getInt(TAG_PAIR_X), mPosition.y, data.getInt(TAG_PAIR_Z));
         mPairLead = data.getByte(TAG_PAIR_LEAD) != 0;
     }
 
     mInventory.loadNbt(data, context);
+}
+
+std::optional<Vector3i> ChestBlockActor::savedPairOffset(const Tag &data, const Vector3i &origin,
+                                                        const Vector3i &local) {
+    const Tag *pairX = data.get(TAG_PAIR_X);
+    const Tag *pairZ = data.get(TAG_PAIR_Z);
+    if (pairX == nullptr || pairZ == nullptr || pairX->getType() != Tag::Type::Int || pairZ->getType() != Tag::Type::Int)
+        return std::nullopt;
+
+    const Tag *x = data.get("x");
+    const Tag *z = data.get("z");
+    const int64_t sourceX = x != nullptr && x->getType() == Tag::Type::Int ? x->asInt() : (int64_t) origin.x + local.x;
+    const int64_t sourceZ = z != nullptr && z->getType() == Tag::Type::Int ? z->asInt() : (int64_t) origin.z + local.z;
+    const int64_t dx = pairX->asInt() - sourceX;
+    const int64_t dz = pairZ->asInt() - sourceZ;
+    if (isHorizontalNeighbour(dx, dz))
+        return Vector3i((int32_t) dx, 0, (int32_t) dz);
+    return std::nullopt;
+}
+
+void ChestBlockActor::setSavedPair(Tag &data, const std::optional<Vector3i> &position) {
+    if (position.has_value()) {
+        data.putInt(TAG_PAIR_X, position->x);
+        data.putInt(TAG_PAIR_Z, position->z);
+        data.remove(TAG_FORCE_UNPAIR);
+    } else if (data.contains(TAG_PAIR_X) || data.contains(TAG_PAIR_Z)) {
+        data.remove(TAG_PAIR_X);
+        data.remove(TAG_PAIR_Z);
+        data.remove(TAG_PAIR_LEAD);
+        data.putByte(TAG_FORCE_UNPAIR, 1);
+    }
 }
 
 void ChestBlockActor::pairWith(ChestBlockActor &other) {
@@ -73,7 +109,7 @@ void ChestBlockActor::unpair() {
     if (!mPaired)
         return;
 
-    ChestBlockActor *pair = _partner();
+    ChestBlockActor *pair = getPair();
     mPaired = false;
     mPairLead = false;
     mForceUnpair = true;
@@ -89,7 +125,7 @@ void ChestBlockActor::forceClose() {
     if (!mPaired)
         return;
 
-    ChestBlockActor *pair = _partner();
+    ChestBlockActor *pair = getPair();
     const bool wasOpen = mViewers > 0 || (pair != nullptr && pair->mViewers > 0);
     mViewers = 0;
     unpair();
@@ -146,16 +182,13 @@ void ChestBlockActor::animateLid(ServerNetworkHandler &owner, bool open) {
             pairEvent);
 }
 
-ChestBlockActor *ChestBlockActor::getPair() {
-    if (!mPaired || mLevel == nullptr)
+// another chest may stand where a removed half was: only one paired back is the partner
+ChestBlockActor *ChestBlockActor::getPair() const {
+    if (!mPaired || mLevel == nullptr || mPairPosition.y != mPosition.y
+        || !isHorizontalNeighbour((int64_t) mPairPosition.x - mPosition.x, (int64_t) mPairPosition.z - mPosition.z))
         return nullptr;
 
-    return mLevel->getBlockActors().find<ChestBlockActor>(mPairPosition);
-}
-
-// another chest may stand where a removed half was: only one paired back is the partner
-ChestBlockActor *ChestBlockActor::_partner() {
-    ChestBlockActor *pair = getPair();
+    ChestBlockActor *pair = mLevel->getBlockActors().find<ChestBlockActor>(mPairPosition);
     return pair != nullptr && pair->mPaired && pair->mPairPosition == mPosition ? pair : nullptr;
 }
 
@@ -169,10 +202,7 @@ void ChestBlockActor::removeViewer() {
 }
 
 int ChestBlockActor::getViewerCount() const {
-    if (!mPaired || mLevel == nullptr)
-        return mViewers;
-
-    const ChestBlockActor *pair = mLevel->getBlockActors().find<ChestBlockActor>(mPairPosition);
+    const ChestBlockActor *pair = getPair();
     return pair == nullptr ? mViewers : mViewers + pair->mViewers;
 }
 

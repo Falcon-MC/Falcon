@@ -4,6 +4,7 @@
 #include "World/Level/Block/Inventory/ChestInventory.h"
 
 #include <memory>
+#include <optional>
 
 class ChestBlockActor final : public BlockActor {
 public:
@@ -27,6 +28,10 @@ public:
         return mPairPosition;
     }
 
+    static std::optional<Vector3i> savedPairOffset(const Tag &data, const Vector3i &origin, const Vector3i &local);
+
+    static void setSavedPair(Tag &data, const std::optional<Vector3i> &position);
+
     void pairWith(ChestBlockActor &other);
 
     void unpair();
@@ -41,7 +46,7 @@ public:
     // both halves of a double chest
     void animateLid(ServerNetworkHandler &owner, bool open);
 
-    ChestBlockActor *getPair();
+    ChestBlockActor *getPair() const;
 
     ChestBlockActor *getPrimary();
 
@@ -62,8 +67,6 @@ public:
     }
 
 private:
-    ChestBlockActor *_partner();
-
     ChestInventory mInventory;
     std::unique_ptr<DoubleChestInventory> mDoubleInventory;
     int mViewers = 0;

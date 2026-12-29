@@ -23,6 +23,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <zlib.h>
 
@@ -622,11 +623,43 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
             moved.putInt("x", target.x);
             moved.putInt("y", target.y);
             moved.putInt("z", target.z);
+            if (dynamic_cast<ChestBlockActor *>(actor.get()) != nullptr) {
+                const auto *chest = VanillaBlocks::getAs<ChestBlock>(chosen.mName);
+                if (chest == nullptr)
+                    continue;
+                std::optional<Vector3i> partnerTarget;
+                if (const auto direction = ChestBlockActor::savedPairOffset(*data, mWorldOrigin, local)) {
+                    const Vector3i pair(local.x + direction->x, local.y, local.z + direction->z);
+                    const BlockState *pairState = getBlock(pair);
+                    const Tag *pairData = getBlockEntity(pair);
+                    const auto *pairChest = pairState == nullptr ? nullptr
+                                                                  : VanillaBlocks::getAs<ChestBlock>(pairState->mName);
+                    if (pairChest != nullptr && pairChest->getKind() == chest->getKind() && pairData != nullptr
+                        && pairData->getString("id") == ChestBlockActor::BLOCK_ACTOR_ID
+                        && _kept(_index(pair), integrity, options.mSeed)
+                        && ChestBlockActor::savedPairOffset(*pairData, mWorldOrigin, pair)
+                                   == Vector3i(-direction->x, 0, -direction->z)) {
+                        const int64_t pairCell = (int64_t) pair.y * layerCells + (int64_t) pair.x * mSize.z + pair.z;
+                        const int64_t begin = std::max<int64_t>(0, options.mFromCell);
+                        // animated loads keep their pending updates across slices
+                        bool included = options.mPendingBlockUpdates != nullptr || (begin <= pairCell && pairCell < end);
+                        if (options.mPendingBlockUpdates == nullptr && options.mCellOrder != nullptr) {
+                            const auto last = options.mCellOrder->begin() + end;
+                            included = std::find(options.mCellOrder->begin() + begin, last, pairCell) != last;
+                        }
+                        const Vector3i pairOffset = transform(pair, options);
+                        const Vector3i placedPair(at.x + pairOffset.x, target.y, at.z + pairOffset.z);
+                        if (included && level.isChunkResident(placedPair.x >> 4, placedPair.z >> 4))
+                            partnerTarget = placedPair;
+                    }
+                }
+                ChestBlockActor::setSavedPair(moved, partnerTarget);
+            }
+            actor->setPosition(target);
             actor->loadNbt(moved, owner.getCodecContext());
             actor->loadLootTable(moved);
             actor->loadDynamicProperties(moved);
             actor->loadEntityStorage(moved);
-            actor->setPosition(target);
             BlockActor &placed = *actor;
             level.getBlockActors().insert(std::move(actor));
             BlockActionHandler::broadcastBlockActorData(owner, level, placed);

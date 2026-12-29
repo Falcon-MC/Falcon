@@ -5,6 +5,7 @@
 #include "Server/Commands/CommandEnums.h"
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
@@ -142,21 +143,36 @@ bool CloneCommand::execute(CommandOrigin &sender, const std::vector<std::string>
     std::vector<Copied> leaning;
     std::vector<std::pair<Vector3i, Tag>> actors;
     std::vector<Vector3i> sources;
+    const auto included = [&](const BlockState &state) {
+        return (!filter.has_value() || state.mName == filter->mName) && (!masked || !isAir(state));
+    };
     for (int32_t z = low.z; z <= high.z; ++z) {
         for (int32_t y = low.y; y <= high.y; ++y) {
             for (int32_t x = low.x; x <= high.x; ++x) {
                 const BlockState state = level->getBlockState(x, y, z);
-                if (filter.has_value() && state.mName != filter->mName)
-                    continue;
-                if (masked && isAir(state))
+                if (!included(state))
                     continue;
 
                 const Vector3i source(x, y, z);
                 const Vector3i target(destination.x + x - low.x, destination.y + y - low.y,
                                       destination.z + z - low.z);
                 sources.push_back(source);
-                if (BlockActor *actor = level->getBlockActors().find(source))
-                    actors.emplace_back(target, actor->saveWithPosition());
+                if (BlockActor *actor = level->getBlockActors().find(source)) {
+                    Tag data = actor->saveWithPosition();
+                    if (const auto *chest = dynamic_cast<const ChestBlockActor *>(actor)) {
+                        std::optional<Vector3i> partnerTarget;
+                        if (const ChestBlockActor *partner = chest->getPair()) {
+                            const Vector3i &pair = partner->getPosition();
+                            if (pair.y == source.y && pair.x >= low.x && pair.x <= high.x && pair.z >= low.z
+                                && pair.z <= high.z && included(level->getBlockState(pair.x, pair.y, pair.z))) {
+                                partnerTarget = Vector3i(destination.x + (pair.x - low.x), target.y,
+                                                         destination.z + (pair.z - low.z));
+                            }
+                        }
+                        ChestBlockActor::setSavedPair(data, partnerTarget);
+                    }
+                    actors.emplace_back(target, std::move(data));
+                }
                 const BlockState *extra = level->peekBlockPtr(x, y, z, 1);
                 Copied copied{target, state, extra != nullptr ? *extra : BlockState(BlockNames::AIR)};
                 (BlockShape::isFullCube(state) ? whole : leaning).push_back(std::move(copied));
