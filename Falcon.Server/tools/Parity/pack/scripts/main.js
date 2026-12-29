@@ -20,6 +20,15 @@ function chest(x, z) {
     return container(x, z);
 }
 
+// Set up each drop independently. A bulk fill during world startup can miss
+// columns, which otherwise makes a successful fall look like a lost block.
+function prepareDrop(x, z) {
+    const floor = dim.getBlock({ x, y: 209, z });
+    if (floor.typeId !== "minecraft:stone") floor.setType("minecraft:stone");
+    if (dim.getBlock({ x, y: 209, z }).typeId !== "minecraft:stone")
+        throw new Error("Missing gravity test floor");
+}
+
 const events = [];
 let watching = false;
 function watch(signal, read) {
@@ -208,10 +217,12 @@ const cases = {
         };
     },
     "gravity.sand_command"() {
+        prepareDrop(-6, 12);
         command("setblock -6 214 12 sand");
         return () => [210, 211, 212, 213, 214].map(y => dim.getBlock({ x: -6, y, z: 12 }).typeId);
     },
     "gravity.sand"() {
+        prepareDrop(6, 12);
         dim.getBlock({ x: 6, y: 214, z: 12 }).setType("minecraft:sand");
         return () => [210, 211, 212, 213, 214].map(y => dim.getBlock({ x: 6, y, z: 12 }).typeId);
     }
@@ -222,6 +233,7 @@ const cases = {
 for (const [mode, x] of [["command", -5], ["script", 5]]) {
     cases["gravity.trace_" + mode] = () => {
         const z = 15;
+        prepareDrop(x, z);
         const at = y => dim.getBlock({ x, y, z });
         const sample = () => {
             const nearby = dim.getEntities({ location: { x: x + 0.5, y: 212, z: z + 0.5 }, maxDistance: 4 })
