@@ -19,8 +19,60 @@
 #include <cmath>
 #include <cstdlib>
 #include <random>
+#include <zlib.h>
 
 namespace {
+    Tag readStructureNbt(std::string bytes) {
+        // a pack file can contain more than the packet limit of 1536 blocks
+        EncodingSettings settings;
+        settings.mMaxListSize = bytes.size();
+        settings.mMaxByteArraySize = bytes.size();
+        settings.mMaxStringLength = 65535;
+        ReadOnlyBinaryStream stream(std::move(bytes));
+        stream.setEncodingSettings(settings);
+        return NbtIo::readTag(stream, NbtVariant::LittleEndian);
+    }
+
+    bool inflateStructure(const std::vector<int8_t> &input, Tag &body) {
+        constexpr size_t MAX_BYTES = 64u * 1024 * 1024;
+        if (input.empty() || input.size() > MAX_BYTES)
+            return false;
+
+        z_stream stream{};
+        if (inflateInit(&stream) != Z_OK)
+            return false;
+        struct EndInflate {
+            z_stream &mStream;
+            ~EndInflate() {
+                inflateEnd(&mStream);
+            }
+        } end{stream};
+
+        stream.next_in = (Bytef *) input.data();
+        stream.avail_in = (uInt) input.size();
+        std::string bytes;
+        Bytef buffer[16384];
+        int result;
+        do {
+            stream.next_out = buffer;
+            stream.avail_out = sizeof(buffer);
+            result = inflate(&stream, Z_NO_FLUSH);
+            const size_t count = sizeof(buffer) - stream.avail_out;
+            if ((result != Z_OK && result != Z_STREAM_END) || count > MAX_BYTES - bytes.size())
+                return false;
+            bytes.append((const char *) buffer, count);
+        } while (result != Z_STREAM_END);
+        if (stream.avail_in != 0)
+            return false;
+
+        try {
+            body = readStructureNbt(std::move(bytes));
+            return body.isCompound();
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+
     Tag intList(const Vector3i &value) {
         return Tag::ofList(Tag::Type::Int, {Tag::ofInt(value.x), Tag::ofInt(value.y), Tag::ofInt(value.z)});
     }
@@ -155,21 +207,40 @@ bool McStructure::fromNbt(const Tag &root, McStructure &out) {
     Vector3i size;
     const Tag *structure = root.get("structure");
     size_t volume = 0;
-    if (!readIntList(root.get("size"), size) || !volumeOf(size, volume) || structure == nullptr
-        || !structure->isCompound())
+    if (!readIntList(root.get("size"), size) || !volumeOf(size, volume) || structure == nullptr)
         return false;
 
-    // the size is only trusted once a layer holds that many cells: nothing is allocated for a bare size
-    const Tag *indices = structure->get("block_indices");
-    if (volume > 0) {
-        bool filled = false;
-        if (indices != nullptr && indices->isList()) {
-            for (const Tag &layer: indices->getList())
-                filled = filled || (layer.isList() && layer.getList().size() == volume);
-        }
-        if (!filled)
+    const bool versionTwo = root.getInt("format_version") == 2;
+    const int32_t compression = root.getInt("compression");
+    Tag decoded;
+    if (compression != 0) {
+        // only the structure compound is compressed, the outer tag stays readable
+        if (!versionTwo || compression != 1 || structure->getType() != Tag::Type::ByteArray
+            || !inflateStructure(structure->asByteArray(), decoded))
             return false;
+        structure = &decoded;
     }
+    if (!structure->isCompound())
+        return false;
+
+    // require a complete layer before allocating from the declared size
+    const Tag *indices = structure->get("block_indices");
+    bool filled = false;
+    if (indices != nullptr && indices->isList()) {
+        const auto &layers = indices->getList();
+        if (layers.size() > 2)
+            return false;
+        for (const Tag &layer: layers) {
+            if (versionTwo ? layer.getType() != Tag::Type::IntArray : !layer.isList())
+                return false;
+            const size_t count = versionTwo ? layer.asIntArray().size() : layer.getList().size();
+            if (count != volume && (versionTwo || count != 0))
+                return false;
+            filled = filled || count == volume;
+        }
+    }
+    if (volume > 0 && !filled)
+        return false;
 
     McStructure parsed(size);
     readIntList(root.get("structure_world_origin"), parsed.mWorldOrigin);
@@ -189,16 +260,15 @@ bool McStructure::fromNbt(const Tag &root, McStructure &out) {
     if (indices != nullptr && indices->isList()) {
         const std::vector<Tag> &layers = indices->getList();
         for (size_t layer = 0; layer < 2 && layer < layers.size(); ++layer) {
-            if (!layers[layer].isList())
-                return false;
-            const std::vector<Tag> &values = layers[layer].getList();
-            // the game writes an empty list for a layer it has nothing in
-            if (values.empty())
+            const Tag &data = layers[layer];
+            if (!versionTwo && data.getList().empty())
                 continue;
-            if (values.size() != volume)
-                return false;
             for (size_t cell = 0; cell < volume; ++cell) {
-                const int32_t index = values[cell].getType() == Tag::Type::Int ? values[cell].asInt() : VOID_INDEX;
+                int32_t index = VOID_INDEX;
+                if (versionTwo)
+                    index = data.asIntArray()[cell];
+                else if (data.getList()[cell].getType() == Tag::Type::Int)
+                    index = data.getList()[cell].asInt();
                 parsed.mLayers[layer][cell] = index < 0 || (size_t) index >= parsed.mPalette.size() ? VOID_INDEX
                                                                                                     : index;
             }
@@ -268,15 +338,7 @@ bool McStructure::readIntegritySeed(const std::string &text, uint32_t &seed) {
 
 bool McStructure::parse(const std::string &bytes, McStructure &out) {
     try {
-        ReadOnlyBinaryStream stream(bytes);
-        // a pack file, not a packet: the packet limits would refuse a list of more than 1536 blocks
-        EncodingSettings settings;
-        settings.mMaxListSize = bytes.size();
-        settings.mMaxByteArraySize = bytes.size();
-        // the most a 16-bit length holds
-        settings.mMaxStringLength = 65535;
-        stream.setEncodingSettings(settings);
-        return fromNbt(NbtIo::readTag(stream, NbtVariant::LittleEndian), out);
+        return fromNbt(readStructureNbt(bytes), out);
     } catch (const std::exception &) {
         return false;
     }

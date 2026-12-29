@@ -1,5 +1,7 @@
 #include "CircuitTicks.h"
 #include "Core/Json/Json.h"
+#include "Core/NBT/NbtIo.h"
+#include "Core/Utility/BinaryStream.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Scripting/Content/CustomContentRegistry.h"
@@ -40,6 +42,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
+#include <zlib.h>
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -453,6 +457,46 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
                 "the start height was not drawn like the game");
     }
 
+    void checkVersionTwo(Tag root) {
+        root.putInt("format_version", 2);
+        Tag *body = root.get("structure");
+        Tag indices = Tag::ofList(Tag::Type::IntArray);
+        indices.addToList(Tag::ofIntArray({-1, -1, -1, -1, -1, 0}));
+        body->put("block_indices", indices);
+        McStructure parsed;
+        const Vector3i last(1, 0, 2);
+        require(McStructure::fromNbt(root, parsed) && parsed.getBlock(last) != nullptr
+                        && parsed.getBlock(last)->mName == "minecraft:dirt" && !parsed.isWaterlogged(last),
+                "a version 2 structure required an unused second layer");
+
+        indices.addToList(Tag::ofIntArray({-1, -1, -1, -1, -1, 1}));
+        body->put("block_indices", indices);
+        BinaryStream raw;
+        NbtIo::writeTag(raw, *body, NbtVariant::LittleEndian);
+        const std::string &bytes = raw.getBuffer();
+        uLongf length = compressBound((uLong) bytes.size());
+        std::vector<int8_t> compressed(length);
+        require(compress((Bytef *) compressed.data(), &length, (const Bytef *) bytes.data(), (uLong) bytes.size())
+                        == Z_OK,
+                "could not compress the structure fixture");
+        compressed.resize(length);
+        root.putInt("compression", 1);
+        root.put("structure", Tag::ofByteArray(compressed));
+        BinaryStream file;
+        NbtIo::writeTag(file, root, NbtVariant::LittleEndian);
+        require(McStructure::parse(file.getBuffer(), parsed) && parsed.isWaterlogged(last)
+                        && parsed.getBlockEntity(last) != nullptr && parsed.getBlock(Vector3i(0, 0, 0)) == nullptr,
+                "a compressed version 2 structure lost its water, block entity or void cell");
+
+        root.putInt("compression", 2);
+        require(!McStructure::fromNbt(root, parsed), "an unknown structure compression was accepted");
+        root.putInt("compression", 1);
+        compressed.pop_back();
+        root.put("structure", Tag::ofByteArray(std::move(compressed)));
+        require(!McStructure::fromNbt(root, parsed) && parsed.isWaterlogged(last),
+                "a truncated structure replaced the previous import");
+    }
+
     // the file format alone: a roundtrip through the bytes and the placement transform
     void checkFormat() {
         McStructure structure(Vector3i(2, 1, 3));
@@ -465,6 +509,7 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         structure.setBlockEntity(Vector3i(1, 0, 2), data);
 
         const Tag root = structure.toNbt();
+        checkVersionTwo(root);
         require(root.getInt("format_version") == 1 && root.get("size")->getList().size() == 3
                         && root.get("structure")->get("block_indices")->getList().size() == 2
                         && root.get("structure")->get("block_indices")->getList()[0].getList().size() == 6,
