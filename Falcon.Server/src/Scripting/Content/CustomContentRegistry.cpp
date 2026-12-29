@@ -1401,6 +1401,9 @@ void CustomContentRegistry::_registerItem(const CustomItemDefinition &item, Item
     stored.mNetworkId = mNextItemNetworkId++;
 
     Tag componentData = _buildItemComponentData(stored, items);
+    // Keep a server-side label without overriding the client's language file.
+    if (stored.mDisplayName.empty())
+        stored.mDisplayName = stored.mIdentifier.substr(stored.mIdentifier.find(':') + 1);
     items.registerDefinition(
             std::make_shared<ItemDefinition>(stored.mIdentifier, stored.mNetworkId, true, componentData));
 
@@ -1646,9 +1649,11 @@ Tag CustomContentRegistry::_buildItemComponentData(const CustomItemDefinition &i
     if (item.mHasInteractButton)
         components.putString("minecraft:interact_button", item.mInteractButtonText);
 
-    Tag displayName = Tag::ofCompound();
-    displayName.putString("value", item.mDisplayName);
-    components.put("minecraft:display_name", displayName);
+    if (!item.mDisplayName.empty()) {
+        Tag displayName = Tag::ofCompound();
+        displayName.putString("value", item.mDisplayName);
+        components.put("minecraft:display_name", displayName);
+    }
 
     Tag maxStack = Tag::ofCompound();
     maxStack.putByte("value", (int8_t) (item.mMaxStackSize > 127 ? 127 : item.mMaxStackSize));
@@ -1974,6 +1979,9 @@ void CustomContentRegistry::_registerBlock(const CustomBlockDefinition &block, I
     BlockPropertyData property;
     property.mName = stored.mIdentifier;
     property.mProperties = _buildBlockPropertyNbt(stored);
+    // Keep a server-side label without overriding the client's language file.
+    if (stored.mDisplayName.empty())
+        stored.mDisplayName = stored.mIdentifier.substr(stored.mIdentifier.find(':') + 1);
     mBlockProperties.push_back(property);
 
     StringToItemParser::getInstance().registerBlock(stored.mIdentifier, [stored, states]() {
@@ -2167,9 +2175,11 @@ namespace {
         components.put("minecraft:collision_box", collisionBoxComponent(block.mCollision));
         components.put("minecraft:selection_box", selectionBoxComponent(block.mSelection));
 
-        Tag displayName = Tag::ofCompound();
-        displayName.putString("value", block.mDisplayName);
-        components.put("minecraft:display_name", displayName);
+        if (!block.mDisplayName.empty()) {
+            Tag displayName = Tag::ofCompound();
+            displayName.putString("value", block.mDisplayName);
+            components.put("minecraft:display_name", displayName);
+        }
         return components;
     }
 

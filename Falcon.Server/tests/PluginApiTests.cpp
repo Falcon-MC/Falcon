@@ -159,6 +159,7 @@ namespace {
             FalconCustomBlockDescriptorV2 descriptor{};
             descriptor.block.identifier = name;
             descriptor.block.friction = friction;
+            descriptor.block.displayName = "";
             descriptor.components = components.data();
             descriptor.componentsSize = (uint32_t) components.size();
             require(api.registerCustomBlockWithComponents(handle, &descriptor) == 1, "custom floor rejected");
@@ -167,6 +168,7 @@ namespace {
             const auto *value = wire == nullptr ? nullptr : wire->get("minecraft:friction");
             require(property.mName == name && value != nullptr && value->getFloat("value", -1.0f) == expected,
                     "incorrect custom floor friction sent to the client");
+            require(wire->get("minecraft:display_name") == nullptr, "empty block name hid the pack translation");
         };
         check("test:default_floor", 0.6f, "", 0.4f);
         check("test:custom_floor", 0.2f, "", 0.2f);
@@ -192,6 +194,10 @@ namespace {
         require(api.registerCustomItem(handle, &legacy) == 1, "legacy descriptor was rejected");
         require(CustomContentRegistry::getInstance().findItem(legacy.identifier)->mMaxStackSize == 12,
                 "legacy descriptor defaults changed");
+        const auto definition = fixture.owner.getItemDefinitions().getDefinition(legacy.identifier);
+        const Tag *componentsOnWire = definition->getComponentData().get("components");
+        require(componentsOnWire && !componentsOnWire->get("minecraft:display_name"),
+                "an omitted item name hid the pack translation");
         FalconItemInfo legacyInfo{};
         require(api.serverItemInfo(legacy.identifier, &legacyInfo) == 1 && legacyInfo.maxStackSize == 12
                         && legacyInfo.maxDurability == 31,
@@ -210,6 +216,7 @@ namespace {
 
         FalconCustomItemDescriptorV2 snack{};
         snack.item.identifier = "test:snack";
+        snack.item.displayName = "Snack";
         snack.item.maxStackSize = 16;
         snack.item.maxDurability = 20;
         snack.components = "[]";
@@ -237,6 +244,8 @@ namespace {
         const ItemStack stack = fixture.owner.createItemStack(snack.item.identifier, 2);
         require(!stack.isAir(), "the component item is unavailable in the inventory");
         const Tag *wireComponents = stack.mDefinition->getComponentData().get("components");
+        const Tag *label = wireComponents == nullptr ? nullptr : wireComponents->get("minecraft:display_name");
+        require(label && label->getString("value", "") == "Snack", "explicit item name was lost");
         const Tag *food = wireComponents == nullptr ? nullptr : wireComponents->get("minecraft:food");
         require(food != nullptr && food->getInt("nutrition", 0) == 4, "food was omitted from the client definition");
         require(ServerNetworkHandler::useDurationTicksFor(stack) == 20, "use duration did not come from the component");

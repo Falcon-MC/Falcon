@@ -133,7 +133,7 @@ namespace {
 
         CustomItemDefinition definition;
         definition.mIdentifier = descriptor->identifier;
-        definition.mDisplayName = textOr(descriptor->displayName, pathOf(definition.mIdentifier));
+        definition.mDisplayName = textOr(descriptor->displayName, {});
         definition.mIcon = textOr(descriptor->icon, pathOf(definition.mIdentifier));
         definition.mCreativeCategory = textOr(descriptor->creativeCategory, definition.mCreativeCategory);
         if (descriptor->maxStackSize > 0)
@@ -192,7 +192,7 @@ namespace {
 
         CustomBlockDefinition definition;
         definition.mIdentifier = descriptor->identifier;
-        definition.mDisplayName = textOr(descriptor->displayName, pathOf(definition.mIdentifier));
+        definition.mDisplayName = textOr(descriptor->displayName, {});
         definition.mTexture = textOr(descriptor->texture, pathOf(definition.mIdentifier));
         definition.mMenuCategory = textOr(descriptor->creativeCategory, definition.mMenuCategory);
         if (descriptor->destroyTime > 0.0f) {
