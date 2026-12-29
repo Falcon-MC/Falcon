@@ -817,15 +817,16 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
         owner._finishItemUse(player);
         player.clearAwaitingConsumableRelease();
     }
-    // a single click can carry both a start signal and a use-in-air transaction
+    // A held use can carry another start flag. The transaction still identifies it as a repeat.
+    const bool repeat = packet.mHasItemUseTransaction
+                        && packet.mItemUseTransaction.mTriggerType == ItemUseTriggerType::SimulationTick;
     if (packet.mHasItemUseTransaction && packet.mItemUseTransaction.mActionType == 1) {
         if (hasItemUse) {
             const ActiveHandScope hand(owner, player, packet.mItemUseTransaction.mHand);
-            const bool repeat = packet.mItemUseTransaction.mTriggerType == ItemUseTriggerType::SimulationTick;
-            owner._useHeldItem(player, repeat && !startsUsingItem);
+            owner._useHeldItem(player, repeat);
         }
     } else if (startsUsingItem) {
-        owner._useHeldItem(player);
+        owner._useHeldItem(player, repeat);
     }
     if (startsSpin)
         InventoryHandler::releaseRiptide(owner, player);

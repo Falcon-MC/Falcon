@@ -12,6 +12,8 @@
 #include "Core/Archive/ZipArchive.h"
 #include "Core/Event/EventBus.h"
 #include "Network/Handler/ChunkStreamHandler.h"
+#include "Network/Handler/MovementHandler.h"
+#include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginContainers.h"
 #include "Protocol/Packets/AvailableCommandsPacket.h"
@@ -213,6 +215,26 @@ namespace {
         require(uses == 1, "holding a custom item repeated its use");
         ServerTickProbe::useItem(fixture.owner, *fixture.player);
         require(uses == 2, "the next press did not use the custom item");
+
+        fixture.player->setLastChunkPosition(0, 0);
+        PlayerAuthInputPacket input;
+        input.mPosition = fixture.player->getEyePosition();
+        input.mInputData = {(int32_t) PlayerAuthInputData::StartUsingItem};
+        input.mHasItemUseTransaction = true;
+        input.mItemUseTransaction.mActionType = 1;
+        const auto sendUse = [&](ItemUseTriggerType trigger) {
+            ++input.mTick;
+            input.mItemUseTransaction.mTriggerType = trigger;
+            MovementHandler::handlePlayerAuthInput(fixture.owner, fixture.player->getNetworkIdentifier(),
+                                                   *fixture.player, input);
+        };
+        sendUse(ItemUseTriggerType::SimulationTick);
+        input.mInputData.clear();
+        input.mPlayerActions.emplace_back().mAction = PlayerActionType::StartUsingItem;
+        sendUse(ItemUseTriggerType::SimulationTick);
+        require(uses == 2, "a start flag or action turned a held transaction into another custom use");
+        sendUse(ItemUseTriggerType::PlayerInput);
+        require(uses == 3, "the next actual press was swallowed after a held use");
 
         FalconCustomItemDescriptorV2 snack{};
         snack.item.identifier = "test:snack";
