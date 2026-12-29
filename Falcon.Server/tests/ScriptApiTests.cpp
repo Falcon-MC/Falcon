@@ -1163,7 +1163,7 @@ world.afterEvents.itemUseOn.subscribe((e) => {
         blockClicks.push("after:" + pack(e));
 });
 world.beforeEvents.playerInteractWithBlock.subscribe((e) => {
-    if (e.block.typeId === "minecraft:note_block" && e.blockFace === "North")
+    if (e.block.typeId === "minecraft:noteblock" && e.blockFace === "North")
         e.cancel = true;
 });
 world.afterEvents.playerInteractWithBlock.subscribe((e) => {
@@ -2154,7 +2154,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(!BlockActionHandler::placeBlock(owner, player, click), "an empty bucket filled from stone");
         expect(*result(owner, "blockClicks"), "trace", placementTrace);
 
-        level.setBlock(support, BlockState("minecraft:note_block"), false);
+        level.setBlock(support, BlockState("minecraft:noteblock"), false);
         level.setBlock(destination, BlockState("minecraft:air"), false);
         player.makeSimulated();
         hand.setItemInHand(ItemStack::air());

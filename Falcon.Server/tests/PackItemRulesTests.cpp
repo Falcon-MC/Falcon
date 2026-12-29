@@ -12,6 +12,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -240,7 +241,7 @@ namespace {
                 require(!held.isAir(), identifier + " was not created");
                 if (loaded) {
                     held.mTag = Tag::ofCompound();
-                    held.mTag.put("chargedItem", Tag::ofCompound());
+                    held.mTag.put("chargedItem", ItemStackNbt::write(owner.createItemStack("minecraft:arrow", 1)));
                 }
                 inventory.setItem(0, held);
                 BlockActionHandler::startBreakingBlock(owner, player, block, 1);
