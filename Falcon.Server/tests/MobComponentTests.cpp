@@ -37,6 +37,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/Component/MobShareables.h"
@@ -730,6 +731,59 @@ namespace {
         require(bows > 380 && bows < 620, "a mob does not drop its weapon one time in four");
         for (int32_t kill = 0; kill < 100; ++kill)
             require(drops(false) == 0, "a mob no player killed dropped its weapon");
+    }
+
+    // who hit it last gets the rewards when fire or a fall ends it, and a pet's kills count
+    void theLastHitClaimsTheRewards(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("hunter", 9301);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9301).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(12.5f, 100.0f, 12.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+
+        const auto finish = [&](MobActor &mob) {
+            mob.hurt(arena.mOwner, 1000.0f, ActorDamageSource::environment("death.attack.inFire", "Zombie"));
+            require(!mob.isAlive(), "the fire did not kill the mob");
+        };
+        const auto orbs = [&] {
+            size_t count = 0;
+            for (const auto &entry: arena.mOwner.getActors())
+                count += dynamic_cast<const ExperienceOrbActor *>(entry.second.get()) != nullptr ? 1 : 0;
+            return count;
+        };
+        const auto burn = [&](Actor *attacker, int64_t later) {
+            MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(2.5f, 100.0f, 2.5f));
+            zombie.startDefinition(arena.mOwner);
+            const size_t before = orbs();
+            if (attacker != nullptr)
+                require(zombie.hurt(arena.mOwner, 1.0f, attacker), "the first hit missed");
+            for (int64_t tick = 0; tick < later; ++tick)
+                ServerTickProbe::advance(arena.mOwner);
+            finish(zombie);
+            return orbs() > before;
+        };
+        require(!burn(nullptr, 0), "a mob nobody hit gave experience");
+        require(burn(&player, 90), "a mob hit by a player and finished by fire gave no experience");
+        require(!burn(&player, 100), "a hit claimed a death five seconds later");
+
+        MobActor &wolf = arena.spawn("minecraft:wolf", Vector3f(4.5f, 100.0f, 2.5f));
+        require(!burn(&wolf, 0), "a wild wolf claimed experience");
+        wolf.startDefinition(arena.mOwner);
+        require(wolf.tameTo(arena.mOwner, player, "minecraft:tameable", false) && wolf.isTamed(),
+                "the wolf was not tamed");
+        require(burn(&wolf, 0), "the kill of a tamed wolf gave no experience");
+        for (int32_t kill = 0; kill < 60; ++kill) {
+            MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(2.5f, 100.0f, 2.5f));
+            blaze.startDefinition(arena.mOwner);
+            blaze.hurt(arena.mOwner, 1000.0f, &wolf);
+        }
+        bool rod = false;
+        for (const auto &item: arena.mOwner.getItemEntities())
+            rod = rod || (!item->getItem().isAir()
+                          && item->getItem().mDefinition->getIdentifier() == "minecraft:blaze_rod");
+        require(rod, "sixty blazes killed by a tamed wolf left no rod");
     }
 
     void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
@@ -2279,6 +2333,7 @@ int main() {
         mobsGoForTheNearestItemTheyWant(directory);
         mobsStayWithTheGearTheyPickUp(directory);
         oneWeaponInFourDrops(directory);
+        theLastHitClaimsTheRewards(directory);
         dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
