@@ -1195,6 +1195,8 @@ const log = (name) => (event, params) => {
 };
 
 world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
+    // Only the component fixture cancels held interactions. The item-use fixture must see them.
+    if (event.block.x !== 4 || event.block.y !== 70 || event.block.z !== 4) return;
     r.beforeInteract = [event.blockFace, event.faceLocation.x, event.isFirstEvent].join("|");
     event.cancel = !event.isFirstEvent;
     save();
