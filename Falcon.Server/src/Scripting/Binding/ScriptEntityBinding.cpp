@@ -2056,7 +2056,7 @@ namespace {
     // the translated name, then the translated potency for amplifiers 1 to 5
     std::string effectDisplayName(const MobEffectInstance &effect) {
         const VanillaTexts &texts = VanillaTexts::getInstance();
-        std::string name = texts.translate(effectDescriptionId(ScriptApi::effectTypeId(effect.mId)));
+        std::string name = texts.translate(effectDescriptionId(getMobEffectName(effect.mId)));
         if (effect.mAmplifier >= 1 && effect.mAmplifier <= 5)
             name += " " + texts.translate("potion.potency." + std::to_string(effect.mAmplifier));
         return name;
@@ -2069,7 +2069,7 @@ namespace {
             return error;
         switch ((EffectField) magic) {
             case EffectField::TypeId:
-                return string(ctx, "minecraft:" + ScriptApi::effectTypeId(effect->mId));
+                return string(ctx, ScriptApi::effectTypeId(effect->mId));
             case EffectField::Amplifier:
                 return JS_NewInt32(ctx, effect->mAmplifier);
             case EffectField::Duration:
@@ -3088,7 +3088,7 @@ namespace {
 }
 
 std::string ScriptApi::effectTypeId(MobEffectId id) {
-    return getMobEffectName(id);
+    return std::string("minecraft:") + getMobEffectName(id);
 }
 
 JSValue ScriptApi::makeEffect(Actor &actor, MobEffectId id) {

@@ -319,9 +319,9 @@ world.afterEvents.entityHurt.subscribe((e) => log("hurt:" + e.hurtEntity.typeId 
     + e.damageSource.cause + ":" + (e.damageSource.damagingEntity instanceof Player)));
 world.afterEvents.entityDie.subscribe((e) => log("die:" + e.deadEntity.typeId + ":" + e.damageSource.cause));
 world.beforeEvents.effectAdd.subscribe((e) => {
-    if (e.effectType === "speed")
+    if (e.effectType === "Speed")
         e.duration = 40;
-    if (e.effectType === "poison")
+    if (e.effectType === "Poison")
         e.cancel = true;
 });
 world.afterEvents.effectAdd.subscribe((e) => log("effect:" + e.effect.typeId + ":" + e.effect.duration
@@ -3714,7 +3714,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "missing", "true");
         expect(e, "navigation", "true:undefined");
         expect(e, "localization", "entity.cow.name,entity.cow.name,minecraft:cow,true,true");
-        expect(e, "effectTypes", "speed,true,true");
+        expect(e, "effectTypes", "minecraft:speed,true,true");
         expect(e, "effectName", "Speed II|potion.digSpeed");
         expect(e, "addEffect", "true:1:40:true");
         expect(e, "cancelledEffect", "true");

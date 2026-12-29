@@ -248,7 +248,6 @@ public:
     // the script view of a game stack; dynamic properties come out of the NBT
     static void readItemStack(const ItemStack &item, ScriptItemData &data);
 
-    // the effect's name as scripts see it, without namespace
     static std::string effectTypeId(MobEffectId id);
 
     JSValue makeEffect(Actor &actor, MobEffectId id);

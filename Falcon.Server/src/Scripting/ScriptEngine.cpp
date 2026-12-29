@@ -30,6 +30,7 @@
 #include "Protocol/Types/ItemUseTransaction.h"
 #include "Server/ServerPaths.h"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -46,6 +47,25 @@ namespace {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
                 .count();
+    }
+
+    // before.effectAdd carries the English label, even for effects sharing the same label
+    std::string effectEventName(MobEffectId id) {
+        if (id == MobEffectId::VillageHero)
+            return "Hero of the Village";
+        if (id == MobEffectId::FatalPoison)
+            return "Poison";
+
+        std::string name = getMobEffectName(id);
+        bool first = true;
+        for (char &c: name) {
+            if (c == '_')
+                c = ' ';
+            else if (first)
+                c = (char) std::toupper((unsigned char) c);
+            first = c == ' ';
+        }
+        return name;
     }
 
     const char *directionName(int32_t face) {
@@ -1792,7 +1812,7 @@ bool ScriptEngine::beforeEffectAdd(Actor &entity, MobEffectInstance &effect) {
         JSContext *ctx = api->context();
         JSValue event = api->makeEvent("WorldBeforeEvents.effectAdd");
         JS_SetPropertyStr(ctx, event, "entity", api->makeEntity(entity));
-        JS_SetPropertyStr(ctx, event, "effectType", string(ctx, ScriptApi::effectTypeId(effect.mId)));
+        JS_SetPropertyStr(ctx, event, "effectType", string(ctx, effectEventName(effect.mId)));
         JS_SetPropertyStr(ctx, event, "duration", JS_NewInt32(ctx, effect.mDuration));
         JS_SetPropertyStr(ctx, event, "cancel", JS_FALSE);
         JS_DupValue(ctx, event);
