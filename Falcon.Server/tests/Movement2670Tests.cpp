@@ -3,6 +3,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Movement/PostImpulseFallDamageSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Actor/Projectile/ProjectileHitSystem.h"
@@ -119,6 +120,31 @@ namespace {
         require(healthAfterLanding(WaterBlock::source()) == 20.0f, "a fall into shallow water hurt at its bottom");
     }
 
+    void windChargeLanding() {
+        Arena arena;
+        ServerPlayer &player = *arena.mPlayer;
+        arena.mLevel.setBlockState(8, 63, 8, BlockState("minecraft:stone"));
+        const auto land = [&](float launch, float peak, float previous, const BlockState &above) {
+            arena.mLevel.setBlockState(8, 64, 8, above);
+            player.setHealth(20.0f);
+            player.setNoDamageTicks(0);
+            player.setOnGround(false);
+            player.setPosition(Vector3f(8.5f, launch, 8.5f));
+            PostImpulseFallDamageSystem::start(player);
+            player.setPosition(Vector3f(8.5f, previous, 8.5f));
+            player.setHighestPosition(peak);
+            player.updateFallDistance();
+            MovementHandler::handleMovement(arena.mOwner, player, Vector3f(8.5f, 64.0f, 8.5f), player.getRotation());
+            require(player.isOnGround(), "the wind charge landing missed the floor");
+            return player.getHealth();
+        };
+        const BlockState air(BlockNames::AIR);
+        require(land(68, 68, 65, air) == 19.0f, "the last block below the launch height was lost");
+        require(land(69, 78, 66, air) == 18.0f, "the extra height of the burst counted as a fall");
+        require(land(64, 78, 66, air) == 20.0f, "landing at launch height hurt");
+        require(land(69, 78, 66, WaterBlock::source()) == 20.0f, "the burst bypassed a water landing");
+    }
+
     // the thrower lands where the pearl was the tick before it hit; the hit point when it never moved
     void enderPearlLanding() {
         Arena arena;
@@ -169,6 +195,7 @@ int main() {
         teleportGround();
         frostWalkerCircle();
         shallowWaterLanding();
+        windChargeLanding();
         enderPearlLanding();
         dimensionChangeStopsItemUse();
     } catch (const std::exception &error) {

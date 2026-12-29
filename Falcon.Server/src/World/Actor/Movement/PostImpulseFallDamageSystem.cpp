@@ -58,12 +58,14 @@ std::optional<float> PostImpulseFallDamageSystem::startHeight(const ServerPlayer
 }
 
 float PostImpulseFallDamageSystem::fallDistance(const ServerPlayer &player) {
-    const float distance = player.getFallDistance();
     const std::optional<float> start = startHeight(player);
     if (!start.has_value())
-        return distance;
+        return player.getFallDistance();
 
-    return std::clamp(*start - player.getPosition().y, 0.0f, std::max(0.0f, distance));
+    // On landing the accumulated distance still ends at the previous airborne position. Measure to the
+    // feet now, capped by the latest peak so that water and other fall resets still break the fall.
+    const float origin = std::min(*start, player.getHighestPosition());
+    return std::max(0.0f, origin - player.getPosition().y);
 }
 
 void PostImpulseFallDamageSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player) {
