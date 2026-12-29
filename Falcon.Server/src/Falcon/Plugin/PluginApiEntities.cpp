@@ -161,12 +161,10 @@ namespace {
 
         if (ServerPlayer *playerValue = asPlayer(value)) {
             if (!playerValue->isIn(*destinationLevel)) {
-                owner().changePlayerLevel(*playerValue, *destinationLevel, to);
-                if (!playerValue->isIn(*destinationLevel))
-                    return 0;
-                if (rotation != nullptr)
-                    playerValue->setRotation(facing);
-                return 1;
+                const bool moved = owner().changePlayerLevel(*playerValue, *destinationLevel, to,
+                                                             DimensionChangeCause::Unknown,
+                                                             rotation != nullptr ? &facing : nullptr);
+                return moved && playerValue->isIn(*destinationLevel);
             }
             if (rotation != nullptr)
                 playerValue->setRotation(facing);
@@ -178,13 +176,12 @@ namespace {
         if (actorValue == nullptr)
             return 0;
 
+        if (!actorValue->isIn(*destinationLevel))
+            return owner().changeActorLevel(*actorValue, *destinationLevel, to, DimensionChangeCause::Unknown,
+                                            rotation != nullptr ? &facing : nullptr);
+
         if (rotation != nullptr)
             actorValue->setRotation(facing);
-        if (!actorValue->isIn(*destinationLevel)) {
-            owner().changeActorLevel(*actorValue, *destinationLevel, to);
-            return actorValue->isIn(*destinationLevel);
-        }
-
         actorValue->teleport(to);
         owner().broadcastActorMove(*actorValue);
         return 1;

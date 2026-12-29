@@ -841,7 +841,7 @@ namespace {
         return result;
     }
 
-    // false when checkForBlocks found the destination blocked; throws on a malformed call
+    // tryTeleport reports blocked destinations and refused level changes
     JSValue teleportEntity(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, bool trying) {
         const EntityTarget target = entityOf(ctx, thisVal);
         double x = 0.0, y = 0.0, z = 0.0;
@@ -911,13 +911,15 @@ namespace {
         }
 
         ServerNetworkHandler &host = target.mApi->host();
-        if (rotate)
-            ScriptActorActions::turn(*target.mActor, rotation.x, rotation.y);
         // the level change places the entity itself; an actor may even be unloaded by it
         if (!target.mActor->isIn(*destination)) {
-            host.changeActorLevel(*target.mActor, *destination, position);
-            return trying ? JS_TRUE : JS_UNDEFINED;
+            rotation.z = target.mPlayer != nullptr ? rotation.y : target.mActor->getRotation().z;
+            const bool moved = host.changeActorLevel(*target.mActor, *destination, position,
+                                                     DimensionChangeCause::Unknown, rotate ? &rotation : nullptr);
+            return trying ? JS_NewBool(ctx, moved) : JS_UNDEFINED;
         }
+        if (rotate)
+            ScriptActorActions::turn(*target.mActor, rotation.x, rotation.y);
         if (!keepVelocity)
             target.mActor->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
 

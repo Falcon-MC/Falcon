@@ -779,12 +779,20 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     // a listener's position carries no dimension: it is an overworld one, and the anchor was not used
     if (spawnChanged) {
         destination = &getWorldFor(player).getOverworld();
-    } else if (anchor.has_value()) {
-        RespawnAnchorBlock::addCharge(*this, *destination, *anchor, -1);
+        anchor.reset();
     }
 
-    if (player.getDimension() != destination->getDimensionType())
-        changePlayerLevel(player, *destination, spawn, DimensionChangeCause::PlayerRespawn);
+    if (!player.isIn(*destination)) {
+        const bool changed = changePlayerLevel(player, *destination, spawn, DimensionChangeCause::PlayerRespawn);
+        const Vector3f &arrival = player.getPosition();
+        if (!changed || !player.isIn(*destination) || arrival != spawn)
+            anchor.reset();
+        // a veto leaves the player at the death location; an accepted change may redirect the spawn
+        spawn = arrival;
+    }
+
+    if (anchor.has_value())
+        RespawnAnchorBlock::addCharge(*this, *destination, *anchor, -1);
 
     player.setDead(false);
     player.grantSpawnInvulnerability();

@@ -158,13 +158,15 @@ bool WorldCommand::_teleport(CommandOrigin &sender, const std::vector<std::strin
 
     Level &overworld = world->getOverworld();
     const Vector3f spawn = overworld.getSpawnPositionForPlayer();
+    bool moved = false;
     for (ServerPlayer *target: targets) {
         if (target->isIn(overworld))
             target->teleport(mHandler, spawn);
-        else
-            mHandler.changePlayerLevel(*target, overworld, spawn);
+        else if (!mHandler.changePlayerLevel(*target, overworld, spawn, DimensionChangeCause::TeleportCommand))
+            continue;
 
         sender.sendLocalized("falcon.commands.world.teleported", {target->getName(), world->getName()});
+        moved = true;
     }
-    return true;
+    return moved;
 }

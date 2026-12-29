@@ -1,4 +1,6 @@
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/RespawnPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -230,6 +232,57 @@ namespace {
         require(!RespawnAnchorBlock::isChargedAnchor(fixture.mLevel, ANCHOR), "a broken anchor still counts");
     }
 
+    void crossDimensionRespawnCharge() {
+        AnchorFixture fixture(DimensionType::Nether);
+        fixture.place(2);
+        Level &overworld = fixture.mWorld.getOverworld();
+        const NetworkIdentifier id("anchor-respawn", 4313);
+        ServerPlayer &player = fixture.mOwner.getPlayers().try_emplace(id, id, 103).first->second;
+        const Vector3i stand(10, 64, 8);
+        const Vector3f anchorSpawn(10.5f, 64.0f, 8.5f);
+        const Vector3f death(3.5f, 70.0f, 4.5f);
+        const Vector3f redirected(12.5f, 64.0f, 12.5f);
+        player.setName("AnchorRespawner");
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setSpawnPoint(ANCHOR, stand, DimensionType::Nether, fixture.mWorld.getName());
+        RespawnPacket packet;
+        packet.mState = RespawnPacket::State::ClientReady;
+        const auto respawn = [&] {
+            player.moveToLevel(overworld);
+            player.setPosition(death);
+            player.setHealth(0.0f);
+            player.setDead(true);
+            packet.handle(id, fixture.mOwner);
+        };
+
+        auto &changeDimension = fixture.mOwner.getEventBus().before().mPlayerChangeDimension;
+        bool cancel = true;
+        const uint32_t subscription = changeDimension.subscribe([&](PlayerLevelChangeBeforeEvent &event) {
+            require(&event.mPlayer == &player && &event.mDestination == &fixture.mLevel
+                            && event.mPosition == anchorSpawn,
+                    "the selected respawn was not the charged anchor");
+            if (cancel)
+                event.setCancelled(true);
+            else
+                event.mPosition = redirected;
+        });
+        respawn();
+        require(!player.isDead() && player.isIn(overworld) && player.getPosition() == death && fixture.charge() == 2,
+                "a refused respawn moved the player or spent an anchor charge");
+        cancel = false;
+        respawn();
+        require(!player.isDead() && player.isIn(fixture.mLevel) && player.getPosition() == redirected
+                        && fixture.charge() == 2,
+                "a redirected respawn used the anchor's position or charge");
+        changeDimension.unsubscribe(subscription);
+        fixture.mOwner.onPlayerDimensionChangeAck(player);
+
+        respawn();
+        require(!player.isDead() && player.isIn(fixture.mLevel) && player.getPosition() == anchorSpawn
+                        && fixture.charge() == 1,
+                "an allowed anchor respawn did not use its position and spend one charge");
+    }
+
     void light() {
         const int expected[] = {0, 3, 7, 11, 15};
         for (int charge = 0; charge <= RespawnAnchorBlock::MAX_CHARGE; ++charge) {
@@ -294,6 +347,7 @@ int main() {
         explosion();
         standUpPosition();
         respawnCharge();
+        crossDimensionRespawnCharge();
         light();
         persistence();
         std::cout << "respawn anchor checks passed\n";

@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandlerState.h"
 #include "Protocol/Packets/ChangeDimensionPacket.h"
@@ -7,6 +8,9 @@
 #include "Protocol/Packets/PlayerActionPacket.h"
 #include "Protocol/Packets/RemoveActorPacket.h"
 #include "Protocol/Packets/RequestChunkRadiusPacket.h"
+#include "Server/Commands/ServerCommandOrigin.h"
+#include "Server/Commands/TeleportCommand.h"
+#include "Server/Commands/WorldCommand.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerHost.h"
 #include "Server/ServerPaths.h"
@@ -73,6 +77,24 @@ namespace {
         if (!condition)
             throw std::runtime_error(message);
     }
+
+    class RecordingOrigin : public ServerCommandOrigin {
+    public:
+        explicit RecordingOrigin(ServerNetworkHandler &owner) : ServerCommandOrigin(&owner) {}
+
+        void sendMessage(const std::string &message) override {
+            mMessages.push_back(message);
+        }
+
+        void sendTranslation(const std::string &key, const std::vector<std::string> &parameters) override {
+            mTranslation = key;
+            mParameters = parameters;
+        }
+
+        std::vector<std::string> mMessages;
+        std::string mTranslation;
+        std::vector<std::string> mParameters;
+    };
 
     int32_t grant(ServerNetworkHandler &handler, const NetworkIdentifier &id, ServerPlayer &player, int32_t radius) {
         RequestChunkRadiusPacket request;
@@ -242,6 +264,71 @@ namespace {
         ChunkStreamHandler::tick(owner, player);
         require(player.getSentChunks().contains(foreignChunk) && stream.mTerrainRefresh.empty(),
                 "the server did not replace the foreign chunk with terrain from the login world");
+    }
+
+    void teleportCommandsRespectWorldChangeVeto() {
+        ServerNetworkHandler owner("World teleport commands", "", 1);
+        Level &source = owner.getLevel();
+        World &world = owner.getWorlds().add("CommandDestination", 5, 2);
+        Level &destination = world.getOverworld();
+        destination.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        destination.setSpawnPosition(Vector3i(7, 100, 8));
+        destination.setBlockState(7, 99, 8, VanillaBlocks::STONE().toBlockState());
+        const NetworkIdentifier travellerId("traveller", 913), targetId("target", 914);
+        ServerPlayer &traveller = owner.getPlayers().try_emplace(travellerId, travellerId, 9130).first->second;
+        ServerPlayer &target = owner.getPlayers().try_emplace(targetId, targetId, 9140).first->second;
+        const Vector3f departure(2.5f, 100.0f, 2.5f);
+        const Vector3f arrival(8.5f, 100.0f, 8.5f);
+        traveller.setName("Traveller");
+        traveller.moveToLevel(source);
+        traveller.setPosition(departure);
+        traveller.setLoginState(ServerPlayer::LoginState::Spawned);
+        target.setName("Destination");
+        target.moveToLevel(destination);
+        target.setPosition(arrival);
+        target.setLoginState(ServerPlayer::LoginState::Spawned);
+
+        RecordingOrigin origin(owner);
+        TeleportCommand tp(owner);
+        WorldCommand worldCommand(owner);
+        bool cancel = true;
+        const Vector3f redirected(4.5f, 100.0f, 6.5f);
+        auto &worldChange = owner.getEventBus().before().mPlayerChangeWorld;
+        const uint32_t worldSubscription = worldChange.subscribe([&](PlayerLevelChangeBeforeEvent &event) {
+            require(&event.mPlayer == &traveller && &event.mDestination == &destination,
+                    "the teleport asked to change the wrong player or world");
+            event.setCancelled(cancel);
+            event.mPosition = redirected;
+        });
+        auto &teleport = owner.getEventBus().before().mActorTeleport;
+        const uint32_t teleportSubscription = teleport.subscribe([&](ActorTeleportBeforeEvent &event) {
+            event.mDestination = &destination;
+        });
+
+        require(!worldCommand.execute(origin, {"tp", world.getName(), "Traveller"}) && origin.mMessages.empty(),
+                "world tp reported success after the world change was refused");
+        require(!tp.execute(origin, {"Traveller", "Destination"}) && origin.mTranslation.empty(),
+                "tp to a player reported success after the world change was refused");
+        require(!tp.execute(origin, {"Traveller", "3", "100", "3"}) && origin.mTranslation.empty(),
+                "tp to coordinates reported success after the world change was refused");
+        require(traveller.isIn(source) && traveller.getPosition() == departure, "a refused teleport moved the player");
+
+        cancel = false;
+        require(tp.execute(origin, {"Traveller", "3", "100", "3"}) && traveller.isIn(destination)
+                        && traveller.getPosition() == redirected
+                        && origin.mTranslation == "commands.tp.success.coordinates"
+                        && origin.mParameters == std::vector<std::string>{"Traveller", "4.50", "100.00", "6.50"},
+                "tp to coordinates did not report the final position after the world change");
+        traveller.moveToLevel(source);
+        require(tp.execute(origin, {"Traveller", "Destination"}) && traveller.isIn(destination)
+                        && origin.mTranslation == "commands.tp.success",
+                "tp to a player did not succeed when allowed");
+        traveller.moveToLevel(source);
+        require(worldCommand.execute(origin, {"tp", world.getName(), "Traveller"}) && traveller.isIn(destination)
+                        && origin.mMessages.size() == 1,
+                "world tp did not succeed when allowed");
+        worldChange.unsubscribe(worldSubscription);
+        teleport.unsubscribe(teleportSubscription);
     }
 
     void populatedChunkSendsWithoutResidentNeighbours() {
@@ -555,6 +642,7 @@ int main() {
         require(grant(handler, id, player, 64) == 32, "a request beyond view-distance was not brought back to it");
         require(grant(handler, id, player, 2) == 5, "a request under 5 chunks was not raised to 5");
         transferBetweenWorlds(handler);
+        teleportCommandsRespectWorldChangeVeto();
         returningToTerrainOriginRefreshesOnlyForeignChunks();
         onlyACrowdJoiningSlowsTheOthers();
         flyingSendsEachChunkOnce();

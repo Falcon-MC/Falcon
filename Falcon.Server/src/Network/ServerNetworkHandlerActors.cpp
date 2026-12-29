@@ -1176,20 +1176,18 @@ void ServerNetworkHandler::changeActorDimension(Actor &actor, DimensionType dime
     changeActorLevel(actor, getWorldFor(actor).getLevel(dimension), position);
 }
 
-void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
-                                            DimensionChangeCause cause) {
+bool ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                                            DimensionChangeCause cause, const Vector3f *rotation) {
     // a turned-off Nether or End takes nobody in
     if (!getWorldOf(destination).hasLevel(destination.getDimensionType()))
-        return;
+        return false;
 
-    if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor)) {
-        changePlayerLevel(*player, destination, position, cause);
-        return;
-    }
+    if (ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor))
+        return changePlayerLevel(*player, destination, position, cause, rotation);
 
     ServerActor *traveller = dynamic_cast<ServerActor *>(&actor);
     if (traveller == nullptr || isDimensionBound(*traveller))
-        return;
+        return false;
 
     // a copy: the caller can pass the actor's own position, which a world change moves
     const Vector3f arrival = position;
@@ -1199,10 +1197,13 @@ void ServerNetworkHandler::changeActorLevel(Actor &actor, Level &destination, co
     broadcastActorRemove(*traveller);
     traveller->moveToLevel(destination);
     traveller->setPosition(arrival);
+    if (rotation != nullptr)
+        traveller->setRotation(*rotation);
     traveller->keepPreviousPosition();
     traveller->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
     traveller->resetFallDistance();
     detachActorIfUnloaded(*traveller, destination);
+    return true;
 }
 
 bool ServerNetworkHandler::detachActorIfUnloaded(ServerActor &actor, Level &level) {

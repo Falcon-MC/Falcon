@@ -315,14 +315,16 @@ public:
 
     void changePlayerDimension(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
-    // goes through the dimension change handshake; cause: what scripts are told moved the player
-    void changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position,
-                           DimensionChangeCause cause = DimensionChangeCause::Unknown);
+    // false when no level change took place
+    bool changePlayerLevel(ServerPlayer &player, Level &destination, const Vector3f &position,
+                           DimensionChangeCause cause = DimensionChangeCause::Unknown,
+                           const Vector3f *rotation = nullptr);
 
     void changeActorDimension(Actor &actor, DimensionType dimension, const Vector3f &position);
 
-    void changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
-                          DimensionChangeCause cause = DimensionChangeCause::Unknown);
+    bool changeActorLevel(Actor &actor, Level &destination, const Vector3f &position,
+                          DimensionChangeCause cause = DimensionChangeCause::Unknown,
+                          const Vector3f *rotation = nullptr);
 
     void leaveTheEnd(ServerPlayer &player);
 

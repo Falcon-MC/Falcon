@@ -1,5 +1,7 @@
+#include "Core/Event/EventBus.h"
 #include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/RespawnPacket.h"
 #include "Protocol/Packets/ScriptMessagePacket.h"
 #include "Protocol/Packets/ServerboundPackSettingChangePacket.h"
 #include "Scripting/BehaviorPackManager.h"
@@ -156,6 +158,24 @@ world.afterEvents.portalActivate.subscribe((e) => {
 });
 world.afterEvents.playerDimensionChange.subscribe((e) => {
     note("travel", e.player.name + ":" + e.toDimension.id + ":" + e.source);
+    if (e.source === "PlayerRespawn")
+        note("respawnTravel", [e.toLocation.x, e.toLocation.y, e.toLocation.z].join(","));
+});
+world.afterEvents.playerSpawn.subscribe((e) => {
+    if (!e.initialSpawn) {
+        const { x, y, z } = e.player.location;
+        note("respawnLocation", [x, y, z].join(","));
+    }
+});
+system.afterEvents.scriptEventReceive.subscribe((event) => {
+    if (event.id !== "beta:tryTeleport")
+        return;
+    const player = world.getPlayers().find((entry) => entry.name === "Alex");
+    const moved = player.tryTeleport({ x: 2.5, y: 80, z: 2.5 }, {
+        dimension: world.getDimension("nether"), checkForBlocks: true, rotation: { x: 10, y: 20 },
+    });
+    const { x, y } = player.getRotation();
+    note("tryTeleport", [moved, x, y].join(":"));
 });
 system.beforeEvents.startup.subscribe((event) => {
     event.itemComponentRegistry.registerCustomComponent("test:release", {
@@ -460,6 +480,48 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         owner.changePlayerDimension(player, DimensionType::Nether, Vector3f(0.5f, 80.0f, 0.5f));
         owner.changePlayerLevel(player, level, Vector3f(0.5f, 100.0f, 0.5f), DimensionChangeCause::TeleportCommand);
+        owner.onPlayerDimensionChangeAck(player);
+
+        Level &nether = world.getLevel(DimensionType::Nether);
+        nether.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const BlockState air = VanillaBlocks::AIR().toBlockState();
+        nether.setBlockState(2, 80, 2, air);
+        nether.setBlockState(2, 81, 2, air);
+        const Vector3f departure = player.getPosition();
+        const Vector3f facing(1.0f, 2.0f, 2.0f);
+        const Vector3f arrival(2.5f, 80.0f, 2.5f);
+        player.setRotation(facing);
+        bool cancel = true;
+        const Vector3f respawn(5.5f, 100.0f, 6.5f);
+        auto &changeDimension = owner.getEventBus().before().mPlayerChangeDimension;
+        const uint32_t subscription = changeDimension.subscribe([&](PlayerLevelChangeBeforeEvent &event) {
+            if (&event.mPlayer != &player)
+                return;
+            if (&event.mDestination == &nether)
+                event.setCancelled(cancel);
+            else if (&event.mDestination == &level)
+                event.mPosition = respawn;
+        });
+        engine.emitScriptEvent("beta:tryTeleport", "");
+        require(player.isIn(level) && player.getPosition() == departure && player.getRotation() == facing,
+                "tryTeleport changed the player despite the veto");
+        cancel = false;
+        engine.emitScriptEvent("beta:tryTeleport", "");
+        require(player.isIn(nether) && player.getPosition() == arrival && player.getRotation() == Vector3f(10, 20, 20),
+                "tryTeleport did not move and turn the player when allowed");
+        owner.onPlayerDimensionChangeAck(player);
+
+        player.setSpawnPosition(Vector3i(3, 100, 4), DimensionType::Overworld, world.getName());
+        player.setHealth(0.0f);
+        player.setDead(true);
+        RespawnPacket respawnRequest;
+        respawnRequest.mState = RespawnPacket::State::ClientReady;
+        respawnRequest.handle(player.getNetworkIdentifier(), owner);
+        require(player.isIn(level) && !player.isDead() && player.getPosition() == respawn,
+                "respawn overwrote the position set by the dimension-change listener");
+        owner.onPlayerDimensionChangeAck(player);
+        require(player.getPosition() == respawn, "the dimension acknowledgement moved the respawn back");
+        changeDimension.unsubscribe(subscription);
 
         const std::unique_ptr<json::Value> r = result(owner);
         expect(*r, "initialSettings", R"({"test:enabled":false,"test:speed":2,"test:mode":"a","test:choices":["a"]})");
@@ -469,7 +531,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                R"(["test:choices",["b"],["b"],true]])");
         expect(*r, "portal", "minecraft:overworld:5,100,8:Alex;");
         expect(*r, "release", "test:release:7:Alex;");
-        expect(*r, "travel", "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:TeleportCommand;");
+        expect(*r, "travel",
+               "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:TeleportCommand;"
+               "Alex:minecraft:nether:Unknown;Alex:minecraft:overworld:PlayerRespawn;");
+        expect(*r, "tryTeleport", "false:1:2;true:10:20;");
+        expect(*r, "respawnTravel", "5.5,100,6.5;");
+        expect(*r, "respawnLocation", "5.5,100,6.5;");
         expect(*r, "namespaces", "true|false|false|true|true|false|true|false");
         expect(*r, "precise",
                "undefined|minecraft:stone|InvalidArgumentError:maxDistance must be greater than or equal to zero|0|"

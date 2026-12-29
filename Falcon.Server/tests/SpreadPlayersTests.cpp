@@ -1,3 +1,4 @@
+#include "Core/Event/EventBus.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/MoveActorAbsolutePacket.h"
 #include "Server/Commands/ServerCommandOrigin.h"
@@ -136,6 +137,25 @@ namespace {
                 "a spread of no one was not refused: " + arena.mConsole.mLast);
     }
 
+    void cancelledTeleports(Arena &arena) {
+        ServerPlayer &refused = *arena.mPlayers.front();
+        const Vector3f original = refused.getPosition();
+        auto &teleport = arena.mOwner.getEventBus().before().mActorTeleport;
+        const uint32_t subscription = teleport.subscribe([&](ActorTeleportBeforeEvent &event) {
+            if (&event.mActor == &refused)
+                event.setCancelled(true);
+        });
+        arena.randoms({0.1f, 0.1f, 0.9f, 0.1f, 0.5f, 0.9f});
+        require(arena.run("spreadplayers 20 20 1 4 @a")
+                        && arena.mConsole.mLast == "commands.spreadplayers.success.players|2|20.00|20.00",
+                "spreadplayers included a refused teleport in the success count");
+        arena.mConsole.mLast.clear();
+        require(!arena.run("spreadplayers 20 20 1 4 @a[name=Spread0]") && arena.mConsole.mLast.empty(),
+                "spreadplayers reported success when the only teleport was refused");
+        require(refused.getPosition() == original, "spreadplayers moved the player whose teleport was refused");
+        teleport.unsubscribe(subscription);
+    }
+
     // ground that hurts or swallows is refused; plain stone is fine
     void ground(Arena &arena) {
         Level &level = *arena.mLevel;
@@ -257,6 +277,7 @@ int main() {
         refusals(arena);
         ground(arena);
         underRoof(arena);
+        cancelledTeleports(arena);
         entities(arena);
         pushing(arena);
         failures(arena);

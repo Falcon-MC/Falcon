@@ -345,14 +345,14 @@ void ServerNetworkHandler::changePlayerDimension(ServerPlayer &player, Dimension
     changePlayerLevel(player, getWorldFor(player).getLevel(dimension), position);
 }
 
-void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destinationLevel, const Vector3f &position,
-                                             DimensionChangeCause cause) {
+bool ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destinationLevel, const Vector3f &position,
+                                             DimensionChangeCause cause, const Vector3f *rotation) {
     if (player.isIn(destinationLevel))
-        return;
+        return false;
 
     // a turned-off Nether or End takes nobody in
     if (!getWorldOf(destinationLevel).hasLevel(destinationLevel.getDimensionType()))
-        return;
+        return false;
 
     const DimensionType dimension = destinationLevel.getDimensionType();
     const bool sameDimension = player.getDimension() == dimension;
@@ -364,7 +364,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
         PlayerLevelChangeBeforeEvent event(player, destinationLevel, position);
         changeDimension.emit(event);
         if (event.isCancelled())
-            return;
+            return false;
 
         destination = event.mPosition;
     }
@@ -374,7 +374,7 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
         PlayerLevelChangeBeforeEvent event(player, destinationLevel, destination);
         changeWorld.emit(event);
         if (event.isCancelled())
-            return;
+            return false;
 
         destination = event.mPosition;
     }
@@ -431,6 +431,8 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
     stream = std::move(nextStream);
 
     player.setPosition(destination);
+    if (rotation != nullptr)
+        player.setRotation(*rotation);
     player.clearPendingMove();
 
     if (otherWorld)
@@ -444,12 +446,13 @@ void ServerNetworkHandler::changePlayerLevel(ServerPlayer &player, Level &destin
             player.teleport(*this, destination, MovePlayerTeleportationCause::Behavior);
             ItemActorHandler::sendItemActorsTo(*this, player);
         }
-        return;
+        return true;
     }
 
     _sendDimensionChange(player, dimension, destination);
     ChunkStreamHandler::handleTeleport(*this, player);
     mScriptEngine.onPlayerDimensionChange(player, previous, fromLocation, destinationLevel, destination, cause);
+    return true;
 }
 
 void ServerNetworkHandler::_clearWorldView(ServerPlayer &player) {

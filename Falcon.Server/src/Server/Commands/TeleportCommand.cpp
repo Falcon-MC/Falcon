@@ -80,6 +80,7 @@ bool TeleportCommand::teleportToPlayer(CommandOrigin &sender, const std::vector<
 
     ServerPlayer &target = *targets.front();
     EventSignal<ActorTeleportBeforeEvent> &teleport = mHandler.getEventBus().before().mActorTeleport;
+    bool moved = false;
     for (ServerPlayer *victim: victims) {
         Vector3f destination = target.getPosition();
         Level *level = &mHandler.getLevelFor(target);
@@ -90,20 +91,22 @@ bool TeleportCommand::teleportToPlayer(CommandOrigin &sender, const std::vector<
                 continue;
             level = event.mDestination;
         }
-        if (!victim->isIn(*level))
-            mHandler.changePlayerLevel(*victim, *level, destination, DimensionChangeCause::TeleportCommand);
-        else
+        if (victim->isIn(*level))
             victim->teleport(mHandler, destination);
+        else if (!mHandler.changePlayerLevel(*victim, *level, destination, DimensionChangeCause::TeleportCommand))
+            continue;
 
         sender.sendTranslation("commands.tp.success", {victim->getName(), target.getName()});
+        moved = true;
     }
 
-    return true;
+    return moved;
 }
 
 bool TeleportCommand::teleportToPosition(CommandOrigin &sender, const std::vector<ServerPlayer *> &victims,
                                          const std::vector<std::string> &arguments, size_t first) {
     EventSignal<ActorTeleportBeforeEvent> &teleport = mHandler.getEventBus().before().mActorTeleport;
+    bool moved = false;
     for (ServerPlayer *victim: victims) {
         Vector3f destination;
         if (!parsePosition(arguments, first, victim->getPosition(), victim->getRotation(), destination)) {
@@ -119,16 +122,18 @@ bool TeleportCommand::teleportToPosition(CommandOrigin &sender, const std::vecto
                 continue;
             level = event.mDestination;
         }
-        if (!victim->isIn(*level))
-            mHandler.changePlayerLevel(*victim, *level, destination, DimensionChangeCause::TeleportCommand);
-        else
+        if (victim->isIn(*level))
             victim->teleport(mHandler, destination);
+        else if (!mHandler.changePlayerLevel(*victim, *level, destination, DimensionChangeCause::TeleportCommand))
+            continue;
+        const Vector3f &arrival = victim->getPosition();
         sender.sendTranslation("commands.tp.success.coordinates",
-                               {victim->getName(), formatCoordinate(destination.x), formatCoordinate(destination.y),
-                                formatCoordinate(destination.z)});
+                               {victim->getName(), formatCoordinate(arrival.x), formatCoordinate(arrival.y),
+                                formatCoordinate(arrival.z)});
+        moved = true;
     }
 
-    return true;
+    return moved;
 }
 
 bool TeleportCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {

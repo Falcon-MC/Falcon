@@ -253,6 +253,7 @@ bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std:
                         std::clamp((float) z + 0.5f, -WORLD_LIMIT, WORLD_LIMIT));
     };
     size_t next = 0;
+    size_t moved = 0;
     EventSignal<ActorTeleportBeforeEvent> &teleport = mHandler.getEventBus().before().mActorTeleport;
     for (ServerPlayer *player: players) {
         Vector3f destination = landing(points[next++]);
@@ -263,13 +264,17 @@ bool SpreadPlayersCommand::execute(CommandOrigin &sender, const std::vector<std:
                 continue;
         }
         player->teleport(mHandler, destination);
+        ++moved;
     }
     for (ServerActor *actor: actors) {
         actor->teleport(landing(points[next++]));
         mHandler.broadcastActorMove(*actor);
+        ++moved;
     }
 
+    if (moved == 0)
+        return false;
     sender.sendTranslation("commands.spreadplayers.success.players",
-                           {std::to_string(count), twoDecimals(centreX), twoDecimals(centreZ)});
+                           {std::to_string(moved), twoDecimals(centreX), twoDecimals(centreZ)});
     return true;
 }
