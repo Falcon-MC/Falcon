@@ -333,6 +333,7 @@ namespace {
 // a container scripts reach through an entity or an item: reads and writes go straight to the game
 struct ScriptContainerView {
     int mSize = 0;
+    bool mFillInSlotOrder = false;
     std::function<const ItemStack &(int)> mGet;
     std::function<void(int, ItemStack)> mSet;
 
@@ -547,6 +548,7 @@ namespace {
         if (container == nullptr)
             return view;
         view.mSize = container->getContainerSize();
+        view.mFillInSlotOrder = true;
         view.mGet = [&host, worldId, dimension, position](int slot) -> const ItemStack & {
             static const ItemStack EMPTY = ItemStack::air();
             Container *live = liveBlockContainer(host, worldId, dimension, position);
@@ -2064,11 +2066,21 @@ namespace {
         return rules;
     }
 
-    // stacks onto matching stacks first, then fills empty slots; the rest stays in item
+    // Block containers take the first available slot, even if a later slot has a matching stack.
     void addTo(const ScriptContainerView &view, ItemStack &item) {
         const int max = PlayerInventory::getMaxStackSize(item);
+        const auto fillEmpty = [&](int slot) {
+            ItemStack placed = item;
+            placed.mCount = std::min(max, item.mCount);
+            item.mCount -= placed.mCount;
+            view.mSet(slot, std::move(placed));
+        };
         for (int slot = 0; slot < view.mSize && item.mCount > 0; ++slot) {
             const ItemStack &existing = view.mGet(slot);
+            if (view.mFillInSlotOrder && existing.isAir()) {
+                fillEmpty(slot);
+                continue;
+            }
             if (!PlayerInventory::canStack(existing, item) || existing.mCount >= max)
                 continue;
             ItemStack merged = existing;
@@ -2077,13 +2089,11 @@ namespace {
             item.mCount -= moved;
             view.mSet(slot, std::move(merged));
         }
+        if (view.mFillInSlotOrder)
+            return;
         for (int slot = 0; slot < view.mSize && item.mCount > 0; ++slot) {
-            if (!view.mGet(slot).isAir())
-                continue;
-            ItemStack placed = item;
-            placed.mCount = std::min(max, item.mCount);
-            item.mCount -= placed.mCount;
-            view.mSet(slot, std::move(placed));
+            if (view.mGet(slot).isAir())
+                fillEmpty(slot);
         }
     }
 
