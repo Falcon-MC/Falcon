@@ -101,7 +101,8 @@ const cases = {
     "chest.partial_clone"() {
         command("fill -2 210 8 -1 210 8 chest");
         command("clone -2 210 8 -2 210 8 6 210 8");
-        return [container(-2, 8).size, container(6, 8).size];
+        const copy = block(6, 8);
+        return [container(-2, 8).size, copy.typeId, copy.getComponent("minecraft:inventory")?.container?.size ?? null];
     },
     "structure.chest"() {
         const c = chest(-6, 11);
@@ -116,7 +117,9 @@ const cases = {
             const item = new ItemStack("minecraft:" + name);
             const durability = item.getComponent("minecraft:durability");
             durability.damage = 3;
-            return [durability.maxDurability, item.clone().getComponent("minecraft:durability").damage];
+            const copy = item.clone();
+            const damage = copy.getComponent("minecraft:durability").damage;
+            return [durability.maxDurability, damage, copy.typeId];
         });
     },
     "item.stack_metadata"() {
