@@ -693,6 +693,25 @@ namespace {
                 "the villager did not take the nearest item it wants");
     }
 
+    void mobsStayWithTheGearTheyPickUp(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(2.5f, 100.0f, 2.5f));
+        zombie.startDefinition(arena.mOwner);
+        zombie.setPersistent(false);
+        for (int slot = 0; slot < MobEquipment::SLOT_COUNT; ++slot)
+            zombie.getEquipment().setSlot(slot, ItemStack::air());
+        const ItemActor *sword = arena.mOwner.dropItem(*arena.mLevel, Vector3f(3.0f, 100.0f, 2.5f),
+                                                       arena.mOwner.createItemStack("minecraft:diamond_sword", 1), {}, 0);
+        require(sword != nullptr, "could not drop a sword for the zombie");
+
+        PickupItemsGoal pickup(0.6f, 10.0f, 2.0f, 0);
+        require(pickup.canUse(arena.mOwner, zombie) && !zombie.isPersistent(), "the zombie ignored the sword");
+        pickup.start(arena.mOwner, zombie);
+        pickup.tick(arena.mOwner, zombie);
+        require(!zombie.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(), "the zombie did not take the sword");
+        require(zombie.isPersistent(), "a mob holding the gear it picked up can despawn with it");
+    }
+
     void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
@@ -2238,6 +2257,7 @@ int main() {
         lightningSwitchesMooshroomsOnce(directory);
         allayCollectsAndReturnsMatchingItems(directory);
         mobsGoForTheNearestItemTheyWant(directory);
+        mobsStayWithTheGearTheyPickUp(directory);
         dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
