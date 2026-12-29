@@ -5,7 +5,9 @@
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
+#include "World/Level/Block/Actor/HopperBlockActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -16,6 +18,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 namespace {
     const Vector3i AT(8, 100, 8);
@@ -163,6 +166,76 @@ namespace {
         }
     }
 
+    void cookingRecipes() {
+        struct Recipe {
+            const char *mInput;
+            const char *mOutput;
+        };
+        const Recipe recipes[] = {{"beef", "cooked_beef"}, {"chicken", "cooked_chicken"}, {"cod", "cooked_cod"},
+                                  {"kelp", "dried_kelp"}, {"mutton", "cooked_mutton"}, {"porkchop", "cooked_porkchop"},
+                                  {"potato", "baked_potato"}, {"rabbit", "cooked_rabbit"}, {"salmon", "cooked_salmon"}};
+        for (bool soul: {false, true}) {
+            Fixture fixture(soul);
+            require(!fixture.mCampfire->addFood(fixture.mOwner.createItemStack("minecraft:raw_iron", 1)),
+                    "a campfire accepted raw iron");
+            std::unordered_map<std::string, int> expected;
+            int loaded = 0;
+            for (const Recipe &recipe: recipes) {
+                const std::string input = std::string("minecraft:") + recipe.mInput;
+                require(fixture.mCampfire->addFood(fixture.mOwner.createItemStack(input, 1)),
+                        "a campfire rejected " + input);
+                expected.emplace(std::string("minecraft:") + recipe.mOutput, 1);
+                if (++loaded % CampfireBlockActor::SIZE == 0)
+                    fixture.tick(600);
+            }
+            fixture.tick(600);
+            std::unordered_map<std::string, int> actual;
+            for (const auto &actor: fixture.mOwner.getItemEntities()) {
+                if (!actor->isRemoved()) {
+                    const ItemStack &item = actor->getItem();
+                    require(!item.isAir(), "a campfire dropped an empty stack");
+                    actual[item.mDefinition->getIdentifier()] += item.mCount;
+                }
+            }
+            require(actual == expected, "the campfire did not drop one result from every cooking recipe");
+        }
+    }
+
+    void cookingWithHoppers() {
+        for (bool soul: {false, true}) {
+            Fixture fixture(soul);
+            const Vector3i above(AT.x, AT.y + 1, AT.z);
+            const Vector3i below(AT.x, AT.y - 1, AT.z);
+            BlockState hopper = VanillaBlocks::HOPPER().toBlockState();
+            hopper.mStates.putInt("facing_direction", 0);
+            hopper.mStates.putByte("toggle_bit", 0);
+            fixture.mLevel.setBlock(above, hopper, false);
+            fixture.mLevel.setBlock(below, hopper, false);
+            auto &top = fixture.mLevel.getBlockActors().getOrCreate<HopperBlockActor>(above);
+            auto &bottom = fixture.mLevel.getBlockActors().getOrCreate<HopperBlockActor>(below);
+
+            top.getInventory().setContainerItem(0, fixture.food());
+            top.mTransferCooldown = 0;
+            top.tick(fixture.mOwner);
+            require(!top.getInventory().getContainerItem(0).isAir() && fixture.mCampfire->getInventory().isEmpty(),
+                    "a hopper inserted food into a campfire");
+
+            require(fixture.mCampfire->addFood(fixture.food()), "a campfire refused raw beef by hand");
+            bottom.mTransferCooldown = 0;
+            bottom.tick(fixture.mOwner);
+            require(bottom.getInventory().isEmpty() && !fixture.mCampfire->getInventory().isEmpty(),
+                    "a hopper removed raw food from a campfire");
+
+            fixture.tick(600);
+            require(fixture.cookedDrops() == 1, "the campfire did not drop its cooked food");
+            bottom.tick(fixture.mOwner);
+            const ItemStack &collected = bottom.getInventory().getContainerItem(0);
+            require(!collected.isAir() && collected.mDefinition->getIdentifier() == "minecraft:cooked_beef"
+                            && fixture.cookedDrops() == 0,
+                    "a hopper below the campfire did not collect the cooked drop");
+        }
+    }
+
     void extinguished() {
         for (bool soul: {false, true}) {
             Fixture fixture(soul);
@@ -195,6 +268,35 @@ namespace {
         require(ready.cookedDrops() == 0 && !ready.mCampfire->getInventory().getContainerItem(0).isAir(),
                 "a completed legacy timer cooked on an extinguished campfire");
     }
+
+    void waterExtinguishesCooking() {
+        for (bool soul: {false, true}) {
+            for (bool waterlogged: {false, true}) {
+                Fixture fixture(soul);
+                require(fixture.mCampfire->addFood(fixture.food()), "a campfire refused raw beef");
+                fixture.tick(599);
+                const int y = waterlogged ? AT.y : AT.y + 1;
+                const int layer = waterlogged ? 1 : 0;
+                BlockState water = WaterBlock::source();
+                if (!waterlogged) {
+                    water = VanillaBlocks::FLOWING_WATER().toBlockState();
+                    water.mStates.putInt("liquid_depth", 8);
+                }
+                fixture.mLevel.setBlockStateAtLayer(AT.x, y, AT.z, layer, water);
+                fixture.tick();
+                require(fixture.mLevel.getBlockState(AT.x, AT.y, AT.z).mStates.getByte("extinguished") == 1,
+                        "water failed to put out a campfire");
+                require(fixture.mLevel.getBlockActors().find(AT) == fixture.mCampfire
+                                && !fixture.mCampfire->getInventory().getContainerItem(0).isAir(),
+                        "water removed the campfire actor or its raw food");
+                require(fixture.progress() == 0 && fixture.cookedDrops() == 0,
+                        "a campfire finished cooking after water reached it");
+                fixture.mLevel.setBlockStateAtLayer(AT.x, y, AT.z, layer, VanillaBlocks::AIR().toBlockState());
+                fixture.tick();
+                require(fixture.progress() == 0, "a campfire started cooking again when the water drained");
+            }
+        }
+    }
 }
 
 int main(int argc, char **argv) {
@@ -210,11 +312,14 @@ int main(int argc, char **argv) {
         const std::string scenario = argv[1];
         if (scenario == "native-save")
             nativeSave();
-        else if (scenario == "cooking")
+        else if (scenario == "cooking") {
             cooking();
-        else if (scenario == "extinguished")
+            cookingRecipes();
+            cookingWithHoppers();
+        } else if (scenario == "extinguished") {
             extinguished();
-        else
+            waterExtinguishesCooking();
+        } else
             throw std::runtime_error("unknown test case");
     } catch (const std::exception &error) {
         std::clog << "Campfire regression failed: " << error.what() << '\n';

@@ -4,6 +4,7 @@
 #include "World/Level/Storage/Loot/LegacyItemMapper.h"
 
 #include <cstdint>
+#include <string_view>
 #include <unordered_map>
 
 namespace {
@@ -27,7 +28,6 @@ namespace {
         {"minecraft:cobblestone", 0, 0.1f},
         {"minecraft:cod", 0, 0.35f},
         {"minecraft:copper_ore", 0, 0.7f},
-        {"minecraft:deepslate_bricks", 0, 0.1f},
         {"minecraft:deepslate_coal_ore", 0, 0.1f},
         {"minecraft:deepslate_copper_ore", 0, 0.7f},
         {"minecraft:deepslate_diamond_ore", 0, 1.0f},
@@ -39,27 +39,7 @@ namespace {
         {"minecraft:diamond_ore", 0, 1.0f},
         {"minecraft:emerald_ore", 0, 1.0f},
         {"minecraft:gold_ore", 0, 1.0f},
-        {"minecraft:golden_axe", 0, 0.1f},
-        {"minecraft:golden_boots", 0, 0.1f},
-        {"minecraft:golden_chestplate", 0, 0.1f},
-        {"minecraft:golden_helmet", 0, 0.1f},
-        {"minecraft:golden_hoe", 0, 0.1f},
-        {"minecraft:golden_horse_armor", 0, 0.1f},
-        {"minecraft:golden_leggings", 0, 0.1f},
-        {"minecraft:golden_pickaxe", 0, 0.1f},
-        {"minecraft:golden_shovel", 0, 0.1f},
-        {"minecraft:golden_sword", 0, 0.1f},
-        {"minecraft:iron_axe", 0, 0.1f},
-        {"minecraft:iron_boots", 0, 0.1f},
-        {"minecraft:iron_chestplate", 0, 0.1f},
-        {"minecraft:iron_helmet", 0, 0.1f},
-        {"minecraft:iron_hoe", 0, 0.1f},
-        {"minecraft:iron_horse_armor", 0, 0.1f},
-        {"minecraft:iron_leggings", 0, 0.1f},
         {"minecraft:iron_ore", 0, 0.7f},
-        {"minecraft:iron_pickaxe", 0, 0.1f},
-        {"minecraft:iron_shovel", 0, 0.1f},
-        {"minecraft:iron_sword", 0, 0.1f},
         {"minecraft:kelp", 0, 0.1f},
         {"minecraft:lapis_ore", 0, 0.2f},
         {"minecraft:log2", 0, 0.15f},
@@ -71,10 +51,8 @@ namespace {
         {"minecraft:mangrove_log", 0, 0.15f},
         {"minecraft:mangrove_wood", 0, 0.15f},
         {"minecraft:mutton", 0, 0.35f},
-        {"minecraft:nether_brick", 0, 0.1f},
         {"minecraft:nether_gold_ore", 0, 1.0f},
         {"minecraft:netherrack", 0, 0.1f},
-        {"minecraft:polished_blackstone_bricks", 0, 0.1f},
         {"minecraft:porkchop", 0, 0.35f},
         {"minecraft:potato", 0, 0.35f},
         {"minecraft:quartz_block", 0, 0.1f},
@@ -90,24 +68,7 @@ namespace {
         {"minecraft:sand", 0, 0.1f},
         {"minecraft:sandstone", 0, 0.1f},
         {"minecraft:sea_pickle", 0, 0.2f},
-        {"minecraft:stained_hardened_clay", 0, 0.1f},
-        {"minecraft:stained_hardened_clay", 1, 0.1f},
-        {"minecraft:stained_hardened_clay", 2, 0.1f},
-        {"minecraft:stained_hardened_clay", 3, 0.1f},
-        {"minecraft:stained_hardened_clay", 4, 0.1f},
-        {"minecraft:stained_hardened_clay", 5, 0.1f},
-        {"minecraft:stained_hardened_clay", 6, 0.1f},
-        {"minecraft:stained_hardened_clay", 7, 0.1f},
-        {"minecraft:stained_hardened_clay", 8, 0.1f},
-        {"minecraft:stained_hardened_clay", 9, 0.1f},
-        {"minecraft:stained_hardened_clay", 10, 0.1f},
-        {"minecraft:stained_hardened_clay", 11, 0.1f},
-        {"minecraft:stained_hardened_clay", 12, 0.1f},
-        {"minecraft:stained_hardened_clay", 13, 0.1f},
-        {"minecraft:stained_hardened_clay", 14, 0.1f},
-        {"minecraft:stained_hardened_clay", 15, 0.1f},
         {"minecraft:stone", 0, 0.1f},
-        {"minecraft:stonebrick", 0, 0.1f},
         {"minecraft:stripped_acacia_log", 0, 0.15f},
         {"minecraft:stripped_birch_log", 0, 0.15f},
         {"minecraft:stripped_dark_oak_log", 0, 0.15f},
@@ -143,7 +104,16 @@ namespace {
     }
 }
 
-float FurnaceExperience::get(const std::string &inputIdentifier) {
+float FurnaceExperience::get(const FurnaceRecipeData &recipe) {
+    const std::string_view output = recipe.mOutputItemId;
+    if (output == "minecraft:iron_nugget" || output == "minecraft:gold_nugget" || output == "minecraft:copper_nugget"
+        || output == "minecraft:leaf_litter" || output == "minecraft:resin_brick"
+        || output == "minecraft:cracked_stone_bricks" || output == "minecraft:cracked_deepslate_bricks"
+        || output == "minecraft:cracked_deepslate_tiles" || output == "minecraft:cracked_nether_bricks"
+        || output == "minecraft:cracked_polished_blackstone_bricks" || output.ends_with("_glazed_terracotta"))
+        return 0.1f;
+
+    const std::string inputIdentifier = recipe.mInputItemId;
     const std::unordered_map<std::string, float> &table = experienceByIdentifier();
     const auto found = table.find(inputIdentifier);
     if (found != table.end())

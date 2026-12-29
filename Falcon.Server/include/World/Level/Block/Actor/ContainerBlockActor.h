@@ -213,6 +213,10 @@ public:
         return BLOCK_ACTOR_ID;
     }
 
+    Container *getContainer() override {
+        return nullptr;
+    }
+
     Tag saveNbt() const override;
 
     void loadNbt(const Tag &data, const PacketCodecContext &context) override;

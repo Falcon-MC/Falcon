@@ -1,8 +1,8 @@
 #pragma once
 
-#include <string>
+struct FurnaceRecipeData;
 
 class FurnaceExperience {
 public:
-    static float get(const std::string &inputIdentifier);
+    static float get(const FurnaceRecipeData &recipe);
 };

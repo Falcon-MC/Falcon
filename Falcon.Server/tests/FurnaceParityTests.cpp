@@ -132,6 +132,11 @@ namespace {
         restored.loadNbt(saved, fixture.mOwner.getCodecContext());
         require(restored.mStoredExperience == 7.0f, "a legacy vanilla furnace lost its stored XP");
 
+        saved.putShort("StoredXP", static_cast<int16_t>(40000 - 65536));
+        restored.loadNbt(saved, fixture.mOwner.getCodecContext());
+        require(restored.mStoredExperience == 40000.0f && restored.saveNbt().getInt("StoredXPInt") == 40000,
+                "the upper half of the legacy XP range was loaded as a negative number");
+
         saved.remove("StoredXP");
         saved.putShort("StoredXpInt", 3);
         restored.loadNbt(saved, fixture.mOwner.getCodecContext());
@@ -147,6 +152,65 @@ namespace {
             const float expected = std::string(input).ends_with("sand") ? 0.1f : 0.15f;
             require(fixture.outputCount() == 1 && fixture.mFurnace->mStoredExperience == expected,
                     std::string(input) + " stored the wrong smelting XP");
+        }
+    }
+
+    void recipeFamilyExperience() {
+        struct Recipe {
+            const char *mInput;
+            const char *mOutput;
+            float mExperience = 0.1f;
+        };
+        const Recipe gear[] = {{"copper_axe", "copper_nugget"}, {"copper_spear", "copper_nugget"},
+                               {"copper_horse_armor", "copper_nugget"}, {"copper_nautilus_armor", "copper_nugget"},
+                               {"iron_spear", "iron_nugget"}, {"iron_nautilus_armor", "iron_nugget"},
+                               {"golden_spear", "gold_nugget"}, {"golden_nautilus_armor", "gold_nugget"},
+                               {"chainmail_chestplate", "iron_nugget"}, {"golden_axe", "gold_nugget"}};
+        const Recipe blocks[] = {{"oak_leaves", "leaf_litter"}, {"azalea_leaves_flowered", "leaf_litter"},
+                                 {"pale_oak_leaves", "leaf_litter"}, {"orange_poplar_leaves", "leaf_litter"},
+                                 {"resin_clump", "resin_brick"}, {"stone_bricks", "cracked_stone_bricks"},
+                                 {"deepslate_tiles", "cracked_deepslate_tiles"},
+                                 {"white_terracotta", "white_glazed_terracotta"},
+                                 {"light_gray_terracotta", "silver_glazed_terracotta"},
+                                 {"cyan_terracotta", "cyan_glazed_terracotta"}};
+        const Recipe food[] = {{"beef", "cooked_beef", 0.35f}, {"chicken", "cooked_chicken", 0.35f},
+                               {"cod", "cooked_cod", 0.35f}, {"kelp", "dried_kelp"},
+                               {"mutton", "cooked_mutton", 0.35f}, {"porkchop", "cooked_porkchop", 0.35f},
+                               {"potato", "baked_potato", 0.35f}, {"rabbit", "cooked_rabbit", 0.35f},
+                               {"salmon", "cooked_salmon", 0.35f}};
+
+        for (FurnaceKind kind: {FurnaceKind::Furnace, FurnaceKind::BlastFurnace, FurnaceKind::Smoker}) {
+            Fixture fixture(kind);
+            const auto check = [&](const Recipe &recipe, int damage) {
+                const std::string input = std::string("minecraft:") + recipe.mInput;
+                auto &furnace = *fixture.mFurnace;
+                furnace.getInventory().clear();
+                furnace.mBurnTime = 500;
+                furnace.mCookTime = FurnaceInventory::cookDuration(kind) - 1;
+                furnace.mStoredExperience = 0.0f;
+                ItemStack stack = fixture.mOwner.createItemStack(input, 1);
+                require(!stack.isAir(), "missing test input " + input);
+                stack.mDamage = damage;
+                furnace.getInventory().setContainerItem(FurnaceInventory::SLOT_INPUT, std::move(stack));
+                fixture.tick();
+                const ItemStack &result = furnace.getInventory().getContainerItem(FurnaceInventory::SLOT_OUTPUT);
+                require(fixture.outputCount() == 1
+                                && result.mDefinition->getIdentifier() == std::string("minecraft:") + recipe.mOutput,
+                        input + " cooked into the wrong result");
+                require(furnace.mStoredExperience == recipe.mExperience, input + " stored the wrong smelting XP");
+            };
+            if (kind != FurnaceKind::Smoker) {
+                for (const Recipe &recipe: gear)
+                    check(recipe, 3);
+            }
+            if (kind != FurnaceKind::BlastFurnace) {
+                for (const Recipe &recipe: food)
+                    check(recipe, 0);
+            }
+            if (kind == FurnaceKind::Furnace) {
+                for (const Recipe &recipe: blocks)
+                    check(recipe, 0);
+            }
         }
     }
 
@@ -169,6 +233,32 @@ namespace {
         fixture.tick();
         require(fixture.mFurnace->mMaxBurnTime == 50 && fixture.mFurnace->mCookTime == 1,
                 "scaffolding did not start a 50-tick burn");
+    }
+
+    void blockAndCrossbowFuels() {
+        Fixture fixture;
+        const auto check = [&](const std::string &id, int duration) {
+            ItemStack item = fixture.mOwner.createItemStack(id, 1);
+            require(!item.isAir(), "missing test fuel " + id);
+            require(InventoryManager::getFuelTime(item) == duration, id + " had the wrong burn duration");
+            require(fixture.mFurnace->getInventory().canHoldInSlot(FurnaceInventory::SLOT_FUEL, item) == (duration > 0),
+                    id + " had the wrong fuel slot behavior");
+        };
+        for (const char *id: {"minecraft:bamboo_block", "minecraft:stripped_bamboo_block", "minecraft:mangrove_roots",
+                             "minecraft:chiseled_bookshelf", "minecraft:composter", "minecraft:lectern", "minecraft:loom",
+                             "minecraft:bamboo_mosaic_slab", "minecraft:bookshelf"})
+            check(id, 300);
+        for (const char *family: {"acacia", "bamboo", "birch", "cherry", "dark_oak", "jungle", "mangrove", "oak",
+                                 "pale_oak", "poplar", "spruce"})
+            check(std::string("minecraft:") + family + "_shelf", 300);
+        for (const char *id: {"minecraft:crimson_shelf", "minecraft:warped_shelf", "minecraft:muddy_mangrove_roots"})
+            check(id, 0);
+        check("minecraft:crossbow", 200);
+
+        fixture.load("minecraft:raw_iron", "minecraft:crossbow");
+        fixture.tick(200);
+        require(fixture.outputCount() == 1 && fixture.mFurnace->mBurnTime == 0,
+                "a crossbow did not smelt exactly one item");
     }
 
     // lighting swaps the block to its lit form and going out swaps it back: the block actor and its items stay
@@ -216,10 +306,12 @@ int main(int argc, char **argv) {
             drySponge();
             storedExperience();
             recipeExperience();
+            recipeFamilyExperience();
             litFurnacesKeepTheirActor();
-        } else if (scenario == "plants")
+        } else if (scenario == "plants") {
             plantFuels();
-        else
+            blockAndCrossbowFuels();
+        } else
             throw std::runtime_error("unknown test case");
     } catch (const std::exception &error) {
         std::clog << "Furnace parity regression failed: " << error.what() << '\n';

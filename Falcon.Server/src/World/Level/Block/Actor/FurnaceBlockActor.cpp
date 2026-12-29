@@ -55,7 +55,9 @@ void FurnaceBlockActor::loadNbt(const Tag &data, const PacketCodecContext &conte
     mBurnTime = data.getShort(TAG_BURN_TIME);
     mMaxBurnTime = data.getShort(TAG_BURN_DURATION);
     mCookTime = data.getShort(TAG_COOK_TIME);
-    const int32_t stored = data.getInt(TAG_STORED_EXPERIENCE, data.getShort("StoredXP", data.getShort("StoredXpInt")));
+    const int32_t legacy = data.contains("StoredXP", Tag::Type::Short)
+                           ? static_cast<uint16_t>(data.getShort("StoredXP")) : data.getShort("StoredXpInt");
+    const int32_t stored = data.getInt(TAG_STORED_EXPERIENCE, legacy);
     mStoredExperience = data.getFloat("FalconStoredXp", (float) stored);
     // a vanilla save can change the whole points without updating the extra fraction
     if (data.contains(TAG_STORED_EXPERIENCE) && wholeExperience(mStoredExperience) != stored)

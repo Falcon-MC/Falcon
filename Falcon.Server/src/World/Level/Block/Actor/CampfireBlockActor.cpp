@@ -1,6 +1,7 @@
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 
 #include "World/Level/Block/ContainerBlock.h"
+#include "World/Level/Block/LiquidView.h"
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Item/CraftingRecipeTable.h"
 #include "World/Level/Level.h"
@@ -120,7 +121,18 @@ bool CampfireBlockActor::tick(ServerNetworkHandler &owner) {
     if (definition == nullptr || definition->mKind != ContainerBlockKind::Campfire)
         return false;
 
-    const bool lit = state->mStates.getByte(EXTINGUISHED_STATE) == 0;
+    bool lit = state->mStates.getByte(EXTINGUISHED_STATE) == 0;
+    if (lit) {
+        const BlockState *overlay = mLevel->peekBlockPtr(mPosition.x, mPosition.y, mPosition.z, 1);
+        const BlockState *above = mLevel->peekBlockPtr(mPosition.x, mPosition.y + 1, mPosition.z);
+        if ((overlay != nullptr && LiquidView(*overlay).isWater())
+            || (above != nullptr && LiquidView(*above).isWater())) {
+            BlockState extinguished = *state;
+            extinguished.mStates.putByte(EXTINGUISHED_STATE, 1);
+            mLevel->setBlock(mPosition, extinguished, true);
+            lit = false;
+        }
+    }
     bool changed = false;
     for (int slot = 0; slot < SIZE; ++slot) {
         const ItemStack item = mInventory.getContainerItem(slot);

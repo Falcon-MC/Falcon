@@ -470,7 +470,10 @@ namespace {
                 {"minecraft:mangrove_propagule", 100}, {"minecraft:azalea", 100},
                 {"minecraft:flowering_azalea", 100}, {"minecraft:deadbush", 100},
                 {"minecraft:leaf_litter", 100}, {"minecraft:short_dry_grass", 100},
-                {"minecraft:tall_dry_grass", 100}};
+                {"minecraft:tall_dry_grass", 100}, {"minecraft:crossbow", 200},
+                {BlockNames::BAMBOO_BLOCK, 300}, {BlockNames::STRIPPED_BAMBOO_BLOCK, 300},
+                {BlockNames::MANGROVE_ROOTS, 300}, {BlockNames::CHISELED_BOOKSHELF, 300},
+                {BlockNames::COMPOSTER, 300}, {BlockNames::LECTERN, 300}, {BlockNames::LOOM, 300}};
         for (const FuelDefinition &fuel: fuels) {
             if (id == fuel.mIdentifier)
                 return fuel.mTicks;
@@ -516,7 +519,8 @@ namespace {
         if (isWoodLike(id)
             && (id.find("_trapdoor") != std::string::npos || VanillaBlocks::getAs<FenceBlock>(id) != nullptr
                 || VanillaBlocks::getAs<FenceGateBlock>(id) != nullptr
-                || id.find("_pressure_plate") != std::string::npos || id.find("_stairs") != std::string::npos))
+                || id.find("_pressure_plate") != std::string::npos || id.find("_stairs") != std::string::npos
+                || id.ends_with("_shelf")))
             return 300;
         if (id.find("wooden_") != std::string::npos)
             return 200;
@@ -703,8 +707,7 @@ namespace {
                     }
 
                     if (allowed) {
-                        if (input.mDefinition != nullptr)
-                            state.mStoredExperience += FurnaceExperience::get(input.mDefinition->getIdentifier());
+                        state.mStoredExperience += FurnaceExperience::get(*recipe);
 
                         ItemStack produced = smelted;
                         if (!currentOutput.isAir())
