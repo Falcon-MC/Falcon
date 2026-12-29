@@ -72,6 +72,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
     const sign = d.getBlock({ x: 8, y: 100, z: 0 }).getComponent("minecraft:sign");
     r.sign = capture(() => sign.setText({ get rawtext() { replace({ x: 8, y: 100, z: 0 }); return [{ text: "x" }]; } }));
+    const placed = d.getBlock({ x: 10, y: 100, z: 0 });
+    placed.setType("minecraft:chest");
+    const fresh = placed.getComponent("minecraft:inventory").container;
+    r.placed = fresh.size;
+    d.setBlockType({ x: 11, y: 100, z: 0 }, "minecraft:chest");
+    r.paired = placed.getComponent("minecraft:inventory").container.size;
+    d.getBlock({ x: 10, y: 104, z: 0 }).setType("minecraft:sand");
     world.setDynamicProperty("views", JSON.stringify(r));
 });
 )JS";
@@ -97,8 +104,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         engine.startup();
 
         Level &level = owner.getWorlds().getDefault().getOverworld();
-        level.insertChunk(LevelChunk(0, 0));
-        for (int32_t x = 0; x <= 8; ++x)
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        for (int32_t x = 0; x <= 11; ++x)
             level.setBlock(Vector3i(x, 99, 0), vanilla("minecraft:stone"), false);
         level.setBlock(Vector3i(0, 100, 0), vanilla("minecraft:chest"), false);
         level.setBlock(Vector3i(1, 100, 0), vanilla("minecraft:chest"), false);
@@ -124,10 +132,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         engine.tick(1);
         engine.emitScriptEvent("views:run", "");
 
+        require(level.isUpdateScheduled(Vector3i(10, 104, 0)), "script sand did not schedule its fall");
         const auto it = owner.getWorldDynamicProperties().find("views");
         require(it != owner.getWorldDynamicProperties().end(), "the views pack wrote no result");
         const std::string wanted = "{\"size\":54,\"transfer\":\"ok\",\"double\":\"dirt3,-,-,diamond1,stone5\","
-                                   "\"broken\":\"InvalidContainerError\",\"valid\":false,\"sign\":\"ok\"}";
+                                   "\"broken\":\"InvalidContainerError\",\"valid\":false,\"sign\":\"ok\","
+                                   "\"placed\":27,\"paired\":54}";
         require(it->second.mString == wanted, "container views: expected " + wanted + ", got " + it->second.mString);
         require(level.getBlockActors().find<ChestBlockActor>(Vector3i(4, 100, 0)) == nullptr,
                 "the replaced chest kept its block actor");

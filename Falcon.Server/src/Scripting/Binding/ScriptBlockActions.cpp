@@ -33,14 +33,17 @@ bool ScriptBlockActions::isBlockType(const std::string &identifier) {
            || CustomContentRegistry::getInstance().findBlock(identifier) != nullptr;
 }
 
-bool ScriptBlockActions::setBlock(ServerNetworkHandler &host, Level &level, int32_t x, int32_t y, int32_t z,
-                                  const BlockState &state) {
+static bool writeBlock(ServerNetworkHandler &host, Level &level, int32_t x, int32_t y, int32_t z,
+                       const BlockState &state, bool restoringActor) {
     const BlockState previous = level.getBlockState(x, y, z);
+    const Vector3i position(x, y, z);
+    if (previous.mName != state.mName)
+        level.cancelUpdate(position);
     level.setBlockState(x, y, z, state);
 
     const BlockState placed = level.getBlockState(x, y, z);
     UpdateBlockPacket update;
-    update.mBlockPosition = Vector3i(x, y, z);
+    update.mBlockPosition = position;
     update.mRuntimeId = (uint32_t) BlockStateHasher::hash(placed.mName, placed.mStates);
     update.mFlags = UpdateBlockPacket::Flag::All;
     update.mDataLayer = 0;
@@ -48,11 +51,20 @@ bool ScriptBlockActions::setBlock(ServerNetworkHandler &host, Level &level, int3
                                            update);
 
     ScriptEngine &engine = host.getScriptEngine();
-    if (previous.mName != placed.mName)
-        engine.onCustomBlockPlaced(level, Vector3i(x, y, z), placed, previous);
-    else if (!(previous.mStates == placed.mStates))
-        engine.onCustomBlockStateChange(level, Vector3i(x, y, z), placed, previous);
+    if (previous.mName != placed.mName) {
+        // a clone installs its saved container below, without pairing an empty one first
+        if (!restoringActor)
+            level.onBlockPlaced(position, placed);
+        engine.onCustomBlockPlaced(level, position, placed, previous);
+    } else if (!(previous.mStates == placed.mStates)) {
+        engine.onCustomBlockStateChange(level, position, placed, previous);
+    }
     return true;
+}
+
+bool ScriptBlockActions::setBlock(ServerNetworkHandler &host, Level &level, int32_t x, int32_t y, int32_t z,
+                                  const BlockState &state) {
+    return writeBlock(host, level, x, y, z, state, false);
 }
 
 int32_t ScriptBlockActions::lightLevel(Level &level, const Vector3i &at, bool sky) {
@@ -122,7 +134,7 @@ ScriptBlockActions::CloneResult ScriptBlockActions::clone(ServerNetworkHandler &
         if (!inHeight(level, target.y) || !loaded(level, target))
             continue;
         level.getBlockActors().remove(target);
-        setBlock(host, level, target.x, target.y, target.z, entry.mState);
+        writeBlock(host, level, target.x, target.y, target.z, entry.mState, entry.mHasActor);
         std::unique_ptr<BlockActor> actor = entry.mHasActor ? BlockActorStore::create(entry.mActor.getString("id"))
                                                             : nullptr;
         if (actor == nullptr)
