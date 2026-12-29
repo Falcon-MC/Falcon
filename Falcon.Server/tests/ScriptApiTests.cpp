@@ -4250,7 +4250,13 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(properties.find("undeclared") == properties.end(), "an undeclared module was importable");
         require(properties.find("rejected") == properties.end(), "a pack with an invalid manifest ran");
 
-        checkBlockItemEvents(owner, player);
+        // The leave checks erased the original player. Block callbacks need a live, registered source.
+        auto [clicker, inserted] = owner.getPlayers().try_emplace(id, id, 1002);
+        require(inserted, "the previous script player did not leave");
+        clicker->second.setName("BlockPlayer");
+        clicker->second.getAttributes() = ActorAttributes::createPlayerDefaults();
+        clicker->second.moveToLevel(world.getOverworld());
+        checkBlockItemEvents(owner, clicker->second);
     }
 }
 
