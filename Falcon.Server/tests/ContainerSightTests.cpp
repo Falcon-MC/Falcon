@@ -13,6 +13,7 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/ChestBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
@@ -39,7 +40,8 @@ namespace {
         explicit Fixture(DimensionType dimension = DimensionType::Overworld)
                 : mLevel(mOwner.getWorlds().getDefault().getLevel(dimension)) {
             mLevel.setOwner(&mOwner);
-            mLevel.getChunk(0, 0);
+            // Placement requires a populated chunk even when the clicked block is already visible.
+            mLevel.insertChunk(LevelChunk(0, 0)).setPopulated(true);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());
             for (int x = 0; x < 16; ++x) {
                 for (int z = 0; z < 16; ++z) {
