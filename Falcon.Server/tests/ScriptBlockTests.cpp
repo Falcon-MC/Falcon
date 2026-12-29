@@ -42,6 +42,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <zlib.h>
 
@@ -73,7 +74,8 @@ namespace {
     const char *const BLOCKS = R"JS(
 import { world, system, ItemStack, Block, BlockPermutation, BlockVolume, ListBlockVolume, BlockVolumeBase, BlockTypes,
     BlockComponentTypes, BlockSignComponent, BlockVolumeIntersection, LiquidType, BiomeTypes, BiomeType, Structure,
-    StructureManager, StructureRotation, StructureMirrorAxis, StructureSaveMode, CloneMode } from "@minecraft/server";
+    StructureManager, StructureAnimationMode, StructureRotation, StructureMirrorAxis, StructureSaveMode,
+    CloneMode } from "@minecraft/server";
 
 const r = {};
 const capture = (f) => {
@@ -356,6 +358,36 @@ system.runTimeout(() => {
   }
 }, 2);
 system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3);
+
+system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
+    const manager = world.structureManager;
+    const dim = sourceBlock?.dimension ?? world.getDimension("overworld");
+    if (id === "blocks:deferred") {
+        const structure = manager.createEmpty("test:deferred", { x: 2, y: 1, z: 1 });
+        structure.setBlockPermutation({ x: 0, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:gold_block"));
+        structure.setBlockPermutation({ x: 1, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:diamond_block"));
+        manager.place(structure, dim, { x: 63, y: 104, z: 26 });
+        structure.setBlockPermutation({ x: 1, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:air"));
+        manager.delete(structure);
+    } else if (id === "blocks:animated") {
+        const structure = manager.createFromWorld("test:animated", dim, { x: 35, y: 100, z: 5 }, { x: 35, y: 101, z: 6 });
+        structure.setBlockPermutation({ x: 0, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:gold_block"));
+        structure.setBlockPermutation({ x: 0, y: 0, z: 1 }, BlockPermutation.resolve("minecraft:iron_block"));
+        structure.setBlockPermutation({ x: 0, y: 1, z: 0 }, BlockPermutation.resolve("minecraft:diamond_block"));
+        structure.setBlockPermutation({ x: 0, y: 1, z: 1 }, BlockPermutation.resolve("minecraft:emerald_block"));
+        manager.place(structure, dim, { x: 63, y: 104, z: 42 }, {
+            rotation: StructureRotation.Rotate90, animationMode: StructureAnimationMode.Layers, animationSeconds: 0.125,
+        });
+    } else if (id === "blocks:closing") {
+        const structure = manager.createEmpty("test:closing", { x: 2, y: 1, z: 1 });
+        structure.setBlockPermutation({ x: 0, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:diamond_block"));
+        structure.setBlockPermutation({ x: 1, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:diamond_block"));
+        manager.place(structure, dim, { x: 31, y: 104, z: 46 }, {
+            animationMode: StructureAnimationMode.Blocks, animationSeconds: 0.125,
+        });
+        world.setDynamicProperty("structurePlacement", id);
+    }
+});
 )JS";
 
     std::string text(const json::Value &values, const char *key) {
@@ -614,6 +646,87 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         require(turnedWall.getString("wall_connection_type_east") == "tall"
                         && turnedWall.getString("wall_connection_type_north") == "short",
                 "the wall sides did not turn with the wall");
+    }
+
+    void checkDeferredPlacement(ServerNetworkHandler &owner, Level &level) {
+        ScriptEngine &engine = owner.getScriptEngine();
+        const auto hasBlock = [](Level &dimension, int32_t x, int32_t y, int32_t z, const char *name) {
+            const BlockState *state = dimension.peekBlockPtr(x, y, z);
+            return state != nullptr && state->mName == name;
+        };
+        const auto placedCows = [&] {
+            const auto &actors = owner.getActorMap();
+            return std::count_if(actors.begin(), actors.end(), [&](const auto &entry) {
+                const ServerActor &actor = *entry.second;
+                return actor.isIn(level) && std::string_view(actor.getIdentifier()) == "minecraft:cow"
+                       && actor.getPosition().x >= 63.0f;
+            });
+        };
+
+        engine.emitScriptEvent("blocks:deferred", "");
+        engine.tick(4);
+        require(!level.isChunkResident(4, 1) && hasBlock(level, 63, 104, 26, "minecraft:air"),
+                "the deferred placement ran before its destination was loaded");
+        level.insertChunk(LevelChunk(4, 1));
+        engine.tick(5);
+        require(hasBlock(level, 63, 104, 26, "minecraft:gold_block")
+                        && hasBlock(level, 64, 104, 26, "minecraft:diamond_block"),
+                "the deferred placement lost blocks across the chunk boundary");
+
+        engine.emitScriptEvent("blocks:animated", "");
+        engine.tick(6);
+        require(!level.isChunkResident(4, 2) && hasBlock(level, 63, 104, 42, "minecraft:air"),
+                "the rotated animation started before its destination was loaded");
+        level.insertChunk(LevelChunk(4, 2));
+        engine.tick(7);
+        engine.tick(8);
+        require(hasBlock(level, 63, 104, 42, "minecraft:iron_block")
+                        && hasBlock(level, 64, 104, 42, "minecraft:gold_block")
+                        && hasBlock(level, 63, 105, 42, "minecraft:air") && placedCows() == 0,
+                "the animation did not place only its first layer");
+        level.setBlock(Vector3i(63, 104, 42), vanilla("minecraft:stone"), false);
+        level.releaseChunkIfUnused(4, 2);
+        level.processChunkUnloads();
+        require(!level.isChunkResident(4, 2), "the fixture could not unload its animated chunk");
+        engine.tick(9);
+        require(hasBlock(level, 63, 105, 42, "minecraft:air"), "the animation advanced while its chunk was absent");
+        level.getChunk(4, 2);
+        engine.tick(10);
+        engine.tick(11);
+        require(hasBlock(level, 63, 104, 42, "minecraft:stone")
+                        && hasBlock(level, 64, 104, 42, "minecraft:gold_block")
+                        && hasBlock(level, 63, 105, 42, "minecraft:emerald_block")
+                        && hasBlock(level, 64, 105, 42, "minecraft:diamond_block") && placedCows() == 1,
+                "the animation did not resume once from its previous layer");
+
+        WorldManager &worlds = owner.getWorlds();
+        World &closing = worlds.add("closing", 4, 0);
+        Level &closingLevel = closing.getOverworld();
+        closingLevel.insertChunk(LevelChunk(1, 2));
+        closingLevel.insertChunk(LevelChunk(2, 2));
+        ScriptEventOrigin origin;
+        origin.mBlockLevel = &closingLevel;
+        origin.mBlockPosition = Vector3i(31, 104, 46);
+        engine.emitScriptEvent("blocks:closing", "", origin);
+        const auto submitted = owner.getWorldDynamicProperties().find("structurePlacement");
+        require(submitted != owner.getWorldDynamicProperties().end() && submitted->second.mString == "blocks:closing",
+                "the fixture could not queue a placement in a second world");
+        engine.tick(12);
+        engine.tick(13);
+        require(hasBlock(closingLevel, 31, 104, 46, "minecraft:diamond_block")
+                        && hasBlock(closingLevel, 32, 104, 46, "minecraft:air"),
+                "the block animation did not place only its first cell in the second world");
+        worlds.remove(closing.getId());
+        Level &replacement = worlds.add("closing", 4, 0).getOverworld();
+        replacement.insertChunk(LevelChunk(1, 2));
+        replacement.insertChunk(LevelChunk(2, 2));
+        for (int64_t tick = 14; tick <= 16; ++tick)
+            engine.tick(tick);
+        for (Level *dimension: {&level, &replacement}) {
+            require(hasBlock(*dimension, 31, 104, 46, "minecraft:air")
+                            && hasBlock(*dimension, 32, 104, 46, "minecraft:air"),
+                    "a placement migrated out of the removed world");
+        }
     }
 
     void run(const std::filesystem::path &directory) {
@@ -902,6 +1015,7 @@ system.runTimeout(() => world.setDynamicProperty("blocks", JSON.stringify(r)), 3
         const std::vector<std::string> ids = fresh.worldIds();
         require(fresh.find("house") != nullptr && std::find(ids.begin(), ids.end(), "mystructure:house") != ids.end(),
                 "a fresh registry does not read the world structures back");
+        checkDeferredPlacement(owner, level);
         level.closeStorage();
     }
 }

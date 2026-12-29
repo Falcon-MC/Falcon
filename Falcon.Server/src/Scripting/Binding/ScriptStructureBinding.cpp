@@ -203,13 +203,28 @@ namespace {
         return true;
     }
 
+    bool placementChunksLoaded(const Level &level, const Level::ChunkPosition &first,
+                               const Level::ChunkPosition &last) {
+        for (int32_t x = first.mX; x <= last.mX; ++x) {
+            for (int32_t z = first.mZ; z <= last.mZ; ++z) {
+                if (!level.isChunkResident(x, z))
+                    return false;
+            }
+        }
+        return true;
+    }
+
     JSValue managerPlace(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         std::string id;
         Vector3i at;
-        if (argc < 3 || !readStructureId(*api, argv[0], id) || api->native<ScriptDimensionRef>(argv[1]) == nullptr
-            || !readInts(ctx, argv[2], at))
+        if (argc < 3 || !readStructureId(*api, argv[0], id))
             return typeError(ctx);
+        const auto *dimension = api->native<ScriptDimensionRef>(argv[1]);
+        if (dimension == nullptr || !readInts(ctx, argv[2], at))
+            return typeError(ctx);
+        const uint32_t worldId = dimension->mWorldId;
+        const DimensionType dimensionType = dimension->mDimension;
         std::shared_ptr<McStructure> structure = registryOf(*api).find(id);
         if (structure == nullptr)
             return api->throwError("InvalidStructureError", "Structure " + id + " does not exist.");
@@ -240,44 +255,68 @@ namespace {
             return api->throwError("InvalidArgumentError", "Invalid integrity seed.");
         place.mIntegrity = (float) share;
 
-        Level &level = api->levelOf(argv[1]);
+        ServerNetworkHandler &owner = api->host();
+        World *world = owner.getWorlds().find(worldId);
+        if (world == nullptr || !world->hasLevel(dimensionType))
+            return api->throwError("InvalidArgumentError", "The destination dimension is unavailable.");
+        Level &level = world->getLevel(dimensionType);
         const Vector3i size = structure->rotatedSize(place.mRotation);
-        if (at.y < level.getMinY() || at.y + size.y - 1 > level.getMaxY())
+        const int64_t lastX = (int64_t) at.x + size.x - 1;
+        const int64_t lastZ = (int64_t) at.z + size.z - 1;
+        if (at.y < level.getMinY() || (int64_t) at.y + size.y - 1 > level.getMaxY()
+            || lastX > INT32_MAX || lastZ > INT32_MAX)
             return api->throwError("LocationOutOfWorldBoundariesError", "");
+        if (size.x == 0 || size.y == 0 || size.z == 0 || (!place.mBlocks && !place.mEntities))
+            return JS_UNDEFINED;
+
         JSValue mode = optionValue(ctx, options, "animationMode");
         const std::string animation = JS_IsString(mode) ? toString(ctx, mode) : std::string("None");
         JS_FreeValue(ctx, mode);
         JSValue secondsValue = optionValue(ctx, options, "animationSeconds");
         double seconds = 0.0;
-        if (!JS_IsUndefined(secondsValue) && JS_ToFloat64(ctx, &seconds, secondsValue) != 0)
-            seconds = 0.0;
+        const bool validSeconds = JS_IsUndefined(secondsValue) || JS_ToFloat64(ctx, &seconds, secondsValue) == 0;
         JS_FreeValue(ctx, secondsValue);
-        const int64_t ticks = (int64_t) std::ceil(seconds * 20.0);
-        if (animation == "None" || ticks <= 0 || !place.mBlocks) {
-            structure->place(api->host(), level, at, place);
+        if (!validSeconds)
+            return JS_EXCEPTION;
+        const double duration = std::ceil(seconds * 20.0);
+        const bool animationEnabled = animation != "None" && place.mBlocks;
+        if (animationEnabled && (!std::isfinite(duration) || duration > INT32_MAX))
+            return api->throwError("ArgumentOutOfBoundsError", "");
+        const bool animated = animationEnabled && duration > 0.0;
+
+        const Level::ChunkPosition first{at.x >> 4, at.z >> 4};
+        const Level::ChunkPosition last{(int32_t) (lastX >> 4), (int32_t) (lastZ >> 4)};
+        if (!animated && placementChunksLoaded(level, first, last)) {
+            structure->place(owner, level, at, place);
             return JS_UNDEFINED;
         }
 
-        // Layers steps whole y layers; Blocks steps single cells
         const Vector3i &raw = structure->getSize();
         const int64_t layer = (int64_t) raw.x * raw.z;
-        const int64_t units = animation == "Layers" ? (int64_t) raw.y : layer * raw.y;
         const int64_t unitCells = animation == "Layers" ? layer : 1;
-        auto step = std::make_shared<int64_t>(0);
-        ServerNetworkHandler *owner = &api->host();
-        Level *target = &level;
-        auto pendingBlockUpdates = std::make_shared<std::vector<Vector3i>>();
-        api->addTickJob([structure, place, owner, target, at, ticks, units, unitCells, step, pendingBlockUpdates]() {
-            const int64_t done = (*step)++;
+        const int64_t units = layer * raw.y / unitCells;
+        const int64_t ticks = animated ? (int64_t) duration : 1;
+        // the source can be edited while a placement is waiting for its chunks
+        api->addTickJob([snapshot = std::make_shared<const McStructure>(*structure), place, &owner, worldId,
+                         dimensionType, at, first, last, ticks, units, unitCells, step = int64_t{0},
+                         pendingBlockUpdates = std::vector<Vector3i>()]() mutable {
+            World *targetWorld = owner.getWorlds().find(worldId);
+            if (targetWorld == nullptr || !targetWorld->hasLevel(dimensionType))
+                return false;
+            Level &target = targetWorld->getLevel(dimensionType);
+            if (!placementChunksLoaded(target, first, last))
+                return true;
+
             McStructure::PlaceOptions part = place;
-            part.mFromCell = (units * done / ticks) * unitCells;
-            part.mToCell = (units * (done + 1) / ticks) * unitCells;
-            part.mPendingBlockUpdates = pendingBlockUpdates.get();
-            part.mFinishBlockUpdates = done + 1 == ticks;
+            part.mFromCell = (units * step / ticks) * unitCells;
+            ++step;
+            part.mToCell = (units * step / ticks) * unitCells;
+            part.mPendingBlockUpdates = &pendingBlockUpdates;
+            part.mFinishBlockUpdates = step == ticks;
             part.mEntities = place.mEntities && part.mFinishBlockUpdates;
             if (part.mFromCell != part.mToCell || part.mFinishBlockUpdates)
-                structure->place(*owner, *target, at, part);
-            return done + 1 < ticks;
+                snapshot->place(owner, target, at, part);
+            return !part.mFinishBlockUpdates;
         });
         return JS_UNDEFINED;
     }
