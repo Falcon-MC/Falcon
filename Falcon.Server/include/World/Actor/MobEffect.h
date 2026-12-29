@@ -87,7 +87,7 @@ public:
         onAdd(actor, instance);
     }
 
-    virtual void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const {}
+    virtual void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler * = nullptr) const {}
     virtual int32_t getApplyInterval(const MobEffectInstance &) const {
         return 1;
     }
@@ -110,7 +110,7 @@ public:
 
 class HungerMobEffect final : public MobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
 };
 
 class InstantaneousMobEffect : public MobEffect {
@@ -122,12 +122,12 @@ public:
 
 class InstantHealthMobEffect final : public InstantaneousMobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
 };
 
 class InstantDamageMobEffect final : public InstantaneousMobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
 };
 
 class InvisibilityMobEffect final : public MobEffect {
@@ -140,13 +140,13 @@ class LevitationMobEffect final : public MobEffect {
 public:
     void onAdd(Actor &, const MobEffectInstance &) const override;
     void onRemove(Actor &, const MobEffectInstance &) const override;
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
 };
 
 class PoisonMobEffect final : public MobEffect {
 public:
     explicit PoisonMobEffect(bool fatal = false) : mFatal(fatal) {}
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 
 private:
@@ -155,13 +155,13 @@ private:
 
 class RegenerationMobEffect final : public MobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 };
 
 class SaturationMobEffect final : public InstantaneousMobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
 };
 
 // first application's position kept on the player; removal asks for a raid at the village there
@@ -185,7 +185,7 @@ public:
 };
 class WitherMobEffect final : public MobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 };
 
