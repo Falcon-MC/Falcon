@@ -217,6 +217,38 @@ const cases = {
     }
 };
 
+// Keep the original column checks above. These controls distinguish a delayed
+// landing from a missing floor, an item drop and a block still in flight.
+for (const [mode, x] of [["command", -5], ["script", 5]]) {
+    cases["gravity.trace_" + mode] = () => {
+        const z = 15;
+        const at = y => dim.getBlock({ x, y, z });
+        const sample = () => {
+            const nearby = dim.getEntities({ location: { x: x + 0.5, y: 212, z: z + 0.5 }, maxDistance: 4 })
+                .filter(e => e.typeId === "minecraft:falling_block" || e.typeId === "minecraft:item")
+                .map(e => [e.typeId, Math.floor(e.location.y)]).sort();
+            return [[209, 210, 211, 212, 213, 214].map(y => at(y).typeId), nearby];
+        };
+        if (mode === "command") command(`setblock ${x} 214 ${z} sand`);
+        else at(214).setType("minecraft:sand");
+        const initial = sample();
+        return () => {
+            const first = sample();
+            return () => [initial, first, sample()];
+        };
+    };
+}
+
+cases["blocks.support.carpet_later"] = () => {
+    const support = block(0, 15);
+    const carpet = dim.getBlock({ x: 0, y: 211, z: 15 });
+    support.setType("minecraft:stone");
+    carpet.setType("minecraft:white_carpet");
+    support.setType("minecraft:air");
+    const immediate = carpet.typeId;
+    return () => [immediate, carpet.typeId];
+};
+
 function observeChest(x, z) {
     const placed = block(x, z);
     return [placed.typeId, placed.getComponent("minecraft:inventory")?.container?.size ?? null];
