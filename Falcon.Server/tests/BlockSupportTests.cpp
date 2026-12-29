@@ -12,6 +12,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Components/BlockPlacementComponent.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/WaterBlock.h"
@@ -427,6 +428,38 @@ namespace {
 
 namespace {
     // six steps from the log by a path the search also crosses the long way round
+    void floweringLeaves(Arena &arena) {
+        const Vector3i log(45, 70, 5);
+        const Vector3i middle(46, 70, 5);
+        const Vector3i end(47, 70, 5);
+        BlockState flowered = arena.block("minecraft:azalea_leaves_flowered");
+        BlockState plain = arena.block("minecraft:azalea_leaves");
+        plain.mStates.putByte("update_bit", 1);
+        arena.set(log, arena.block("minecraft:oak_log"));
+        arena.set(middle, flowered);
+        arena.set(end, plain);
+        const Block *ordinary = VanillaBlocks::fromIdentifier(plain.mName);
+        ordinary->onRandomTick(arena.mOwner, *arena.mLevel, end, arena.at(end));
+        require(arena.at(end).mName == plain.mName, "flowering leaves did not pass on log support");
+
+        const Block *block = VanillaBlocks::fromIdentifier(flowered.mName);
+        require(block->hasRandomTick(), "flowering leaves were skipped by random ticks");
+        arena.take(log);
+        block->onRandomTick(arena.mOwner, *arena.mLevel, middle, arena.at(middle));
+        require(arena.at(middle).mName == "minecraft:air", "unsupported flowering leaves stayed");
+
+        for (const char *name: {"minecraft:oak_leaves", "minecraft:azalea_leaves_flowered", "minecraft:mangrove_leaves"}) {
+            const BlockState placed = BlockPlacementComponent::apply(arena.block(name), arena.mLevel, 0, 0, FACE_UP,
+                                                                      Vector3f(), Vector3f(), middle);
+            arena.set(middle, placed);
+            block = VanillaBlocks::fromIdentifier(name);
+            block->onNeighbourChanged(arena.mOwner, *arena.mLevel, middle, placed);
+            block->onRandomTick(arena.mOwner, *arena.mLevel, middle, arena.at(middle));
+            require(arena.at(middle).mName == name && arena.at(middle).mStates.getByte("persistent_bit") == 1,
+                    "player-placed leaves decayed");
+        }
+    }
+
     void leavesHoldToTheirLog(Arena &arena) {
         const Vector3i log(36, 66, 5);
         const Vector3i leaf(39, 66, 2);
@@ -464,6 +497,7 @@ int main() {
         heldByNothing(arena);
         plants(arena);
         leavesHoldToTheirLog(arena);
+        floweringLeaves(arena);
         columns(arena);
         stacks(arena);
         placedOnWalls(arena);

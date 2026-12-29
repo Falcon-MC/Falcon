@@ -12,6 +12,8 @@ public:
         return true;
     }
 
+    BlockState applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &context) const override;
+
     void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                       const BlockState &state) const override;
 
@@ -24,8 +26,4 @@ public:
 
     bool getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
                   std::vector<BlockDrop> &drops) const override;
-
-    // shared with flowered azalea leaves, a block class of their own
-    static void leafDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
-                          std::vector<BlockDrop> &drops);
 };

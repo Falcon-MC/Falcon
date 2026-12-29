@@ -5,6 +5,7 @@
 FALCON_REGISTER_BLOCK(LeavesBlock, 290);
 
 #include "World/Level/Block/BlockIdentifier.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Level.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -62,7 +63,8 @@ namespace {
     }
 
     bool isLeavesState(const BlockState &state) {
-        return BlockIdentifier::endsWith(state.mName, "_leaves");
+        const Block *block = VanillaBlocks::fromState(state);
+        return block != nullptr && block->isLeaves();
     }
 
     // nearest first: the first visit of a leaf has the most steps left
@@ -106,6 +108,13 @@ bool LeavesBlock::matches(const std::string &identifier) {
     return BlockIdentifier::endsWith(identifier, "_leaves");
 }
 
+BlockState LeavesBlock::applyPlacementOrientation(const BlockState &state, const BlockPlacementContext &) const {
+    Tag states = state.mStates;
+    states.putByte("persistent_bit", 1);
+    states.putByte("update_bit", 0);
+    return BlockState(state.mName, states);
+}
+
 void LeavesBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                      const BlockState &state) const {
     if (state.mStates.getByte("update_bit") != 0 || state.mStates.getByte("persistent_bit") != 0)
@@ -136,20 +145,14 @@ void LeavesBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const 
 
 bool LeavesBlock::getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
                            std::vector<BlockDrop> &drops) const {
-    leafDrops(state, tool, fortuneLevel, drops);
-    return true;
-}
-
-void LeavesBlock::leafDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
-                            std::vector<BlockDrop> &drops) {
     if (isShears(tool) || hasSilkTouch(tool)) {
         drops.push_back({state.mName, 1});
-        return;
+        return true;
     }
 
     const auto loot = leafLoot().find(state.mName);
     if (loot == leafLoot().end())
-        return;
+        return true;
 
     if (loot->second.mSapling != nullptr && rollOneIn(SAPLING_CHANCE, fortuneLevel))
         drops.push_back({loot->second.mSapling, 1});
@@ -157,4 +160,5 @@ void LeavesBlock::leafDrops(const BlockState &state, const ItemStack &tool, int3
         drops.push_back({"minecraft:stick", 1});
     if (loot->second.mApples && rollOneIn(APPLE_CHANCE, fortuneLevel))
         drops.push_back({"minecraft:apple", 1});
+    return true;
 }

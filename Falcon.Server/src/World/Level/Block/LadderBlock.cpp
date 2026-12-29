@@ -7,6 +7,7 @@ FALCON_REGISTER_BLOCK(LadderBlock, 180);
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/ThinFenceBlock.h"
+#include "World/Level/Block/LeavesBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Level.h"
@@ -24,7 +25,7 @@ bool LadderBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFa
 
     if (BlockIdentifier::endsWith(support.mName, "_stained_glass")
         || VanillaBlocks::getAs<ThinFenceBlock>(support.mName) != nullptr
-        || BlockIdentifier::endsWith(support.mName, "_leaves") || support.mName == "minecraft:beacon")
+        || VanillaBlocks::getAs<LeavesBlock>(support.mName) != nullptr || support.mName == "minecraft:beacon")
         return false;
 
     return BlockSupport::isAttachable(support, blockFace);

@@ -1,7 +1,6 @@
 #include "World/Level/LevelGen/Overworld/Feature/OverworldTreePlacer.h"
 
 #include "World/Level/Block/BlockSupport.h"
-#include "World/Level/Block/FloweredAzaleaLeavesBlock.h"
 #include "World/Level/Block/LeavesBlock.h"
 #include "World/Level/Block/PlantBlock.h"
 #include "World/Level/Block/SnowLayerBlock.h"
@@ -37,8 +36,7 @@ namespace {
     }
 
     bool isLeaves(const BlockState &state) {
-        return VanillaBlocks::getAs<LeavesBlock>(state.mName) != nullptr
-               || VanillaBlocks::getAs<FloweredAzaleaLeavesBlock>(state.mName) != nullptr;
+        return VanillaBlocks::getAs<LeavesBlock>(state.mName) != nullptr;
     }
 
     // may_replace of the vanilla trees: air, snow layers, the leaves tag, wildflowers and leaf litter

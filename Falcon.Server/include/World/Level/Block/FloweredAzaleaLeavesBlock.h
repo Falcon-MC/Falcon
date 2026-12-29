@@ -1,17 +1,10 @@
 #pragma once
 
-#include "World/Level/Block/Block.h"
+#include "World/Level/Block/LeavesBlock.h"
 
-class FloweredAzaleaLeavesBlock final : public Block {
+class FloweredAzaleaLeavesBlock final : public LeavesBlock {
 public:
-    explicit FloweredAzaleaLeavesBlock(const Block &block) : Block(block) {}
+    using LeavesBlock::LeavesBlock;
 
     static bool matches(const std::string &identifier);
-
-    bool isLeaves() const override {
-        return true;
-    }
-
-    bool getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
-                  std::vector<BlockDrop> &drops) const override;
 };
