@@ -266,6 +266,17 @@ void BlockPaletteRegistry::initialize() {
         palette.mDefaultNetworkId.emplace(brittleIce, BlockStateHasher::hash(brittleIce, states.front()));
     }
 
+    // cobblestone_wall keeps its single-value wall_block_type state in Bedrock
+    const auto wallPermutations = palette.mPermutations.find(BlockNames::COBBLESTONE_WALL);
+    if (wallPermutations != palette.mPermutations.end() && !wallPermutations->second.empty()
+        && !wallPermutations->second.front().contains("wall_block_type")) {
+        for (Tag &states: wallPermutations->second)
+            states.putString("wall_block_type", "cobblestone");
+        palette.mDefaultStates[BlockNames::COBBLESTONE_WALL] = wallPermutations->second.front();
+        palette.mDefaultNetworkId[BlockNames::COBBLESTONE_WALL] =
+                BlockStateHasher::hash(BlockNames::COBBLESTONE_WALL, wallPermutations->second.front());
+    }
+
     *this = std::move(palette);
     mLoaded = true;
     LOG_INFO(LogAreaID::Server, "Loaded %zu block palette default states", mDefaultStates.size());

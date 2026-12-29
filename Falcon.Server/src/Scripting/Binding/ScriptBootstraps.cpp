@@ -158,6 +158,11 @@ namespace {
         }
 
         withState(name, value) {
+            if (!(name in this.#states))
+                throw new Error("Block " + this.#type.id + " has no state " + name);
+            const list = permutationsOf(this.#type.id) || [];
+            if (!list.some((candidate) => candidate[name] === value))
+                return this;
             return BlockPermutation.resolve(this.#type.id, Object.assign({}, this.#states, { [name]: value }));
         }
 
@@ -184,7 +189,8 @@ namespace {
                 for (const key of Object.keys(states)) {
                     if (!(key in wanted))
                         throw new Error("Block " + blockId + " has no state " + key);
-                    wanted[key] = states[key];
+                    if (list.some((candidate) => candidate[key] === states[key]))
+                        wanted[key] = states[key];
                 }
             }
 
@@ -199,7 +205,7 @@ namespace {
                 if (same)
                     return new BlockPermutation(token, blockId, candidate);
             }
-            throw new Error("Invalid state value for block " + blockId);
+            return new BlockPermutation(token, blockId, list[0]);
         }
     }
 
