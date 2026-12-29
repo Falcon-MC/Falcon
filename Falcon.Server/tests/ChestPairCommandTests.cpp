@@ -8,6 +8,7 @@
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/Actor/FurnaceBlockActor.h"
 #include "World/Level/Block/Actor/HopperBlockActor.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -117,10 +118,16 @@ namespace {
         require(pairedWith(level, copyLeft, copyRight) && pairedWith(level, copyRight, copyLeft),
                 "the copied pair did not survive reloading the block actors");
 
-        require(run("setblock 12 83 5 chest") && run("clone 4 70 3 4 70 3 11 83 5")
-                        && isSingle(level, Vector3i(11, 83, 5)) && isSingle(level, Vector3i(12, 83, 5))
-                        && pairedWith(level, left, right),
-                "a partial clone kept its old partner or paired with an unrelated chest");
+        require(run("setblock 11 83 5 stone") && !run("clone 4 70 3 4 70 3 11 83 5")
+                        && !run("clone 5 70 3 5 70 3 11 83 5 masked normal")
+                        && !run("clone 4 70 3 4 70 3 11 83 5 replace move")
+                        && level.getBlockState(11, 83, 5).mName == BlockNames::STONE && pairedWith(level, left, right),
+                "a partial clone changed the source pair or the destination");
+        require(run("setblock 3 70 3 gold_block") && run("clone 3 70 3 4 70 3 10 83 5 replace move")
+                        && level.getBlockState(3, 70, 3).mName == BlockNames::AIR
+                        && level.getBlockState(10, 83, 5).mName == "minecraft:gold_block"
+                        && level.getBlockState(11, 83, 5).mName == BlockNames::STONE && pairedWith(level, left, right),
+                "moving a selection ending mid-chest did not move just the other blocks");
 
         require(run("structure save double_chest 4 70 3 5 70 3 false memory true")
                         && run("structure load double_chest 7 85 8 90_degrees z false true"),

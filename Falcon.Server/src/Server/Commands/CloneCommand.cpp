@@ -156,23 +156,24 @@ bool CloneCommand::execute(CommandOrigin &sender, const std::vector<std::string>
                 const Vector3i source(x, y, z);
                 const Vector3i target(destination.x + x - low.x, destination.y + y - low.y,
                                       destination.z + z - low.z);
-                sources.push_back(source);
                 if (BlockActor *actor = level->getBlockActors().find(source)) {
                     Tag data = actor->saveWithPosition();
                     if (const auto *chest = dynamic_cast<const ChestBlockActor *>(actor)) {
                         std::optional<Vector3i> partnerTarget;
                         if (const ChestBlockActor *partner = chest->getPair()) {
                             const Vector3i &pair = partner->getPosition();
-                            if (pair.y == source.y && pair.x >= low.x && pair.x <= high.x && pair.z >= low.z
-                                && pair.z <= high.z && included(level->getBlockState(pair.x, pair.y, pair.z))) {
+                            // a half outside the box excludes its partner, even from the move source list
+                            if (pair.x < low.x || pair.x > high.x || pair.z < low.z || pair.z > high.z)
+                                continue;
+                            if (included(level->getBlockState(pair.x, pair.y, pair.z)))
                                 partnerTarget = Vector3i(destination.x + (pair.x - low.x), target.y,
                                                          destination.z + (pair.z - low.z));
-                            }
                         }
                         ChestBlockActor::setSavedPair(data, partnerTarget);
                     }
                     actors.emplace_back(target, std::move(data));
                 }
+                sources.push_back(source);
                 const BlockState *extra = level->peekBlockPtr(x, y, z, 1);
                 Copied copied{target, state, extra != nullptr ? *extra : BlockState(BlockNames::AIR)};
                 (BlockShape::isFullCube(state) ? whole : leaning).push_back(std::move(copied));
