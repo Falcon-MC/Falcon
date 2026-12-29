@@ -712,6 +712,26 @@ namespace {
         require(zombie.isPersistent(), "a mob holding the gear it picked up can despawn with it");
     }
 
+    void oneWeaponInFourDrops(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(2.5f, 100.0f, 2.5f));
+        const auto drops = [&](bool byPlayer) {
+            for (int slot = 0; slot < MobEquipment::SLOT_COUNT; ++slot)
+                skeleton.getEquipment().setSlot(slot, ItemStack::air());
+            skeleton.getEquipment().setSlot(MobEquipment::MAINHAND, arena.mOwner.createItemStack("minecraft:bow", 1));
+            const size_t before = arena.mOwner.getItemEntities().size();
+            skeleton.getEquipment().dropOnDeath(arena.mOwner, *arena.mLevel, skeleton, byPlayer, 0);
+            return arena.mOwner.getItemEntities().size() - before;
+        };
+        size_t bows = 0;
+        for (int32_t kill = 0; kill < 2000; ++kill)
+            bows += drops(true);
+        // 500 expected, 19 to a standard deviation; the 8.5 % of Java gives 170
+        require(bows > 380 && bows < 620, "a mob does not drop its weapon one time in four");
+        for (int32_t kill = 0; kill < 100; ++kill)
+            require(drops(false) == 0, "a mob no player killed dropped its weapon");
+    }
+
     void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &panda = arena.spawn("minecraft:panda", Vector3f(2.5f, 100.0f, 2.5f));
@@ -2258,6 +2278,7 @@ int main() {
         allayCollectsAndReturnsMatchingItems(directory);
         mobsGoForTheNearestItemTheyWant(directory);
         mobsStayWithTheGearTheyPickUp(directory);
+        oneWeaponInFourDrops(directory);
         dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);
