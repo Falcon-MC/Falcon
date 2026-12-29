@@ -116,6 +116,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
         Level &level = owner.getWorlds().getDefault().getOverworld();
         level.setOwner(&owner);
+        level.setSpawnPosition(Vector3i(1000, 100, 1000));
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         for (int32_t x = 0; x <= 11; ++x)
             level.setBlock(Vector3i(x, 99, 0), vanilla("minecraft:stone"), false);

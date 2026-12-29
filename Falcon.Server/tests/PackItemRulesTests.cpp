@@ -272,7 +272,7 @@ namespace {
             player.setOnGround(true);
             ItemStack loaded = owner.createItemStack("minecraft:crossbow", 1);
             loaded.mTag = Tag::ofCompound();
-            loaded.mTag.put("chargedItem", Tag::ofCompound());
+            loaded.mTag.put("chargedItem", ItemStackNbt::write(owner.createItemStack("minecraft:arrow", 1)));
 
             const auto check = [&](const ItemStack &held, bool allowed, const std::string &who) {
                 level.setBlockState(block.x, block.y, block.z, BlockState("minecraft:dirt"));
