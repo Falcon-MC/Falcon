@@ -35,6 +35,8 @@ struct CraftingRecipeData {
     int32_t mPriority;
     // a chemistry recipe: crafted only in worlds with the Education Edition toggle on
     bool mChemistry;
+    // the result keeps the data of the first ingredient: a dyed shulker box still holds its items
+    bool mKeepsData = false;
 };
 
 struct FurnaceRecipeData {

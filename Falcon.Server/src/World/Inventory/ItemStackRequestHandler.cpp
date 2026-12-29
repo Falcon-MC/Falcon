@@ -895,6 +895,8 @@ ItemStackResponseEntry ItemStackRequestHandler::execute(ItemStackRequestContext 
             *outCraftedRecipeItem = context.mCraftedRecipeOutput;
         if (inputs.mOutCraftGridWidth != nullptr)
             *inputs.mOutCraftGridWidth = context.mCraftingGridWidth;
+        if (inputs.mOutResultKeepsData != nullptr)
+            *inputs.mOutResultKeepsData = context.mResultKeepsData;
     }
 
     if (outCartographyLock != nullptr)

@@ -110,6 +110,11 @@ namespace ItemStackRequests {
         // a grid recipe produced this output: the item the player crafted, for playerCraftRecipe
         ItemStack mCraftedRecipeOutput;
         bool mCraftedRecipe = false;
+        // an automatic craft only shows its items when it consumes them: the one whose data the result keeps, and
+        // that data for each result still to take
+        const char *mKeptIngredient = nullptr;
+        std::vector<Tag> mKeptData;
+        bool mResultKeepsData = false;
         bool mObserveCraft = false;
         bool mObserveEnchant = false;
         bool mObserveAnvil = false;
@@ -180,6 +185,8 @@ namespace ItemStackRequests {
                    std::vector<TouchedSlot> &touched);
     bool removeItems(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action,
                      std::vector<TouchedSlot> &touched, bool dropped = false);
+    // the results take the data of the items being dyed, one each in the order they are consumed
+    void keepItemData(RequestContext &context, const ItemStack &ingredient, int count);
     bool createCreativeItem(RequestContext &context, const ItemStackRequestAction &action);
     bool craftEnchant(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action,
                       std::vector<TouchedSlot> &touched);

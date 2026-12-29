@@ -622,6 +622,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         int32_t anvilLevelsConsumed = 0;
         bool anvilUsed = false;
         bool enchantResultChanged = false;
+        bool resultKeepsData = false;
         int32_t grindstoneXpCost = -1;
         BeaconChoice beaconChoice;
         CartographyLock cartographyLock;
@@ -703,6 +704,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         requestContext.mCreativeMode = creativeMode;
         requestContext.mOutEnchantLevelsConsumed = &enchantLevelsConsumed;
         requestContext.mOutEnchantResultChanged = &enchantResultChanged;
+        requestContext.mOutResultKeepsData = &resultKeepsData;
         requestContext.mAnvilOpen = anvilOpen;
         requestContext.mAnvilLevel = &level;
         requestContext.mAnvilPosition = anvilPosition;
@@ -801,7 +803,7 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
                 owner._sendAttributes(player);
 
             // the response carries counts and network ids; the client still predicts the original item and tag
-            needsResync |= enchantResultChanged;
+            needsResync |= enchantResultChanged || resultKeepsData;
         }
 
         if (entry.mResult == ItemStackRequestHandler::RESULT_OK && labTableCombine.mCombined)
@@ -1377,6 +1379,8 @@ void InventoryHandler::handleCraftingEvent(ServerNetworkHandler &owner, ServerPl
                                       match, output, &recipeNetworkId)) {
         return;
     }
+    if (const ItemStack *kept = CraftingManager::findKeptItem(grid, match.mRecipe))
+        output.mTag = kept->mTag;
 
     // the same gates as a crafting item stack request: the locked recipes and the listeners
     if (!RecipeUnlockSystem::mayCraft(owner, player, recipeNetworkId))
