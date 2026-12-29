@@ -131,8 +131,6 @@ public:
 private:
     static bool _canInteractWithBlock(ServerPlayer &player, const Vector3i &position, float rangeScalar);
 
-    static constexpr int32_t NETHER_PLACEMENT_LIMIT = 127;
-
     static constexpr float MAX_SYNC_DISTANCE_SQUARED = 10000.0f;
 
     static bool interactBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemUseTransaction &transaction,

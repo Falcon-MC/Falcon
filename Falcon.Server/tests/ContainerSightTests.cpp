@@ -8,6 +8,7 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
+#include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/ChestBlock.h"
@@ -31,11 +32,12 @@ namespace {
     // a chest on stone in a cleared area, a player three blocks north of it who looks at it
     struct Fixture {
         ServerNetworkHandler mOwner{"Container sight", "", 1};
-        Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
+        Level &mLevel;
         ServerPlayer *mPlayer = nullptr;
         int mClicks = 0;
 
-        Fixture() {
+        explicit Fixture(DimensionType dimension = DimensionType::Overworld)
+                : mLevel(mOwner.getWorlds().getDefault().getLevel(dimension)) {
             mLevel.setOwner(&mOwner);
             mLevel.getChunk(0, 0);
             mLevel.getBlockActors().loadChunk(0, 0, {}, mOwner.getCodecContext());
@@ -71,15 +73,20 @@ namespace {
             }
         }
 
-        // whether a click on the front of the chest opens it
-        bool opens() {
+        bool click(const Vector3i &position, int face, Vector3f hit) {
             ItemUseTransaction use;
-            use.mBlockFace = 2;
-            use.mBlockPosition = CHEST;
+            use.mBlockFace = face;
+            use.mBlockPosition = position;
             use.mPlayerPosition = mPlayer->getEyePosition();
             // never the same click twice: the server drops the second one
-            use.mClickPosition = Vector3f(0.5f, 0.3f + 0.01f * (float) ++mClicks, 0.0625f);
+            hit.x += 0.01f * (float) ++mClicks;
+            use.mClickPosition = hit;
+            use.mClientInteractPrediction = ItemUsePredictedResult::Success;
             return BlockActionHandler::placeBlock(mOwner, *mPlayer, use);
+        }
+
+        bool opens() {
+            return click(CHEST, 2, Vector3f(0.5f, 0.3f, 0.0625f));
         }
     };
 
@@ -130,6 +137,58 @@ namespace {
         require(!seesFrom(Vector3f(8.5f, 65.62f, 8.5f)), "a client past the wall by its word opened a container");
     }
 
+    void interactAtHeightLimits(DimensionType dimension, bool upper) {
+        Fixture fixture(dimension);
+        Level &level = fixture.mLevel;
+        ServerPlayer &player = *fixture.mPlayer;
+        const int32_t y = upper ? level.getMaxY() : level.getMinY();
+        const int32_t outside = y + (upper ? 1 : -1);
+        const Vector3i at(8, y, 8);
+        const int face = upper ? 1 : 0;
+        const Vector3f hit(0.5f, upper ? 0.875f : 0.0f, 0.5f);
+        level.setBlockState(at.x, y + 1, at.z, BlockState(BlockNames::AIR));
+        level.setBlockState(at.x, outside, at.z, BlockState(BlockNames::AIR));
+        level.setBlock(at, VanillaBlocks::CHEST().toBlockState(), false);
+        ChestBlock::getOrCreate(level, at);
+        player.setPosition(Vector3f(8.5f, (float) y + (upper ? 1.5f : -3.0f), 8.5f));
+
+        require(fixture.click(at, face, hit), "the chest refused a click at the dimension height limit");
+        player.getInventoryManager().closeAllWindows();
+        player.getInventory().setItemInHand(fixture.mOwner.createItemStack("minecraft:stone", 1));
+        require(player.getInventory().getItemInHand().mBlockDefinition != nullptr, "the test needs a placeable item");
+        require(fixture.click(at, face, hit), "holding a block prevented opening a chest at the height limit");
+        player.getInventoryManager().closeAllWindows();
+
+        level.setBlock(at, VanillaBlocks::STONE().toBlockState(), false);
+        require(!fixture.click(at, face, hit) && level.getBlockState(at.x, outside, at.z).mName == BlockNames::AIR,
+                "a click placed a block outside the dimension");
+
+        player.getInventory().setItemInHand(fixture.mOwner.createItemStack("minecraft:lava_bucket", 1));
+        require(!fixture.click(at, face, hit) && level.getBlockState(at.x, outside, at.z).mName == BlockNames::AIR,
+                "a bucket placed liquid outside the dimension");
+
+        player.getInventory().setItemInHand(fixture.mOwner.createItemStack("minecraft:stone", 1));
+        level.setBlock(Vector3i(at.x + 1, y, at.z), BlockState(BlockNames::AIR), false);
+        require(fixture.click(at, 5, Vector3f(0.9f, 0.5f, 0.5f))
+                        && level.getBlockState(at.x + 1, y, at.z).mName == BlockNames::STONE,
+                "the placement guard refused a destination at the dimension height limit");
+
+        BlockState slab = VanillaBlocks::OAK_SLAB().toBlockState();
+        slab.mStates.putString("minecraft:vertical_half", upper ? "bottom" : "top");
+        level.setBlock(at, slab, false);
+        player.getInventory().setItemInHand(fixture.mOwner.createItemStack("minecraft:oak_slab", 1));
+        require(fixture.click(at, face, hit)
+                        && level.getBlockState(at.x, y, at.z).mName == VanillaBlocks::OAK_DOUBLE_SLAB().getIdentifier(),
+                "the slab could not merge into the clicked cell at the height limit");
+
+        if (upper && dimension == DimensionType::Overworld) {
+            level.setBlock(at, VanillaBlocks::fromIdentifier("minecraft:oak_stairs")->toBlockState(), false);
+            player.getInventory().setItemInHand(fixture.mOwner.createItemStack("minecraft:water_bucket", 1));
+            require(fixture.click(at, face, hit) && level.getBlockStateAtLayer(at.x, at.y, at.z, 1).mName == BlockNames::WATER,
+                    "the bucket could not waterlog the clicked block at the height limit");
+        }
+    }
+
     void everyContainerIsCovered() {
         for (const char *name: {"minecraft:chest", "minecraft:barrel", "minecraft:furnace", "minecraft:hopper",
                                 "minecraft:ender_chest", "minecraft:undyed_shulker_box", "minecraft:crafting_table",
@@ -161,6 +220,9 @@ int main() {
         containersOpenOverAFence();
         containersOpenFromUnderACeiling();
         containersOpenForAPlayerWhoJustMoved();
+        interactAtHeightLimits(DimensionType::Overworld, true);
+        interactAtHeightLimits(DimensionType::Overworld, false);
+        interactAtHeightLimits(DimensionType::Nether, true);
         everyContainerIsCovered();
         vehiclesHideBehindWalls();
         std::cout << "container sight checks passed\n";

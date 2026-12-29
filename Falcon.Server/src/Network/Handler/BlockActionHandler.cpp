@@ -626,13 +626,14 @@ namespace {
 
     bool mayUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const Item &type, const ItemStack &item,
                        const Vector3i &clicked, const BlockState &clickedState, int32_t face,
-                       const Vector3i &target) {
+                       const Vector3i &target, bool targetInBounds) {
         if (type.needsCanPlaceOn() && !adventureAllows(owner, player, item, clickedState, target))
             return false;
 
         Vector3i changed;
-        return !type.getChangedBlock(clicked, face, changed)
-               || BlockActionHandler::mayChangeBlock(owner, player, changed);
+        return type.getChangedBlock(clicked, face, changed)
+                       ? BlockActionHandler::mayChangeBlock(owner, player, changed)
+                       : targetInBounds;
     }
 
     void broadcastArmSwing(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &position) {
@@ -1450,7 +1451,8 @@ bool BlockActionHandler::matchesTransactionItem(const PacketCodecContext &contex
 
 // a deny block stops everyone but an operator in creative
 bool BlockActionHandler::isBlockChangeAllowed(Level &level, const Vector3i &position, const ServerPlayer &player) {
-    if (!level.isChunkResident(position.x >> 4, position.z >> 4))
+    if (position.y < level.getMinY() || position.y > level.getMaxY()
+        || !level.isChunkResident(position.x >> 4, position.z >> 4))
         return false;
 
     return (player.isCreative() && player.isOp()) || buildGroundAt(level, position) != BuildGround::Deny;
@@ -1566,6 +1568,9 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     PlayerInventory &inventory = player.getInventory();
     Level &level = owner.getLevelFor(player);
 
+    if (transaction.mBlockPosition.y < level.getMinY() || transaction.mBlockPosition.y > level.getMaxY())
+        return false;
+
     // the clicked column is read below: one not in memory would be generated on the tick thread
     if (!player.isSimulated()
         && !level.isChunkResident(transaction.mBlockPosition.x >> 4, transaction.mBlockPosition.z >> 4))
@@ -1599,11 +1604,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (snowloggingClicked)
         target = transaction.mBlockPosition;
 
-    if (target.y < level.getMinY() || target.y > level.getMaxY())
-        return false;
-
-    if (level.getDimensionType() == DimensionType::Nether && target.y > NETHER_PLACEMENT_LIMIT)
-        return false;
+    const bool targetInBounds = target.y >= level.getMinY() && target.y <= level.getMaxY();
 
     if (clickedState.mName == BlockNames::AIR)
         return false;
@@ -1660,7 +1661,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                    : nullptr;
     const bool useItem = itemType != nullptr
                          && mayUseOnBlock(owner, player, *itemType, interactItem, transaction.mBlockPosition,
-                                          clickedState, face, target);
+                                          clickedState, face, target, targetInBounds);
     const bool itemFirst = useItem && itemType->takesPriorityOverBlockInteraction();
 
     if (itemFirst
@@ -1711,6 +1712,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     }
 
     const ItemStack &heldItem = inventory.getItemInHand();
+    const bool bucket = BucketItem::isBucket(heldItem);
     const Tag *seed = FarmSeedItem::getSeedComponent(heldItem);
     const bool cocoaBeans = heldItem.mDefinition != nullptr
                             && heldItem.mDefinition->getIdentifier() == "minecraft:cocoa_beans";
@@ -1722,6 +1724,8 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         // Only a no-op can be retried. A handled interaction or a cancelled use must stay deduplicated.
         if (customBlock || customItem)
             return finishInteraction();
+        if (!targetInBounds)
+            return false;
         if (!player.isSimulated() && heldItem.mBlockDefinition != nullptr
             && transaction.mTriggerType == ItemUseTriggerType::SimulationTick
             && transaction.mClientInteractPrediction == ItemUsePredictedResult::Failure)
@@ -1757,25 +1761,16 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         placerDefinition = owner.getBlockDefinitions().getDefinition("minecraft:cocoa");
     }
 
-    const bool bucket = BucketItem::isBucket(heldItem);
     if (heldItem.isAir() || heldItem.mCount <= 0 || heldItem.mDefinition == nullptr
         || (!bucket && heldItem.mBlockDefinition == nullptr && placerDefinition == nullptr))
         return (customBlock || customItem) && finishInteraction();
 
-    if (!adventureAllows(owner, player, heldItem, clickedState, target))
-        return false;
-
     if (bucket)
-        return BucketItem::use(owner, player, transaction) && finishInteraction();
+        return adventureAllows(owner, player, heldItem, clickedState, target)
+               && BucketItem::use(owner, player, transaction) && finishInteraction();
 
-    broadcastArmSwing(owner, player,
-                      Vector3f((float) transaction.mBlockPosition.x + 0.5f, (float) transaction.mBlockPosition.y + 0.5f,
-                               (float) transaction.mBlockPosition.z + 0.5f));
-
+    // some merge rules inspect the provisional destination before picking the block to change
     if (!isChunkReady(level, target))
-        return false;
-
-    if (!mayChangeBlock(owner, player, target) || PistonSystem::isMovingInto(level, target))
         return false;
 
     const BlockDefinition &definition = placerDefinition != nullptr ? *placerDefinition : *heldItem.mBlockDefinition;
@@ -1791,6 +1786,18 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return false;
 
     const bool merged = mergeResult == PlacementMergeResult::Merged;
+
+    // a slab or stackable block may merge into the clicked cell at the height limit
+    if (target.y < level.getMinY() || target.y > level.getMaxY())
+        return (customBlock || customItem) && finishInteraction();
+
+    if (!adventureAllows(owner, player, heldItem, clickedState, target) || !isChunkReady(level, target)
+        || !mayChangeBlock(owner, player, target) || PistonSystem::isMovingInto(level, target))
+        return false;
+
+    broadcastArmSwing(owner, player,
+                      Vector3f((float) transaction.mBlockPosition.x + 0.5f, (float) transaction.mBlockPosition.y + 0.5f,
+                               (float) transaction.mBlockPosition.z + 0.5f));
 
     const BlockState targetState = level.getBlockState(target.x, target.y, target.z);
     const bool snowloggingTarget = snowLayerPlacement && BlockPrecipitation::isSnowloggable(targetState);
@@ -1858,9 +1865,6 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                 level, target, placedState, BlockPlacementComponent::getHorizontalFacing(player.getRotation().y));
 
         for (const BlockPlacementEntry &entry: placementBlocks) {
-            if (entry.mPosition.y < level.getMinY() || entry.mPosition.y > level.getMaxY())
-                return false;
-
             if (!isChunkReady(level, entry.mPosition) || !mayChangeBlock(owner, player, entry.mPosition))
                 return false;
 
