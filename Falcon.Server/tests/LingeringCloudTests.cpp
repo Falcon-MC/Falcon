@@ -6,6 +6,8 @@
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Actor/Projectile/ProjectileHitSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -102,6 +104,41 @@ namespace {
             owner.tickActors();
         require(untouched->hasEffect(MobEffectId::Slowness) && !untouched->hasEffect(MobEffectId::Speed),
                 "a cancelled cloud application changed the next batch of effects");
+
+        struct ExpectedCloud {
+            int32_t mAux;
+            MobEffectId mEffect;
+            int32_t mTicks;
+            int32_t mAmplifier;
+        };
+        const ExpectedCloud cases[] = {
+                {42, MobEffectId::Slowness, 100, 3},
+                {43, MobEffectId::WindCharged, 900, 0},
+                {45, MobEffectId::Oozing, 900, 0},
+                {46, MobEffectId::Infested, 900, 0},
+        };
+        const Vector3f high(8.5f, 110.0f, 8.5f);
+        ServerActor *recipient = owner.spawnActor(level, "minecraft:cow", high);
+        require(recipient != nullptr, "no cow for the brewed lingering potions");
+        for (const ExpectedCloud &expected: cases) {
+            auto *bottle = dynamic_cast<PotionActor *>(owner.spawnActor(level, "minecraft:lingering_potion", high));
+            require(bottle != nullptr, "could not spawn the lingering potion");
+            bottle->setPotionId(expected.mAux);
+            ProjectileHit hit;
+            hit.mPosition = high;
+            hit.mTarget = recipient;
+            require(ProjectileHitSystem::strike(owner, *bottle, hit), "the lingering potion did not break");
+            owner.removeActor(bottle->getUniqueId());
+            require(!recipient->hasEffect(expected.mEffect), "a lingering potion applied its effect at impact");
+            for (int tick = 0; tick < 30 && !recipient->hasEffect(expected.mEffect); ++tick) {
+                recipient->setPosition(high);
+                recipient->setMotion(Vector3f());
+                owner.tickActors();
+            }
+            const MobEffectInstance *effect = recipient->getEffect(expected.mEffect);
+            require(effect && effect->mDuration == expected.mTicks && effect->mAmplifier == expected.mAmplifier,
+                    "incorrect effect from the cloud of potion " + std::to_string(expected.mAux));
+        }
 
         const std::unique_ptr<ServerActor> reloaded = ActorClassRegistry::create(1, "minecraft:area_effect_cloud");
         require(reloaded != nullptr && !reloaded->shouldSave(), "a cloud is saved without the state that drives it");

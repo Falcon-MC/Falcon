@@ -2283,7 +2283,7 @@ void ServerNetworkHandler::tickActors() {
             FreezingSystem::tick(*this, actor);
             if (!actor.isAlive())
                 continue;
-            actor.tickEffects(1);
+            actor.getEffects().tick(1, this);
             if (actor.refreshVisibleEffects())
                 syncActorFlags(actor);
         }

@@ -332,6 +332,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
         player.setLastDamageAmount(amount);
         _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
         knockBackFrom(player, source, amount, knockback);
+        InfestedMobEffect::onHurt(*this, player);
         return DamageResult::Absorbed;
     }
 
@@ -342,11 +343,14 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     const float landedAmount = amount;
     if (cooling) {
         amount -= player.getLastDamageAmount();
-        if (amount <= LEAST_DIFFERENCE)
+        if (amount <= LEAST_DIFFERENCE) {
+            InfestedMobEffect::onHurt(*this, player);
             return DamageResult::Ignored;
+        }
     }
     player.setNoDamageTicks(immunityTicks);
     player.setLastDamageAmount(landedAmount);
+    InfestedMobEffect::onHurt(*this, player);
 
     if (amount > 0.0f && player.getHealth() - amount < 1.0f && key != "death.attack.outOfWorld"
         && key != "death.attack.suicide" && TotemItem::consume(*this, player))
@@ -487,11 +491,9 @@ void ServerNetworkHandler::killPlayer(ServerPlayer &player, const std::string &d
     if (player.isRiding())
         RideSystem::dismount(*this, player, false);
     RideSystem::ejectAll(*this, player);
-    // death clears the effects before any block events may run
-    const bool weaving = player.hasEffect(MobEffectId::Weaving);
+    const MobEffectDeathEffects effects(player);
     player.kill();
-    if (weaving)
-        WeavingMobEffect::onDeath(getLevelFor(player), player);
+    effects.apply(*this, player);
     player.setOnFire(false);
     _sendEntityData(player);
 

@@ -380,6 +380,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         setLastDamageAmount(amount);
         owner.broadcastActorEvent(*this, EntityEventType::HurtAnimation);
         owner.knockBackFrom(*this, damageSource, amount, knockback);
+        InfestedMobEffect::onHurt(owner, *this);
         return true;
     }
 
@@ -393,8 +394,10 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     const float landedAmount = amount;
     if (cooling) {
         amount -= getLastDamageAmount();
-        if (amount <= LEAST_DIFFERENCE)
+        if (amount <= LEAST_DIFFERENCE) {
+            InfestedMobEffect::onHurt(owner, *this);
             return false;
+        }
     }
 
     onDamageLanding(owner, amount, damageSource);
@@ -404,6 +407,7 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
     reduceHealth(amount);
     setNoDamageTicks(immunityTicks);
     setLastDamageAmount(landedAmount);
+    InfestedMobEffect::onHurt(owner, *this);
     if (auto *mob = dynamic_cast<MobActor *>(this))
         mob->setLastHurtSource(damageSource);
     onDamaged(owner, attacker);
@@ -479,8 +483,7 @@ void ServerActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_
     owner.syncActorAttributes(*this);
     owner.broadcastActorEvent(*this, getDeathEvent());
     setDead(true);
-    if (hasEffect(MobEffectId::Weaving))
-        WeavingMobEffect::onDeath(owner.getLevelFor(*this), *this);
+    MobEffectDeathEffects(*this).apply(owner, *this);
     if (!isKnockedBackOnDeath())
         setMotion(Vector3f(0.0f, 0.0f, 0.0f));
 

@@ -4,6 +4,8 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Mob/Hostile/EnderDragon.h"
+#include "World/Actor/Mob/Hostile/SilverfishActor.h"
+#include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Item/ItemData.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
@@ -11,8 +13,12 @@
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Level.h"
+#include "World/Level/WindBurst.h"
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "Core/Event/EventBus.h"
+#include "Core/Math/MathConstants.h"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +36,24 @@ namespace {
         for (char &c: value)
             c = (char) std::tolower((unsigned char) c);
         return value;
+    }
+
+    Vector3f bodyCenter(const Actor &actor) {
+        Vector3f center = actor.getPosition();
+        if (const auto *player = dynamic_cast<const ServerPlayer *>(&actor))
+            center.y += player->getBodyHeight() * 0.5f;
+        else if (const auto *entity = dynamic_cast<const ServerActor *>(&actor))
+            center.y += entity->getSize().mHeight * 0.5f;
+        return center;
+    }
+
+    void applyEffectDamage(Actor &actor, float amount, ServerNetworkHandler *owner) {
+        if (!actor.isAlive())
+            return;
+        amount = actor.resistDamage(amount);
+        actor.reduceHealth(amount);
+        if (owner != nullptr && amount > 0.0f)
+            InfestedMobEffect::onHurt(*owner, actor);
     }
 }
 
@@ -97,8 +121,14 @@ const char *getMobEffectName(MobEffectId id) {
             return "darkness";
         case MobEffectId::TrialOmen:
             return "trial_omen";
+        case MobEffectId::WindCharged:
+            return "wind_charged";
         case MobEffectId::Weaving:
             return "weaving";
+        case MobEffectId::Oozing:
+            return "oozing";
+        case MobEffectId::Infested:
+            return "infested";
         case MobEffectId::RaidOmen:
             return "raid_omen";
         case MobEffectId::Freezing:
@@ -166,16 +196,16 @@ void HealthBoostMobEffect::onRemove(Actor &actor, const MobEffectInstance &insta
     actor.getAttributes().setClamped(HEALTH, actor.getHealth());
 }
 
-void HungerMobEffect::tick(Actor &actor, const MobEffectInstance &instance) const {
+void HungerMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *) const {
     actor.exhaust(0.1f * (float) instance.level());
 }
 
-void InstantHealthMobEffect::tick(Actor &actor, const MobEffectInstance &instance) const {
+void InstantHealthMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *) const {
     actor.heal((float) (4 << std::min(instance.mAmplifier, 7)));
 }
 
-void InstantDamageMobEffect::tick(Actor &actor, const MobEffectInstance &instance) const {
-    actor.reduceHealth(actor.resistDamage((float) (6 << std::min(instance.mAmplifier, 7))));
+void InstantDamageMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *owner) const {
+    applyEffectDamage(actor, (float) (6 << std::min(instance.mAmplifier, 7)), owner);
 }
 
 void WeavingMobEffect::onDeath(Level &level, const Actor &actor) {
@@ -217,6 +247,76 @@ void WeavingMobEffect::onDeath(Level &level, const Actor &actor) {
     }
 }
 
+void InfestedMobEffect::onHurt(ServerNetworkHandler &owner, const Actor &actor) {
+    if (!actor.hasEffect(MobEffectId::Infested) || RandomTickSystem::nextFloat() > 0.1f)
+        return;
+
+    Level &level = owner.getLevelFor(actor);
+    const Vector3f center = bodyCenter(actor);
+    const Vector3f rotation = actor.getRotation();
+    const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
+    const float yaw = rotation.y * MathConstants::DEGREES_TO_RADIANS_F;
+    const float kick = 0.3f * std::cos(pitch);
+
+    const int count = 1 + RandomTickSystem::nextInt(2);
+    for (int i = 0; i < count; ++i) {
+        const float direction = yaw + (RandomTickSystem::nextFloat() - 0.5f) * MathConstants::PI_F;
+        const Vector3f motion(-std::sin(direction) * kick, -std::sin(pitch) * 0.45f,
+                              std::cos(direction) * kick);
+        const float spawnYaw = RandomTickSystem::nextFloat() * 360.0f;
+        const Vector3f spawnRotation(rotation.x, spawnYaw, spawnYaw);
+        if (owner.spawnActor(level, SilverfishActor::IDENTIFIER, center, [spawnRotation, motion](ServerActor &silverfish) {
+                silverfish.setRotation(spawnRotation);
+                silverfish.setMotion(motion);
+            }))
+            owner.playLevelSound(level, "hurt", center, SilverfishActor::IDENTIFIER);
+    }
+}
+
+void OozingMobEffect::onDeath(ServerNetworkHandler &owner, Level &level, const Actor &actor) {
+    Vector3f position = actor.getPosition();
+    position.y += 0.5f;
+    const float pitch = actor.getRotation().x;
+    for (int i = 0; i < 2; ++i) {
+        const float yaw = RandomTickSystem::nextFloat() * 360.0f;
+        owner.spawnActor(level, SlimeActor::IDENTIFIER, position, [pitch, yaw](ServerActor &slime) {
+            static_cast<SlimeActor &>(slime).setSizeVariant(AbstractSlimeActor::MEDIUM_SIZE);
+            slime.setRotation(Vector3f(pitch, yaw, yaw));
+        });
+    }
+}
+
+void WindChargedMobEffect::onDeath(ServerNetworkHandler &owner, Level &level, const Actor &actor) {
+    WindBurst::Settings settings;
+    settings.mPower = 3.0f + 2.0f * RandomTickSystem::nextFloat();
+    settings.mMaxResistance = std::numeric_limits<float>::max();
+    settings.mTogglesBlocks = true;
+    settings.mAllowUnderwater = true;
+
+    const Vector3f center = bodyCenter(actor);
+    if (!WindBurst::burst(owner, level, center, settings, dynamic_cast<const ServerActor *>(&actor)))
+        return;
+    owner.spawnParticleEffect(level, "minecraft:wind_explosion_emitter", center);
+    owner.playLevelSound(level, LevelSoundEvent::WIND_CHARGE_BURST, center);
+}
+
+MobEffectDeathEffects::MobEffectDeathEffects(const Actor &actor)
+    : mWindCharged(actor.hasEffect(MobEffectId::WindCharged)), mWeaving(actor.hasEffect(MobEffectId::Weaving)),
+      mOozing(actor.hasEffect(MobEffectId::Oozing)) {}
+
+void MobEffectDeathEffects::apply(ServerNetworkHandler &owner, const Actor &actor) const {
+    if (!mWindCharged && !mWeaving && !mOozing)
+        return;
+
+    Level &level = owner.getLevelFor(actor);
+    if (mWindCharged)
+        WindChargedMobEffect::onDeath(owner, level, actor);
+    if (mWeaving)
+        WeavingMobEffect::onDeath(level, actor);
+    if (mOozing)
+        OozingMobEffect::onDeath(owner, level, actor);
+}
+
 void RaidOmenMobEffect::onAdd(Actor &actor, const MobEffectInstance &) const {
     ServerPlayer *player = dynamic_cast<ServerPlayer *>(&actor);
     if (player == nullptr || player->isSpectator())
@@ -250,7 +350,7 @@ void LevitationMobEffect::onRemove(Actor &actor, const MobEffectInstance &) cons
     actor.getFlags().set(ActorFlag::HasGravity, true);
 }
 
-void LevitationMobEffect::tick(Actor &actor, const MobEffectInstance &instance) const {
+void LevitationMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *) const {
     // players integrate levitation once per replayed input, catch-up steps included
     const auto *player = dynamic_cast<const ServerPlayer *>(&actor);
     if (player != nullptr && player->hasSimulatedVelocity())
@@ -265,21 +365,21 @@ int32_t PoisonMobEffect::getApplyInterval(const MobEffectInstance &instance) con
     return std::max(1, 25 >> std::min(instance.mAmplifier, 4));
 }
 
-void PoisonMobEffect::tick(Actor &actor, const MobEffectInstance &) const {
+void PoisonMobEffect::tick(Actor &actor, const MobEffectInstance &, ServerNetworkHandler *owner) const {
     if (mFatal || actor.getHealth() > 1.0f)
-        actor.reduceHealth(actor.resistDamage(1.0f));
+        applyEffectDamage(actor, 1.0f, owner);
 }
 
 int32_t RegenerationMobEffect::getApplyInterval(const MobEffectInstance &instance) const {
     return std::max(1, 50 >> std::min(instance.mAmplifier, 5));
 }
 
-void RegenerationMobEffect::tick(Actor &actor, const MobEffectInstance &) const {
+void RegenerationMobEffect::tick(Actor &actor, const MobEffectInstance &, ServerNetworkHandler *) const {
     if (actor.getHealth() < actor.getMaxHealth())
         actor.heal(1.0f, HealCause::Regeneration);
 }
 
-void SaturationMobEffect::tick(Actor &actor, const MobEffectInstance &instance) const {
+void SaturationMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *) const {
     actor.addFood((float) instance.level());
     actor.addSaturation((float) instance.level() * 2.0f);
 }
@@ -288,8 +388,8 @@ int32_t WitherMobEffect::getApplyInterval(const MobEffectInstance &instance) con
     return std::max(1, 40 >> std::min(instance.mAmplifier, 5));
 }
 
-void WitherMobEffect::tick(Actor &actor, const MobEffectInstance &) const {
-    actor.reduceHealth(actor.resistDamage(1.0f));
+void WitherMobEffect::tick(Actor &actor, const MobEffectInstance &, ServerNetworkHandler *owner) const {
+    applyEffectDamage(actor, 1.0f, owner);
 }
 
 std::unique_ptr<MobEffect> MobEffectManager::create(MobEffectId id) {
@@ -326,8 +426,14 @@ std::unique_ptr<MobEffect> MobEffectManager::create(MobEffectId id) {
             return std::make_unique<AttackDamageMobEffect>();
         case MobEffectId::RaidOmen:
             return std::make_unique<RaidOmenMobEffect>();
+        case MobEffectId::WindCharged:
+            return std::make_unique<WindChargedMobEffect>();
         case MobEffectId::Weaving:
             return std::make_unique<WeavingMobEffect>();
+        case MobEffectId::Oozing:
+            return std::make_unique<OozingMobEffect>();
+        case MobEffectId::Infested:
+            return std::make_unique<InfestedMobEffect>();
         case MobEffectId::Freezing:
             return std::make_unique<FreezingMobEffect>();
         default:
@@ -453,7 +559,7 @@ void MobEffectManager::resetFreezing() {
     refreshDerivedAttributes();
 }
 
-bool MobEffectManager::tick(int32_t tickDiff) {
+bool MobEffectManager::tick(int32_t tickDiff, ServerNetworkHandler *owner) {
     if (tickDiff <= 0 || _effects().empty() || !mActor.isAlive())
         return false;
     const float oldHealth = mActor.getHealth();
@@ -480,12 +586,12 @@ bool MobEffectManager::tick(int32_t tickDiff) {
         const int32_t interval = std::max(1, type.getApplyInterval(instance));
         const int32_t elapsed = instance.mInfinite ? 0 : instance.mDuration;
         if (type.isInstantaneous()) {
-            type.tick(mActor, instance);
+            type.tick(mActor, instance, owner);
             expired.push_back(instance.mId);
             continue;
         }
         if (elapsed % interval == 0)
-            type.tick(mActor, instance);
+            type.tick(mActor, instance, owner);
         const auto ticked = _effects().find(key);
         if (ticked == _effects().end() || ticked->second.mInfinite)
             continue;

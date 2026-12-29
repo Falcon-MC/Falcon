@@ -5,7 +5,13 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Mob/Hostile/SilverfishActor.h"
+#include "World/Actor/Mob/Hostile/SlimeActor.h"
 #include "World/Actor/MobEffect.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/PotionEffects.h"
+#include "World/Item/PotionItem.h"
+#include "World/Item/VanillaItems.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -30,6 +36,108 @@ namespace {
     void require(bool condition, const std::string &message) {
         if (!condition)
             throw std::runtime_error(message);
+    }
+
+    void playerPotions(ServerNetworkHandler &owner, Level &level) {
+        const NetworkIdentifier id;
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 42).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(4.5f, 100.0f, 4.5f));
+
+        struct ExpectedPotion {
+            int32_t mAux;
+            MobEffectId mEffect;
+            int32_t mTicks;
+            int32_t mAmplifier;
+        };
+        const ExpectedPotion cases[] = {
+                {17, MobEffectId::Slowness, 1800, 0},
+                {42, MobEffectId::Slowness, 400, 3},
+                {43, MobEffectId::WindCharged, 3600, 0},
+                {44, MobEffectId::Weaving, 3600, 0},
+                {45, MobEffectId::Oozing, 3600, 0},
+                {46, MobEffectId::Infested, 3600, 0},
+                {26, MobEffectId::Poison, 2400, 0},
+                {27, MobEffectId::Poison, 450, 1},
+                {29, MobEffectId::Regeneration, 2400, 0},
+                {38, MobEffectId::Slowness, 800, 3},
+        };
+        ItemStack item = owner.createItemStack("minecraft:potion", 1);
+        require(!item.isAir(), "could not create the potion to drink");
+        const auto *potion =
+                dynamic_cast<const PotionItem *>(VanillaItems::fromIdentifier(item.mDefinition->getIdentifier()));
+        require(potion != nullptr, "the potion was not registered as drinkable");
+        for (const ExpectedPotion &expected: cases) {
+            item.mDamage = expected.mAux;
+            potion->onConsumed(owner, player, item);
+            const MobEffectInstance *effect = player.getEffect(expected.mEffect);
+            require(effect && effect->mDuration == expected.mTicks && effect->mAmplifier == expected.mAmplifier,
+                    "incorrect effect after drinking potion " + std::to_string(expected.mAux));
+            player.removeEffect(expected.mEffect);
+        }
+
+        MobEffectId parsed;
+        require(parseMobEffect("minecraft:wind_charged", parsed) && parsed == MobEffectId::WindCharged
+                        && parseMobEffect("34", parsed) && parsed == MobEffectId::Oozing
+                        && parseMobEffect("infested", parsed) && parsed == MobEffectId::Infested,
+                "the new effects could not be resolved by name or number");
+        require((uint32_t) getPotionColor(43) == 0xFFBDC9FF && (uint32_t) getPotionColor(45) == 0xFF99FFA3
+                        && (uint32_t) getPotionColor(46) == 0xFF8C9B8C && (uint32_t) getPotionColor(47) == 0xFF9FFFFF,
+                "a potion used the wrong splash or cloud color");
+    }
+
+    void spawningEffects(ServerNetworkHandler &owner, Level &level) {
+        const Vector3f position(8.5f, 100.0f, 8.5f);
+        ServerActor *cow = owner.spawnActor(level, "minecraft:cow", position);
+        auto *slime = dynamic_cast<SlimeActor *>(owner.spawnActor(level, SlimeActor::IDENTIFIER, position));
+        auto *silverfish = dynamic_cast<SilverfishActor *>(
+                owner.spawnActor(level, SilverfishActor::IDENTIFIER, position));
+        require(cow && slime && silverfish, "could not spawn the potion effect fixtures");
+        owner.applyPotionEffects(*slime, 45, 1.0f);
+        owner.applyPotionEffects(*silverfish, 46, 1.0f);
+        require(!slime->hasEffect(MobEffectId::Oozing) && !silverfish->hasEffect(MobEffectId::Infested),
+                "a slime or silverfish received the effect it is immune to");
+
+        owner.applyPotionEffects(*cow, 45, 1.0f);
+        cow->kill(owner);
+        cow->kill(owner);
+        int mediumSlimes = 0;
+        for (const auto &entry: owner.getActorMap()) {
+            const auto *child = dynamic_cast<const SlimeActor *>(entry.second.get());
+            if (child == nullptr || child == slime)
+                continue;
+            require(child->getSizeVariant() == AbstractSlimeActor::MEDIUM_SIZE && child->getHealth() == 4.0f,
+                    "an oozing slime spawned at the wrong size");
+            ++mediumSlimes;
+        }
+        require(mediumSlimes == 2, "oozing did not spawn exactly two slimes on death");
+
+        ServerActor *victim = owner.spawnActor(level, "minecraft:cow", position);
+        require(victim != nullptr, "could not spawn the infested cow");
+        owner.applyPotionEffects(*victim, 46, 1.0f);
+        const ActorDamageSource hit = ActorDamageSource::environment("death.attack.generic", victim->getName());
+        require(victim->hurt(owner, 1.0f, hit), "the first hit did not land");
+        const float health = victim->getHealth();
+        const size_t actorsAfterHit = owner.getActorMap().size();
+        // each hit rolls during hurt immunity too: 512 failures in a row have probability below 4e-24
+        for (int attempt = 0; attempt < 512 && owner.getActorMap().size() == actorsAfterHit; ++attempt)
+            require(!victim->hurt(owner, 1.0f, hit), "the hit bypassed hurt immunity");
+        const size_t spawned = owner.getActorMap().size() - actorsAfterHit;
+        require(spawned >= 1 && spawned <= 2 && victim->getHealth() == health,
+                "infested did not release one or two silverfish during hurt immunity");
+
+        MobEffectInstance poison;
+        poison.mId = MobEffectId::Poison;
+        poison.mInfinite = true;
+        require(victim->addEffect(poison), "the infested cow did not get poisoned");
+        const size_t actorsBeforePoison = owner.getActorMap().size();
+        for (int attempt = 0; attempt < 512 && owner.getActorMap().size() == actorsBeforePoison; ++attempt) {
+            victim->setHealth(victim->getMaxHealth());
+            victim->getEffects().tick(25, &owner);
+        }
+        require(owner.getActorMap().size() > actorsBeforePoison, "poison damage did not trigger infestation");
     }
 
     void run(const std::filesystem::path &directory) {
@@ -84,6 +192,9 @@ namespace {
         for (int call = 0; call < 12; ++call)
             drank = drank || dry.canUse(owner, *witch);
         require(!drank, "a potion was drunk though its filters failed");
+
+        playerPotions(owner, level);
+        spawningEffects(owner, level);
     }
 }
 

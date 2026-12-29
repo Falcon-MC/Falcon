@@ -11,6 +11,7 @@
 class Actor;
 class EventBus;
 class Level;
+class ServerNetworkHandler;
 
 enum class MobEffectId : int32_t {
     Speed = 1,
@@ -44,7 +45,10 @@ enum class MobEffectId : int32_t {
     VillageHero = 29,
     Darkness = 30,
     TrialOmen = 31,
+    WindCharged = 32,
     Weaving = 33,
+    Oozing = 34,
+    Infested = 35,
     RaidOmen = 36,
     Freezing = 38
 };
@@ -83,7 +87,7 @@ public:
         onAdd(actor, instance);
     }
 
-    virtual void tick(Actor &, const MobEffectInstance &) const {}
+    virtual void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const {}
     virtual int32_t getApplyInterval(const MobEffectInstance &) const {
         return 1;
     }
@@ -106,7 +110,7 @@ public:
 
 class HungerMobEffect final : public MobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
 };
 
 class InstantaneousMobEffect : public MobEffect {
@@ -118,12 +122,12 @@ public:
 
 class InstantHealthMobEffect final : public InstantaneousMobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
 };
 
 class InstantDamageMobEffect final : public InstantaneousMobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
 };
 
 class InvisibilityMobEffect final : public MobEffect {
@@ -136,13 +140,13 @@ class LevitationMobEffect final : public MobEffect {
 public:
     void onAdd(Actor &, const MobEffectInstance &) const override;
     void onRemove(Actor &, const MobEffectInstance &) const override;
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
 };
 
 class PoisonMobEffect final : public MobEffect {
 public:
     explicit PoisonMobEffect(bool fatal = false) : mFatal(fatal) {}
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 
 private:
@@ -151,13 +155,13 @@ private:
 
 class RegenerationMobEffect final : public MobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 };
 
 class SaturationMobEffect final : public InstantaneousMobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
 };
 
 // first application's position kept on the player; removal asks for a raid at the village there
@@ -181,7 +185,7 @@ public:
 };
 class WitherMobEffect final : public MobEffect {
 public:
-    void tick(Actor &, const MobEffectInstance &) const override;
+    void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *) const override;
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 };
 
@@ -190,11 +194,34 @@ public:
     static void onDeath(Level &level, const Actor &actor);
 };
 
-// game names kept for effects whose gameplay hooks aren't actor-local yet
 class AttackDamageMobEffect final : public MobEffect {};
-class InfestedMobEffect final : public MobEffect {};
-class OozingMobEffect final : public MobEffect {};
-class WindChargedMobEffect final : public MobEffect {};
+
+class InfestedMobEffect final : public MobEffect {
+public:
+    static void onHurt(ServerNetworkHandler &owner, const Actor &actor);
+};
+
+class OozingMobEffect final : public MobEffect {
+public:
+    static void onDeath(ServerNetworkHandler &owner, Level &level, const Actor &actor);
+};
+
+class WindChargedMobEffect final : public MobEffect {
+public:
+    static void onDeath(ServerNetworkHandler &owner, Level &level, const Actor &actor);
+};
+
+// player death clears the active effects before the reactions can spawn entities or change blocks
+class MobEffectDeathEffects {
+public:
+    explicit MobEffectDeathEffects(const Actor &actor);
+    void apply(ServerNetworkHandler &owner, const Actor &actor) const;
+
+private:
+    bool mWindCharged;
+    bool mWeaving;
+    bool mOozing;
+};
 
 class MobEffectManager {
 public:
@@ -218,7 +245,7 @@ public:
     bool add(const MobEffectInstance &instance, EventBus *outcomes);
     bool remove(MobEffectId id);
     void clear();
-    bool tick(int32_t tickDiff = 1);
+    bool tick(int32_t tickDiff = 1, ServerNetworkHandler *owner = nullptr);
 
     bool has(MobEffectId id) const;
     const MobEffectInstance *get(MobEffectId id) const;

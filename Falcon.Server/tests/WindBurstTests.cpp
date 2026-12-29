@@ -94,6 +94,34 @@ namespace {
         require(far.getMotion().x == 0.0f, "a pig out of reach was pushed");
     }
 
+    void windChargedDeath() {
+        Arena arena;
+        auto &owner = arena.mOwner;
+        ServerActor &pig = arena.spawn("minecraft:pig", Vector3f(2.0f, 100.0f, 0.5f));
+        ServerActor &far = arena.spawn("minecraft:pig", Vector3f(14.5f, 100.0f, 0.5f));
+
+        ServerActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        owner.applyPotionEffects(cow, 43, 1.0f);
+        const float health = pig.getHealth();
+        cow.kill(owner);
+        require(pig.getMotion().x > 0.0f && pig.getHealth() == health && far.getMotion().x == 0.0f,
+                "the wind-charged cow did not release a local, damage-free burst");
+        pig.setMotion(Vector3f());
+        cow.kill(owner);
+        require(pig.getMotion().x == 0.0f, "the dead cow burst a second time");
+
+        const NetworkIdentifier id;
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 42).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.moveToLevel(arena.mLevel);
+        player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
+        owner.applyPotionEffects(player, 43, 1.0f);
+        owner.killPlayer(player, "death.attack.generic");
+        require(pig.getMotion().x > 0.0f && !player.hasEffect(MobEffectId::WindCharged),
+                "clearing effects on player death swallowed the wind burst");
+    }
+
     // primed tnt is pushed from its feet, a mob from its eyes: level with the burst, the tnt goes down
     void tntIsPushedFromItsFeet() {
         Arena arena;
@@ -235,6 +263,7 @@ int main() {
         EntityDefinitions::initialize();
         impacts();
         pushes();
+        windChargedDeath();
         blockHits();
         floorHitOnLaunch();
         fallsFromTheBurst();

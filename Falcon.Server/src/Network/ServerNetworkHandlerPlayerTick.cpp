@@ -355,7 +355,7 @@ void ServerNetworkHandler::_tickPlayer(ServerPlayer &player) {
     if (player.isSpawned())
         FreezingSystem::tick(*this, player);
     const bool effectAttributesDirty = player.getEffects().consumeAttributesDirty();
-    const bool effectStateChanged = player.isSpawned() && player.tickEffects(1);
+    const bool effectStateChanged = player.isSpawned() && player.getEffects().tick(1, this);
     if (player.isSpawned() && (effectAttributesDirty || effectStateChanged)) {
         _sendAttributes(player);
         _sendEntityData(player, OwnFlags::WhenChanged);

@@ -114,10 +114,18 @@ int32_t getPotionColor(int32_t potionId) {
             return (int32_t) 0xFF4E9331;
         case MobEffectId::Wither:
             return (int32_t) 0xFF352A27;
+        case MobEffectId::WindCharged:
+            return (int32_t) 0xFFBDC9FF;
         case MobEffectId::Weaving:
             return (int32_t) 0xFF78695A;
+        case MobEffectId::Oozing:
+            return (int32_t) 0xFF99FFA3;
+        case MobEffectId::Infested:
+            return (int32_t) 0xFF8C9B8C;
         case MobEffectId::SlowFalling:
             return (int32_t) 0xFFF7F8E0;
+        case MobEffectId::Freezing:
+            return (int32_t) 0xFF9FFFFF;
         default:
             return (int32_t) 0xFF385DC6;
     }
@@ -168,13 +176,13 @@ std::vector<PotionEffect> getPotionEffects(int32_t potionId) {
         case 25:
             return {timed(MobEffectId::Poison, 900, 0)};
         case 26:
-            return {timed(MobEffectId::Poison, 1800, 0)};
+            return {timed(MobEffectId::Poison, 2400, 0)};
         case 27:
-            return {timed(MobEffectId::Poison, 432, 1)};
+            return {timed(MobEffectId::Poison, 450, 1)};
         case 28:
             return {timed(MobEffectId::Regeneration, 900, 0)};
         case 29:
-            return {timed(MobEffectId::Regeneration, 1800, 0)};
+            return {timed(MobEffectId::Regeneration, 2400, 0)};
         case 30:
             return {timed(MobEffectId::Regeneration, 450, 1)};
         case 31:
@@ -192,15 +200,23 @@ std::vector<PotionEffect> getPotionEffects(int32_t potionId) {
         case 37:
             return {timed(MobEffectId::Slowness, 400, 3), timed(MobEffectId::Resistance, 400, 2)};
         case 38:
-            return {timed(MobEffectId::Slowness, 800, 5), timed(MobEffectId::Resistance, 800, 2)};
+            return {timed(MobEffectId::Slowness, 800, 3), timed(MobEffectId::Resistance, 800, 2)};
         case 39:
             return {timed(MobEffectId::Slowness, 400, 5), timed(MobEffectId::Resistance, 400, 3)};
         case 40:
             return {timed(MobEffectId::SlowFalling, 1800, 0)};
         case 41:
             return {timed(MobEffectId::SlowFalling, 4800, 0)};
+        case 42:
+            return {timed(MobEffectId::Slowness, 400, 3)};
+        case 43:
+            return {timed(MobEffectId::WindCharged, 3600, 0)};
         case 44:
             return {timed(MobEffectId::Weaving, 3600, 0)};
+        case 45:
+            return {timed(MobEffectId::Oozing, 3600, 0)};
+        case 46:
+            return {timed(MobEffectId::Infested, 3600, 0)};
         case 47:
             return {timed(MobEffectId::Freezing, 900, 0)};
         case 48:

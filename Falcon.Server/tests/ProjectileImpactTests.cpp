@@ -150,6 +150,41 @@ namespace {
         return ProjectileHitSystem::strike(arena.mOwner, projectile, hit);
     }
 
+    void splashPotions(Arena &arena) {
+        struct ExpectedPotion {
+            int32_t mAux;
+            MobEffectId mEffect;
+            int32_t mTicks;
+            int32_t mAmplifier;
+        };
+        const ExpectedPotion cases[] = {
+                {42, MobEffectId::Slowness, 400, 3},
+                {43, MobEffectId::WindCharged, 3600, 0},
+                {45, MobEffectId::Oozing, 3600, 0},
+                {46, MobEffectId::Infested, 3600, 0},
+        };
+        const Vector3f position(8.5f, 100.0f, -20.5f);
+        ServerActor &cow = arena.spawn("minecraft:cow", position);
+        for (const ExpectedPotion &expected: cases) {
+            auto &bottle = dynamic_cast<PotionActor &>(arena.spawn("minecraft:splash_potion", position));
+            bottle.setPotionId(expected.mAux);
+            require(strike(arena, bottle, position, cow), "the splash potion did not break");
+            const MobEffectInstance *effect = cow.getEffect(expected.mEffect);
+            require(effect && effect->mDuration == expected.mTicks && effect->mAmplifier == expected.mAmplifier,
+                    "incorrect effect from a direct splash of potion " + std::to_string(expected.mAux));
+            arena.mOwner.removeActor(bottle.getUniqueId());
+        }
+        cow.removeEffect(MobEffectId::Infested);
+        ServerActor &arrow = arena.spawn("minecraft:arrow", position);
+        arrow.setMotion(Vector3f(0.0f, 0.0f, 1.0f));
+        arrow.getProjectileData().mPotionId = 46;
+        strike(arena, arrow, position, cow);
+        const MobEffectInstance *infested = cow.getEffect(MobEffectId::Infested);
+        require(infested && infested->mDuration == 450, "the tipped arrow lost its infestation effect");
+        arena.mOwner.removeActor(arrow.getUniqueId());
+        arena.mOwner.removeActor(cow.getUniqueId());
+    }
+
     // a thrown trident has its own death message, still a projectile hit; an arrow keeps the arrow message
     void tridentDeathMessage(Arena &arena) {
         auto *cow = dynamic_cast<MobActor *>(&arena.spawn("minecraft:cow", Vector3f(80.5f, 100.0f, 6.5f)));
@@ -551,6 +586,7 @@ int main() {
         fireballReflected(arena);
         windChargeImmunity(arena);
         breezeReflects(arena);
+        splashPotions(arena);
     } catch (const std::exception &error) {
         std::cout << "Projectile impact regression failed: " << error.what() << '\n';
         result = 1;
