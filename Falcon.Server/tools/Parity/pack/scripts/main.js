@@ -1,5 +1,9 @@
 import { BlockPermutation, EffectTypes, ItemStack, system, world } from "@minecraft/server";
 
+import { blockCases } from "./blocks.js";
+import { entityCases } from "./entities.js";
+import { itemCases } from "./items.js";
+
 const emit = record => console.warn("FALCON_PARITY " + JSON.stringify(record));
 const pos = (x, z) => ({ x, y: 210, z });
 let dim;
@@ -241,6 +245,42 @@ for (const [i, mode] of ["normal", "move"].entries()) {
     };
 }
 
+const effects = [
+    "speed", "slowness", "haste", "mining_fatigue", "strength", "instant_health", "instant_damage",
+    "jump_boost", "nausea", "regeneration", "resistance", "fire_resistance", "water_breathing", "invisibility",
+    "blindness", "night_vision", "hunger", "weakness", "poison", "wither", "health_boost", "absorption",
+    "saturation", "levitation", "fatal_poison", "conduit_power", "slow_falling", "bad_omen", "village_hero",
+    "darkness", "trial_omen", "wind_charged", "weaving", "oozing", "infested", "raid_omen", "freezing"
+];
+for (const id of effects) {
+    cases["effect.cancel_" + id] = () => {
+        const type = EffectTypes.get(id);
+        if (!type) return ["unknown"];
+        const cow = dim.spawnEntity("minecraft:cow", pos(4, 11));
+        const values = [type.getName()];
+        const cancel = e => {
+            if (e.entity.id !== cow.id) return;
+            values.push(e.effectType);
+            e.cancel = true;
+        };
+        world.beforeEvents.effectAdd.subscribe(cancel);
+        try {
+            cow.addEffect(type, 100);
+            return [...values, cow.getEffect(type) !== undefined];
+        } finally {
+            world.beforeEvents.effectAdd.unsubscribe(cancel);
+            cow.remove();
+        }
+    };
+}
+
+for (const suite of [blockCases, entityCases, itemCases]) {
+    for (const [name, test] of Object.entries(suite)) {
+        if (name in cases) throw new Error("Duplicate parity scenario " + name);
+        cases[name] = test;
+    }
+}
+
 const names = Object.keys(cases);
 function run(index) {
     if (index === names.length) {
@@ -250,7 +290,7 @@ function run(index) {
     const name = names[index];
     function finish(record) {
         emit({ name, ...record });
-        system.runTimeout(() => run(index + 1), 2);
+        system.runTimeout(() => run(index + 1), 1);
     }
     function check(fn) {
         try {
