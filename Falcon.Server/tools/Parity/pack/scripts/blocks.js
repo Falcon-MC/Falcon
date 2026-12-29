@@ -252,7 +252,9 @@ export const blockCases = {
     "blocks.permutation.state_domains"() {
         return [axis, half, "upside_down_bit", railDirection].map(key => {
             const state = BlockStates.get(key);
-            return state ? [state.id, [...state.validValues].sort()] : null;
+            if (!state) return null;
+            const domain = state.validValues;
+            return [state.id, Array.isArray(domain) ? domain.slice().sort() : typeof domain];
         });
     },
     "blocks.permutation.world_matches"() {

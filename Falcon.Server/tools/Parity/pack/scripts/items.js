@@ -346,14 +346,18 @@ export const itemCases = {
     "items.durability.damage_over_max": writeDamage(max => max + 1),
     "items.durability.clone_isolation": durability("shears", (part, value) => {
         part.damage = 6;
-        const copy = value.clone().getComponent("minecraft:durability");
+        const cloned = value.clone();
+        const copy = cloned.getComponent("minecraft:durability");
         const before = copy.damage;
         copy.damage = 2;
-        return [before, part.damage, copy.damage];
+        return [before, part.damage, copy.damage, cloned.typeId];
     }),
     "items.durability.unbreaking_chance": durability("leather_boots", part => {
-        const range = part.getDamageChanceRange();
-        return [[range.min, range.max], [0, 1, 3].map(level => part.getDamageChance(level))];
+        const bounds = attempt(() => {
+            const range = part.getDamageChanceRange();
+            return [range.min, range.max];
+        });
+        return [bounds, [0, 1, 3].map(level => attempt(() => part.getDamageChance(level)))];
     }),
     "items.enchantment.add_and_lookup": enchantable("diamond_sword", part => {
         const sharpness = enchantment("sharpness", 3);
@@ -397,10 +401,11 @@ export const itemCases = {
     "items.enchantment.clone_isolation": enchantable("iron_pickaxe", (part, value) => {
         const efficiency = enchantment("efficiency", 2);
         part.addEnchantment(efficiency);
-        const copy = value.clone().getComponent("minecraft:enchantable");
+        const cloned = value.clone();
+        const copy = cloned.getComponent("minecraft:enchantable");
         const before = enchantments(copy);
         copy.removeEnchantment(efficiency.type);
-        return [before, enchantments(part), enchantments(copy)];
+        return [before, enchantments(part), enchantments(copy), cloned.typeId];
     }),
 
     "items.container.chest_size": containerProfile("chest"),
