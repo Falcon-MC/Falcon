@@ -2373,11 +2373,19 @@ namespace {
         require(hit(Action::Read) == DamageResult::Dealt && victim.getMotion() == sprint,
                 "a second hit in the same tick inherited the override");
         action = Action::Override;
+        int damageEvents = 0;
+        auto &damage = fixture.owner.getEventBus().before().mActorDamage;
+        const auto counter = damage.subscribe([&](ActorDamageBeforeEvent &) { ++damageEvents; });
         require(fixture.owner.hurt(victim, 1.0f, source) == DamageResult::Ignored,
                 "an equal hit during immunity landed");
         victim.setMotion(Vector3f());
         victim.knockBack(1.0f, 0.0f, 0.7f);
         require(victim.getMotion().x == 0.7f, "a hit during immunity changed the next push");
+        require(fixture.owner.hurt(victim, 0.5f, source) == DamageResult::Ignored && damageEvents == 0,
+                "immune hits reached damage listeners");
+        require(fixture.owner.hurt(victim, 2.0f, source) == DamageResult::Dealt && damageEvents == 1,
+                "the stronger hit did not reach damage listeners exactly once");
+        damage.unsubscribe(counter);
         require(hit(Action::Cancel) == DamageResult::Ignored && victim.getMotion() == Vector3f(),
                 "a cancelled hit pushed the victim");
         require(hit(Action::Read) == DamageResult::Dealt && victim.getMotion() == sprint,

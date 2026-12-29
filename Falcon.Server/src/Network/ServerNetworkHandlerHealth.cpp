@@ -107,13 +107,17 @@ namespace {
     }
 
     // the body slot counts too: a player gets one from commands
-    bool absorbWithArmorSlot(ServerNetworkHandler &owner, ServerPlayer &player, float amount,
-                             const ActorDamageSource &source) {
-        PlayerInventory &inventory = player.getInventory();
-        const std::array<const ItemStack *, DamageAbsorption::SLOT_COUNT> slots = {
+    std::array<const ItemStack *, DamageAbsorption::SLOT_COUNT> absorptionSlots(const PlayerInventory &inventory) {
+        return {
                 &inventory.getArmor(PlayerInventory::ARMOR_HEAD), &inventory.getArmor(PlayerInventory::ARMOR_TORSO),
                 &inventory.getArmor(PlayerInventory::ARMOR_LEGS), &inventory.getArmor(PlayerInventory::ARMOR_FEET),
                 &inventory.getBodyArmor()};
+    }
+
+    bool absorbWithArmorSlot(ServerNetworkHandler &owner, ServerPlayer &player, float amount,
+                             const ActorDamageSource &source) {
+        PlayerInventory &inventory = player.getInventory();
+        const auto slots = absorptionSlots(inventory);
         const int slot = DamageAbsorption::findSlot(slots, source);
         if (slot < 0)
             return false;
@@ -288,7 +292,24 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
 
     int32_t immunityTicks = Actor::HIT_IMMUNITY_TICKS;
     HitKnockback knockback;
-    if (!allowHit(player, source, amount, immunityTicks, knockback))
+    const auto mitigated = [&](float damage) {
+        const auto &armor = player.getInventory().getArmorContents();
+        damage = ArmorProtection::apply(armor.data(), armor.size(), damage, source);
+        return DamageCause::isReducedByResistance(source) ? player.resistDamage(damage) : damage;
+    };
+    // Do not offer an immune hit to plugins. Absorbing equipment compares raw damage, ordinary armor
+    // compares mitigated damage. Keep the final check below since listeners can change either value.
+    const auto immune = [&]() {
+        if (player.getNoDamageTicks() <= 0 || DamageCause::ignoresHurtTime(source))
+            return false;
+        const float last = player.getLastDamageAmount();
+        if (amount <= last)
+            return true;
+        return mitigated(amount) - last <= LEAST_DIFFERENCE
+               && DamageAbsorption::findSlot(absorptionSlots(player.getInventory()), source) < 0;
+    };
+    if (mEventBus.before().mActorDamage.hasSubscribers() && !immune()
+        && !allowHit(player, source, amount, immunityTicks, knockback))
         return DamageResult::Ignored;
 
     // no invulnerability window after it: every hit wears the shield
@@ -315,10 +336,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     }
 
     const float rawAmount = amount;
-    const std::vector<ItemStack> &armor = player.getInventory().getArmorContents();
-    amount = ArmorProtection::apply(armor.data(), armor.size(), amount, source);
-    if (DamageCause::isReducedByResistance(source))
-        amount = player.resistDamage(amount);
+    amount = mitigated(amount);
 
     // in the window after a hit only a stronger one lands, for the difference
     const float landedAmount = amount;
