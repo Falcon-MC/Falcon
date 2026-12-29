@@ -1393,16 +1393,19 @@ void ServerNetworkHandler::sendActorMotion(Actor &actor) {
     packet.mRuntimeActorId = (int64_t) actor.getRuntimeId();
     packet.mMotion = actor.getMotion();
     if (actor.isPlayer()) {
-        // newer inputs can still be queued when the player is hit
-        const auto &inputs = static_cast<const ServerPlayer &>(actor).getMovementInputs();
-        packet.mTick = std::max<int64_t>(0, inputs.lastProcessedTick());
-    } else {
-        packet.mTick = (uint64_t) mCurrentTick;
+        // Only the player controlling this movement shares the input clock. Viewers receive the
+        // resulting positions through broadcastPlayerMove, including any predicted positions.
+        auto &player = static_cast<ServerPlayer &>(actor);
+        packet.mTick = std::max<int64_t>(0, player.getMovementInputs().lastProcessedTick());
+        if (player.isSpawned())
+            mNetworkHandler->send(player.getNetworkIdentifier(), packet, mCodecContext);
+        if (mProperties.getPredictedKnockback())
+            player.predictKnockback(*this);
+        return;
     }
 
+    packet.mTick = (uint64_t) mCurrentTick;
     broadcastToSpawned(packet);
-    if (actor.isPlayer() && mProperties.getPredictedKnockback())
-        static_cast<ServerPlayer &>(actor).predictKnockback(*this);
 }
 
 void ServerNetworkHandler::knockBack(Actor &actor, float deltaX, float deltaZ, float force, float verticalLimit) {

@@ -314,6 +314,36 @@ namespace {
         require(victim.getMotion().z > 0.3f, "the hit did not push away from the attacker as it sees the victim");
     }
 
+    void observerSeesPositionOnly(bool predicted) {
+        Arena arena(predicted);
+        ServerPlayer &victim = *arena.mVictim;
+        ServerPlayer &viewer = *arena.mAttacker;
+        viewer.getVisiblePlayers().insert(victim.getRuntimeId());
+        int pushes = 0, remotePushes = 0, moves = 0;
+        arena.mOwner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            const auto type = Packet::peekId(header, sender, recipient);
+            if (type == MinecraftPacketIds::SetActorMotion) {
+                if (id == victim.getNetworkIdentifier())
+                    ++pushes;
+                else
+                    ++remotePushes;
+            }
+            if (type == MinecraftPacketIds::MovePlayer && id == viewer.getNetworkIdentifier())
+                ++moves;
+            return false;
+        });
+        victim.markMoveBroadcast();
+        arena.mOwner.knockBack(victim, 1.0f, 0.0f, 0.4f, 0.4f);
+        victim.getPredictedKnockback().tick(arena.mOwner, victim);
+        victim.setPosition(Vector3f(0.9f, FLOOR_Y + 0.4f, 0.5f));
+        arena.mOwner.broadcastPlayerMove(victim);
+        arena.mOwner.getNetworkHandler().setOutboundFilter(nullptr);
+        require(pushes == 1 && remotePushes == 0, "a player push was sent outside its input timeline");
+        require(moves == 1, "the viewer missed the resulting movement");
+    }
+
     void motionUsesProcessedInput(bool predicted) {
         Arena arena(predicted);
         ServerPlayer &victim = *arena.mVictim;
@@ -462,6 +492,8 @@ int main() {
         liquidsSlowThePush();
         wrongGuessesSlideBack();
         hitsFollowWhatTheAttackerSees();
+        observerSeesPositionOnly(false);
+        observerSeesPositionOnly(true);
         motionUsesProcessedInput(false);
         motionUsesProcessedInput(true);
         queuedInputBeforeTheHit(false);
