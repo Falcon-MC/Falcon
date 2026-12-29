@@ -307,6 +307,14 @@ public:
         return getBool("allow-lan-without-identity");
     }
 
+    // on, players join through a proxy, the only one to know their account and address
+    bool getProxyMode() const {
+        return getBool("proxy-mode");
+    }
+
+    // comma-separated `trusted-proxies` list
+    std::vector<std::string> getTrustedProxies() const;
+
     bool getDisableClientVibrantVisuals() const {
         return getBool("disable-client-vibrant-visuals");
     }

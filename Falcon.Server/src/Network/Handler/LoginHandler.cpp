@@ -37,6 +37,7 @@
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/LoginChainVerifier.h"
+#include "Network/ProxyLogin.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Core/Text/StringUtil.h"
@@ -100,6 +101,7 @@
 struct PendingPlayerLogin {
     bool mHandshakeReady = false;
     bool mSigned = false;
+    bool mVouched = false;
     bool mUsesAccountKey = false;
     std::string mClientData;
     std::string mName;
@@ -383,7 +385,32 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
         return;
     }
 
-    if (requireAuthentication && !verifier.isSigned()) {
+    ProxyLogin proxied;
+    const PropertiesSettings &properties = owner.getProperties();
+    if (properties.getProxyMode()) {
+        // a proxy signs the login itself: one Xbox signed comes from a client beside it
+        if (verifier.isSigned() || !ProxyLogin::isTrusted(properties.getTrustedProxies(), id.getAddress())) {
+            LOG_WARN(LogAreaID::Network, "Refused a login from %s: proxy-mode is on, trusted-proxies does not list it",
+                     id.getAddress().c_str());
+            owner._disconnect(id, DisconnectReason::NotAllowed, ServerNetworkHandler::NOT_ALLOW_LISTED_MESSAGE);
+            owner.erasePlayer(id);
+            return;
+        }
+
+        proxied = ProxyLogin::read(request.getClientData(), request.getXuid(), owner.getPluginManager().getServices());
+        if (proxied.mAddress.empty()) {
+            const bool readable = owner.getPluginManager().getServices().hasService(ProxyLogin::READER_SERVICE);
+            LOG_WARN(LogAreaID::Network, "Refused a login from the proxy at %s: %s", id.getAddress().c_str(),
+                     readable ? "the plugin that reads its logins found no player address in this one"
+                              : "proxy-mode needs a plugin that reads its logins, and none does");
+            owner._disconnect(id, DisconnectReason::NotAuthenticated, "disconnectionScreen.notAuthenticated");
+            owner.erasePlayer(id);
+            return;
+        }
+        player.setForwardedAddress(proxied.mAddress);
+    }
+
+    if (requireAuthentication && !verifier.isSigned() && proxied.mXuid.empty()) {
         LOG_WARN(LogAreaID::Network, "%s failed Xbox Live authentication", id.getAddress().c_str());
         owner._disconnect(id, DisconnectReason::NotAuthenticated, "disconnectionScreen.notAuthenticated");
         owner.erasePlayer(id);
@@ -404,6 +431,12 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
             pending->mName = request.getDisplayName();
         if (pending->mUuid.empty())
             pending->mUuid = request.getIdentity();
+    }
+    if (!proxied.mXuid.empty()) {
+        pending->mVouched = true;
+        pending->mXuid = proxied.mXuid;
+        // the one this account gets without the proxy
+        pending->mUuid = ConnectionRequest::identityFromXuid(proxied.mXuid);
     }
 
     if (!PlayerDataProvider::isSafeName(pending->mName)) {
@@ -468,7 +501,7 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
     owner.getBanList().bindXuid(player.getName(), player.getXuid());
     const BanEntry *ban = owner.getBanList().find(player.getName(), player.getXuid());
     if (ban == nullptr)
-        ban = owner.getIpBanList().find(id.getAddress());
+        ban = owner.getIpBanList().find(player.getAddress());
     if (ban != nullptr) {
         LOG_INFO(LogAreaID::Server, "Player %s is banned", player.getName().c_str());
         owner._disconnect(id, DisconnectReason::NotAllowed,
@@ -520,7 +553,7 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
         if (!sameAccount && StringUtil::toLowerCase(other.getName()) != loweredName)
             continue;
 
-        bool replaceExisting = sameAccount && accountKeyProven;
+        bool replaceExisting = sameAccount && (accountKeyProven || pending->mVouched);
         if (duplicates) {
             PlayerDuplicateLoginBeforeEvent event(player, entry.second, sameAccount, clientPort(id), duplicateMessage);
             duplicateLogin.emit(event);

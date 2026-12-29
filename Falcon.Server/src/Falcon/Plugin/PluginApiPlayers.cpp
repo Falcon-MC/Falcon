@@ -178,7 +178,7 @@ namespace {
     }
 
     const char *playerAddress(FalconPlayer *target) {
-        return hold(player(target)->getNetworkIdentifier().getAddress());
+        return hold(player(target)->getAddress());
     }
 
     void playerSendTitle(FalconPlayer *target, const char *title, const char *subtitle) {

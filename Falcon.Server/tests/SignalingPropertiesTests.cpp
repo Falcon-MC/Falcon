@@ -37,6 +37,11 @@ namespace {
         require(generated.find("allow-lan-without-identity=true\n") != std::string::npos,
                 "generated properties do not allow LAN joins without an identity");
 
+        require(!defaults.getProxyMode() && defaults.getTrustedProxies().empty(), "a proxy is trusted by default");
+        require(generated.find("proxy-mode=false\n") != std::string::npos
+                        && generated.find("trusted-proxies=\n") != std::string::npos,
+                "generated properties omit the proxy settings");
+
         require(defaults.getSignalingAcmeDomain().empty(), "ACME is on by default");
         require(defaults.getSignalingAcmeDirectory() == "https://acme-v02.api.letsencrypt.org/directory",
                 "the ACME directory is not the production one by default");
@@ -105,6 +110,11 @@ namespace {
         require(configured.getSignalingPrivateKey() == "/etc/falcon/privkey.pem", "private key path differs");
         require(configured.getSignalingExtraPort() == 443, "extra signaling port differs");
         require(configured.getInvalidProperties().empty(), "valid signaling settings were reported");
+
+        auto proxied = settings(directory, "proxy-mode=true\ntrusted-proxies= 192.0.2.10 ,,fd00::5\n");
+        require(proxied.getProxyMode()
+                        && proxied.getTrustedProxies() == std::vector<std::string>{"192.0.2.10", "fd00::5"},
+                "the proxy settings differ");
 
         const std::string staging = "https://acme-staging-v02.api.letsencrypt.org/directory";
         auto issuing = settings(directory, "signaling-acme-domain=play.example.org\n"

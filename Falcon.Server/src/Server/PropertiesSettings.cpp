@@ -159,6 +159,13 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"allow-lan-without-identity", "true", PropertyKind::Bool, 0, 0, nullptr,
              "on, connections from the local network may leave out the proof the game does not send from the LAN "
              "worlds list; online-mode still checks who the player is"},
+            {"proxy-mode", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "Falcon only: on, players join through the proxies of trusted-proxies and through nothing else, and keep "
+             "their own Xbox account and address; needs allow-unofficial-clients, and a plugin that reads the logins "
+             "of that proxy"},
+            {"trusted-proxies", "", PropertyKind::String, 0, 0, nullptr,
+             "Falcon only: with proxy-mode, exact addresses the proxies connect from, comma separated. Whoever "
+             "connects from one of them can be any player"},
             {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, the server reports its version, system, player count and check counts to the Falcon service"},
             {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,
@@ -407,6 +414,10 @@ void PropertiesSettings::_resolveMovementSettings() {
 
 std::vector<std::string> PropertiesSettings::getAutoloadWorlds() const {
     return _getList("worlds-autoload");
+}
+
+std::vector<std::string> PropertiesSettings::getTrustedProxies() const {
+    return _getList("trusted-proxies");
 }
 
 std::vector<std::string> PropertiesSettings::_getList(const std::string &key) const {
