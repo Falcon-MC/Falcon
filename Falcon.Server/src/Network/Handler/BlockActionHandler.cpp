@@ -403,7 +403,7 @@ namespace {
                                && distanceSquared(player.getLastRightClickPosition(), transaction.mClickPosition)
                                           < 0.00001f;
 
-        // The client can retry the same face on the next pick after a failed held placement.
+        // A held placement can reuse the same face after a failed attempt or after replacing its support.
         const bool retry = player.canRetryHeldPlacement()
                            && transaction.mTriggerType == ItemUseTriggerType::SimulationTick
                            && transaction.mClientInteractPrediction == ItemUsePredictedResult::Success;
@@ -1830,8 +1830,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (custom != nullptr && !custom->mPlacementFilter.allowsPlacement(level, target, placementFace))
         return false;
 
-    if (isBlockedByActor(owner, level, target, placedState, player))
+    if (isBlockedByActor(owner, level, target, placedState, player)) {
+        // The space above the new support can still be occupied until the jump clears it.
+        if (!player.isSimulated() && !customBlock && !customItem
+            && transaction.mTriggerType == ItemUseTriggerType::SimulationTick)
+            player.allowHeldPlacementRetry();
         return false;
+    }
 
     if (scripts.beforePlayerPlaceBlock(player, level, target, face, transaction.mClickPosition, placedState))
         return false;
@@ -1948,6 +1953,11 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         data.mData = blockActor->getSpawnCompound();
         broadcastToViewers(owner, level, targetCenter, data);
     }
+
+    // Replacing grass changes the next target from this cell to its neighbour even if the ray is unchanged.
+    if (!player.isSimulated() && replacesClicked && target == transaction.mBlockPosition
+        && !BlockSupport::isReplaceable(placedState))
+        player.allowHeldPlacementRetry();
 
     level.onBlockPlaced(target, placedState);
     if (!merged)

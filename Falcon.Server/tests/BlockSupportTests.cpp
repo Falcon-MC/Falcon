@@ -385,6 +385,19 @@ namespace {
         send(101, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Success);
         require(arena.at(Vector3i(36, 102, 8)).mName == "minecraft:oak_planks" && inventory.getItemInHand().mCount == 1,
                 "the held line lost its next support or consumed a duplicate");
+
+        arena.set(Vector3i(36, 99, 8), arena.block("minecraft:dirt"));
+        arena.set(Vector3i(36, 100, 8), BlockState("minecraft:short_grass"));
+        arena.set(Vector3i(36, 101, 8), arena.block("minecraft:air"));
+        arena.set(Vector3i(36, 102, 8), arena.block("minecraft:air"));
+        inventory.setItemInHand(arena.mOwner.createItemStack("minecraft:oak_planks", 4));
+        send(100, ItemUseTriggerType::PlayerInput, ItemUsePredictedResult::Success);
+        require(arena.at(Vector3i(36, 100, 8)).mName == "minecraft:oak_planks", "grass was not replaced");
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Failure);
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Success);
+        send(100, ItemUseTriggerType::SimulationTick, ItemUsePredictedResult::Success);
+        require(arena.at(Vector3i(36, 101, 8)).mName == "minecraft:oak_planks" && inventory.getItemInHand().mCount == 2,
+                "holding on the replaced grass lost or duplicated the next placement");
     }
 
     // a block put on either half of tall seagrass takes its place, and the other half goes with it
