@@ -103,6 +103,9 @@ namespace {
     }
 
     std::string usingConvertsTo(const ItemStack &item) {
+        if (const auto *food = customFood(item))
+            return food->mUsingConvertsTo;
+
         const FoodItemComponent *food = findFoodComponent(item);
         std::string name = food == nullptr ? std::string() : food->getUsingConvertsTo();
         if (name.empty()) {

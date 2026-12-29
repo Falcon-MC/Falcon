@@ -69,6 +69,32 @@ namespace {
         return "minecraft:" + identifier;
     }
 
+    CustomEntityPlacerFilter readEntityPlacerFilter(const json::Value *value, const std::string &identifier) {
+        CustomEntityPlacerFilter filter;
+        if (value == nullptr || (value->isArray() && value->mArray.empty()))
+            return filter;
+
+        filter.mAnyBlock = false;
+        const auto read = [&](const json::Value &entry) {
+            if (const json::Value *tags = entry.get("tags")) {
+                if (entry.get("name") == nullptr && entry.get("states") == nullptr
+                    && tags->isString() && !tags->mString.empty())
+                    filter.mTagExpressions.push_back(tags->mString);
+                return;
+            }
+            BlockPlacementFilter::Match match;
+            if (BlockPlacementFilter::parseMatch(entry, identifier, match))
+                filter.mBlocks.push_back(std::move(match));
+        };
+        if (value->isArray()) {
+            for (const auto &entry: value->mArray)
+                read(*entry);
+        } else {
+            read(*value);
+        }
+        return filter;
+    }
+
     std::string prettify(const std::string &identifier) {
         const size_t colon = identifier.find(':');
         std::string base = colon == std::string::npos ? identifier : identifier.substr(colon + 1);
@@ -562,6 +588,21 @@ const CustomItemDefinition *CustomContentRegistry::findItem(const std::string &i
     return nullptr;
 }
 
+bool CustomEntityPlacerFilter::matches(const BlockState &block) const {
+    if (mAnyBlock)
+        return true;
+    for (const BlockPlacementFilter::Match &match: mBlocks) {
+        if (BlockPlacementFilter::matches(match, block))
+            return true;
+    }
+    const auto hasTag = [&](const std::string &tag) { return BlockTags::has(block, tag); };
+    for (const std::string &expression: mTagExpressions) {
+        if (Molang::matchesTags(expression, hasTag))
+            return true;
+    }
+    return false;
+}
+
 float CustomBlockTraits::hardnessFor(const std::string &heldItem) const {
     if (!heldItem.empty()) {
         const auto hasTag = [&](const std::string &tag) {
@@ -958,6 +999,7 @@ void CustomContentRegistry::_loadPackItems(const std::string &packPath, ItemDefi
         if (formatAtLeast(*root, 1, 26, 70))
             definition.mMinimumCriticalPower = -1.0f;
         readItemComponents(definition, item->get("components"));
+        definition.mPlacerCanSetSpawner = definition.mHasEntityPlacer && formatAtLeast(*root, 1, 19, 80);
 
         if (definition.mIcon.empty())
             definition.mIcon = definition.mIdentifier.substr(definition.mIdentifier.find(':') + 1);
@@ -1028,6 +1070,12 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
             definition.mSaturationModifier = real(food->get("saturation_modifier"), 0.6f);
         if (food->get("can_always_eat") != nullptr)
             definition.mCanAlwaysEat = food->get("can_always_eat")->boolean(false);
+        if (const json::Value *convertsTo = food->get("using_converts_to")) {
+            if (convertsTo->isObject())
+                convertsTo = convertsTo->get("name");
+            if (convertsTo != nullptr && convertsTo->isString() && !convertsTo->mString.empty())
+                definition.mUsingConvertsTo = qualify(convertsTo->mString);
+        }
         if (const auto *silent = food->get("falcon:silent"))
             definition.mSilentFood = silent->boolean(false);
     }
@@ -1122,22 +1170,24 @@ void CustomContentRegistry::readItemComponents(CustomItemDefinition &definition,
     }
 
     const json::Value *entityPlacer = components->get("minecraft:entity_placer");
-    if (entityPlacer != nullptr && entityPlacer->isObject() && entityPlacer->get("entity") != nullptr
-        && entityPlacer->get("entity")->isString()) {
-        definition.mHasEntityPlacer = true;
-        definition.mPlacerEntity = qualify(entityPlacer->get("entity")->string());
-        const auto blockNames = [entityPlacer](const char *key, std::vector<std::string> &out) {
-            const json::Value *list = entityPlacer->get(key);
-            if (list == nullptr || !list->isArray())
-                return;
-            for (const std::unique_ptr<json::Value> &entry: list->mArray) {
-                const json::Value *name = entry->isObject() ? entry->get("name") : entry.get();
-                if (name != nullptr && name->isString())
-                    out.push_back(qualify(name->string()));
+    if (entityPlacer != nullptr && entityPlacer->isObject()) {
+        const json::Value *entity = entityPlacer->get("entity");
+        if (entity != nullptr && entity->isString()) {
+            const std::string &identifier = entity->mString;
+            const size_t eventStart = identifier.find('<');
+            const std::string name = identifier.substr(0, eventStart);
+            if (!name.empty()) {
+                definition.mHasEntityPlacer = true;
+                definition.mPlacerEntity = qualify(name);
+                if (eventStart != std::string::npos && identifier.back() == '>')
+                    definition.mPlacerSpawnEvent = identifier.substr(eventStart + 1,
+                                                                     identifier.size() - eventStart - 2);
+                definition.mEntityPlacerUseOn = readEntityPlacerFilter(entityPlacer->get("use_on"),
+                                                                      definition.mIdentifier);
+                definition.mEntityPlacerDispenseOn = readEntityPlacerFilter(entityPlacer->get("dispense_on"),
+                                                                           definition.mIdentifier);
             }
-        };
-        blockNames("use_on", definition.mEntityPlacerUseOn);
-        blockNames("dispense_on", definition.mEntityPlacerDispenseOn);
+        }
     }
 
     const json::Value *throwable = components->get("minecraft:throwable");
@@ -1664,6 +1714,8 @@ Tag CustomContentRegistry::_buildItemComponentData(const CustomItemDefinition &i
         food.putInt("nutrition", item.mNutrition);
         food.putFloat("saturation_modifier", item.mSaturationModifier);
         food.putBool("can_always_eat", item.mCanAlwaysEat);
+        if (!item.mUsingConvertsTo.empty())
+            food.putString("using_converts_to", item.mUsingConvertsTo);
         components.put("minecraft:food", food);
     }
 

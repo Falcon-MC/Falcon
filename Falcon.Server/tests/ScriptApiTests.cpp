@@ -1104,6 +1104,8 @@ system.runTimeout(() => {
     const channels = (rgb) => [rgb.red, rgb.green, rgb.blue].map((c) => Math.round(c * 255)).join(",");
     r.packDye = undyed + ":" + channels(cloakDye.color) + ":" + channels(cloakDye.defaultColor) + ":"
         + (new ItemStack("test:wand").getComponent("dyeable") === undefined);
+    const snack = new ItemStack("test:snack");
+    r.packFoodConversion = snack.getComponent("food").usingConvertsTo;
     world.setDynamicProperty("betaEntities", JSON.stringify(r));
 }, 3);
 )JS";
@@ -1529,7 +1531,11 @@ system.beforeEvents.startup.subscribe((event) => {
   "format_version": "1.21.90",
   "minecraft:item": {
     "description": { "identifier": "test:snack" },
-    "components": { "minecraft:food": { "nutrition": 2 }, "minecraft:use_duration": 1.6, "test:wand": {} }
+    "components": {
+      "minecraft:food": { "nutrition": 2, "using_converts_to": "glass_bottle" },
+      "minecraft:use_duration": 1.6,
+      "test:wand": {}
+    }
   }
 })JSON";
 
@@ -1584,7 +1590,11 @@ system.beforeEvents.startup.subscribe((event) => {
   "minecraft:item": {
     "description": { "identifier": "test:dart" },
     "components": {
-      "minecraft:entity_placer": { "entity": "minecraft:pig", "use_on": ["grass_block", { "name": "minecraft:dirt" }] },
+      "minecraft:entity_placer": {
+        "entity": "minecraft:pig<minecraft:entity_born>",
+        "use_on": ["grass_block", { "name": "minecraft:dirt" }],
+        "dispense_on": { "name": "oak_log", "states": { "pillar_axis": "y" } }
+      },
       "minecraft:throwable": { "do_swing_animation": true, "launch_power_scale": 1.5, "max_launch_power": 1.5 },
       "minecraft:projectile": { "projectile_entity": "minecraft:snowball" }
     }
@@ -2571,10 +2581,19 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                             && sling->mAmmunition[0].mSearchInventory && !sling->mAmmunition[0].mUseOffhand,
                     "the charge_on_draw shooter was not read");
             const CustomItemDefinition *dartItem = CustomContentRegistry::getInstance().findItem("test:dart");
+            Tag axis = Tag::ofCompound();
+            axis.putString("pillar_axis", "y");
             require(dartItem != nullptr && dartItem->mHasEntityPlacer && dartItem->mPlacerEntity == "minecraft:pig"
-                            && dartItem->mEntityPlacerUseOn
-                                       == std::vector<std::string>{"minecraft:grass_block", "minecraft:dirt"},
+                            && dartItem->mPlacerSpawnEvent == "minecraft:entity_born"
+                            && dartItem->mPlacerCanSetSpawner
+                            && dartItem->mEntityPlacerUseOn.matches(BlockState("minecraft:grass_block"))
+                            && dartItem->mEntityPlacerUseOn.matches(BlockState("minecraft:dirt"))
+                            && !dartItem->mEntityPlacerUseOn.matches(BlockState("minecraft:stone"))
+                            && dartItem->mEntityPlacerDispenseOn.matches(BlockState("minecraft:oak_log", axis)),
                     "the entity placer was not read");
+            const Tag *food = componentsOf("test:snack")->get("minecraft:food");
+            require(food != nullptr && food->getString("using_converts_to") == "minecraft:glass_bottle",
+                    "the food conversion was not sent to the client");
             require(wandComponents->get("minecraft:fuel") == nullptr
                             && wandComponents->get("minecraft:use_modifiers") == nullptr
                             && wandComponents->get("item_properties")->getInt("use_duration") == 0,
@@ -3912,6 +3931,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*betaEntities, "ping", "EngineError");
         expect(*betaEntities, "customInstance", "true:{\"value\":42,\"list\":[\"a\",true]}:true:true:true:{}:true");
         expect(*betaEntities, "packDye", "true:true:255,0,0:23,88,130:true");
+        expect(*betaEntities, "packFoodConversion", "minecraft:glass_bottle");
 
         const std::unique_ptr<json::Value> gaps = result(owner, "gaps");
         expect(*gaps, "molangEarly",

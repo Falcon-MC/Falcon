@@ -238,6 +238,7 @@ namespace {
         food.mNutrition = custom->mNutrition;
         food.mSaturationModifier = custom->mSaturationModifier;
         food.mCanAlwaysEat = custom->mCanAlwaysEat;
+        food.mUsingConvertsTo = custom->mUsingConvertsTo;
         return true;
     }
 

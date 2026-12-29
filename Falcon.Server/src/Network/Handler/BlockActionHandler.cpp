@@ -34,6 +34,7 @@
 #include "Server/PropertiesSettings.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/BucketItem.h"
+#include "World/Item/SpawnEggItem.h"
 #include "World/Item/StringToItemParser.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Level.h"
@@ -1695,19 +1696,14 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         && interactItem.mDefinition->isComponentBased()) {
         const CustomItemDefinition *placer =
                 CustomContentRegistry::getInstance().findItem(interactItem.mDefinition->getIdentifier());
-        if (placer != nullptr && placer->mHasEntityPlacer
-            && (placer->mEntityPlacerUseOn.empty()
-                || std::find(placer->mEntityPlacerUseOn.begin(), placer->mEntityPlacerUseOn.end(), clickedState.mName)
-                           != placer->mEntityPlacerUseOn.end())) {
-            static const int OFFSETS[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
-            const int side = transaction.mBlockFace >= 0 && transaction.mBlockFace < 6 ? transaction.mBlockFace : 1;
-            const Vector3f spawnPosition((float) (transaction.mBlockPosition.x + OFFSETS[side][0]) + 0.5f,
-                                         (float) (transaction.mBlockPosition.y + OFFSETS[side][1]),
-                                         (float) (transaction.mBlockPosition.z + OFFSETS[side][2]) + 0.5f);
-            if (owner.spawnActor(owner.getLevelFor(player), placer->mPlacerEntity, spawnPosition) != nullptr) {
-                player.consumeOneHeldItem();
+        if (placer != nullptr && placer->mHasEntityPlacer) {
+            const int32_t spawnY = transaction.mBlockPosition.y + offsets[face][1];
+            const Vector3f spawnPosition((float) (transaction.mBlockPosition.x + offsets[face][0]) + 0.5f,
+                                         (float) spawnY,
+                                         (float) (transaction.mBlockPosition.z + offsets[face][2]) + 0.5f);
+            if (SpawnEggItem::useEntityPlacer(owner, player, interactItem, *placer, transaction.mBlockPosition,
+                                             clickedState, spawnPosition))
                 return finishInteraction();
-            }
         }
     }
 

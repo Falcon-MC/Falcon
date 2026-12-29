@@ -11,6 +11,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/FishingHookActor.h"
@@ -486,6 +487,66 @@ namespace {
         events.after().mItemUse.unsubscribe(used);
     }
 
+    void checkFoodConversion(ServerNetworkHandler &owner, ServerPlayer &player) {
+        CustomItemDefinition food;
+        food.mIdentifier = "test:bottled_food";
+        const auto components = json::parse(R"({
+            "minecraft:food": {"nutrition": 2, "using_converts_to": {"name": "minecraft:glass_bottle"}},
+            "minecraft:use_modifiers": {"use_duration": 1.6}
+        })");
+        CustomContentRegistry::readItemComponents(food, components.get());
+        require(CustomContentRegistry::getInstance().registerItem(food, owner.getItemDefinitions()) != nullptr,
+                "bottled food did not register");
+
+        PlayerInventory &inventory = player.getInventory();
+        const auto consume = [&](const std::string &identifier, int32_t count) {
+            player.setFood(10.0f);
+            player.clearAwaitingConsumableRelease();
+            inventory.setItemInHand(owner.createItemStack(identifier, count));
+            const int32_t runtimeId = inventory.getItemInHand().mDefinition->getRuntimeId();
+            owner._useHeldItem(player);
+            require(player.getItemUseDuration() > 0 && player.getFlags().get(ActorFlag::UsingItem),
+                    "the bottled item did not start being consumed");
+            ServerTickProbe::advance(owner, player.getItemUseDuration());
+            owner._completeItemUse(player, runtimeId);
+        };
+        const auto isBottle = [](const ItemStack &stack) {
+            return !stack.isAir() && stack.mDefinition->getIdentifier() == "minecraft:glass_bottle";
+        };
+        for (int slot = 0; slot < inventory.getContainerSize(); ++slot)
+            inventory.setItem(slot, ItemStack::air());
+        player.setGameType((int32_t) GameType::Survival);
+        consume(food.mIdentifier, 1);
+        require(isBottle(inventory.getItemInHand()) && inventory.getItemInHand().mCount == 1,
+                "the last pack food did not leave a bottle in the hand");
+        consume(food.mIdentifier, 2);
+        int32_t bottles = 0;
+        for (const ItemStack &stack: inventory.getContents()) {
+            if (isBottle(stack))
+                bottles += stack.mCount;
+        }
+        require(inventory.getItemInHand().mCount == 1
+                        && inventory.getItemInHand().mDefinition->getIdentifier() == food.mIdentifier && bottles == 1,
+                "eating from a stack did not keep the food and return exactly one bottle");
+
+        for (int slot = 0; slot < inventory.getContainerSize(); ++slot)
+            inventory.setItem(slot, owner.createItemStack("minecraft:cobblestone", 64));
+        const size_t drops = owner.getItemEntities().size();
+        consume(food.mIdentifier, 2);
+        require(inventory.getItemInHand().mCount == 1 && owner.getItemEntities().size() == drops + 1
+                        && isBottle(owner.getItemEntities().back()->getItem()),
+                "a full inventory did not drop the pack food's bottle");
+
+        consume("minecraft:honey_bottle", 1);
+        require(isBottle(inventory.getItemInHand()), "honey stopped returning its bottle");
+        player.setGameType((int32_t) GameType::Creative);
+        consume(food.mIdentifier, 2);
+        require(inventory.getItemInHand().mCount == 2
+                        && inventory.getItemInHand().mDefinition->getIdentifier() == food.mIdentifier
+                        && owner.getItemEntities().size() == drops + 1,
+                "creative food consumption used an item or generated a bottle");
+    }
+
     // a drawn bow switched for a golden apple must not hand the apple its elapsed time
     void run() {
         ServerNetworkHandler owner("Item use slot", "", 1);
@@ -533,6 +594,7 @@ namespace {
         checkFoodEffects(owner, player, false);
         checkEatingWhenFull(owner, player);
         checkUseOutcomes(owner, player);
+        checkFoodConversion(owner, player);
     }
 }
 

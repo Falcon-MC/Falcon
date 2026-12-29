@@ -49,6 +49,14 @@ struct CustomDiggerSpeed {
     Tag mStates = Tag::ofCompound();
 };
 
+struct CustomEntityPlacerFilter {
+    bool mAnyBlock = true;
+    std::vector<BlockPlacementFilter::Match> mBlocks;
+    std::vector<std::string> mTagExpressions;
+
+    bool matches(const BlockState &block) const;
+};
+
 struct CustomItemDefinition {
     std::string mIdentifier;
     std::string mDisplayName;
@@ -64,6 +72,7 @@ struct CustomItemDefinition {
     int32_t mNutrition = 0;
     float mSaturationModifier = 0.6f;
     bool mCanAlwaysEat = false;
+    std::string mUsingConvertsTo;
     bool mSilentFood = false;
     int32_t mMaxDurability = 0;
     bool mHandEquipped = false;
@@ -90,11 +99,13 @@ struct CustomItemDefinition {
     // minecraft:interact_button: true or false keeps the game's default text
     bool mHasInteractButton = false;
     std::string mInteractButtonText = "action.interact.use";
-    // minecraft:entity_placer: the entity the item places, and the blocks it may be used on (any when empty)
+    // minecraft:entity_placer
     bool mHasEntityPlacer = false;
     std::string mPlacerEntity;
-    std::vector<std::string> mEntityPlacerUseOn;
-    std::vector<std::string> mEntityPlacerDispenseOn;
+    std::string mPlacerSpawnEvent;
+    bool mPlacerCanSetSpawner = false;
+    CustomEntityPlacerFilter mEntityPlacerUseOn;
+    CustomEntityPlacerFilter mEntityPlacerDispenseOn;
     // minecraft:throwable and minecraft:projectile: using the item throws the entity
     bool mHasThrowable = false;
     bool mThrowSwings = false;

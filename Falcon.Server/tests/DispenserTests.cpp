@@ -1,5 +1,7 @@
+#include "Core/Json/Json.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/ItemActor.h"
@@ -86,16 +88,19 @@ namespace {
         ServerNetworkHandler mOwner{"Dispenser", "", 1};
         Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
         BlockState mState;
-        DispenserBlockActor *mActor = nullptr;
+        ContainerBlockActor *mActor = nullptr;
 
-        Fixture() {
+        explicit Fixture(bool dropper = false) {
             mLevel.insertChunk(LevelChunk(0, 0));
-            mState = VanillaBlocks::fromIdentifier("minecraft:dispenser")->toBlockState();
+            mState = VanillaBlocks::fromIdentifier(dropper ? BlockNames::DROPPER : BlockNames::DISPENSER)->toBlockState();
             Tag states = mState.mStates;
             states.putInt("facing_direction", FACING_EAST);
             mState = BlockState(mState.mName, states);
             mLevel.setBlock(AT, mState, false);
-            mActor = &mLevel.getBlockActors().getOrCreate<DispenserBlockActor>(AT);
+            if (dropper)
+                mActor = &mLevel.getBlockActors().getOrCreate<DropperBlockActor>(AT);
+            else
+                mActor = &mLevel.getBlockActors().getOrCreate<DispenserBlockActor>(AT);
         }
 
         void load(const std::string &identifier, int32_t count, int32_t aux = 0) {
@@ -105,7 +110,7 @@ namespace {
         }
 
         void fire() {
-            VanillaBlocks::fromIdentifier("minecraft:dispenser")->onScheduledUpdate(mOwner, mLevel, AT, mState);
+            VanillaBlocks::fromIdentifier(mState.mName)->onScheduledUpdate(mOwner, mLevel, AT, mState);
         }
 
         int32_t count() const {
@@ -193,6 +198,92 @@ namespace {
             return nullptr;
         }
     };
+
+    void entityPlacers() {
+        Fixture fixture;
+        const auto registerPlacer = [](Fixture &at, const char *identifier, const char *jsonText) {
+            CustomItemDefinition item;
+            item.mIdentifier = identifier;
+            const auto components = json::parse(jsonText);
+            require(components != nullptr, "invalid entity placer test components");
+            CustomContentRegistry::readItemComponents(item, components.get());
+            require(CustomContentRegistry::getInstance().registerItem(item, at.mOwner.getItemDefinitions()) != nullptr,
+                    "the test entity placer did not register");
+        };
+        const char *const restricted = R"JSON({
+            "minecraft:entity_placer": {
+                "entity": "minecraft:pig",
+                "use_on": ["minecraft:dirt"],
+                "dispense_on": [
+                    {"name": "minecraft:oak_log", "states": {"pillar_axis": "y"}},
+                    {"tags": "q.any_tag('stone') && !q.any_tag('log')"}
+                ]
+            }
+        })JSON";
+        registerPlacer(fixture, "test:restricted_placer", restricted);
+        const BlockState oak = VanillaBlocks::fromIdentifier("minecraft:oak_log")->toBlockState();
+        Tag axis = oak.mStates;
+        axis.putString("pillar_axis", "x");
+        fixture.mLevel.setBlock(FRONT, BlockState(oak.mName, axis), false);
+        fixture.load("test:restricted_placer", 2);
+        fixture.fire();
+        require(fixture.count() == 1 && fixture.find("minecraft:pig") == nullptr
+                        && fixture.collect("test:restricted_placer") == 1,
+                "a refused block state did not cause an ordinary ejection");
+
+        axis.putString("pillar_axis", "y");
+        fixture.mLevel.setBlock(FRONT, BlockState(oak.mName, axis), false);
+        fixture.fire();
+        ServerActor *pig = fixture.find("minecraft:pig");
+        require(pig != nullptr && fixture.count() == 0 && fixture.collect("test:restricted_placer") == 0,
+                "an allowed front block did not place the entity and use one item");
+        require(std::abs(pig->getPosition().y - ((float) FRONT.y + 2.0f)) < 0.001f,
+                "the entity placed on the front block used the wrong height");
+        fixture.mOwner.removeActor(pig->getUniqueId());
+
+        const Vector3i below(FRONT.x, FRONT.y - 1, FRONT.z);
+        fixture.mLevel.setBlock(FRONT, BlockState(BlockNames::AIR), false);
+        fixture.mLevel.setBlock(below, VanillaBlocks::fromIdentifier(BlockNames::STONE)->toBlockState(), false);
+        fixture.load("test:restricted_placer", 1);
+        fixture.fire();
+        pig = fixture.find("minecraft:pig");
+        require(pig != nullptr && fixture.count() == 0 && fixture.collect("test:restricted_placer") == 0,
+                "an air front block did not allow the tagged support below");
+        require(std::abs(pig->getPosition().y - ((float) FRONT.y + 1.0f)) < 0.001f,
+                "the entity placed on the lower support used the wrong height");
+
+        registerPlacer(fixture, "test:unrestricted_placer",
+                       R"({"minecraft:entity_placer":{"entity":"minecraft:sheep","dispense_on":[]}})");
+        fixture.load("test:unrestricted_placer", 2);
+        fixture.fire();
+        require(fixture.find("minecraft:sheep") != nullptr && fixture.count() == 1
+                        && fixture.collect("test:unrestricted_placer") == 0,
+                "an empty dispense_on list did not allow placement");
+
+        fixture.load("minecraft:cow_spawn_egg", 1);
+        fixture.fire();
+        require(fixture.find("minecraft:cow") != nullptr && fixture.count() == 0,
+                "a vanilla spawn egg was not dispensed as an entity");
+
+        registerPlacer(fixture, "test:projectile_placer", R"({
+            "minecraft:entity_placer": {"entity":"minecraft:chicken"},
+            "minecraft:projectile": {"projectile_entity":"minecraft:snowball"}
+        })");
+        fixture.load("test:projectile_placer", 2);
+        fixture.fire();
+        require(fixture.find("minecraft:snowball") != nullptr && fixture.find("minecraft:chicken") == nullptr
+                        && fixture.count() == 1 && fixture.collect("test:projectile_placer") == 0,
+                "a valid projectile did not take priority over an entity placer");
+
+        Fixture dropper(true);
+        registerPlacer(dropper, "test:dropper_placer", restricted);
+        dropper.mLevel.setBlock(FRONT, BlockState(oak.mName, axis), false);
+        dropper.load("test:dropper_placer", 1);
+        dropper.fire();
+        require(dropper.find("minecraft:pig") == nullptr && dropper.count() == 0
+                        && dropper.collect("test:dropper_placer") == 1,
+                "a dropper placed an entity instead of ejecting the pack item");
+    }
 
     // shot east from the dispense position with the definition's power, a stack loses one
     void projectiles() {
@@ -400,6 +491,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         projectiles();
+        entityPlacers();
         tnt();
         boneMeal();
         dropped();

@@ -4,6 +4,7 @@
 
 class ServerNetworkHandler;
 class ServerPlayer;
+struct DispenseSource;
 struct CustomItemDefinition;
 enum class ItemReleaseResult;
 
@@ -18,4 +19,6 @@ public:
 
     static ItemReleaseResult release(ServerNetworkHandler &owner, ServerPlayer &player,
                                      const CustomItemDefinition &item, int32_t elapsedTicks);
+
+    static bool dispense(const DispenseSource &source, const CustomItemDefinition &item);
 };

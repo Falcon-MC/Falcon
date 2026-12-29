@@ -14,6 +14,8 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Inventory/ItemStackRequestHandler.h"
 #include "World/Inventory/PlayerInventory.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/MobSpawnerBlockActor.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -137,7 +139,11 @@ namespace {
         crate.mDisplayName = "Crate";
         crate.mHasEntityPlacer = true;
         crate.mPlacerEntity = "minecraft:pig";
-        crate.mEntityPlacerUseOn = {"minecraft:stone"};
+        crate.mPlacerSpawnEvent = "minecraft:entity_born";
+        crate.mPlacerCanSetSpawner = true;
+        crate.mEntityPlacerUseOn.mAnyBlock = false;
+        crate.mEntityPlacerUseOn.mBlocks.push_back({"minecraft:stone"});
+        crate.mEntityPlacerUseOn.mBlocks.push_back({"minecraft:mob_spawner"});
         require(registry.registerItem(crate, owner.getItemDefinitions()) != nullptr, "the crate item was refused");
 
         NetworkIdentifier id;
@@ -323,6 +329,15 @@ namespace {
             BlockActionHandler::placeBlock(owner, player, use);
             require(countOf(owner, "minecraft:pig") == before + 1, "the entity placer spawned nothing on its block");
             require(inventory.getItem(0).mCount == 1, "the entity placer did not consume one item");
+
+            level.setBlockState(dirt.x, dirt.y, dirt.z, BlockState("minecraft:mob_spawner"));
+            use.mBlockPosition = dirt;
+            use.mItemInHand = inventory.getItemInHand();
+            BlockActionHandler::placeBlock(owner, player, use);
+            const auto *spawner = level.getBlockActors().find<MobSpawnerBlockActor>(dirt);
+            require(spawner != nullptr && spawner->getEntityIdentifier() == "minecraft:pig<minecraft:entity_born>"
+                            && countOf(owner, "minecraft:pig") == before + 1 && inventory.getItemInHand().isAir(),
+                    "the entity placer did not set the monster spawner and consume one item");
         }
     }
 }

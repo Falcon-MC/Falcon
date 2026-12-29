@@ -12,6 +12,7 @@
 #include "World/Item/ItemData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/RangedWeaponHelpers.h"
+#include "World/Level/Block/DispenseSource.h"
 #include "World/Level/Level.h"
 
 #include <algorithm>
@@ -372,4 +373,21 @@ ItemReleaseResult PackShooter::release(ServerNetworkHandler &owner, ServerPlayer
             completed = throwItem(owner, player, item, power) || completed;
     }
     return completed ? ItemReleaseResult::Completed : ItemReleaseResult::Stopped;
+}
+
+bool PackShooter::dispense(const DispenseSource &source, const CustomItemDefinition &item) {
+    const std::string identifier = entityOf(item.mProjectileEntity);
+    const auto *custom = CustomContentRegistry::getInstance().getActorDefinition(identifier);
+    ProjectileComponent component;
+    if (!ProjectileComponent::find(identifier, custom, component))
+        return false;
+
+    Vector3f direction = source.getFacingVector();
+    direction.y += 0.1f;
+    if (source.mOwner.spawnDispensedProjectile(source.mLevel, identifier, source.mPosition, direction) == nullptr)
+        return false;
+
+    source.removeOne();
+    source.broadcastShootEvent(DispenseSource::LEVEL_EVENT_SHOOT);
+    return true;
 }

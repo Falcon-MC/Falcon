@@ -1,5 +1,8 @@
 #include "World/Item/SpawnEggItem.h"
 
+#include "Scripting/Content/CustomContentRegistry.h"
+#include "World/Actor/ActorClassRegistry.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/Handler/BlockActionHandler.h"
@@ -8,8 +11,12 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/MobSpawnerBlockActor.h"
 #include "World/Level/Block/Actor/TrialSpawnerBlockActor.h"
+#include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/DispenseSource.h"
+#include "World/Level/Block/LiquidProperties.h"
 #include "World/Level/Block/TrialSpawnerBlock.h"
 #include "World/Level/Level.h"
+#include "World/Level/Vibration/GameEvent.h"
 
 #include "World/Item/ItemClassRegistry.h"
 
@@ -62,6 +69,37 @@ namespace {
             return std::string();
         return display->getString(NAME_TAG, std::string());
     }
+
+    bool spawnNamed(ServerNetworkHandler &owner, Level &level, const ItemStack &item, const std::string &identifier,
+                    const Vector3f &position, float yaw, const std::string &event = {}) {
+        const std::string name = customNameOf(item);
+        const auto configure = [&](ServerActor &actor) {
+            actor.setRotation(Vector3f(0.0f, yaw, yaw));
+            if (!name.empty())
+                actor.setNameTag(name);
+        };
+        ServerActor *spawned = owner.spawnActor(level, identifier, position, configure, event);
+        if (spawned == nullptr)
+            return false;
+        if (!name.empty())
+            owner.sendActorNameTag(*spawned);
+        return true;
+    }
+
+    bool canPlaceEntity(const CustomItemDefinition &placer) {
+        const std::string &identifier = placer.mPlacerEntity;
+        return placer.mHasEntityPlacer
+               && (EntityDefinitions::find(identifier) != nullptr
+                   || CustomContentRegistry::getInstance().getActorDefinition(identifier) != nullptr
+                   || ActorClassRegistry::getPrototype(identifier) != nullptr);
+    }
+
+    void setSpawnerEntity(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                          const std::string &identifier) {
+        auto &spawner = level.getBlockActors().getOrCreate<MobSpawnerBlockActor>(position);
+        spawner.setEntityIdentifier(identifier);
+        BlockActionHandler::broadcastBlockActorData(owner, level, spawner);
+    }
 }
 
 FALCON_REGISTER_ITEM_CUSTOM(
@@ -108,9 +146,7 @@ bool SpawnEggItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &playe
     Level &level = owner.getLevelFor(player);
     const BlockState *clicked = level.peekBlockPtr(blockPosition.x, blockPosition.y, blockPosition.z);
     if (clicked != nullptr && clicked->mName == MOB_SPAWNER) {
-        MobSpawnerBlockActor &spawner = level.getBlockActors().getOrCreate<MobSpawnerBlockActor>(blockPosition);
-        spawner.setEntityIdentifier(entityIdentifier);
-        BlockActionHandler::broadcastBlockActorData(owner, level, spawner);
+        setSpawnerEntity(owner, level, blockPosition, entityIdentifier);
         player.consumeOneHeldItem();
         return true;
     }
@@ -149,19 +185,93 @@ bool SpawnEggItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &playe
     }
 
     const float yaw = yawTowards(player, spawnPosition);
-    const std::string customName = customNameOf(item);
-    ServerActor *spawned = owner.spawnActor(owner.getLevelFor(player), entityIdentifier, spawnPosition,
-                                            [&](ServerActor &actor) {
-                                                actor.setRotation(Vector3f(0.0f, yaw, yaw));
-                                                if (!customName.empty())
-                                                    actor.setNameTag(customName);
-                                            });
-    if (spawned == nullptr)
+    if (!spawnNamed(owner, level, item, entityIdentifier, spawnPosition, yaw))
         return false;
 
-    if (!customName.empty())
-        owner.sendActorNameTag(*spawned);
+    player.consumeOneHeldItem();
+    return true;
+}
+
+bool SpawnEggItem::useEntityPlacer(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                   const CustomItemDefinition &placer, const Vector3i &position,
+                                   const BlockState &block, const Vector3f &spawnPosition) {
+    if (!placer.mEntityPlacerUseOn.matches(block) || !canPlaceEntity(placer)
+        || (LiquidProperties::of(block).isLiquid() && !placer.mLiquidClipped))
+        return false;
+
+    Level &level = owner.getLevelFor(player);
+    if (placer.mPlacerCanSetSpawner && block.mName == MOB_SPAWNER) {
+        const std::string &identifier = placer.mPlacerEntity;
+        const std::string &event = placer.mPlacerSpawnEvent;
+        setSpawnerEntity(owner, level, position, event.empty() ? identifier : identifier + "<" + event + ">");
+        player.consumeOneHeldItem();
+        return true;
+    }
+
+    if (spawnPosition.y < (float) level.getMinY() || spawnPosition.y > (float) level.getMaxY()
+        || !spawnNamed(owner, level, item, placer.mPlacerEntity, spawnPosition, yawTowards(player, spawnPosition),
+                       placer.mPlacerSpawnEvent))
+        return false;
 
     player.consumeOneHeldItem();
+    return true;
+}
+
+bool SpawnEggItem::dispense(const DispenseSource &source) const {
+    const ItemStack &item = source.getItem();
+    const std::string identifier = spawnedActorOf(item.mDefinition->getIdentifier());
+    if (identifier.empty())
+        return false;
+
+    const ActorSize size = ActorClassRegistry::getSize(identifier);
+    const Vector3f direction = source.getFacingVector();
+    const Vector3i &block = source.mBlockPosition;
+    const float horizontalReach = (1.0f + size.mWidth) * 0.5f;
+    const float verticalReach = (1.0f + size.mHeight) * 0.5f;
+    const float feetOffset = source.mFace <= 1 ? size.mHeight * 0.5f : 0.0f;
+    const Vector3f spawn((float) block.x + 0.5f + direction.x * horizontalReach,
+                         (float) block.y + 0.5f + direction.y * verticalReach - feetOffset,
+                         (float) block.z + 0.5f + direction.z * horizontalReach);
+    if (!spawnNamed(source.mOwner, source.mLevel, item, identifier, spawn, 0.0f))
+        return false;
+
+    source.removeOne();
+    source.playClick();
+    source.mLevel.postGameEvent(GameEvents::ENTITY_PLACE, spawn);
+    return true;
+}
+
+bool SpawnEggItem::dispenseEntityPlacer(const DispenseSource &source, const CustomItemDefinition &placer,
+                                        const Vector3i &front) {
+    if (!canPlaceEntity(placer))
+        return false;
+
+    const BlockState *ahead = source.mLevel.peekBlockPtr(front.x, front.y, front.z);
+    if (ahead == nullptr)
+        return false;
+
+    const CustomEntityPlacerFilter &filter = placer.mEntityPlacerDispenseOn;
+    bool onSupportBelow = false;
+    // a restricted placer can see a matching support under an air block in front
+    if (!filter.mAnyBlock && ahead->mName == BlockNames::AIR) {
+        const BlockState *below = source.mLevel.peekBlockPtr(front.x, front.y - 1, front.z);
+        onSupportBelow = below != nullptr && filter.matches(*below);
+    }
+    if (!onSupportBelow && !filter.matches(*ahead))
+        return false;
+
+    static constexpr float OFFSETS[6][3] = {{0.5f, 2.0f, 0.5f}, {0.5f, 2.3f, 0.5f}, {0.5f, 2.0f, 0.375f},
+                                             {0.5f, 2.0f, 0.625f}, {0.375f, 1.7f, 0.5f}, {0.625f, 2.0f, 0.5f}};
+    static constexpr float YAW[] = {0.0f, 0.0f, -90.0f, 90.0f, 180.0f, 0.0f};
+    const float *offset = OFFSETS[source.mFace];
+    const Vector3f spawn((float) front.x + offset[0], (float) (front.y - (onSupportBelow ? 1 : 0)) + offset[1],
+                         (float) front.z + offset[2]);
+    if (!spawnNamed(source.mOwner, source.mLevel, source.getItem(), placer.mPlacerEntity, spawn, YAW[source.mFace],
+                    placer.mPlacerSpawnEvent))
+        return false;
+
+    source.removeOne();
+    source.playClick();
+    source.mLevel.postGameEvent(GameEvents::ENTITY_PLACE, spawn);
     return true;
 }

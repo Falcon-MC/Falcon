@@ -4,6 +4,9 @@
 
 #include <string>
 
+class BlockState;
+struct CustomItemDefinition;
+
 class SpawnEggItem : public Item {
 public:
     explicit SpawnEggItem(const Item &base);
@@ -16,4 +19,13 @@ public:
 
     bool onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
                       const Vector3i &blockPosition, int32_t face, const Vector3f &clickPosition) const override;
+
+    bool dispense(const DispenseSource &source) const override;
+
+    static bool useEntityPlacer(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                const CustomItemDefinition &placer, const Vector3i &position, const BlockState &block,
+                                const Vector3f &spawnPosition);
+
+    static bool dispenseEntityPlacer(const DispenseSource &source, const CustomItemDefinition &placer,
+                                     const Vector3i &front);
 };

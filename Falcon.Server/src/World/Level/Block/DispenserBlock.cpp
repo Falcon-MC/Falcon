@@ -14,9 +14,12 @@ FALCON_REGISTER_BLOCK(DispenserBlock, 45);
 #include "World/Level/Level.h"
 #include "World/Level/Vibration/GameEvent.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Item/PackShooter.h"
+#include "World/Item/SpawnEggItem.h"
 #include "World/Item/VanillaItems.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Scripting/Content/CustomContentRegistry.h"
 #include "Core/Math/VectorMath.h"
 #include "Core/Event/EventBus.h"
 
@@ -155,7 +158,7 @@ void DispenserBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
 
     const ContainerBlockDefinition *definition = findDefinition(state.mName);
     if (definition == nullptr || definition->mKind != ContainerBlockKind::Dropper) {
-        _dispense(owner, level, position, facing, inventory, slot);
+        _dispense(owner, level, position, front, facing, inventory, slot);
         return;
     }
 
@@ -180,18 +183,27 @@ void DispenserBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level
     inventory.setContainerItem(slot, std::move(remaining));
 }
 
-// a block item goes to its block, any other to its item;
-// a refusal drops it, and either way the shoot particles follow
-void DispenserBlock::_dispense(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int facing,
-                               Container &inventory, int slot) {
+// a refusal drops the item, and either way the shoot particles follow
+void DispenserBlock::_dispense(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                               const Vector3i &front, int facing, Container &inventory, int slot) {
     const DispenseSource source{owner, level, position, inventory, slot, dispensePosition(position, facing), facing};
 
-    const std::string identifier = inventory.getContainerItem(slot).mDefinition->getIdentifier();
-    const Item *itemType = VanillaItems::fromIdentifier(identifier);
-    bool dispensed = itemType != nullptr && itemType->dispense(source);
-    if (!dispensed) {
-        const Block *blockType = VanillaBlocks::fromIdentifier(identifier);
-        dispensed = blockType != nullptr && blockType->dispense(source);
+    const ItemDefinition &item = *source.getItem().mDefinition;
+    const std::string &identifier = item.getIdentifier();
+    const CustomItemDefinition *custom =
+            item.isComponentBased() ? CustomContentRegistry::getInstance().findItem(identifier) : nullptr;
+    bool dispensed;
+    if (custom != nullptr && custom->mHasProjectile) {
+        dispensed = PackShooter::dispense(source, *custom);
+    } else if (custom != nullptr && custom->mHasEntityPlacer) {
+        dispensed = SpawnEggItem::dispenseEntityPlacer(source, *custom, front);
+    } else {
+        const Item *itemType = VanillaItems::fromIdentifier(identifier);
+        dispensed = itemType != nullptr && itemType->dispense(source);
+        if (!dispensed) {
+            const Block *blockType = VanillaBlocks::fromIdentifier(identifier);
+            dispensed = blockType != nullptr && blockType->dispense(source);
+        }
     }
 
     if (!dispensed) {
