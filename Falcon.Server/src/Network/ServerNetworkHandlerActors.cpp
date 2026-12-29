@@ -122,7 +122,6 @@ namespace {
     const int64_t CLIENT_MOVE_TICKS = 3;
     const float FIREWORK_HORIZONTAL_ACCELERATION = 1.15f;
     const float FIREWORK_VERTICAL_ACCELERATION = 0.04f;
-    const int32_t FIREWORK_ITEM_DATA_ID = 16;
     const float ACTOR_SUFFOCATION_DAMAGE = 2.0f;
     const int32_t LINGERING_CLOUD_APPLY_INTERVAL = 10;
     const float LINGERING_CLOUD_MIN_RADIUS = 0.5f;
@@ -1322,7 +1321,7 @@ void ServerNetworkHandler::syncActorFirework(ServerActor &actor) {
     packet.mTick = 0;
 
     EntityDataEntry firework;
-    firework.mId = FIREWORK_ITEM_DATA_ID;
+    firework.mId = FireworksRocketActor::ITEM_DATA_ID;
     firework.mFormat = EntityDataFormat::Nbt;
     firework.mNbtValue = actor.getProjectileData().mFireworkData;
     packet.mMetadata.mEntries.push_back(firework);
@@ -2295,6 +2294,7 @@ void ServerNetworkHandler::tickActors() {
             ServerAnimations::tick(*this, actor);
 
         if (actor.hasKind<FireworksRocketFlagComponent>()) {
+            auto &rocket = static_cast<FireworksRocketActor &>(actor);
             ProjectileData &firework = actor.getProjectileData();
 
             ServerPlayer *rider = nullptr;
@@ -2306,9 +2306,10 @@ void ServerNetworkHandler::tickActors() {
                 }
             }
 
+            const bool crossbowShot = rocket.moveCrossbowShot(level);
             if (rider != nullptr) {
                 actor.setPosition(rider->getPosition());
-            } else {
+            } else if (!crossbowShot) {
                 Vector3f motion = actor.getMotion();
                 motion.x *= FIREWORK_HORIZONTAL_ACCELERATION;
                 motion.z *= FIREWORK_HORIZONTAL_ACCELERATION;
@@ -2327,7 +2328,8 @@ void ServerNetworkHandler::tickActors() {
             actor.addLifetimeTick();
             ++firework.mFireworkAge;
 
-            if (firework.mFireworkAge >= firework.mFireworkLifetime) {
+            const int32_t burstAge = firework.mFireworkLifetime + (crossbowShot ? 1 : 0);
+            if (firework.mFireworkAge >= burstAge) {
                 broadcastActorEvent(actor, EntityEventType::FireworkParticles);
                 playLevelSound(level, LevelSoundEvent::LARGE_BLAST, actor.getPosition());
 
@@ -2335,6 +2337,8 @@ void ServerNetworkHandler::tickActors() {
                     rider->getFlags().set(ActorFlag::Gliding, true);
 
                 expired.push_back(actorId);
+                if (crossbowShot)
+                    rocket.damageFromCrossbowBlast(*this, level);
             }
 
             continue;

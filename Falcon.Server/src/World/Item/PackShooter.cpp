@@ -121,7 +121,7 @@ namespace {
             return;
 
         if (ammo.mOffhand) {
-            consumeArrow(owner, player, OFFHAND_SLOT);
+            consumeAmmunitionAt(owner, player, OFFHAND_SLOT);
             return;
         }
 
@@ -131,7 +131,7 @@ namespace {
         const bool tippedArrow = identifierOf(ammo.mStack) == ARROW_IDENTIFIER && ammo.mStack.mDamage > 0;
         if (infinity && !tippedArrow)
             return;
-        consumeArrow(owner, player, ammo.mSlot);
+        consumeAmmunitionAt(owner, player, ammo.mSlot);
     }
 
     int32_t maxUseDuration(const CustomItemDefinition &item) {

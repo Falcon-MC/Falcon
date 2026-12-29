@@ -14,6 +14,8 @@ public:
     static ServerActor *launch(ServerNetworkHandler &owner, Level &level, const Vector3f &position,
                                const ItemStack &item);
 
+    static ServerActor *shoot(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item, float yawOffset);
+
     bool onUse(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item) const override;
 
     bool onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,

@@ -8,15 +8,18 @@ FALCON_REGISTER_ITEM_CUSTOM(
 
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/Projectile/ProjectileActor.h"
 #include "World/Item/ElytraItem.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Core/Math/MathConstants.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/MovementEffectPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/StartGameTypes.h"
 
 #include <algorithm>
+#include <cmath>
 #include <random>
 #include <utility>
 
@@ -68,7 +71,9 @@ namespace {
         std::uniform_int_distribution<int32_t> first(0, 5);
         std::uniform_int_distribution<int32_t> second(0, 6);
         const Tag *fireworks = data.get(FIREWORKS_TAG);
-        const int32_t flight = fireworks == nullptr ? 0 : (int32_t) (uint8_t) fireworks->getByte(FLIGHT_TAG);
+        const int32_t flight = fireworks != nullptr && fireworks->isCompound()
+                                       ? (int32_t) (uint8_t) fireworks->getByte(FLIGHT_TAG)
+                                       : 0;
         return 10 + 10 * flight + first(generator) + second(generator);
     }
 
@@ -158,6 +163,31 @@ ServerActor *FireworkRocketItem::launch(ServerNetworkHandler &owner, Level &leve
     rocket->getProjectileData().mFireworkData = buildFireworkData(item);
     rocket->getProjectileData().mFireworkLifetime = rollLifetime(rocket->getProjectileData().mFireworkData);
     owner.syncActorFirework(*rocket);
+
+    owner.playLevelSound(level, LevelSoundEvent::LAUNCH, position);
+    return rocket;
+}
+
+ServerActor *FireworkRocketItem::shoot(ServerNetworkHandler &owner, ServerPlayer &player, const ItemStack &item,
+                                       float yawOffset) {
+    Level &level = owner.getLevelFor(player);
+    const Vector3f position = player.getEyePosition();
+    const Vector3f &rotation = player.getRotation();
+    const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
+    const float yaw = (rotation.y + yawOffset) * MathConstants::DEGREES_TO_RADIANS_F;
+    const Vector3f direction(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch));
+    ServerActor *rocket = owner.spawnActor(level, FIREWORK_ACTOR, position, [&](ServerActor &actor) {
+        static_cast<FireworksRocketActor &>(actor).setShotDirection(direction);
+        const Vector3f motion = actor.getMotion();
+        actor.setMotion(Vector3f(motion.x + gaussianDrift(), motion.y + gaussianDrift(), motion.z + gaussianDrift()));
+        owner.faceMotion(actor, actor.getMotion());
+        actor.setOwnerUniqueId(player.getUniqueId());
+        ProjectileData &data = actor.getProjectileData();
+        data.mFireworkData = item.mTag.isCompound() ? item.mTag : Tag::ofCompound();
+        data.mFireworkLifetime = rollLifetime(data.mFireworkData);
+    });
+    if (rocket == nullptr || !owner.allowProjectileLaunch(*rocket, &player))
+        return nullptr;
 
     owner.playLevelSound(level, LevelSoundEvent::LAUNCH, position);
     return rocket;

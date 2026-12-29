@@ -70,7 +70,7 @@ ItemReleaseResult BowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer
     data.mCritical = draw >= 1.0f;
     arrow->getFlags().set(ActorFlag::Critical, data.mCritical);
     if (arrowSlot >= 0) {
-        data.mPickupItem = arrowAt(player, arrowSlot);
+        data.mPickupItem = ammunitionAt(player, arrowSlot);
         data.mPickupItem.mCount = 1;
         data.mPotionId = data.mPickupItem.mDamage - 1;
     }
@@ -83,7 +83,7 @@ ItemReleaseResult BowItem::onStopUsing(ServerNetworkHandler &owner, ServerPlayer
 
     if (finiteResources) {
         if (!data.mPickupCreativeOnly)
-            consumeArrow(owner, player, arrowSlot);
+            consumeAmmunitionAt(owner, player, arrowSlot);
         owner.damagePlayerHeldItem(player, 1);
     }
 

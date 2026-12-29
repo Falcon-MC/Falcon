@@ -17,9 +17,9 @@ namespace RangedWeaponHelpers {
 
     int findArrowSlot(const ServerPlayer &player);
 
-    const ItemStack &arrowAt(const ServerPlayer &player, int slot);
+    const ItemStack &ammunitionAt(const ServerPlayer &player, int slot);
 
-    void consumeArrow(ServerNetworkHandler &owner, ServerPlayer &player, int slot);
+    void consumeAmmunitionAt(ServerNetworkHandler &owner, ServerPlayer &player, int slot);
 
     float chargeForce(int32_t elapsedTicks, float maxForce);
 }

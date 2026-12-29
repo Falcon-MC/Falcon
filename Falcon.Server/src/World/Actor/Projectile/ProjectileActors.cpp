@@ -1,5 +1,19 @@
 #include "World/Actor/Projectile/ProjectileActor.h"
 
+#include "Network/ServerNetworkHandler.h"
+#include "Protocol/Types/EntityDataMap.h"
+#include "World/Actor/ActorDamageSource.h"
+#include "World/Actor/Movement/ActorCollisionSystem.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/BlockClip.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+
+#include <cmath>
+#include <utility>
+#include <vector>
+
 FALCON_REGISTER_PROJECTILE(ArrowActor, Arrow, "minecraft:arrow", 0.1f, 0.1f);
 FALCON_REGISTER_PROJECTILE(ThrownTridentActor, ThrownTrident, "minecraft:thrown_trident", 0.1f, 0.1f);
 FALCON_REGISTER_PROJECTILE(ThrownProjectileActor, Snowball, "minecraft:snowball", 0.25f, 0.25f);
@@ -21,3 +35,117 @@ FALCON_REGISTER_PROJECTILE(PickableProjectileActor, BreezeWindCharge, "minecraft
                            0.3125f, 0.3125f);
 FALCON_REGISTER_PROJECTILE(PickableProjectileActor, LlamaSpit, "minecraft:llama_spit", 0.9f, 1.87f);
 FALCON_REGISTER_PROJECTILE(DefinitionProjectileActor, IceBomb, "minecraft:ice_bomb", 0.25f, 0.25f);
+
+namespace {
+    const int32_t FIREWORK_DIRECTION_DATA_ID = 17;
+    const float FIREWORK_THRUST = 0.03f;
+    const float FIREWORK_ACCELERATION = 1.05f;
+    const float FIREWORK_BLAST_RADIUS = 5.0f;
+}
+
+void FireworksRocketActor::setShotDirection(const Vector3f &direction) {
+    mShotDirection = direction;
+    setMotion(Vector3f(direction.x * FIREWORK_THRUST, direction.y * FIREWORK_THRUST, direction.z * FIREWORK_THRUST));
+}
+
+void FireworksRocketActor::fillSpawnMetadata(EntityDataMap &metadata) const {
+    ProjectileActor::fillSpawnMetadata(metadata);
+    if (!mShotDirection)
+        return;
+
+    EntityDataEntry firework;
+    firework.mId = ITEM_DATA_ID;
+    firework.mFormat = EntityDataFormat::Nbt;
+    firework.mNbtValue = getProjectileData().mFireworkData;
+    metadata.mEntries.push_back(std::move(firework));
+
+    EntityDataEntry direction;
+    direction.mId = FIREWORK_DIRECTION_DATA_ID;
+    direction.mFormat = EntityDataFormat::Vector3f;
+    direction.mVector3fValue = *mShotDirection;
+    metadata.mEntries.push_back(std::move(direction));
+}
+
+bool FireworksRocketActor::moveCrossbowShot(Level &level) {
+    if (!mShotDirection)
+        return false;
+
+    const Vector3f &direction = *mShotDirection;
+    const Vector3f &current = getMotion();
+    const Vector3f motion(current.x * FIREWORK_ACCELERATION + direction.x * FIREWORK_THRUST,
+                          current.y * FIREWORK_ACCELERATION + direction.y * FIREWORK_THRUST,
+                          current.z * FIREWORK_ACCELERATION + direction.z * FIREWORK_THRUST);
+    AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*this);
+    const ActorMoveResult move = ActorCollisionSystem::move(level, box, motion, 0.0f, false, this);
+    const Vector3f position = getPosition();
+    setPosition(Vector3f(position.x + move.mMoved.x, position.y + move.mMoved.y, position.z + move.mMoved.z));
+    setMotion(Vector3f(move.mCollidedX ? 0.0f : motion.x, move.mCollidedY ? 0.0f : motion.y,
+                       move.mCollidedZ ? 0.0f : motion.z));
+    ServerNetworkHandler::faceMotion(*this, getMotion());
+    return true;
+}
+
+void FireworksRocketActor::damageFromCrossbowBlast(ServerNetworkHandler &owner, Level &level) {
+    if (!mShotDirection)
+        return;
+
+    const Tag *fireworks = getProjectileData().mFireworkData.get("Fireworks");
+    const Tag *explosions = fireworks != nullptr && fireworks->isCompound() ? fireworks->get("Explosions") : nullptr;
+    if (explosions == nullptr || explosions->getType() != Tag::Type::List
+        || explosions->getListType() != Tag::Type::Compound || explosions->getList().empty())
+        return;
+
+    const float damage = 5.0f + 2.0f * (float) explosions->getList().size();
+    const Vector3f center = getPosition();
+    const int64_t rocketId = getUniqueId();
+    const int64_t shooterId = getOwnerUniqueId();
+    std::vector<std::pair<int64_t, float>> targets;
+    const auto collect = [&](const Actor &actor, float height) {
+        if (!actor.isAlive() || !actor.isIn(level))
+            return;
+
+        const Vector3f &position = actor.getPosition();
+        const float dx = position.x - center.x;
+        const float dy = position.y - center.y;
+        const float dz = position.z - center.z;
+        const float distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (distanceSquared >= FIREWORK_BLAST_RADIUS * FIREWORK_BLAST_RADIUS)
+            return;
+
+        const Vector3f middle(position.x, position.y + height * 0.5f, position.z);
+        BlockClipHit hit;
+        if (BlockClip::clip(level, center, middle, nullptr, hit))
+            return;
+
+        const float scale = std::sqrt(1.0f - std::sqrt(distanceSquared) / FIREWORK_BLAST_RADIUS);
+        targets.emplace_back(actor.getUniqueId(), damage * scale);
+    };
+    owner.forEachPlayerNear(center, FIREWORK_BLAST_RADIUS, [&](ServerPlayer &player) {
+        if (player.isSpawned() && !player.isSpectator())
+            collect(player, player.getBodyHeight());
+    });
+    owner.forEachActorNear(center, FIREWORK_BLAST_RADIUS, [&](ServerActor &actor) {
+        if (actor.hasKind<MobFlagComponent>())
+            collect(actor, actor.getSize().mHeight);
+    });
+
+    for (const auto &[id, amount]: targets) {
+        if (owner.getActor(rocketId) != this)
+            return;
+        Actor *target = owner.getEntity(id);
+        if (target == nullptr || !target->isIn(level))
+            continue;
+
+        Actor *shooter = owner.getEntity(shooterId);
+        ActorDamageSource source = ActorDamageSource::environment("death.attack.fireworks", target->getName());
+        source.mAttacker = shooter;
+        source.fromOrigin(center).withDamager(this).asProjectile();
+        if (auto *player = dynamic_cast<ServerPlayer *>(target)) {
+            if (shooter == nullptr || !shooter->isPlayer() || shooter == target
+                || owner.getWorldFor(*player).getOverworld().getGameRules().getBool("pvp"))
+                owner.hurt(*player, amount, source);
+        } else if (auto *mob = dynamic_cast<ServerActor *>(target)) {
+            mob->hurt(owner, amount, source, 0);
+        }
+    }
+}

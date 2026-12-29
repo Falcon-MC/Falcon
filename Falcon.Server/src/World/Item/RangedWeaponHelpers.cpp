@@ -35,29 +35,26 @@ namespace RangedWeaponHelpers {
         return -1;
     }
 
-    const ItemStack &arrowAt(const ServerPlayer &player, int slot) {
+    const ItemStack &ammunitionAt(const ServerPlayer &player, int slot) {
         const PlayerInventory &inventory = player.getInventory();
         return slot == OFFHAND_SLOT ? inventory.getOffhand() : inventory.getItem(slot);
     }
 
-    void consumeArrow(ServerNetworkHandler &owner, ServerPlayer &player, int slot) {
+    void consumeAmmunitionAt(ServerNetworkHandler &owner, ServerPlayer &player, int slot) {
         PlayerInventory &inventory = player.getInventory();
+        ItemStack ammunition = ammunitionAt(player, slot);
+        --ammunition.mCount;
+        if (ammunition.mCount <= 0)
+            ammunition = ItemStack::air();
+
         if (slot == OFFHAND_SLOT) {
-            ItemStack arrow = inventory.getOffhand();
-            arrow.mCount -= 1;
-            inventory.setOffhand(arrow.mCount <= 0 ? ItemStack::air() : std::move(arrow));
+            inventory.setOffhand(std::move(ammunition));
             player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Offhand, 0);
             InventoryHandler::sendOffhandContent(owner, player);
             return;
         }
 
-        ItemStack arrow = inventory.getItem(slot);
-        arrow.mCount -= 1;
-        if (arrow.mCount <= 0)
-            inventory.setItem(slot, ItemStack::air());
-        else
-            inventory.setItem(slot, std::move(arrow));
-
+        inventory.setItem(slot, std::move(ammunition));
         player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
     }
 

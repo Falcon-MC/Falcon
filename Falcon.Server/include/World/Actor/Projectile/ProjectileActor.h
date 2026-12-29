@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 
 class ProjectileActor : public SizedActor {
@@ -194,15 +195,25 @@ public:
 
 class FireworksRocketActor : public ProjectileActor {
 public:
+    static constexpr int32_t ITEM_DATA_ID = 16;
+
     FireworksRocketActor(uint64_t runtimeId, const std::string &identifier, const ActorSize &size)
             : ProjectileActor(runtimeId, identifier, size) {
         _addKind<FireworksRocketFlagComponent>();
     }
 
+    void setShotDirection(const Vector3f &direction);
+    void fillSpawnMetadata(EntityDataMap &metadata) const override;
+    bool moveCrossbowShot(Level &level);
+    void damageFromCrossbowBlast(ServerNetworkHandler &owner, Level &level);
+
     // not a projectile to the game: the default snow shape
     bool collidesAtSnowLayerLook() const override {
         return false;
     }
+
+private:
+    std::optional<Vector3f> mShotDirection;
 };
 
 class ShulkerBulletActor final : public PickableProjectileActor {
