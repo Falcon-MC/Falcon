@@ -159,6 +159,23 @@ jobs:
           cmake --build build --parallel ${{ inputs.jobs }}
           ccache --show-stats
 
+      - name: Compare this build with Bedrock Dedicated Server
+        id: parity
+        if: inputs.platform == 'linux-x64' && github.ref == 'refs/heads/dev'
+        continue-on-error: true
+        run: |
+          python3 Falcon.Server/tools/Parity/compare.py --falcon build/Falcon.Server/FalconServer \
+            --commit "$GITHUB_SHA" --protocol-info Falcon.Protocol/include/Protocol/ProtocolInfo.h
+
+      - name: Save the comparison for this commit
+        if: always() && (steps.parity.outcome == 'success' || steps.parity.outcome == 'failure')
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-parity-${{ github.sha }}-${{ github.run_attempt }}
+          path: parity.json
+          if-no-files-found: error
+
       - name: Check the executable runs without MSYS2
         if: runner.os == 'Windows'
         run: |
