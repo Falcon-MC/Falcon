@@ -1,4 +1,4 @@
-import { BlockPermutation, ItemStack, system, world } from "@minecraft/server";
+import { BlockPermutation, EffectTypes, ItemStack, system, world } from "@minecraft/server";
 
 const emit = record => console.warn("FALCON_PARITY " + JSON.stringify(record));
 const pos = (x, z) => ({ x, y: 210, z });
@@ -163,6 +163,22 @@ const cases = {
         cow.remove();
         return result;
     },
+    "entity.effect_names"() {
+        const cow = dim.spawnEntity("minecraft:cow", pos(4, 11));
+        const values = [];
+        const before = e => values.push(e.effectType);
+        world.beforeEvents.effectAdd.subscribe(before);
+        try {
+            for (const id of ["speed", "haste", "mining_fatigue"]) {
+                const effect = cow.addEffect(id, 100);
+                values.push(EffectTypes.get(id).getName(), effect.typeId);
+            }
+            return values;
+        } finally {
+            world.beforeEvents.effectAdd.unsubscribe(before);
+            cow.remove();
+        }
+    },
     "entity.damage"() {
         const pig = dim.spawnEntity("minecraft:pig", pos(-4, 11));
         const health = pig.getComponent("minecraft:health");
@@ -212,6 +228,17 @@ for (const [i, mode] of ["replace normal", "masked normal", "replace move"].entr
             return [count, observeChest(-4, z), observeChest(-3, z), observeChest(3, z)];
         };
     }
+}
+
+for (const [i, mode] of ["normal", "move"].entries()) {
+    const z = 48 + i * 2;
+    cases["clone.mixed_half_" + mode] = () => {
+        command(`setblock -6 211 ${z} gold_block`);
+        command(`fill -5 211 ${z} -4 211 ${z} chest`);
+        command(`fill 2 211 ${z} 3 211 ${z} stone`);
+        const count = command(`clone -6 211 ${z} -5 211 ${z} 2 211 ${z} replace ${mode}`);
+        return [count, [-6, -5, -4, 2, 3].map(x => dim.getBlock({ x, y: 211, z }).typeId)];
+    };
 }
 
 const names = Object.keys(cases);
