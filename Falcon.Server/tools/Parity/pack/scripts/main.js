@@ -12,7 +12,7 @@ const slots = c => Array.from({ length: c.size }, (_, i) => {
 }).filter(Boolean);
 
 function chest(x, z) {
-    block(x, z).setType("minecraft:chest");
+    command(`setblock ${x} 210 ${z} chest`);
     return container(x, z);
 }
 
@@ -64,6 +64,11 @@ const cases = {
             { upside_down_bit: true, weirdo_direction: 3 }));
         return [stairs.typeId, stairs.permutation.getAllStates()];
     },
+    "block.chest_component"() {
+        block(6, 6).setType("minecraft:chest");
+        const placed = block(6, 6);
+        return [placed.typeId, placed.getComponent("minecraft:inventory")?.container?.size ?? null];
+    },
     "chest.merge_stacks"() {
         const c = chest(-6, 6);
         c.setItem(0, new ItemStack("minecraft:ender_pearl", 15));
@@ -83,7 +88,7 @@ const cases = {
         item.setLore(["one", "two"]);
         c.setItem(4, item);
         command("clone 0 210 6 0 210 6 3 210 6");
-        c.setItem(4);
+        c.setItem(4, undefined);
         return [slots(c), slots(container(3, 6))];
     },
     "chest.double_clone"() {
@@ -92,6 +97,38 @@ const cases = {
         source.setItem(0, new ItemStack("minecraft:apple", 3));
         command("clone -5 210 9 -4 210 9 2 210 9");
         return [source.size, container(2, 9).size, container(3, 9).size, slots(container(3, 9))];
+    },
+    "chest.partial_clone"() {
+        command("fill -2 210 8 -1 210 8 chest");
+        command("clone -2 210 8 -2 210 8 6 210 8");
+        return [container(-2, 8).size, container(6, 8).size];
+    },
+    "structure.chest"() {
+        const c = chest(-6, 11);
+        c.setItem(1, new ItemStack("minecraft:apple", 6));
+        command("structure save parity:box -6 210 11 -6 210 11 false memory true");
+        c.setItem(1, undefined);
+        command("structure load parity:box 6 210 11");
+        return [slots(c), slots(container(6, 11))];
+    },
+    "item.durability"() {
+        return ["iron_pickaxe", "diamond_sword", "crossbow", "trident", "shears"].map(name => {
+            const item = new ItemStack("minecraft:" + name);
+            const durability = item.getComponent("minecraft:durability");
+            durability.damage = 3;
+            return [durability.maxDurability, item.clone().getComponent("minecraft:durability").damage];
+        });
+    },
+    "item.stack_metadata"() {
+        const a = new ItemStack("minecraft:stone");
+        const b = new ItemStack("minecraft:stone", 5);
+        const initial = a.isStackableWith(b);
+        b.nameTag = "Named";
+        const named = a.isStackableWith(b);
+        a.nameTag = "Named";
+        const both = a.isStackableWith(b);
+        b.setLore(["extra"]);
+        return [initial, named, both, a.isStackableWith(b)];
     },
     "item.clone"() {
         const original = new ItemStack("minecraft:apple", 5);
@@ -146,6 +183,10 @@ const cases = {
             if (!events.length) throw new Error("No events observed");
             return events;
         };
+    },
+    "gravity.sand_command"() {
+        command("setblock -6 214 12 sand");
+        return () => [210, 211, 212, 213, 214].map(y => dim.getBlock({ x: -6, y, z: 12 }).typeId);
     },
     "gravity.sand"() {
         dim.getBlock({ x: 6, y: 214, z: 12 }).setType("minecraft:sand");
