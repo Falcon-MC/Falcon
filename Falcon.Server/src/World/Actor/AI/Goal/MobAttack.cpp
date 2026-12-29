@@ -33,13 +33,14 @@ namespace {
     }
 }
 
-float MobAttack::damageOf(const MobActor &mob, const Actor &target) {
+float MobAttack::damageOf(ServerNetworkHandler &owner, const MobActor &mob, const Actor &target) {
     const float damage = mob.getAttackDamage();
     if (damage <= 0.0f)
         return 0.0f;
 
     const ItemStack &weapon = mob.getEquipment().getSlot(MobEquipment::MAINHAND);
-    return mob.applyAttackEffects(damage + weaponDamage(weapon) + target.getMeleeEnchantmentBonus(weapon));
+    const float enchantmentDamage = target.getMeleeEnchantmentBonus(owner.getLevelFor(target), weapon);
+    return mob.applyAttackEffects(damage + weaponDamage(weapon) + enchantmentDamage);
 }
 
 bool MobAttack::hit(ServerNetworkHandler &owner, MobActor &mob, Actor &target, float damage, bool knocksBack) {

@@ -25,6 +25,9 @@ public:
     void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                            const BlockState &state) const override;
 
+    bool onProjectileHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
+                         ServerActor &projectile) const override;
+
     static void onLightningHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position);
 
     static std::optional<Vector3i> findAttractingRod(Level &level, const Vector3i &target);

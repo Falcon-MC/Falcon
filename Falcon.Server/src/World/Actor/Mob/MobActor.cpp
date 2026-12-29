@@ -797,12 +797,14 @@ void MobActor::_tickTargetNearbySensor(ServerNetworkHandler &owner) {
 }
 
 void MobActor::_tickHurtOnCondition(ServerNetworkHandler &owner) {
+    const bool splashedWithWater = std::exchange(mWaterSplashPending, false);
     const auto *conditions = _fields<EntityDefinitions::HurtOnCondition>(ComponentId::HurtOnCondition);
     if (conditions == nullptr)
         return;
 
     for (const auto &condition: *conditions) {
-        if (condition.mFilter != nullptr && !EntityFilter::test(*condition.mFilter, owner, *this))
+        if (condition.mFilter != nullptr
+            && !EntityFilter::test(*condition.mFilter, owner, *this, nullptr, splashedWithWater))
             continue;
 
         hurt(owner, condition.mDamage, ActorDamageSource::environment(condition.mDeathMessageKey, getName()));
@@ -2545,6 +2547,7 @@ void MobActor::_tickDryingOut(ServerNetworkHandler &owner) {
 }
 
 void MobActor::onWaterSplashed(ServerNetworkHandler &owner) {
+    mWaterSplashPending = true;
     const auto *timer = _fields<EntityDefinitions::DryingOutTimer>(ComponentId::DryingOutTimer);
     auto *state = _entity().try_get<DryingOutTimerComponent>();
     if (timer == nullptr || state == nullptr || timer->mRefillTicks == 0

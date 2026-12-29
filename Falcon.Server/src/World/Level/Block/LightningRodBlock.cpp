@@ -8,6 +8,9 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/LevelSoundEventPacket.h"
+#include "World/Actor/Projectile/ProjectileActor.h"
+#include "World/Level/World.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -69,6 +72,21 @@ void LightningRodBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &le
     const BlockState unpowered = withPower(state, false);
     level.setBlock(position, unpowered, true);
     updateNeighbours(owner, level, position, unpowered);
+}
+
+bool LightningRodBlock::onProjectileHit(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                         const BlockState &, ServerActor &projectile) const {
+    const auto *trident = dynamic_cast<const ThrownTridentActor *>(&projectile);
+    // channeling needs only rain when a trident strikes a rod
+    if (trident == nullptr || !trident->getProjectileComponent().mLightning || !level.hasSkyLight()
+        || !owner.getWorldOf(level).getOverworld().isRaining() || !level.canRainAt(position.x, position.z)
+        || position.y + 1 < level.getHeightAt(position.x, position.z))
+        return false;
+
+    const Vector3f struck((float) position.x + 0.5f, (float) position.y, (float) position.z + 0.5f);
+    owner.strikeLightning(level, struck);
+    owner.playLevelSound(level, LevelSoundEvent::TRIDENT_THUNDER, struck);
+    return false;
 }
 
 // LightningRodBlock::onLightningHit; the weathering rods first lose one oxidation stage

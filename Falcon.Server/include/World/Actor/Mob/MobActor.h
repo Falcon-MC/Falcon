@@ -1221,6 +1221,7 @@ private:
     // the target, not a pointer: the component table is rebuilt when groups change
     std::string mHitTransformation;
     DealsDamage mSensedDamage = DealsDamage::Yes;
+    bool mWaterSplashPending = false;
     struct SightCache {
         int64_t mTick = -1;
         uint64_t mTargetId = 0;

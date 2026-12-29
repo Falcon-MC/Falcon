@@ -25,7 +25,6 @@
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/Systems/FireSystem.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
-#include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "World/Level/Explosion.h"
 #include "World/Level/GameRules.h"
 #include "World/Level/Level.h"
@@ -56,7 +55,6 @@ namespace {
 
     const float POWER_BASE_SHARE = 1.25f;
     const float POWER_LEVEL_SHARE = 0.25f;
-    const float IMPALING_DAMAGE_PER_LEVEL = 2.5f;
     const float MOST_PIERCING_LEVELS = 4.0f;
     const float DIFFICULTY_DAMAGE = 0.11f;
     const float RANDOM_DAMAGE = 0.25f;
@@ -176,15 +174,6 @@ namespace {
             owner._sendEntityData(*player);
     }
 
-    bool isWet(ServerNetworkHandler &owner, const Actor &actor) {
-        Level &level = owner.getLevelFor(actor);
-        const Vector3f &feet = actor.getPosition();
-        return LiquidBlocksFetch::at(level, feet).water
-               || PrecipitationSystem::isRainingOn(level, Vector3i((int32_t) std::floor(feet.x),
-                                                                   (int32_t) std::floor(feet.y),
-                                                                   (int32_t) std::floor(feet.z)));
-    }
-
     float impactDamage(ServerNetworkHandler &owner, ServerActor &projectile,
                        const ProjectileOnHit::ImpactDamage &impact, const Actor &target) {
         using Randomization = ProjectileOnHit::DifficultyRandomization;
@@ -204,8 +193,8 @@ namespace {
 
         if (data.mPowerLevel > 0)
             damage *= POWER_BASE_SHARE + POWER_LEVEL_SHARE * (float) data.mPowerLevel;
-        if (data.mImpalingLevel > 0 && isWet(owner, target))
-            damage += IMPALING_DAMAGE_PER_LEVEL * (float) data.mImpalingLevel;
+        if (data.mImpalingLevel > 0)
+            damage += target.getImpalingBonus(owner.getLevelFor(target), data.mImpalingLevel);
 
         // a shield takes most of a piercing hit and ends the projectile
         const auto *player = dynamic_cast<const ServerPlayer *>(&target);

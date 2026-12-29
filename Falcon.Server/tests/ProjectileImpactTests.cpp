@@ -11,6 +11,7 @@
 #include "World/Actor/Projectile/ProjectileOnHit.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
@@ -212,6 +213,70 @@ namespace {
         require(std::fabs(trident.getMotion().z) < 0.1f, "a trident flew on through the cow");
         arena.mOwner.tickActors();
         require(health - cow.getHealth() == 8.0f, "a trident hurt the cow twice");
+    }
+
+    void thrownImpaling(Arena &arena) {
+        Level &level = *arena.mLevel;
+        level.setRainingState(false);
+        const auto damage = [&](int32_t x, bool wet, int32_t enchantment) {
+            if (wet)
+                level.setBlock(Vector3i(x, 100, 8), BlockState("minecraft:water"), true);
+            ServerActor &cow = arena.spawn("minecraft:cow", Vector3f((float) x + 0.5f, 100.0f, 8.5f));
+            cow.setMaxHealth(30.0f);
+            cow.setHealth(30.0f);
+            ServerActor &trident = arena.spawn("minecraft:thrown_trident", Vector3f((float) x + 0.5f, 100.0f, 7.5f));
+            trident.getProjectileData().mImpalingLevel = enchantment;
+            strike(arena, trident, cow.getPosition(), cow);
+            arena.mOwner.removeActor(trident.getUniqueId());
+            return 30.0f - cow.getHealth();
+        };
+
+        require(damage(96, true, 0) == 8.0f, "a plain thrown trident changed damage underwater");
+        require(damage(97, true, 2) == 13.0f, "a thrown Impaling II trident did not add five in water");
+        require(damage(98, false, 2) == 8.0f, "a thrown Impaling II trident added damage against a dry target");
+    }
+
+    void channelingRod(Arena &arena) {
+        Level &level = *arena.mLevel;
+        level.setThunderingState(false);
+        level.getChunk(3, 0).setBiome(BiomeIds::PLAINS);
+        const auto strikeRod = [&](int32_t x, const char *name, bool enchanted, bool raining, bool roofed) {
+            level.setRainingState(raining);
+            BlockState rod(name);
+            rod.mStates.putInt("facing_direction", 1);
+            rod.mStates.putByte("powered_bit", 0);
+            level.setBlock(Vector3i(x, 100, 8), BlockState("minecraft:stone"), true);
+            level.setBlock(Vector3i(x, 101, 8), rod, true);
+            if (roofed)
+                level.setBlock(Vector3i(x, 104, 8), BlockState("minecraft:stone"), true);
+
+            ServerActor &trident = arena.spawn("minecraft:thrown_trident", Vector3f((float) x + 0.5f, 103.0f, 8.5f));
+            trident.getProjectileComponent().mLightning = enchanted;
+            trident.setMotion(Vector3f(0.0f, -2.0f, 0.0f));
+            const int64_t tridentId = trident.getUniqueId();
+            arena.mOwner.tickActors();
+            const ServerActor *planted = arena.mOwner.getActor(tridentId);
+            require(planted != nullptr && planted->getProjectileData().mStuck, "the trident missed the rod");
+            arena.mOwner.removeActor(tridentId);
+            return level.getBlockState(x, 101, 8);
+        };
+
+        const BlockState hit = strikeRod(48, "minecraft:exposed_lightning_rod", true, true, false);
+        require(hit.mName == "minecraft:lightning_rod" && hit.mStates.getByte("powered_bit", 0) != 0,
+                "ordinary rain did not let Channeling power and scrape the rod");
+        const BlockState waxed = strikeRod(52, "minecraft:waxed_oxidized_lightning_rod", true, true, false);
+        require(waxed.mName == "minecraft:waxed_oxidized_lightning_rod" && waxed.mStates.getByte("powered_bit", 0) != 0,
+                "Channeling did not power the waxed rod without changing its oxidation");
+        require(strikeRod(56, "minecraft:lightning_rod", false, true, false).mStates.getByte("powered_bit", 0) == 0,
+                "an unenchanted trident powered a rod");
+        level.setThunderingState(true);
+        require(strikeRod(60, "minecraft:lightning_rod", true, true, true).mStates.getByte("powered_bit", 0) == 0,
+                "Channeling powered a covered rod");
+        require(strikeRod(61, "minecraft:lightning_rod", true, true, false).mStates.getByte("powered_bit", 0) != 0,
+                "Channeling did not power an exposed rod in a thunderstorm");
+        level.setThunderingState(false);
+        require(strikeRod(63, "minecraft:lightning_rod", true, false, false).mStates.getByte("powered_bit", 0) == 0,
+                "Channeling powered a rod in clear weather");
     }
 
     // an arrow that hurts nobody is thrown back
@@ -472,6 +537,8 @@ int main() {
         pointBlank(arena);
         piercing(arena);
         tridentDamage(arena);
+        thrownImpaling(arena);
+        channelingRod(arena);
         arrowBounces(arena);
         shulkerBullet(arena);
         breezeWindCharge(arena);

@@ -17,6 +17,7 @@
 #include "World/Item/VanillaItems.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
@@ -95,6 +96,57 @@ namespace {
         require(attackSounds.size() == 2 && attackSounds.back() == "attack.nodamage",
                 "a hit without damage sounds like one that lands");
         owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
+    void meleeImpaling() {
+        ServerNetworkHandler owner("Melee Impaling", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.dropChunk(0, 0);
+        LevelChunk &chunk = level.insertChunk(LevelChunk(0, 0));
+        chunk.setPopulated(true);
+        chunk.setBiome(BiomeIds::PLAINS);
+        level.setRainingState(false);
+
+        const NetworkIdentifier id("impaling", 100);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 100).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(5.5f, 100.0f, 5.5f));
+        player.setOnGround(true);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getInventoryManager().attach(&player, &owner);
+
+        const auto damage = [&](int32_t x, int32_t enchantment, bool spin = false) {
+            ServerActor *cow = owner.spawnActor(level, "minecraft:cow", Vector3f((float) x + 0.5f, 100.0f, 6.5f));
+            require(cow != nullptr, "impaling target did not spawn");
+            cow->setMaxHealth(30.0f);
+            cow->setHealth(30.0f);
+            ItemStack trident = owner.createItemStack("minecraft:trident", 1);
+            if (enchantment > 0)
+                ItemEnchantments::write(trident, {{EnchantmentIds::IMPALING, enchantment}, {EnchantmentIds::RIPTIDE, 1}});
+            player.getInventory().setItemInHand(trident);
+
+            if (spin) {
+                player.setPosition(Vector3f((float) x + 0.5f, 100.0f, 5.9f));
+                player.startSpinAttack(owner);
+                player.tickSpinAttack(owner);
+            } else {
+                require(player.attackActor(owner, cow->getRuntimeId(), false), "trident attack did not land");
+            }
+            return 30.0f - cow->getHealth();
+        };
+
+        level.setBlock(Vector3i(7, 100, 6), BlockState("minecraft:water"), true);
+        level.setBlock(Vector3i(8, 100, 6), BlockState("minecraft:water"), true);
+        level.setBlock(Vector3i(11, 100, 6), BlockState("minecraft:water"), true);
+        const float base = damage(7, 0);
+        require(damage(8, 2) == base + 5.0f, "Impaling II did not add five in melee against a target in water");
+        require(damage(9, 2) == base, "Impaling gave a bonus against a dry target");
+
+        level.setRainingState(true);
+        require(damage(10, 2) == base + 5.0f, "Impaling II did not add five in rain");
+        level.setRainingState(false);
+        require(damage(11, 2, true) == base + 5.0f, "the Riptide hit lost the Impaling bonus");
     }
 
     // the attack button with a spear: a jab that hurts standing still, and the push and sound of Lunge
@@ -329,6 +381,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         attackFromInsideBox();
+        meleeImpaling();
         jabWithSpear();
         lungeFollowsTheLook();
         chargeInput();

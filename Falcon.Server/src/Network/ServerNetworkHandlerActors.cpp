@@ -2458,6 +2458,11 @@ void ServerNetworkHandler::tickActors() {
                     }
                 }
             }
+            // water and the base brewing potions all wet entities from their clouds
+            constexpr int32_t WATER_POTION = 0;
+            constexpr int32_t AWKWARD_POTION = 4;
+            const bool wetsEntities = !cloud.mEffects && cloud.mPotionId >= WATER_POTION
+                                      && cloud.mPotionId <= AWKWARD_POTION;
             // each one it reaches takes from it, until nothing is left
             const auto wear = [&cloud](int64_t uniqueId) {
                 cloud.mNextVictims[uniqueId] = cloud.mAge + cloud.mReapplicationDelay;
@@ -2468,7 +2473,12 @@ void ServerNetworkHandler::tickActors() {
                     break;
                 if (ServerPlayer *nearby = getPlayerByRuntimeId(id)) {
                     wear(nearby->getUniqueId());
-                    if (cloud.mEffects)
+                    if (wetsEntities) {
+                        if (nearby->isOnFire()) {
+                            nearby->extinguish();
+                            _sendEntityData(*nearby);
+                        }
+                    } else if (cloud.mEffects)
                         _applyCloudEffects(*nearby, *cloud.mEffects);
                     else
                         applyPotionEffects(*nearby, cloud.mPotionId, LINGERING_CLOUD_DURATION_SHARE,
@@ -2482,7 +2492,14 @@ void ServerNetworkHandler::tickActors() {
                     break;
                 if (ServerActor *nearby = getActor(uniqueId)) {
                     wear(uniqueId);
-                    if (cloud.mEffects)
+                    if (wetsEntities) {
+                        if (nearby->isOnFire()) {
+                            nearby->extinguish();
+                            syncActorFlags(*nearby);
+                        }
+                        if (auto *mob = dynamic_cast<MobActor *>(nearby))
+                            mob->onWaterSplashed(*this);
+                    } else if (cloud.mEffects)
                         _applyCloudEffects(*nearby, *cloud.mEffects);
                     else
                         applyPotionEffects(*nearby, cloud.mPotionId, LINGERING_CLOUD_DURATION_SHARE,

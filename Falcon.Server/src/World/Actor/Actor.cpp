@@ -15,6 +15,8 @@
 #include "World/Actor/ServerActor.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
+#include "World/Level/Block/Systems/LiquidBlocksFetch.h"
+#include "World/Level/Block/Systems/PrecipitationSystem.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Event/EventBus.h"
@@ -35,6 +37,7 @@ namespace {
     const float DEFAULT_KNOCKBACK_SLOWDOWN = 0.5f;
     const float FIRE_PROTECTION_SHARE = 0.15f;
     const int32_t FIRE_ASPECT_SECONDS = 4;
+    const float IMPALING_DAMAGE_PER_LEVEL = 2.5f;
 
     int burnDuration(const Actor &actor, int seconds) {
         const float share = std::max(0.0f, 1.0f - FIRE_PROTECTION_SHARE * (float) actor.getArmorFireProtection());
@@ -493,7 +496,7 @@ bool Actor::isFireImmune() const {
     return containsIdentifier(FIRE_IMMUNE_ACTORS, getIdentifier());
 }
 
-float Actor::getMeleeEnchantmentBonus(const ItemStack &weapon) const {
+float Actor::getMeleeEnchantmentBonus(Level &level, const ItemStack &weapon) const {
     float bonus = 1.25f * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::SHARPNESS);
 
     if (isUndead())
@@ -502,7 +505,19 @@ float Actor::getMeleeEnchantmentBonus(const ItemStack &weapon) const {
     if (isArthropod())
         bonus += 2.5f * (float) ItemEnchantments::getLevel(weapon, EnchantmentIds::BANE_OF_ARTHROPODS);
 
-    return bonus;
+    return bonus + getImpalingBonus(level, ItemEnchantments::getLevel(weapon, EnchantmentIds::IMPALING));
+}
+
+float Actor::getImpalingBonus(Level &level, int32_t enchantmentLevel) const {
+    if (enchantmentLevel <= 0)
+        return 0.0f;
+
+    const Vector3f &feet = getPosition();
+    const Vector3i block((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
+    if (!LiquidBlocksFetch::at(level, feet).water && !PrecipitationSystem::isRainingOn(level, block))
+        return 0.0f;
+
+    return IMPALING_DAMAGE_PER_LEVEL * (float) enchantmentLevel;
 }
 
 float Actor::applyAttackEffects(float damage) const {

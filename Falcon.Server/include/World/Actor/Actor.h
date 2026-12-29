@@ -608,7 +608,9 @@ public:
 
     bool isFireImmune() const;
 
-    float getMeleeEnchantmentBonus(const ItemStack &weapon) const;
+    float getMeleeEnchantmentBonus(Level &level, const ItemStack &weapon) const;
+
+    float getImpalingBonus(Level &level, int32_t enchantmentLevel) const;
 
     void onMeleeEnchantmentHit(const ItemStack &weapon, ServerNetworkHandler &owner, Actor &attacker);
 

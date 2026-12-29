@@ -75,7 +75,7 @@ void MeleeAttackGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, Act
 }
 
 void MeleeAttackGoal::_attack(ServerNetworkHandler &owner, MobActor &mob, Actor &target) {
-    const float damage = MobAttack::damageOf(mob, target);
+    const float damage = MobAttack::damageOf(owner, mob, target);
     if (damage <= 0.0f)
         return;
 

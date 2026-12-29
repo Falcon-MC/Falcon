@@ -381,7 +381,7 @@ void SpearItem::onUsingTick(ServerNetworkHandler &owner, ServerPlayer &player, c
         bool landed = dismount;
         if (target != nullptr && damage) {
             const float amount = player.getDefinition().getUnarmedDamage() + getChargeDamage(relative)
-                                 + target->getMeleeEnchantmentBonus(item);
+                                 + target->getMeleeEnchantmentBonus(owner.getLevelFor(*target), item);
             landed = applySpearDamage(owner, player, *target, player.applyAttackEffects(amount), push) || landed;
         } else if (target != nullptr && push) {
             owner.knockBackFrom(*target, ActorDamageSource::attack("death.attack.player", target->getName(), player,

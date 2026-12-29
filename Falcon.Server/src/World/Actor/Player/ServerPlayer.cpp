@@ -598,10 +598,11 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
             if (weaponType != nullptr)
                 attackDamage = std::max(0.0f, attackDamage + weaponType->getAttackDamageBonus(weapon, *this));
 
-            attackDamage = _applyAttackerModifiers(attackDamage + target.getMeleeEnchantmentBonus(weapon));
+            const float enchantmentDamage = target.getMeleeEnchantmentBonus(owner.getLevelFor(target), weapon);
+            attackDamage = _applyAttackerModifiers(attackDamage + enchantmentDamage);
 
             const bool critical = _isCriticalHit();
-            const bool magic = target.getMeleeEnchantmentBonus(weapon) > 0.0f;
+            const bool magic = enchantmentDamage > 0.0f;
             const float healthBefore = target.getHealth();
             const float armorEfficiency = weaponType == nullptr ? 1.0f : weaponType->getArmorEfficiency(weapon);
             const bool landed = owner.damageActor(
@@ -664,7 +665,8 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
     if (heldType != nullptr)
         damage = std::max(0.0f, damage + heldType->getAttackDamageBonus(held, *this));
 
-    damage = _applyAttackerModifiers(damage + victim->getMeleeEnchantmentBonus(held));
+    const float enchantmentDamage = victim->getMeleeEnchantmentBonus(owner.getLevelFor(*victim), held);
+    damage = _applyAttackerModifiers(damage + enchantmentDamage);
 
     const float effectiveDamage = victim->getNoDamageTicks() > 0 ? damage - victim->getLastDamageAmount() : damage;
     const float armorEfficiency = heldType == nullptr ? 1.0f : heldType->getArmorEfficiency(held);
@@ -703,7 +705,7 @@ bool ServerPlayer::attackActor(ServerNetworkHandler &owner, uint64_t targetRunti
 
     if (_isCriticalHit())
         broadcastAnimation(owner, *victim, AnimatePacket::Action::CriticalHit);
-    if (victim->getMeleeEnchantmentBonus(held) > 0.0f)
+    if (enchantmentDamage > 0.0f)
         broadcastAnimation(owner, *victim, AnimatePacket::Action::MagicCriticalHit);
     return true;
 }

@@ -959,7 +959,8 @@ namespace {
         }
     }
 
-    bool testOne(const FilterTest &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
+    bool testOne(const FilterTest &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other,
+                 bool selfSplashedWithWater) {
         if (!filter.mHasTest)
             return true;
 
@@ -1025,6 +1026,9 @@ namespace {
 
         if (target == nullptr)
             return false;
+
+        if (selfSplashedWithWater && target == &self && filter.mType == FilterTestType::InContactWithWater)
+            return applyBoolean(true, filter);
 
         switch (filter.mType) {
             case FilterTestType::IsTarget:
@@ -1285,28 +1289,29 @@ namespace {
         }
     }
 
-    bool testNode(const FilterNode &node, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
+    bool testNode(const FilterNode &node, ServerNetworkHandler &owner, const Actor &self, const Actor *other,
+                  bool selfSplashedWithWater = false) {
         switch (node.mMode) {
             case FilterMode::All:
                 for (const FilterNode &child: node.mChildren) {
-                    if (!testNode(child, owner, self, other))
+                    if (!testNode(child, owner, self, other, selfSplashedWithWater))
                         return false;
                 }
                 return true;
             case FilterMode::Any:
                 for (const FilterNode &child: node.mChildren) {
-                    if (testNode(child, owner, self, other))
+                    if (testNode(child, owner, self, other, selfSplashedWithWater))
                         return true;
                 }
                 return false;
             case FilterMode::None:
                 for (const FilterNode &child: node.mChildren) {
-                    if (testNode(child, owner, self, other))
+                    if (testNode(child, owner, self, other, selfSplashedWithWater))
                         return false;
                 }
                 return true;
             default:
-                return testOne(node.mTest, owner, self, other);
+                return testOne(node.mTest, owner, self, other, selfSplashedWithWater);
         }
     }
 }
@@ -1370,8 +1375,9 @@ void EntityFilter::compileOwnComponent(const json::Value &component) {
     compileTree(component, nullptr);
 }
 
-bool EntityFilter::test(const Group &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other) {
-    return testNode(filter, owner, self, other);
+bool EntityFilter::test(const Group &filter, ServerNetworkHandler &owner, const Actor &self, const Actor *other,
+                        bool selfSplashedWithWater) {
+    return testNode(filter, owner, self, other, selfSplashedWithWater);
 }
 
 // runs for every candidate of every scan: the filter was compiled with its definition

@@ -42,7 +42,7 @@ public:
     static void compileOwnComponent(const json::Value &component);
 
     static bool test(const Group &filter, ServerNetworkHandler &owner, const Actor &self,
-                     const Actor *other = nullptr);
+                     const Actor *other = nullptr, bool selfSplashedWithWater = false);
 
     // a filter outside the compiled definitions is compiled again on every call
     static bool test(const json::Value &filter, ServerNetworkHandler &owner, const Actor &self,
