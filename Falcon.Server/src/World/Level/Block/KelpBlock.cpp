@@ -32,6 +32,11 @@ void KelpBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Ve
         grow(owner, level, position, state, nullptr);
 }
 
+bool KelpBlock::trimTip(Level &level, const Vector3i &position, const BlockState &state) const {
+    return !matches(stateAt(level, above(position)).mName)
+           && trimToAge(level, position, state, KELP_AGE, MAX_KELP_AGE);
+}
+
 bool KelpBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                const BlockState &state, ServerPlayer *player, bool rapid) const {
     (void) state;

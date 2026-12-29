@@ -81,6 +81,11 @@ bool CaveVinesBlock::canSurvive(Level &level, const Vector3i &position, const Bl
     return matches(stateAt(level, above(position)).mName) || BlockSupport::isHeldFrom(level, position, FACE_UP);
 }
 
+bool CaveVinesBlock::trimTip(Level &level, const Vector3i &position, const BlockState &state) const {
+    return !matches(stateAt(level, below(position)).mName)
+           && trimToAge(level, position, state, PLANT_AGE, MAX_PLANT_AGE);
+}
+
 bool CaveVinesBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                     const BlockState &state, ServerPlayer *player, bool rapid) const {
     (void) owner;

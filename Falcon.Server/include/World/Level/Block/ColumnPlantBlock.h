@@ -14,7 +14,14 @@ public:
     void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                            const BlockState &state) const override;
 
+    virtual bool trimTip(Level &, const Vector3i &, const BlockState &) const {
+        return false;
+    }
+
 protected:
+    static bool trimToAge(Level &level, const Vector3i &position, const BlockState &state, const char *ageState,
+                          int32_t maxAge);
+
     // whether a block that lost its support leaves its drops
     virtual bool dropsWithoutSupport() const {
         return true;

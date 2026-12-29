@@ -4,13 +4,16 @@
 
 FALCON_REGISTER_ITEM(ShearsItem, 130);
 
+#include "Core/Math/VectorMath.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Mob/Passive/SheepActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Item/BucketItem.h"
 #include "World/Item/ItemDurability.h"
 #include "World/Inventory/Container.h"
 #include "World/Level/Block/BeehiveBlock.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/ColumnPlantBlock.h"
 #include "World/Level/Block/DispenseSource.h"
 #include "World/Level/Block/CobwebBlock.h"
 #include "World/Level/Block/PumpkinBlock.h"
@@ -93,12 +96,23 @@ bool ShearsItem::onUseOnBlock(ServerNetworkHandler &owner, ServerPlayer &player,
                               const Vector3i &blockPosition, int32_t face, const Vector3f &clickPosition) const {
     (void) item;
     (void) clickPosition;
-    const BlockState &state =
-            owner.getLevelFor(player).getBlockState(blockPosition.x, blockPosition.y, blockPosition.z);
-    const PumpkinBlock *pumpkin = dynamic_cast<const PumpkinBlock *>(VanillaBlocks::fromState(state));
-    if (pumpkin == nullptr)
+    Level &level = owner.getLevelFor(player);
+    const BlockState state = level.getBlockState(blockPosition.x, blockPosition.y, blockPosition.z);
+    const Block *block = VanillaBlocks::fromState(state);
+    if (const auto *pumpkin = dynamic_cast<const PumpkinBlock *>(block)) {
+        pumpkin->carve(owner, player, blockPosition, face);
+        return true;
+    }
+
+    const auto *plant = dynamic_cast<const ColumnPlantBlock *>(block);
+    if (plant == nullptr || !plant->trimTip(level, blockPosition, state))
         return false;
-    pumpkin->carve(owner, player, blockPosition, face);
+
+    BucketItem::sendArmSwing(owner, player, blockPosition);
+    owner.damagePlayerHeldItem(player, 1);
+    const Vector3f center = VectorMath::centerOf(blockPosition);
+    owner.playLevelSound(level, SHEAR_SOUND, center);
+    level.postGameEvent(GameEvents::SHEAR, center, &player);
     return true;
 }
 

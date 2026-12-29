@@ -13,13 +13,22 @@ FALCON_REGISTER_BLOCK(NetherVinesBlock, 185);
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 
 #include <algorithm>
-#include <cstdlib>
 
 namespace {
     const float DROP_CHANCE_BY_FORTUNE[] = {0.33f, 0.55f, 0.77f, 1.0f};
     const int32_t MAX_FORTUNE_INDEX = 3;
     const int32_t MAX_AGE = 25;
     const float NEXT_BLOCK_CHANCE = 0.826f;
+    const int32_t NATURAL_GROWTH_CHANCE = 10;
+
+    const char *ageState(const BlockState &state) {
+        return state.mName == BlockNames::WEEPING_VINES ? "weeping_vines_age" : "twisting_vines_age";
+    }
+
+    int growthDirection(const BlockState &state) {
+        return state.mName == BlockNames::WEEPING_VINES ? PlacementOrientation::FACE_DOWN
+                                                        : PlacementOrientation::FACE_UP;
+    }
 }
 
 bool NetherVinesBlock::matches(const std::string &identifier) {
@@ -29,7 +38,7 @@ bool NetherVinesBlock::matches(const std::string &identifier) {
 bool NetherVinesBlock::getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
                                 std::vector<BlockDrop> &drops) const {
     const float chance = DROP_CHANCE_BY_FORTUNE[std::min(std::max(fortuneLevel, 0), MAX_FORTUNE_INDEX)];
-    if (hasSilkTouch(tool) || (float) rand() / (float) RAND_MAX < chance)
+    if (isShears(tool) || hasSilkTouch(tool) || RandomTickSystem::nextFloat() < chance)
         drops.push_back({state.mName, 1});
     return true;
 }
@@ -43,15 +52,34 @@ bool NetherVinesBlock::canSurvive(Level &level, const Vector3i &position, const 
            || BlockSupport::isHeldFrom(level, position, side);
 }
 
+void NetherVinesBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                    const BlockState &state) const {
+    (void) owner;
+    const char *const key = ageState(state);
+    const int32_t age = state.mStates.getInt(key, 0);
+    const Vector3i next = PlacementOrientation::relativePosition(position, growthDirection(state));
+    if (age >= MAX_AGE || !BlockQuery::isInRange(level, next) || !BlockQuery::isAirAt(level, next)
+        || RandomTickSystem::nextInt(NATURAL_GROWTH_CHANCE) != 0)
+        return;
+
+    BlockChangeSystem::change(level, next, DecorationSupport::withState(state, key, age + 1), BlockChangeCause::Grow,
+                              true);
+}
+
+bool NetherVinesBlock::trimTip(Level &level, const Vector3i &position, const BlockState &state) const {
+    const Vector3i next = PlacementOrientation::relativePosition(position, growthDirection(state));
+    return BlockQuery::stateAt(level, next).mName != state.mName
+           && trimToAge(level, position, state, ageState(state), MAX_AGE);
+}
+
 bool NetherVinesBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                       const BlockState &state, ServerPlayer *player, bool rapid) const {
     using namespace PlacementOrientation;
     (void) owner;
     (void) rapid;
 
-    const bool weeping = state.mName == BlockNames::WEEPING_VINES;
-    const char *const ageState = weeping ? "weeping_vines_age" : "twisting_vines_age";
-    const int away = weeping ? FACE_DOWN : FACE_UP;
+    const char *const key = ageState(state);
+    const int away = growthDirection(state);
 
     Vector3i tip = position;
     Vector3i next = relativePosition(tip, away);
@@ -60,13 +88,13 @@ bool NetherVinesBlock::onFertilizedBy(ServerNetworkHandler &owner, Level &level,
         next = relativePosition(tip, away);
     }
 
-    int32_t age = BlockQuery::stateAt(level, tip).mStates.getInt(ageState, 0);
+    int32_t age = BlockQuery::stateAt(level, tip).mStates.getInt(key, 0);
     float chance = 1.0f;
     bool grown = false;
     while (BlockQuery::isInRange(level, next) && BlockQuery::isAirAt(level, next)
            && RandomTickSystem::nextFloat() < chance) {
         age = std::min(age + 1, MAX_AGE);
-        if (!BlockChangeSystem::change(level, next, DecorationSupport::withState(state, ageState, age),
+        if (!BlockChangeSystem::change(level, next, DecorationSupport::withState(state, key, age),
                                        BlockChangeCause::Grow, true, player))
             break;
         grown = true;

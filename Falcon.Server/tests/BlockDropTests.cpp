@@ -16,6 +16,7 @@
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Inventory/FurnaceInventory.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
@@ -106,6 +107,44 @@ namespace {
                                 state.mName + " dropped " + Fixture::name(drop));
                 }
                 require(primary >= crop.minimum && primary <= crop.maximum, state.mName + " harvest count");
+            }
+        }
+    }
+
+    void wartRejectsFertilizer() {
+        Fixture fixture;
+        const BlockState young = VanillaBlocks::NETHER_WART().toBlockState();
+        const BlockState wheat = VanillaBlocks::WHEAT().toBlockState();
+        fixture.mLevel.setBlockState(AT.x, AT.y - 1, AT.z, BlockState("minecraft:soul_sand"));
+        fixture.mLevel.setBlockState(AT.x, AT.y, AT.z, young);
+        const Item *meal = VanillaItems::fromIdentifier("minecraft:bone_meal");
+        const Item *rapid = VanillaItems::fromIdentifier("minecraft:rapid_fertilizer");
+        require(!meal->fertilizeBlock(fixture.mOwner, fixture.mLevel, AT)
+                        && !rapid->fertilizeBlock(fixture.mOwner, fixture.mLevel, AT)
+                        && fixture.mLevel.getBlockState(AT.x, AT.y, AT.z) == young,
+                "nether wart accepted fertilizer");
+        const Block *wart = VanillaBlocks::fromState(young);
+        for (int i = 0; i < 512 && fixture.mLevel.getBlockState(AT.x, AT.y, AT.z) == young; ++i)
+            wart->onRandomTick(fixture.mOwner, fixture.mLevel, AT, young);
+        require(fixture.mLevel.getBlockState(AT.x, AT.y, AT.z).mStates.getInt("age", 0) == 1,
+                "nether wart did not advance naturally");
+
+        fixture.mLevel.setBlockState(AT.x, AT.y - 1, AT.z, BlockState("minecraft:farmland"));
+        fixture.mLevel.setBlockState(AT.x, AT.y, AT.z, wheat);
+        require(meal->fertilizeBlock(fixture.mOwner, fixture.mLevel, AT)
+                        && fixture.mLevel.getBlockState(AT.x, AT.y, AT.z).mStates.getInt("growth", 0) > 0,
+                "wheat did not accept bone meal");
+    }
+
+    void netherVinesDropWithShears() {
+        Fixture fixture;
+        const ItemStack shears = fixture.mOwner.createItemStack("minecraft:shears", 1);
+        for (const char *name: {"minecraft:twisting_vines", "minecraft:weeping_vines"}) {
+            const BlockState state(name);
+            for (int trial = 0; trial < 32; ++trial) {
+                const auto drops = BlockActionHandler::blockDrops(fixture.mOwner, &fixture.mLevel, AT, state, shears);
+                require(drops.size() == 1 && Fixture::name(drops[0]) == name && drops[0].mCount == 1,
+                        std::string(name) + " did not always drop with shears");
             }
         }
     }
@@ -365,6 +404,8 @@ namespace {
 int main() {
     try {
         cropDrops();
+        wartRejectsFertilizer();
+        netherVinesDropWithShears();
         plantCrops();
         cropToolsAndFlowers();
         hugeMushrooms();

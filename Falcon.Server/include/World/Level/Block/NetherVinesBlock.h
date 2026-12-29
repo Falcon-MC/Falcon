@@ -10,9 +10,18 @@ public:
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    bool trimTip(Level &level, const Vector3i &position, const BlockState &state) const override;
+
     // several blocks at the free end, each one less likely than the last
     bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                         ServerPlayer *player, bool rapid) const override;
+
+    void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                      const BlockState &state) const override;
+
+    bool hasRandomTick() const override {
+        return true;
+    }
 
     bool isClimbable() const override {
         return true;

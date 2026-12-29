@@ -10,6 +10,8 @@ public:
 
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    bool trimTip(Level &level, const Vector3i &position, const BlockState &state) const override;
+
     // one more block on top
     bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                         ServerPlayer *player, bool rapid) const override;

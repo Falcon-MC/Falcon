@@ -7,6 +7,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -194,6 +195,142 @@ namespace {
                     std::string(name) + " did not drop one berry");
         }
         require(!arena.interact(vine), "a bare vine was picked");
+    }
+
+    void sugarCaneWaterAndGrowth(Arena &arena) {
+        const Vector3i soil(36, 99, 6);
+        const Vector3i water(37, 99, 6);
+        const Vector3i base(36, 100, 6);
+        const Vector3i tip(36, 101, 6);
+        const Vector3i above(36, 102, 6);
+        const BlockState cane = arena.block("minecraft:reeds");
+        const BlockState source = arena.block("minecraft:water");
+        const BlockState air = arena.block("minecraft:air");
+        const Block *reeds = VanillaBlocks::fromState(cane);
+        const auto tick = [&](const Vector3i &position) {
+            reeds->onRandomTick(arena.mOwner, *arena.mLevel, position, arena.at(position));
+        };
+
+        arena.mLevel->setBlock(soil, arena.block("minecraft:sand"), false);
+        arena.mLevel->setBlock(water, source, false);
+        arena.mLevel->setBlock(base, cane, false);
+        arena.mLevel->setBlock(tip, cane, false);
+        tick(base);
+        require(arena.at(base) == cane, "the bottom cane aged while the tip was above it");
+        for (int i = 0; i < 16; ++i)
+            tick(tip);
+        require(arena.at(above) == cane && arena.at(tip) == cane, "the cane tip did not grow and reset its age");
+
+        // the water touches the soil diagonally from the cane, so its removal need not notify the plant
+        arena.mLevel->setBlock(water, air, false);
+        require(arena.at(base) == cane, "the cane disappeared before its random tick");
+        const int32_t before = arena.dropped("minecraft:sugar_cane");
+        tick(base);
+        require(arena.at(base) == air && arena.at(tip) == air && arena.at(above) == air,
+                "the cane did not uproot after losing its water");
+        require(arena.dropped("minecraft:sugar_cane") == before + 3, "the uprooted cane did not drop three items");
+
+        arena.mLevel->setBlock(water, arena.block("minecraft:oak_slab"), false);
+        arena.mLevel->setBlockStateAtLayer(water.x, water.y, water.z, 1, source);
+        require(reeds->canPlaceAt(*arena.mLevel, base, 1), "a waterlogged slab did not irrigate the cane site");
+        arena.mLevel->setBlock(base, cane, false);
+        tick(base);
+        require(arena.at(base).mStates.getInt("age", -1) == 1, "cane next to a waterlogged slab did not grow");
+
+        const Vector3i border(63, 100, 6);
+        arena.mLevel->setBlock(Vector3i(63, 99, 6), arena.block("minecraft:sand"), false);
+        arena.mLevel->setBlock(border, cane, false);
+        require(!reeds->canPlaceAt(*arena.mLevel, border, 1), "unloaded water let a player plant cane");
+        tick(border);
+        require(arena.at(border) == cane, "cane aged or uprooted beside a chunk that may still hold water");
+    }
+
+    void netherVinesGrow(Arena &arena) {
+        const auto check = [&](const char *name, const char *age, const Vector3i &position, int direction) {
+            BlockState initial = arena.block(name);
+            initial.mStates.putInt(age, 24);
+            const Block *vine = VanillaBlocks::fromState(initial);
+            const Vector3i support(position.x, position.y - direction, position.z);
+            const Vector3i next(position.x, position.y + direction, position.z);
+            const Vector3i beyond(position.x, position.y + 2 * direction, position.z);
+            arena.mLevel->setBlock(support, arena.block("minecraft:netherrack"), false);
+            arena.mLevel->setBlock(position, initial, false);
+            require(vine->hasRandomTick(), std::string(name) + " was not eligible for random ticks");
+            for (int i = 0; i < 512 && arena.at(next).mName == "minecraft:air"; ++i)
+                vine->onRandomTick(arena.mOwner, *arena.mLevel, position, arena.at(position));
+            require(arena.at(next).mName == name && arena.at(next).mStates.getInt(age, -1) == 25,
+                    std::string(name) + " did not grow in its direction and age its new tip");
+            for (int i = 0; i < 512; ++i)
+                vine->onRandomTick(arena.mOwner, *arena.mLevel, next, arena.at(next));
+            require(arena.at(beyond).mName == "minecraft:air", std::string(name) + " grew beyond age 25");
+        };
+        check("minecraft:twisting_vines", "twisting_vines_age", Vector3i(39, 100, 8), 1);
+        check("minecraft:weeping_vines", "weeping_vines_age", Vector3i(41, 100, 8), -1);
+    }
+
+    void trimGrowingPlants(Arena &arena) {
+        const Vector3f originalPosition = arena.mPlayer->getPosition();
+        const Vector3f originalRotation = arena.mPlayer->getRotation();
+        arena.mPlayer->setRotation(Vector3f(0.0f, -90.0f, 0.0f));
+        const BlockState water = arena.block("minecraft:water");
+        const auto check = [&](const char *name, const char *age, int32_t z, int32_t direction) {
+            const Vector3i body(33, 100, z);
+            const Vector3i tip(body.x, body.y + direction, z);
+            const Vector3i beyond(body.x, body.y + 2 * direction, z);
+            arena.mPlayer->setPosition(Vector3f(31.5f, 99.0f, (float) z + 0.5f));
+            arena.hold("minecraft:shears");
+            BlockState plant = arena.block(name);
+            plant.mStates.putInt(age, 7);
+            arena.mLevel->setBlock(Vector3i(body.x, body.y - direction, z), arena.block("minecraft:stone"), false);
+            arena.mLevel->setBlock(body, plant, false);
+            arena.mLevel->setBlock(tip, plant, false);
+            const bool kelp = plant.mName == "minecraft:kelp";
+            if (kelp) {
+                arena.mLevel->setBlockStateAtLayer(body.x, body.y, body.z, 1, water);
+                arena.mLevel->setBlockStateAtLayer(tip.x, tip.y, tip.z, 1, water);
+                arena.mLevel->setBlock(beyond, water, false);
+            }
+
+            require(!arena.click(body, 4) && arena.at(body) == plant
+                            && arena.mPlayer->getInventory().getItemInHand().mDamage == 0,
+                    std::string(name) + " wore shears on the body");
+            require(arena.click(tip, 4), std::string(name) + " tip did not accept shears");
+            require(arena.at(tip).mName == name && arena.at(tip).mStates.getInt(age, -1) == 25
+                            && arena.mPlayer->getInventory().getItemInHand().mDamage == 1,
+                    std::string(name) + " tip did not age to 25 and wear the shears once");
+            if (kelp)
+                require(arena.mLevel->getLiquidInfo(tip.x, tip.y, tip.z).water, "trimmed kelp lost its water");
+            const Block *block = VanillaBlocks::fromState(plant);
+            for (int i = 0; i < 512; ++i)
+                block->onRandomTick(arena.mOwner, *arena.mLevel, tip, arena.at(tip));
+            require(arena.at(beyond).mName == (kelp ? "minecraft:water" : "minecraft:air"),
+                    std::string(name) + " grew after trimming");
+        };
+        check("minecraft:kelp", "kelp_age", 2, 1);
+        check("minecraft:twisting_vines", "twisting_vines_age", 4, 1);
+        check("minecraft:weeping_vines", "weeping_vines_age", 6, -1);
+        check("minecraft:cave_vines", "growing_plant_age", 8, -1);
+
+        const Vector3i berries(33, 99, 8);
+        BlockState ripe = arena.block("minecraft:cave_vines_head_with_berries");
+        ripe.mStates.putInt("growing_plant_age", 7);
+        arena.hold("minecraft:shears");
+        arena.mLevel->setBlock(berries, ripe, false);
+        const int32_t before = arena.dropped("minecraft:glow_berries");
+        require(arena.click(berries, 3) && arena.at(berries).mName == "minecraft:cave_vines"
+                        && arena.dropped("minecraft:glow_berries") == before + 1
+                        && arena.mPlayer->getInventory().getItemInHand().mDamage == 0,
+                "picking glow berries while holding shears also trimmed them");
+        arena.mLevel->setBlock(berries, ripe, false);
+        arena.mPlayer->getFlags().set(ActorFlag::Sneaking, true);
+        require(arena.click(berries, 2) && arena.at(berries).mName == ripe.mName
+                        && arena.at(berries).mStates.getInt("growing_plant_age", -1) == 25
+                        && arena.dropped("minecraft:glow_berries") == before + 1
+                        && arena.mPlayer->getInventory().getItemInHand().mDamage == 1,
+                "trimming while sneaking picked glow berries or failed to trim");
+        arena.mPlayer->getFlags().set(ActorFlag::Sneaking, false);
+        arena.mPlayer->setRotation(originalRotation);
+        arena.mPlayer->setPosition(originalPosition);
     }
 
     // a pad goes on top of the water that was clicked, and stays on still water or melting ice alone
@@ -453,6 +590,9 @@ int main() {
         Arena arena;
         sweetBerries(arena);
         glowBerries(arena);
+        sugarCaneWaterAndGrowth(arena);
+        netherVinesGrow(arena);
+        trimGrowingPlants(arena);
         lilyPads(arena);
         brokenIce(arena);
         washedPlants(arena);
