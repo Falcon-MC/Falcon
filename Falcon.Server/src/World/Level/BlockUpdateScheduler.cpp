@@ -41,6 +41,11 @@ bool BlockUpdateScheduler::isScheduled(const Vector3i &position) const {
     return mSchedule.find(Position{position.x, position.y, position.z}) != mSchedule.end();
 }
 
+int64_t BlockUpdateScheduler::getRemainingDelay(const Vector3i &position) const {
+    const auto found = mSchedule.find(Position{position.x, position.y, position.z});
+    return found == mSchedule.end() ? -1 : std::max<int64_t>(0, found->second - mTick);
+}
+
 void BlockUpdateScheduler::park(int32_t chunkX, int32_t chunkZ, const Vector3i &position) {
     const int64_t column = ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
     mParked[column].push_back(Position{position.x, position.y, position.z});

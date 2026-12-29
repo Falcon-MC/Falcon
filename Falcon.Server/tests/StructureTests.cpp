@@ -7,6 +7,7 @@
 #include "Protocol/Packets/StructureTemplateDataResponsePacket.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/ServerCommandOrigin.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
@@ -22,6 +23,7 @@
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockMaterial.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Chunk/ChunkStructureBounds.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -70,6 +72,86 @@ namespace {
     void require(bool condition, const char *message) {
         if (!condition)
             throw std::runtime_error(message);
+    }
+
+    void checkStructureTicks(ServerNetworkHandler &server, Level &level) {
+        const Vector3i origin(4, 240, 8), support(5, 240, 8), buttonPosition(5, 241, 8);
+        const BlockState stone = VanillaBlocks::STONE().toBlockState();
+        const BlockState water = VanillaBlocks::WATER().toBlockState();
+        const Block *waterBlock = VanillaBlocks::fromState(water);
+        const BlockState structureBlock = VanillaBlocks::STRUCTURE_BLOCK().toBlockState();
+        BlockState button = VanillaBlocks::STONE_BUTTON().toBlockState();
+        button.mStates.putInt("facing_direction", PlacementOrientation::FACE_UP);
+        button.mStates.putByte("button_pressed_bit", 0);
+        level.setBlock(origin, structureBlock, false);
+        level.getBlockActors().getOrCreate<StructureBlockActor>(origin).mStructureName = "mystructure:scheduled";
+        level.setBlock(support, stone, false);
+        level.setBlock(buttonPosition, button, false);
+        RedstoneSystem::onButtonActivated(server, level, buttonPosition, button);
+        level.setBlockStateAtLayer(buttonPosition.x, buttonPosition.y, buttonPosition.z, 1, water);
+        level.scheduleFluidTick(buttonPosition, 50);
+        require(level.getLiquidPhysics().isTickPending(buttonPosition, waterBlock, 50),
+                "the waterlogged button did not have a secondary-layer tick to exclude");
+        level.scheduleUpdate(origin, 9);
+        for (int tick = 0; tick < 7; ++tick)
+            level.tickBlockUpdates();
+
+        const McStructure saved = McStructure::capture(server, level, origin, buttonPosition, true, false);
+        const Tag nbt = saved.toNbt();
+        const Tag *positions = nbt.get("structure")->get("palette")->get("default")->get("block_position_data");
+        const Tag *buttonData = positions->get("3");
+        const Tag *buttonTicks = buttonData != nullptr ? buttonData->get("tick_queue_data") : nullptr;
+        require(buttonTicks != nullptr && buttonTicks->isList() && buttonTicks->getList().size() == 1
+                        && buttonTicks->getList()[0].getInt("tick_delay") == 13,
+                "the structure did not save the stone button's remaining delay");
+        const Tag *actorData = positions->get("0");
+        require(actorData != nullptr && actorData->contains("block_entity_data", Tag::Type::Compound)
+                        && actorData->contains("tick_queue_data", Tag::Type::List),
+                "the tick data replaced a block actor on the same cell");
+
+        McStructure loaded;
+        require(McStructure::parse(saved.serialize(), loaded), "could not read back the structure's scheduled ticks");
+        McStructure::PlaceOptions options;
+        options.mEntities = false;
+        options.mRotation = 1;
+        const Vector3i destination(8, 244, 8), placedButton(8, 245, 9);
+        level.scheduleUpdate(placedButton, 2);
+        loaded.place(server, level, destination, options);
+        const auto buttonPressed = [&]() {
+            const BlockState state = level.getBlockState(placedButton.x, placedButton.y, placedButton.z);
+            return state.mName == button.mName && state.mStates.getBool("button_pressed_bit");
+        };
+        const auto *actor = level.getBlockActors().find<StructureBlockActor>(destination);
+        require(saved.isWaterlogged(Vector3i(1, 1, 0))
+                        && actor != nullptr && actor->mStructureName == "mystructure:scheduled"
+                        && level.getScheduledUpdateDelay(destination) == 2 && buttonPressed(),
+                "the rotated placement lost the block actor, its scheduled update, or the pressed button");
+        for (int tick = 0; tick < 12; ++tick)
+            level.tickBlockUpdates();
+        require(buttonPressed(), "the copied button released before its saved delay");
+        level.tickBlockUpdates();
+        const BlockState released = level.getBlockState(placedButton.x, placedButton.y, placedButton.z);
+        require(released.mName == button.mName && !released.mStates.getBool("button_pressed_bit"),
+                "the copied button did not release when its saved delay elapsed");
+
+        options.mFilter = [](const Vector3i &, BlockState &) { return false; };
+        const Vector3i skipped(10, 244, 8);
+        loaded.place(server, level, skipped, options);
+        require(!level.isUpdateScheduled(Vector3i(10, 245, 9)), "a skipped block's tick was scheduled");
+
+        const Vector3i waterSource(12, 250, 10), waterTarget(12, 252, 11);
+        level.setBlock(waterSource, water, false);
+        level.getLiquidPhysics().tick(5, {BlockTickingQueue::column(0, 0)});
+        level.scheduleFluidTick(waterSource, 12);
+        level.scheduleFluidTick(waterSource, 17);
+        level.getLiquidPhysics().tick(10, {BlockTickingQueue::column(0, 0)});
+        const auto savedWater = McStructure::capture(server, level, waterSource, waterSource, true, false);
+        require(McStructure::parse(savedWater.serialize(), loaded), "could not read back the liquid's scheduled ticks");
+        options.mFilter = {};
+        loaded.place(server, level, waterTarget, options);
+        require(level.getLiquidPhysics().isTickPending(waterTarget, waterBlock, 7)
+                        && level.getLiquidPhysics().isTickPending(waterTarget, waterBlock, 12),
+                "placement did not restore both remaining liquid delays");
     }
 
     void checkStructureEditor() {
@@ -201,11 +283,44 @@ namespace {
 
         auto *original = server.spawnActor(level, "minecraft:pig", Vector3f(2.25f, 202.25f, 6.75f));
         require(original != nullptr, "could not spawn a test entity for structure capture");
-        McStructure withEntity = McStructure::capture(server, level, source, Vector3i(4, 202, 6), false, true);
+        ItemStack named = server.createItemStack("minecraft:diamond", 3);
+        named.mTag = Tag::ofCompound();
+        Tag display = Tag::ofCompound();
+        display.putString("Name", "Structure drop");
+        named.mTag.put("display", std::move(display));
+        const auto *item = server.dropItem(level, Vector3f(3.25f, 202.5f, 6.25f), named, Vector3f(), 0);
+        require(item != nullptr, "could not drop a named stack for structure capture");
+        const Vector3i far(4, 202, 6);
+        const McStructure withEntity = McStructure::capture(server, level, source, far, false, true);
+        const McStructure withoutEntities = McStructure::capture(server, level, source, far, false, false);
+        require(withEntity.getEntities().size() == 2 && withoutEntities.getEntities().empty(),
+                "capture did not include both the pig and the ground item only when requested");
+        const auto &entities = withEntity.getEntities();
+        const auto drop = std::find_if(entities.begin(), entities.end(), [](const Tag &entity) {
+            return entity.getString("identifier") == ItemActor::IDENTIFIER;
+        });
+        require(drop != entities.end() && drop->contains("Item", Tag::Type::Compound)
+                        && drop->get("Item")->getByte("Count") == 3,
+                "the structure's entity list did not save the item stack");
+        McStructure loadedEntities;
+        require(McStructure::parse(withEntity.serialize(), loadedEntities), "could not read the saved entity list");
         McStructure::PlaceOptions rotated;
         rotated.mBlocks = false;
         rotated.mRotation = 1;
-        withEntity.place(server, level, Vector3i(10, 204, 6), rotated);
+        const size_t droppedCount = server.getItemEntities().size();
+        const size_t actorCount = server.getActorMap().size();
+        rotated.mEntities = false;
+        loadedEntities.place(server, level, Vector3i(10, 204, 6), rotated);
+        require(server.getItemEntities().size() == droppedCount && server.getActorMap().size() == actorCount,
+                "placement with entities excluded still copied an entity");
+        rotated.mEntities = true;
+        loadedEntities.place(server, level, Vector3i(10, 204, 6), rotated);
+        require(server.getItemEntities().size() == droppedCount + 1, "placing a structure did not copy the ground item");
+        const ItemActor &itemCopy = *server.getItemEntities().back();
+        require(itemCopy.getUniqueId() != item->getUniqueId() && itemCopy.isIn(level)
+                        && itemCopy.getPosition() == Vector3f(10.75f, 204.5f, 7.25f)
+                        && itemCopy.getItem().mCount == 3 && itemCopy.getItem().mTag == named.mTag,
+                "the copied ground item lost its position, new identity or named stack");
         require(std::any_of(server.getActors().begin(), server.getActors().end(), [&](const auto &entry) {
                     const auto &entity = *entry.second;
                     const auto &pos = entity.getPosition();
@@ -361,6 +476,7 @@ namespace {
         require(run("structure load persist 7 230 7") && stateAt(Vector3i(7, 230, 7)).mName == BlockNames::STONE
                 && run("structure delete persist") && !level.hasSavedData(diskKey),
                 "a persisted command save could not be loaded and deleted");
+        checkStructureTicks(server, level);
     }
 
     std::vector<const StructureProcessors::Rule *> rules(const std::string &name) {

@@ -22,6 +22,9 @@ public:
 
     bool isScheduled(const Vector3i &position) const;
 
+    // -1 when no update is queued; an overdue update has zero ticks left
+    int64_t getRemainingDelay(const Vector3i &position) const;
+
     void park(int32_t chunkX, int32_t chunkZ, const Vector3i &position);
 
     void activateColumn(int32_t chunkX, int32_t chunkZ);

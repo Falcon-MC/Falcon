@@ -146,6 +146,10 @@ public:
     void queueTick(const Vector3i &position, const Block *block, int32_t delay);
     void queueRandomTick(const Vector3i &position, const Block *block, int32_t delay);
 
+    const BlockTickingQueue &getScheduledTicks() const {
+        return mTicks;
+    }
+
     bool isTickPending(const Vector3i &position, const Block *block, int32_t delay) const {
         return mTicks.isPending(position, block, delay);
     }

@@ -123,5 +123,6 @@ private:
     std::vector<BlockState> mPalette;
     std::vector<int32_t> mLayers[2];
     std::unordered_map<int32_t, Tag> mBlockEntities;
+    std::unordered_map<int32_t, std::vector<int32_t>> mTickDelays;
     std::vector<Tag> mEntities;
 };

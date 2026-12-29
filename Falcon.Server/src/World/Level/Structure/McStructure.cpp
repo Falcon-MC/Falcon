@@ -5,12 +5,17 @@
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "Network/Handler/BlockActionHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/ChestBlock.h"
 #include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 #include "World/Level/Block/BlockNames.h"
 
@@ -181,6 +186,21 @@ Tag McStructure::toNbt() const {
         data.put("block_entity_data", entry.second);
         positions.put(std::to_string(entry.first), std::move(data));
     }
+    for (const auto &[cell, delays]: mTickDelays) {
+        const std::string key = std::to_string(cell);
+        Tag *data = positions.get(key);
+        if (data == nullptr) {
+            positions.put(key, Tag::ofCompound());
+            data = positions.get(key);
+        }
+        Tag ticks = Tag::ofList(Tag::Type::Compound);
+        for (const int32_t delay: delays) {
+            Tag tick = Tag::ofCompound();
+            tick.putInt("tick_delay", delay);
+            ticks.addToList(std::move(tick));
+        }
+        data->put("tick_queue_data", std::move(ticks));
+    }
 
     Tag defaults = Tag::ofCompound();
     defaults.put("block_palette", std::move(palette));
@@ -281,12 +301,22 @@ bool McStructure::fromNbt(const Tag &root, McStructure &out) {
         const std::vector<std::string> &keys = positions->getKeys();
         const std::vector<Tag> &values = positions->getValues();
         for (size_t index = 0; index < keys.size(); ++index) {
-            const Tag *data = values[index].isCompound() ? values[index].get("block_entity_data") : nullptr;
+            const Tag &position = values[index];
+            if (!position.isCompound())
+                continue;
+            const std::string &key = keys[index];
             char *end = nullptr;
-            const long cell = std::strtol(keys[index].c_str(), &end, 10);
-            if (data != nullptr && data->isCompound() && end != keys[index].c_str() && cell >= 0
-                && (size_t) cell < volume)
+            const long cell = std::strtol(key.c_str(), &end, 10);
+            if (key.empty() || end != key.c_str() + key.size() || cell < 0 || (size_t) cell >= volume)
+                continue;
+            const Tag *data = position.get("block_entity_data");
+            if (data != nullptr && data->isCompound())
                 parsed.mBlockEntities[(int32_t) cell] = *data;
+            const Tag *ticks = position.get("tick_queue_data");
+            if (ticks == nullptr || !ticks->isList() || ticks->getListType() != Tag::Type::Compound)
+                continue;
+            for (const Tag &tick: ticks->getList())
+                parsed.mTickDelays[(int32_t) cell].push_back(tick.getInt("tick_delay"));
         }
     }
 
@@ -368,23 +398,53 @@ McStructure McStructure::capture(ServerNetworkHandler &owner, Level &level, cons
                     const BlockState overlay = level.getBlockStateAtLayer(x, y, z, 1);
                     if (overlay.mName != BlockNames::AIR)
                         structure.setBlock(local, &overlay, 1);
-                    if (BlockActor *actor = level.getBlockActors().find(Vector3i(x, y, z)))
+                    const Vector3i position(x, y, z);
+                    if (BlockActor *actor = level.getBlockActors().find(position))
                         structure.setBlockEntity(local, actor->saveWithPosition());
+                    const int64_t delay = level.getScheduledUpdateDelay(position);
+                    if (delay >= 0)
+                        structure.mTickDelays[(int32_t) structure._index(local)].push_back(
+                                (int32_t) std::min<int64_t>(delay, INT32_MAX));
+                }
+            }
+        }
+        const BlockTickingQueue &queue = level.getLiquidPhysics().getScheduledTicks();
+        for (int32_t chunkX = low.x >> 4; chunkX <= high.x >> 4; ++chunkX) {
+            for (int32_t chunkZ = low.z >> 4; chunkZ <= high.z >> 4; ++chunkZ) {
+                const auto *entries = queue.getColumnEntries(chunkX, chunkZ);
+                if (entries == nullptr)
+                    continue;
+                const int64_t tick = queue.getColumnTick(chunkX, chunkZ);
+                for (const auto &entry: *entries) {
+                    if (entry.x < low.x || entry.x > high.x || entry.y < low.y || entry.y > high.y
+                        || entry.z < low.z || entry.z > high.z || entry.block == nullptr)
+                        continue;
+                    const Vector3i local(entry.x - low.x, entry.y - low.y, entry.z - low.z);
+                    const BlockState *primary = structure.getBlock(local);
+                    if (primary == nullptr || VanillaBlocks::fromState(*primary) != entry.block)
+                        continue;
+                    const int32_t delay = (int32_t) std::clamp<int64_t>(entry.due - tick, 0, INT32_MAX);
+                    structure.mTickDelays[(int32_t) structure._index(local)].push_back(delay);
                 }
             }
         }
     }
 
     if (entities) {
-        for (auto &entry: owner.getActorMap()) {
-            ServerActor &actor = *entry.second;
+        const auto inBounds = [&](const Actor &actor) {
             const Vector3f &position = actor.getPosition();
-            if (!actor.isIn(level) || !actor.isAlive() || position.x < (float) low.x
-                || position.x >= (float) high.x + 1.0f || position.y < (float) low.y
-                || position.y >= (float) high.y + 1.0f || position.z < (float) low.z
-                || position.z >= (float) high.z + 1.0f)
-                continue;
-            structure.addEntity(actor.saveNbt());
+            return actor.isIn(level) && position.x >= (float) low.x && position.x < (float) high.x + 1.0f
+                   && position.y >= (float) low.y && position.y < (float) high.y + 1.0f
+                   && position.z >= (float) low.z && position.z < (float) high.z + 1.0f;
+        };
+        for (const auto &entry: owner.getActorMap()) {
+            const ServerActor &actor = *entry.second;
+            if (actor.isAlive() && inBounds(actor))
+                structure.addEntity(actor.saveNbt());
+        }
+        for (const auto &item: owner.getItemEntities()) {
+            if (!item->isRemoved() && inBounds(*item))
+                structure.addEntity(item->saveNbt());
         }
     }
     return structure;
@@ -458,6 +518,7 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
             BlockState chosen = StructureBlockRotation::apply(*state, options.mRotation, (int) options.mMirror);
             if (options.mFilter && !options.mFilter(target, chosen))
                 continue;
+            const bool sameBlockType = chosen.mName == state->mName && state->mName != BlockNames::STRUCTURE_VOID;
             state = &chosen;
             const bool inWater = options.mKeepWorldWater
                                  && level.getBlockState(target.x, target.y, target.z).mName == BlockNames::WATER
@@ -481,6 +542,25 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
             if (level.getBlockStateAtLayer(target.x, target.y, target.z, 1) != *layer1) {
                 level.setBlockStateAtLayer(target.x, target.y, target.z, 1, *layer1);
                 BlockActionHandler::broadcastBlockUpdate(owner, level, target, *layer1, 1);
+            }
+
+            const auto ticks = mTickDelays.find((int32_t) _index(local));
+            if (sameBlockType && ticks != mTickDelays.end()) {
+                const BlockState primary = level.getBlockState(target.x, target.y, target.z);
+                const LiquidProperties properties = LiquidProperties::of(primary);
+                const bool samePrimary = primary.mName == state->mName;
+                // the game queues ticks for the placed primary block; flowing liquids become still when written
+                const bool sameLiquid = properties.isLiquid()
+                                        && properties.material == LiquidProperties::of(*state).material;
+                const Block *queued = (samePrimary && properties.ticking) || sameLiquid
+                                      ? VanillaBlocks::fromState(primary) : nullptr;
+                if (queued != nullptr) {
+                    for (const int32_t delay: ticks->second)
+                        level.getLiquidPhysics().queueTick(target, queued, std::max(0, delay));
+                } else if (samePrimary) {
+                    level.cancelUpdate(target);
+                    level.scheduleUpdate(target, *std::min_element(ticks->second.begin(), ticks->second.end()));
+                }
             }
 
             const Tag *data = getBlockEntity(local);
@@ -513,12 +593,22 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
 
     if (!options.mEntities)
         return;
+    const bool mirrorX = options.mMirror == Mirror::Z || options.mMirror == Mirror::XZ;
+    const bool mirrorZ = options.mMirror == Mirror::X || options.mMirror == Mirror::XZ;
+    const auto rotatedYaw = [&](float yaw) {
+        if (mirrorX)
+            yaw = -yaw;
+        if (mirrorZ)
+            yaw = 180.0f - yaw;
+        return std::remainder(yaw + (float) (options.mRotation & 3) * 90.0f, 360.0f);
+    };
     std::unordered_map<int64_t, int64_t> copies;
     std::vector<std::pair<int64_t, int64_t>> rides;
     for (const Tag &entity: mEntities) {
         const std::string identifier = entity.getString("identifier");
         const Tag *pos = entity.get("Pos");
-        if (identifier.empty() || pos == nullptr || !pos->isList() || pos->getList().size() != 3)
+        if (identifier.empty() || pos == nullptr || !pos->isList() || pos->getListType() != Tag::Type::Float
+            || pos->getList().size() != 3)
             continue;
         const std::vector<Tag> &values = pos->getList();
         // the saved position is the world one: offset from where the structure was taken
@@ -527,8 +617,6 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
         const float lz = values[2].asFloat() - (float) mWorldOrigin.z;
         if (!(lx >= 0 && lx < mSize.x && ly >= 0 && ly < mSize.y && lz >= 0 && lz < mSize.z))
             continue;
-        const bool mirrorX = options.mMirror == Mirror::Z || options.mMirror == Mirror::XZ;
-        const bool mirrorZ = options.mMirror == Mirror::X || options.mMirror == Mirror::XZ;
         const float x = mirrorX ? (float) mSize.x - lx : lx;
         const float z = mirrorZ ? (float) mSize.z - lz : lz;
         Vector3f target((float) at.x, (float) at.y + ly, (float) at.z);
@@ -557,16 +645,26 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
         data.remove("UniqueID");
         data.remove("Pos");
         data.remove("LinksTag");
+        if (identifier == ItemActor::IDENTIFIER) {
+            data.put("Pos", Tag::ofList(Tag::Type::Float,
+                                       {Tag::ofFloat(target.x), Tag::ofFloat(target.y), Tag::ofFloat(target.z)}));
+            const Tag *rotation = data.get("Rotation");
+            const bool hasRotation = rotation != nullptr && rotation->isList()
+                                     && rotation->getListType() == Tag::Type::Float && rotation->getList().size() == 2;
+            const float yaw = hasRotation ? rotation->getList()[0].asFloat() : 0.0f;
+            const float pitch = hasRotation ? rotation->getList()[1].asFloat() : 0.0f;
+            data.put("Rotation", Tag::ofList(Tag::Type::Float,
+                                            {Tag::ofFloat(rotatedYaw(yaw)), Tag::ofFloat(pitch)}));
+            ItemActorHandler::restoreItem(owner, level, data);
+            continue;
+        }
         auto *copy = owner.spawnActor(level, identifier, target, [&](ServerActor &actor) {
             const int64_t uniqueId = actor.getUniqueId();
             actor.loadNbt(data);
             actor.setUniqueId(uniqueId);
             actor.setPosition(target);
             const Vector3f oldRotation = actor.getRotation();
-            float yaw = mirrorX ? -oldRotation.y : oldRotation.y;
-            if (mirrorZ)
-                yaw = 180.0f - yaw;
-            yaw = std::remainder(yaw + (float) (options.mRotation & 3) * 90.0f, 360.0f);
+            const float yaw = rotatedYaw(oldRotation.y);
             actor.setRotation(Vector3f(oldRotation.x, yaw, yaw));
         });
         if (copy == nullptr)

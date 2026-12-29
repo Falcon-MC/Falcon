@@ -641,6 +641,10 @@ public:
 
     bool isUpdateScheduled(const Vector3i &position) const;
 
+    int64_t getScheduledUpdateDelay(const Vector3i &position) const {
+        return mBlockUpdates.getRemainingDelay(position);
+    }
+
     void cancelUpdate(const Vector3i &position);
 
     void tickBlockUpdates();
