@@ -3718,7 +3718,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "effectName", "Speed II|potion.digSpeed");
         expect(e, "addEffect", "true:1:40:true");
         expect(e, "cancelledEffect", "true");
-        expect(e, "effects", "speed");
+        expect(e, "effects", "minecraft:speed");
         expect(e, "removedEffect", "false");
         expect(e, "propertyChecks",
                "InvalidArgumentError: Invalid value passed to argument [0]. Property \"test:none\" does not exist on "
@@ -3822,10 +3822,10 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "remove:minecraft:snowball;beforeRemove:minecraft:snowball;remove:minecraft:snowball;health:20>10;"
                "health:10>12;heal:2:Regeneration;health:12>11;hurt:minecraft:player:1:magic:false;emote:emote:wave;button:Jump:Pressed;"
                "mode:KeyboardAndMouse>Touch;swing:Attack;sneak:minecraft:player;unsneak:minecraft:player;"
-               "interact:minecraft:cow;dimension:minecraft:overworld>minecraft:nether;effect:speed:40:true;"
+               "interact:minecraft:cow;dimension:minecraft:overworld>minecraft:nether;effect:minecraft:speed:40:true;"
                "dimension:minecraft:overworld>test:void;dimension:test:void>minecraft:overworld;"
                "spawn:minecraft:item:Spawned;"
-               "effect:speed:40:true;effect:haste:200:true;hurt:minecraft:cow:3:fall:true;"
+               "effect:minecraft:speed:40:true;effect:minecraft:haste:200:true;hurt:minecraft:cow:3:fall:true;"
                "trigger:minecraft:ageable_grow_up:[{\"addedComponentGroups\":[\"minecraft:cow_adult\"],"
                "\"removedComponentGroups\":[\"minecraft:cow_baby\"]}];"
                "gm:Survival>Creative;die:minecraft:cow:override;spawn:minecraft:horse:Spawned;"

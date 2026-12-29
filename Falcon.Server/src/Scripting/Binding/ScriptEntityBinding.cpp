@@ -2069,7 +2069,7 @@ namespace {
             return error;
         switch ((EffectField) magic) {
             case EffectField::TypeId:
-                return string(ctx, ScriptApi::effectTypeId(effect->mId));
+                return string(ctx, "minecraft:" + ScriptApi::effectTypeId(effect->mId));
             case EffectField::Amplifier:
                 return JS_NewInt32(ctx, effect->mAmplifier);
             case EffectField::Duration:
