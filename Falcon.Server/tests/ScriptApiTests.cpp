@@ -3983,7 +3983,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "test:ping|hello world|Server|false|true|true;other:pong||Entity|true|true|true;ui:forms||Server|false|true|true;"
                "ui:ddui||Server|false|true|true;ui:filter|slow|Server|false|true|true;ui:filter|on|Server|false|true|true;"
                "ui:filter|off|Server|false|true|true;ui:legacy||Server|false|true|true;gfx:apply||Server|false|true|true;"
-               "sounds:broadcast||Server|false|true|true;test:event|m|Server|false|true|true;");
+               "gfx:reset||Server|false|true|true;sounds:broadcast||Server|false|true|true;"
+               "test:event|m|Server|false|true|true;");
         expect(*stable2, "filtered", "other:pong;");
         require(stable2->get("removed") == nullptr, "an unsubscribed scriptEventReceive callback ran");
         expect(*stable2, "prototypeBound",
