@@ -653,7 +653,7 @@ public:
         return mBlockUpdates.getScheduledCount();
     }
 
-    void onBlockPlaced(const Vector3i &position, const BlockState &state);
+    void onBlockPlaced(const Vector3i &position, const BlockState &state, bool deferNeighbours = false);
 
     void onBlockBroken(const Vector3i &position, const BlockState &previous);
 
@@ -847,6 +847,7 @@ private:
     LiquidPhysicsSystem mLiquidPhysics;
     NamedTickQueue mNamedTicks;
     NeighborChangeQueue mNeighborChanges;
+    std::vector<Vector3i> mDeferredNeighbourUpdates;
     std::vector<std::string> mExperiments;
     BaseGameVersion mBaseGameVersion;
     int64_t mLiquidTick = 0;

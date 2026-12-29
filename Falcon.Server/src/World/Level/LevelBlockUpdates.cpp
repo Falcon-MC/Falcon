@@ -214,8 +214,16 @@ void Level::cancelUpdate(const Vector3i &position) {
 }
 
 void Level::tickBlockUpdates() {
+    // A script can read its neighbours before support checks run. Writes from
+    // callbacks during this pass belong to the next pass.
+    std::vector<Vector3i> deferred;
+    deferred.swap(mDeferredNeighbourUpdates);
     mBlockUpdates.tick([this](const Vector3i &position) { updateAt(position, BlockUpdateType::Scheduled); },
                        [this](int32_t chunkX, int32_t chunkZ) { return isColumnActive(chunkX, chunkZ); });
+    for (const Vector3i &changed: deferred) {
+        if (isChunkReady(*this, changed))
+            updateAround(changed);
+    }
     _tickNamedTicks();
     _tickNeighborChanges();
 }
@@ -272,7 +280,7 @@ void Level::_tickNamedTicks() {
     }
 }
 
-void Level::onBlockPlaced(const Vector3i &position, const BlockState &state) {
+void Level::onBlockPlaced(const Vector3i &position, const BlockState &state, bool deferNeighbours) {
     if (mOwner == nullptr)
         return;
 
@@ -281,7 +289,10 @@ void Level::onBlockPlaced(const Vector3i &position, const BlockState &state) {
     if (placed != nullptr)
         placed->onPlacedInLevel(owner, *this, position, state);
 
-    updateAround(position);
+    if (deferNeighbours)
+        mDeferredNeighbourUpdates.push_back(position);
+    else
+        updateAround(position);
     if (FallingBlockSystem::matches(state.mName))
         FallingBlockSystem::onBlockPlaced(owner, *this, position, state);
 }

@@ -298,6 +298,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mLiquidPhysics.moveStateFrom(std::move(other.mLiquidPhysics));
     mNamedTicks = std::move(other.mNamedTicks);
     mNeighborChanges = std::move(other.mNeighborChanges);
+    mDeferredNeighbourUpdates = std::move(other.mDeferredNeighbourUpdates);
     mExperiments = std::move(other.mExperiments);
     mBaseGameVersion = other.mBaseGameVersion;
     mVillageManager = std::move(other.mVillageManager);
@@ -938,6 +939,9 @@ void Level::_loadPendingTicks(LevelChunk &chunk) {
 void Level::_dropPendingTicks(int32_t chunkX, int32_t chunkZ) {
     mLiquidPhysics.dropPendingTicks(chunkX, chunkZ);
     mNamedTicks.drop(chunkX, chunkZ);
+    std::erase_if(mDeferredNeighbourUpdates, [=](const Vector3i &pos) {
+        return (pos.x >> 4) == chunkX && (pos.z >> 4) == chunkZ;
+    });
 }
 
 LevelChunk Level::extractChunk(int32_t chunkX, int32_t chunkZ) {

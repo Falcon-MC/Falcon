@@ -144,6 +144,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         engine.emitScriptEvent("views:run", "");
 
         require(level.isUpdateScheduled(Vector3i(10, 104, 0)), "script sand did not schedule its fall");
+        level.tickBlockUpdates();
+        require(level.getBlockState(13, 101, 0).mName == "minecraft:air",
+                "a script removed the carpet support but the next block update kept the carpet");
         const auto it = owner.getWorldDynamicProperties().find("views");
         require(it != owner.getWorldDynamicProperties().end(), "the views pack wrote no result");
         const std::string wanted = "{\"size\":54,\"transfer\":\"ok\",\"double\":\"dirt3,-,-,diamond1,stone5\","
