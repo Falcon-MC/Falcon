@@ -84,6 +84,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     d.setBlockType({ x: 11, y: 100, z: 0 }, "minecraft:chest");
     r.paired = placed.getComponent("minecraft:inventory").container.size;
     d.getBlock({ x: 10, y: 104, z: 0 }).setType("minecraft:sand");
+    const support = d.getBlock({ x: 13, y: 100, z: 0 });
+    const carpet = d.getBlock({ x: 13, y: 101, z: 0 });
+    support.setType("minecraft:stone");
+    carpet.setType("minecraft:white_carpet");
+    support.setType("minecraft:air");
+    r.immediate = carpet.typeId;
     world.setDynamicProperty("views", JSON.stringify(r));
 });
 )JS";
@@ -142,7 +148,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         require(it != owner.getWorldDynamicProperties().end(), "the views pack wrote no result");
         const std::string wanted = "{\"size\":54,\"transfer\":\"ok\",\"double\":\"dirt3,-,-,diamond1,stone5\","
                                    "\"broken\":\"InvalidContainerError\",\"valid\":false,\"sign\":\"ok\","
-                                   "\"placed\":27,\"order\":\"apple6,-,apple3/-\",\"paired\":54}";
+                                   "\"placed\":27,\"order\":\"apple6,-,apple3/-\",\"paired\":54,"
+                                   "\"immediate\":\"minecraft:white_carpet\"}";
         require(it->second.mString == wanted, "container views: expected " + wanted + ", got " + it->second.mString);
         require(level.getBlockActors().find<ChestBlockActor>(Vector3i(4, 100, 0)) == nullptr,
                 "the replaced chest kept its block actor");

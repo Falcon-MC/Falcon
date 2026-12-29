@@ -8,9 +8,12 @@
 #include "Scripting/ScriptEngine.h"
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
+#include "World/Level/Block/Systems/FallingBlockSystem.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 
 #include <algorithm>
@@ -53,8 +56,13 @@ static bool writeBlock(ServerNetworkHandler &host, Level &level, int32_t x, int3
     ScriptEngine &engine = host.getScriptEngine();
     if (previous.mName != placed.mName) {
         // a clone installs its saved container below, without pairing an empty one first
-        if (!restoringActor)
-            level.onBlockPlaced(position, placed);
+        if (!restoringActor) {
+            // Script writes initialise the new block without synchronously updating its neighbours.
+            if (const Block *block = VanillaBlocks::fromState(placed))
+                block->onPlacedInLevel(host, level, position, placed);
+            if (FallingBlockSystem::matches(placed.mName))
+                FallingBlockSystem::onBlockPlaced(host, level, position, placed);
+        }
         engine.onCustomBlockPlaced(level, position, placed, previous);
     } else if (!(previous.mStates == placed.mStates)) {
         engine.onCustomBlockStateChange(level, position, placed, previous);
