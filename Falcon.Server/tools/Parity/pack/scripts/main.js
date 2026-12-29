@@ -197,6 +197,23 @@ const cases = {
     }
 };
 
+function observeChest(x, z) {
+    const placed = block(x, z);
+    return [placed.typeId, placed.getComponent("minecraft:inventory")?.container?.size ?? null];
+}
+
+for (const [i, mode] of ["replace normal", "masked normal", "replace move"].entries()) {
+    for (const [j, x] of [-4, -3].entries()) {
+        const z = 48 + i * 4 + j * 2;
+        cases["clone.half_" + mode.replace(" ", "_") + "_" + j] = () => {
+            command(`fill -4 210 ${z} -3 210 ${z} chest`);
+            command(`setblock 3 210 ${z} stone`);
+            const count = command(`clone ${x} 210 ${z} ${x} 210 ${z} 3 210 ${z} ${mode}`);
+            return [count, observeChest(-4, z), observeChest(-3, z), observeChest(3, z)];
+        };
+    }
+}
+
 const names = Object.keys(cases);
 function run(index) {
     if (index === names.length) {
@@ -225,10 +242,10 @@ function run(index) {
 
 function ready(attempt) {
     try {
-        if (block(-8, 0) && block(8, 14)) {
+        if ([-8, 8].every(x => [0, 16, 32, 48].every(z => block(x, z)))) {
             block(-8, 0).setType("minecraft:stone");
-            command("fill -8 209 0 8 209 14 stone");
-            command("fill -8 210 0 8 216 14 air");
+            command("fill -8 209 0 8 209 60 stone");
+            command("fill -8 210 0 8 216 60 air");
             run(0);
             return;
         }
@@ -240,10 +257,11 @@ function ready(attempt) {
 }
 
 system.runTimeout(() => {
-    emit({ begin: names });
+    for (let i = 0; i < names.length; i += 12)
+        emit({ offset: i, begin: names.slice(i, i + 12) });
     try {
         dim = world.getDimension("overworld");
-        command("tickingarea add -8 210 0 8 210 14 parity true");
+        command("tickingarea add -8 210 0 8 210 60 parity true");
         system.runTimeout(() => ready(100), 10);
     } catch (error) {
         emit({ fatal: String(error) });

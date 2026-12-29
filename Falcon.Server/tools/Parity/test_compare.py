@@ -20,17 +20,26 @@ class ComparisonTests(unittest.TestCase):
     def test_trace(self):
         trace = Trace()
         self.assertFalse(trace.feed("Loading"))
-        self.assertFalse(trace.feed('[warn] ' + MARKER + '{"begin":["x"]}'))
+        self.assertFalse(trace.feed('[warn] ' + MARKER + '{"offset":0,"begin":["x"]}'))
         self.assertFalse(trace.feed(MARKER + '{"name":"x","value":[0,false]}\x1b[0m'))
         self.assertTrue(trace.feed(MARKER + '{"end":1}'))
         self.assertEqual(trace.rows, {"x": {"value": [0, False]}})
 
+    def test_split_manifest(self):
+        trace = Trace()
+        for i in range(0, 360, 12):
+            trace.feed(MARKER + json.dumps({"offset": i, "begin": [f"x{j}" for j in range(i, i + 12)]}))
+        self.assertEqual(len(trace.names), 360)
+        for offset, name in [(361, "other"), (360, "x0")]:
+            with self.assertRaises(ValueError):
+                trace.feed(MARKER + json.dumps({"offset": offset, "begin": [name]}))
+
     def test_invalid_traces(self):
         for records in [
-            [{"begin": []}], [{"begin": ["a", "a"]}], [{"end": 0}],
-            [{"begin": ["a"]}, {"end": 1}], [{"begin": ["a"]}, {"name": "b", "value": []}],
-            [{"begin": ["a"]}, {"name": "a", "value": 1}, {"name": "a", "value": 1}],
-            [{"fatal": "bad setup"}], [{"begin": ["a"]}, {"name": "a"}]
+            [{"offset":0,"begin": []}], [{"offset":0,"begin": ["a", "a"]}], [{"end": 0}],
+            [{"offset":0,"begin": ["a"]}, {"end": 1}], [{"offset":0,"begin": ["a"]}, {"name": "b", "value": []}],
+            [{"offset":0,"begin": ["a"]}, {"name": "a", "value": 1}, {"name": "a", "value": 1}],
+            [{"fatal": "bad setup"}], [{"offset":0,"begin": ["a"]}, {"name": "a"}]
         ]:
             with self.subTest(records=records), self.assertRaises(ValueError):
                 trace = Trace()
@@ -51,7 +60,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_process(self):
         program = """
-print('FALCON_PARITY {"begin":["a"]}')
+print('FALCON_PARITY {"offset":0,"begin":["a"]}')
 print('FALCON_PARITY {"name":"a","value":42}')
 print('FALCON_PARITY {"end":1}')
 assert input() == 'stop'

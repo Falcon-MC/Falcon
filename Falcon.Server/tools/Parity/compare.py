@@ -69,11 +69,11 @@ class Trace:
             raise ValueError(record["fatal"])
         if "begin" in record:
             names = record["begin"]
-            if (self.names or not isinstance(names, list) or not names
+            if (self.rows or record.get("offset") != len(self.names) or not isinstance(names, list) or not names
                     or not all(isinstance(n, str) and re.fullmatch(r"[a-z0-9_.]+", n) for n in names)
-                    or len(set(names)) != len(names)):
+                    or len(set(names)) != len(names) or set(names).intersection(self.names)):
                 raise ValueError("Invalid scenario list")
-            self.names = names
+            self.names.extend(names)
         elif "end" in record:
             if not self.names or record["end"] != len(self.names) or list(self.rows) != self.names:
                 raise ValueError("Incomplete trace")
@@ -87,7 +87,7 @@ class Trace:
         return False
 
 
-def run(command, folder, timeout=100):
+def run(command, folder, timeout=180):
     lines = Queue()
     tail = deque(maxlen=16)
     trace = Trace()
