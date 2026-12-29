@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Core/Math/Vector3f.h"
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "World/Level/Block/BlockState.h"
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -108,6 +110,8 @@ public:
 
     // where a cell lands relative to the placement corner
     Vector3i transform(const Vector3i &local, const PlaceOptions &options) const;
+
+    std::optional<Vector3f> entityPosition(const Tag &entity, const Vector3i &at, const PlaceOptions &options) const;
 
     void place(ServerNetworkHandler &owner, Level &level, const Vector3i &at, const PlaceOptions &options) const;
 

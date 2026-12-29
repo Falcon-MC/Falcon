@@ -378,6 +378,10 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         manager.place(structure, dim, { x: 63, y: 104, z: 42 }, {
             rotation: StructureRotation.Rotate90, animationMode: StructureAnimationMode.Layers, animationSeconds: 0.125,
         });
+    } else if (id === "blocks:edge") {
+        const at = { x: 47, y: 100, z: 6 };
+        const structure = manager.createFromWorld("test:edge", dim, at, at);
+        manager.place(structure, dim, { x: 63, y: 104, z: 4 }, { rotation: StructureRotation.Rotate90 });
     } else if (id === "blocks:closing") {
         const structure = manager.createEmpty("test:closing", { x: 2, y: 1, z: 1 });
         structure.setBlockPermutation({ x: 0, y: 0, z: 0 }, BlockPermutation.resolve("minecraft:diamond_block"));
@@ -727,6 +731,21 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
                             && hasBlock(*dimension, 32, 104, 46, "minecraft:air"),
                     "a placement migrated out of the removed world");
         }
+
+        // The only block fits in chunk 3. Rotation puts the cow exactly on the first column of chunk 4.
+        require(owner.spawnActor(level, "minecraft:cow", Vector3f(47.5f, 100.0f, 6.0f)) != nullptr,
+                "no cow on the edge of the source cell");
+        level.setBlock(Vector3i(47, 100, 6), BlockState("minecraft:gold_block"), false);
+        const auto count = placedCows();
+        engine.emitScriptEvent("blocks:edge", "");
+        engine.tick(17);
+        require(!level.isChunkResident(4, 0) && hasBlock(level, 63, 104, 4, "minecraft:air"),
+                "the placement ignored an unloaded entity destination");
+        level.insertChunk(LevelChunk(4, 0));
+        engine.tick(18);
+        engine.tick(19);
+        require(hasBlock(level, 63, 104, 4, "minecraft:gold_block") && placedCows() == count + 1,
+                "the rotated boundary entity was skipped or duplicated");
     }
 
     void run(const std::filesystem::path &directory) {

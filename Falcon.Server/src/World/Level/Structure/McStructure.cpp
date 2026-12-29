@@ -146,7 +146,15 @@ const BlockState *McStructure::getBlock(const Vector3i &local, int32_t layer) co
 void McStructure::setBlock(const Vector3i &local, const BlockState *state, int32_t layer) {
     if (!contains(local) || layer < 0 || layer > 1)
         return;
-    mLayers[layer][_index(local)] = state == nullptr ? VOID_INDEX : _paletteIndex(*state);
+    const size_t cell = _index(local);
+    if (layer == 0 && (!mTickDelays.empty() || !mBlockEntities.empty())) {
+        const BlockState *old = getBlock(local);
+        if (old == nullptr || state == nullptr || old->mName != state->mName) {
+            mTickDelays.erase((int32_t) cell);
+            mBlockEntities.erase((int32_t) cell);
+        }
+    }
+    mLayers[layer][cell] = state == nullptr ? VOID_INDEX : _paletteIndex(*state);
 }
 
 bool McStructure::isWaterlogged(const Vector3i &local) const {
@@ -486,6 +494,48 @@ Vector3i McStructure::transform(const Vector3i &local, const PlaceOptions &optio
     }
 }
 
+std::optional<Vector3f> McStructure::entityPosition(const Tag &entity, const Vector3i &at,
+                                                     const PlaceOptions &options) const {
+    const bool mirrorX = options.mMirror == Mirror::Z || options.mMirror == Mirror::XZ;
+    const bool mirrorZ = options.mMirror == Mirror::X || options.mMirror == Mirror::XZ;
+    const Tag *pos = entity.get("Pos");
+    if (pos == nullptr || !pos->isList() || pos->getListType() != Tag::Type::Float
+        || pos->getList().size() != 3)
+        return std::nullopt;
+    const std::vector<Tag> &values = pos->getList();
+    // the saved position is the world one: offset from where the structure was taken
+    const float lx = values[0].asFloat() - (float) mWorldOrigin.x;
+    const float ly = values[1].asFloat() - (float) mWorldOrigin.y;
+    const float lz = values[2].asFloat() - (float) mWorldOrigin.z;
+    if (!(lx >= 0 && lx < mSize.x && ly >= 0 && ly < mSize.y && lz >= 0 && lz < mSize.z))
+        return std::nullopt;
+    const float x = mirrorX ? (float) mSize.x - lx : lx;
+    const float z = mirrorZ ? (float) mSize.z - lz : lz;
+    Vector3f target((float) at.x, (float) at.y + ly, (float) at.z);
+    switch (options.mRotation & 3) {
+        case 1:
+            target.x += (float) mSize.z - z;
+            target.z += x;
+            break;
+        case 2:
+            target.x += (float) mSize.x - x;
+            target.z += (float) mSize.z - z;
+            break;
+        case 3:
+            target.x += z;
+            target.z += (float) mSize.x - x;
+            break;
+        default:
+            target.x += x;
+            target.z += z;
+            break;
+    }
+    if ((double) target.x < INT32_MIN || (double) target.x > INT32_MAX
+        || (double) target.z < INT32_MIN || (double) target.z > INT32_MAX)
+        return std::nullopt;
+    return target;
+}
+
 void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3i &at,
                         const PlaceOptions &options) const {
     const float integrity = std::min(options.mIntegrity * 100.0f, 100.0f);
@@ -606,38 +656,10 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
     std::vector<std::pair<int64_t, int64_t>> rides;
     for (const Tag &entity: mEntities) {
         const std::string identifier = entity.getString("identifier");
-        const Tag *pos = entity.get("Pos");
-        if (identifier.empty() || pos == nullptr || !pos->isList() || pos->getListType() != Tag::Type::Float
-            || pos->getList().size() != 3)
+        const auto position = entityPosition(entity, at, options);
+        if (identifier.empty() || !position)
             continue;
-        const std::vector<Tag> &values = pos->getList();
-        // the saved position is the world one: offset from where the structure was taken
-        const float lx = values[0].asFloat() - (float) mWorldOrigin.x;
-        const float ly = values[1].asFloat() - (float) mWorldOrigin.y;
-        const float lz = values[2].asFloat() - (float) mWorldOrigin.z;
-        if (!(lx >= 0 && lx < mSize.x && ly >= 0 && ly < mSize.y && lz >= 0 && lz < mSize.z))
-            continue;
-        const float x = mirrorX ? (float) mSize.x - lx : lx;
-        const float z = mirrorZ ? (float) mSize.z - lz : lz;
-        Vector3f target((float) at.x, (float) at.y + ly, (float) at.z);
-        switch (options.mRotation & 3) {
-            case 1:
-                target.x += (float) mSize.z - z;
-                target.z += x;
-                break;
-            case 2:
-                target.x += (float) mSize.x - x;
-                target.z += (float) mSize.z - z;
-                break;
-            case 3:
-                target.x += z;
-                target.z += (float) mSize.x - x;
-                break;
-            default:
-                target.x += x;
-                target.z += z;
-                break;
-        }
+        const Vector3f &target = *position;
         if (target.y < (float) level.getMinY() || target.y >= (float) level.getMaxY() + 1
             || !level.isChunkResident((int32_t) std::floor(target.x) >> 4, (int32_t) std::floor(target.z) >> 4))
             continue;

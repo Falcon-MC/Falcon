@@ -109,6 +109,12 @@ namespace {
                         && actorData->contains("tick_queue_data", Tag::Type::List),
                 "the tick data replaced a block actor on the same cell");
 
+        McStructure edited = saved;
+        edited.setBlock(Vector3i(0, 0, 0), &stone);
+        const Tag changed = edited.toNbt();
+        const Tag *cells = changed.get("structure")->get("palette")->get("default")->get("block_position_data");
+        require(!cells->contains("0") && cells->contains("3"), "a replacement inherited the old block's data or ticks");
+
         McStructure loaded;
         require(McStructure::parse(saved.serialize(), loaded), "could not read back the structure's scheduled ticks");
         McStructure::PlaceOptions options;

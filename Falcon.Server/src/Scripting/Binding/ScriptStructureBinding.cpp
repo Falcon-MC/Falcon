@@ -15,6 +15,8 @@
 #include <functional>
 #include <memory>
 #include <random>
+#include <set>
+#include <utility>
 
 using namespace ScriptValues;
 
@@ -203,8 +205,14 @@ namespace {
         return true;
     }
 
+    using EdgeChunks = std::set<std::pair<int32_t, int32_t>>;
+
     bool placementChunksLoaded(const Level &level, const Level::ChunkPosition &first,
-                               const Level::ChunkPosition &last) {
+                               const Level::ChunkPosition &last, const EdgeChunks &edges) {
+        for (const auto &[x, z]: edges) {
+            if (!level.isChunkResident(x, z))
+                return false;
+        }
         for (int32_t x = first.mX; x <= last.mX; ++x) {
             for (int32_t z = first.mZ; z <= last.mZ; ++z) {
                 if (!level.isChunkResident(x, z))
@@ -286,7 +294,20 @@ namespace {
 
         const Level::ChunkPosition first{at.x >> 4, at.z >> 4};
         const Level::ChunkPosition last{(int32_t) (lastX >> 4), (int32_t) (lastZ >> 4)};
-        if (!animated && placementChunksLoaded(level, first, last)) {
+        // An entity on a mirrored face can land exactly one block outside the last block column.
+        EdgeChunks edges;
+        if (place.mEntities && (place.mRotation != 0 || place.mMirror != McStructure::Mirror::None)) {
+            for (const Tag &entity: structure->getEntities()) {
+                const auto position = structure->entityPosition(entity, at, place);
+                if (!position || entity.getString("identifier").empty())
+                    continue;
+                const int32_t x = (int32_t) std::floor(position->x) >> 4;
+                const int32_t z = (int32_t) std::floor(position->z) >> 4;
+                if (x < first.mX || x > last.mX || z < first.mZ || z > last.mZ)
+                    edges.emplace(x, z);
+            }
+        }
+        if (!animated && placementChunksLoaded(level, first, last, edges)) {
             structure->place(owner, level, at, place);
             return JS_UNDEFINED;
         }
@@ -298,13 +319,14 @@ namespace {
         const int64_t ticks = animated ? (int64_t) duration : 1;
         // the source can be edited while a placement is waiting for its chunks
         api->addTickJob([snapshot = std::make_shared<const McStructure>(*structure), place, &owner, worldId,
-                         dimensionType, at, first, last, ticks, units, unitCells, step = int64_t{0},
+                         dimensionType, at, first, last, edges = std::move(edges), ticks, units, unitCells,
+                         step = int64_t{0},
                          pendingBlockUpdates = std::vector<Vector3i>()]() mutable {
             World *targetWorld = owner.getWorlds().find(worldId);
             if (targetWorld == nullptr || !targetWorld->hasLevel(dimensionType))
                 return false;
             Level &target = targetWorld->getLevel(dimensionType);
-            if (!placementChunksLoaded(target, first, last))
+            if (!placementChunksLoaded(target, first, last, edges))
                 return true;
 
             McStructure::PlaceOptions part = place;
