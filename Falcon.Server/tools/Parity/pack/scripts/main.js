@@ -1,0 +1,207 @@
+import { BlockPermutation, ItemStack, system, world } from "@minecraft/server";
+
+const emit = record => console.warn("FALCON_PARITY " + JSON.stringify(record));
+const pos = (x, z) => ({ x, y: 210, z });
+let dim;
+const block = (x, z) => dim.getBlock(pos(x, z));
+const container = (x, z) => block(x, z).getComponent("minecraft:inventory").container;
+const command = text => dim.runCommand(text).successCount;
+const slots = c => Array.from({ length: c.size }, (_, i) => {
+    const item = c.getItem(i);
+    return item && [i, item.typeId, item.amount, item.nameTag ?? null, item.getLore()];
+}).filter(Boolean);
+
+function chest(x, z) {
+    block(x, z).setType("minecraft:chest");
+    return container(x, z);
+}
+
+const events = [];
+let watching = false;
+function watch(signal, read) {
+    signal.subscribe(event => {
+        if (watching) {
+            try {
+                const value = read(event);
+                if (value) events.push(value);
+            } catch (error) {
+                emit({ fatal: String(error) });
+            }
+        }
+    });
+}
+
+const cases = {
+    "fill.chunk_boundary"() {
+        const count = command("fill -2 210 1 2 210 1 stone");
+        return [count, [-3, -2, -1, 0, 1, 2, 3].map(x => block(x, 1).typeId)];
+    },
+    "fill.keep"() {
+        block(0, 2).setType("minecraft:gold_block");
+        const count = command("fill -1 210 2 1 210 2 dirt keep");
+        return [count, [-1, 0, 1].map(x => block(x, 2).typeId)];
+    },
+    "clone.move"() {
+        block(-3, 3).setType("minecraft:emerald_block");
+        command("clone -3 210 3 -3 210 3 2 210 3 replace move");
+        return [block(-3, 3).typeId, block(2, 3).typeId];
+    },
+    "clone.masked"() {
+        block(-3, 4).setType("minecraft:gold_block");
+        block(3, 4).setType("minecraft:stone");
+        command("clone -3 210 4 -2 210 4 2 210 4 masked normal");
+        return [block(2, 4).typeId, block(3, 4).typeId];
+    },
+    "block.wheat"() {
+        dim.getBlock({ x: 5, y: 209, z: 1 }).setType("minecraft:farmland");
+        const crop = block(5, 1);
+        crop.setPermutation(BlockPermutation.resolve("minecraft:wheat", { growth: 5 }));
+        return [crop.typeId, crop.permutation.getAllStates()];
+    },
+    "block.stairs"() {
+        const stairs = block(5, 2);
+        stairs.setPermutation(BlockPermutation.resolve("minecraft:oak_stairs",
+            { upside_down_bit: true, weirdo_direction: 3 }));
+        return [stairs.typeId, stairs.permutation.getAllStates()];
+    },
+    "chest.merge_stacks"() {
+        const c = chest(-6, 6);
+        c.setItem(0, new ItemStack("minecraft:ender_pearl", 15));
+        const left = c.addItem(new ItemStack("minecraft:ender_pearl", 3));
+        return [c.size, slots(c), left?.amount ?? 0];
+    },
+    "chest.full"() {
+        const c = chest(-3, 6);
+        for (let i = 0; i < c.size; i++) c.setItem(i, new ItemStack("minecraft:stone", 64));
+        const left = c.addItem(new ItemStack("minecraft:stone", 2));
+        return [c.emptySlotsCount, c.getItem(0).amount, left?.amount ?? 0];
+    },
+    "chest.clone_metadata"() {
+        const c = chest(0, 6);
+        const item = new ItemStack("minecraft:diamond", 7);
+        item.nameTag = "Test";
+        item.setLore(["one", "two"]);
+        c.setItem(4, item);
+        command("clone 0 210 6 0 210 6 3 210 6");
+        c.setItem(4);
+        return [slots(c), slots(container(3, 6))];
+    },
+    "chest.double_clone"() {
+        command("fill -5 210 9 -4 210 9 chest");
+        const source = container(-5, 9);
+        source.setItem(0, new ItemStack("minecraft:apple", 3));
+        command("clone -5 210 9 -4 210 9 2 210 9");
+        return [source.size, container(2, 9).size, container(3, 9).size, slots(container(3, 9))];
+    },
+    "item.clone"() {
+        const original = new ItemStack("minecraft:apple", 5);
+        original.setLore(["first"]);
+        const copy = original.clone();
+        copy.amount = 2;
+        copy.setLore(["second"]);
+        return [original.amount, original.getLore(), copy.amount, copy.getLore()];
+    },
+    "item.stack_limits"() {
+        return ["stone", "ender_pearl", "diamond_sword", "snowball", "bucket", "honey_bottle"]
+            .map(name => new ItemStack("minecraft:" + name).maxAmount);
+    },
+    "scoreboard.add"() {
+        const obj = world.scoreboard.addObjective("parity", "Parity");
+        obj.setScore("subject", -3);
+        obj.addScore("subject", 8);
+        const score = obj.getScore("subject");
+        obj.removeParticipant("subject");
+        return [score, obj.hasParticipant("subject")];
+    },
+    "entity.effect"() {
+        const cow = dim.spawnEntity("minecraft:cow", pos(4, 11));
+        cow.addEffect("speed", 100, { amplifier: 2 });
+        const effect = cow.getEffect("speed");
+        const result = [effect.typeId, effect.amplifier, effect.duration];
+        cow.removeEffect("speed");
+        result.push(cow.getEffect("speed") === undefined);
+        cow.remove();
+        return result;
+    },
+    "entity.damage"() {
+        const pig = dim.spawnEntity("minecraft:pig", pos(-4, 11));
+        const health = pig.getComponent("minecraft:health");
+        const before = health.currentValue;
+        const accepted = pig.applyDamage(3);
+        const result = [before, accepted, health.currentValue];
+        pig.remove();
+        return result;
+    },
+    "events.spawn_effect_hurt"() {
+        watch(world.afterEvents.entitySpawn, e => e.entity.typeId === "minecraft:sheep" && ["spawn", e.entity.typeId]);
+        watch(world.afterEvents.effectAdd, e => e.entity.typeId === "minecraft:sheep" && ["effect", e.effect.typeId]);
+        watch(world.afterEvents.entityHurt, e => e.hurtEntity.typeId === "minecraft:sheep" && ["hurt", e.damage]);
+        watching = true;
+        const sheep = dim.spawnEntity("minecraft:sheep", pos(0, 12));
+        sheep.addEffect("speed", 100);
+        sheep.applyDamage(1);
+        return () => {
+            watching = false;
+            sheep.remove();
+            if (!events.length) throw new Error("No events observed");
+            return events;
+        };
+    },
+    "gravity.sand"() {
+        dim.getBlock({ x: 6, y: 214, z: 12 }).setType("minecraft:sand");
+        return () => [210, 211, 212, 213, 214].map(y => dim.getBlock({ x: 6, y, z: 12 }).typeId);
+    }
+};
+
+const names = Object.keys(cases);
+function run(index) {
+    if (index === names.length) {
+        emit({ end: index });
+        return;
+    }
+    const name = names[index];
+    function finish(record) {
+        emit({ name, ...record });
+        system.runTimeout(() => run(index + 1), 2);
+    }
+    function check(fn) {
+        try {
+            const value = fn();
+            if (typeof value === "function") system.runTimeout(() => check(value), 30);
+            else {
+                if (value === undefined) throw new Error("Missing observation");
+                finish({ value });
+            }
+        } catch (error) {
+            finish({ error: String(error) });
+        }
+    }
+    check(cases[name]);
+}
+
+function ready(attempt) {
+    try {
+        if (block(-8, 0) && block(8, 14)) {
+            block(-8, 0).setType("minecraft:stone");
+            command("fill -8 209 0 8 209 14 stone");
+            command("fill -8 210 0 8 216 14 air");
+            run(0);
+            return;
+        }
+    } catch (error) {
+        if (attempt === 0) return emit({ fatal: String(error) });
+    }
+    if (attempt === 0) return emit({ fatal: "Chunks did not load" });
+    system.runTimeout(() => ready(attempt - 1), 5);
+}
+
+system.runTimeout(() => {
+    emit({ begin: names });
+    try {
+        dim = world.getDimension("overworld");
+        command("tickingarea add -8 210 0 8 210 14 parity true");
+        system.runTimeout(() => ready(100), 10);
+    } catch (error) {
+        emit({ fatal: String(error) });
+    }
+}, 10);

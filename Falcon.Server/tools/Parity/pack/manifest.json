@@ -1,0 +1,20 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Falcon parity",
+    "description": "Observe the same operations on two disposable worlds",
+    "uuid": "f280f692-74f9-41e6-9374-4faadb5e716b",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 26, 70]
+  },
+  "modules": [
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "581464d5-f27f-4fb9-8602-47a1fcc00f23",
+      "version": [1, 0, 0],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [{"module_name": "@minecraft/server", "version": "2.0.0"}]
+}
