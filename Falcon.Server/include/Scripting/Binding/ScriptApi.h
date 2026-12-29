@@ -370,6 +370,7 @@ public:
     bool emit(const std::string &key, JSValue eventObject);
 
     // Entity.matches against an EntityFilter; a missing filter matches
+    static bool itemPassesFilter(JSContext *ctx, JSValueConst itemFilter, const std::string &identifier);
     static bool entityMatches(JSContext *ctx, JSValueConst entity, JSValueConst filter);
 
     // emit skipping the callbacks whose kept options accepts refuses

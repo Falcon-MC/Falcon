@@ -1039,7 +1039,7 @@ system.runTimeout(() => world.setDynamicProperty("items", JSON.stringify(r)), 7)
 )JS";
 
     const char *const BETA_ENTITIES = R"JS(
-import { world, system, Entity, Player, ItemStack, BlockInstrumentComponent, BlockCustomComponentInstance,
+import { world, system, Entity, Player, ItemStack, ItemTypes, BlockInstrumentComponent, BlockCustomComponentInstance,
          ItemCustomComponentInstance } from "@minecraft/server";
 r.target = "target" in Entity.prototype;
 world.afterEvents.playerCursorItemGrab.subscribe((e) => {
@@ -1052,6 +1052,11 @@ world.afterEvents.playerCursorItemRelease.subscribe((e) => {
 world.afterEvents.playerCraftRecipe.subscribe((e) => {
     world.setDynamicProperty("craftedInGrid", e.itemStack.typeId + ":" + (e.block === undefined));
 });
+for (const [key, type] of [["craftObject", ItemTypes.get("minecraft:oak_planks")],
+                           ["craftName", "oak_planks"], ["wrongCraft", ItemTypes.get("stone")]]) {
+    world.afterEvents.playerCraftRecipe.subscribe(() => world.setDynamicProperty(key, true),
+        { itemFilter: { includeTypes: [type] } });
+}
 world.afterEvents.playerCraftRecipe.subscribe(() => world.setDynamicProperty("craftedWithBlockFilter", true),
     { blockFilter: { includeTypes: ["minecraft:crafting_table"] } });
 r.betaPlayer = ["chatDisplayName", "chatNamePrefix", "eatItem", "postClientMessage", "stopSound", "stopAllSounds"]
@@ -2984,6 +2989,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         const auto &inventoryEvents = owner.getWorldDynamicProperties();
         require(inventoryEvents.at("inventoryRoundTrip").mString == "0>2;2>0;",
                 "the inventory lost a same-tick round trip");
+        require(inventoryEvents.contains("craftObject") && inventoryEvents.contains("craftName")
+                        && !inventoryEvents.contains("wrongCraft"),
+                "craft filters disagreed on item types and names");
         require(inventoryEvents.at("craftedInGrid").mString == "minecraft:oak_planks:true"
                         && !inventoryEvents.contains("craftedWithBlockFilter"),
                 "an inventory craft matched a crafting-block filter");

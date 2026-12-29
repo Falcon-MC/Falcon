@@ -854,6 +854,32 @@ namespace {
 
 }
 
+// ItemFilter.includeTypes by type id, ItemType or name; a missing filter matches
+bool ScriptApi::itemPassesFilter(JSContext *ctx, JSValueConst itemFilter, const std::string &identifier) {
+    JSValue types = JS_IsObject(itemFilter) ? JS_GetPropertyStr(ctx, itemFilter, "includeTypes") : JS_UNDEFINED;
+    bool accepted = true;
+    if (JS_IsArray(types)) {
+        uint32_t length = 0;
+        JSValue lengthValue = JS_GetPropertyStr(ctx, types, "length");
+        JS_ToUint32(ctx, &length, lengthValue);
+        JS_FreeValue(ctx, lengthValue);
+        bool found = false;
+        for (uint32_t index = 0; index < length && !found; ++index) {
+            JSValue type = JS_GetPropertyUint32(ctx, types, index);
+            JSValue id = JS_IsObject(type) ? JS_GetPropertyStr(ctx, type, "id") : JS_DupValue(ctx, type);
+            std::string name = toString(ctx, id);
+            if (name.find(':') == std::string::npos)
+                name = "minecraft:" + name;
+            found = name == identifier;
+            JS_FreeValue(ctx, id);
+            JS_FreeValue(ctx, type);
+        }
+        accepted = found;
+    }
+    JS_FreeValue(ctx, types);
+    return accepted;
+}
+
 bool ScriptApi::_readsEventOptions(const std::string &key) {
     return entityFilterSubject(key) != nullptr || key == "after.entityRemove" || key == "after.playerBreakBlock"
            || key == "before.playerBreakBlock" || key == "after.playerPlaceBlock" || key == "after.playerButtonInput"
@@ -1015,14 +1041,11 @@ bool ScriptApi::_acceptsEventOptions(const std::string &key, JSValueConst option
             return false;
 
         JSValue itemFilter = JS_GetPropertyStr(ctx, options, "itemFilter");
-        if (JS_IsObject(itemFilter)) {
-            const std::vector<std::string> includeItems = optionStrings(ctx, itemFilter, "includeTypes", present);
-            if (present && !namedIn(includeItems, nestedStringField(ctx, event, "itemStack", "typeId"))) {
-                JS_FreeValue(ctx, itemFilter);
-                return false;
-            }
-        }
+        const bool itemAccepted = !JS_IsObject(itemFilter)
+                                  || itemPassesFilter(ctx, itemFilter, nestedStringField(ctx, event, "itemStack", "typeId"));
         JS_FreeValue(ctx, itemFilter);
+        if (!itemAccepted)
+            return false;
 
         JSValue blockFilter = JS_GetPropertyStr(ctx, options, "blockFilter");
         bool accepted = !JS_IsObject(blockFilter);

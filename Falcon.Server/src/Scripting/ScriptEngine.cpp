@@ -915,39 +915,14 @@ void ScriptEngine::onEntityHitEntity(Actor &damagingEntity, Actor &hitEntity) {
 }
 
 namespace {
-    // ItemFilter.includeTypes by type id, ItemType or name; a missing filter matches
-    bool itemPassesFilter(JSContext *ctx, JSValueConst itemFilter, const ItemStack &item) {
-        JSValue types = JS_IsObject(itemFilter) ? JS_GetPropertyStr(ctx, itemFilter, "includeTypes") : JS_UNDEFINED;
-        bool accepted = true;
-        if (JS_IsArray(types) && item.mDefinition != nullptr) {
-            uint32_t length = 0;
-            JSValue lengthValue = JS_GetPropertyStr(ctx, types, "length");
-            JS_ToUint32(ctx, &length, lengthValue);
-            JS_FreeValue(ctx, lengthValue);
-            bool found = false;
-            for (uint32_t index = 0; index < length && !found; ++index) {
-                JSValue type = JS_GetPropertyUint32(ctx, types, index);
-                JSValue id = JS_IsObject(type) ? JS_GetPropertyStr(ctx, type, "id") : JS_DupValue(ctx, type);
-                std::string name = toString(ctx, id);
-                if (name.find(':') == std::string::npos)
-                    name = "minecraft:" + name;
-                found = name == item.mDefinition->getIdentifier();
-                JS_FreeValue(ctx, id);
-                JS_FreeValue(ctx, type);
-            }
-            accepted = found;
-        }
-        JS_FreeValue(ctx, types);
-        return accepted;
-    }
-
     // EntityItemPickupEventOptions and EntityItemDropEventOptions: entityFilter on the entity, itemFilter on the item
     bool acceptsEntityItem(JSContext *ctx, JSValueConst options, JSValueConst entity, const ItemStack &item) {
         JSValue entityFilter = JS_GetPropertyStr(ctx, options, "entityFilter");
         bool accepted = ScriptApi::entityMatches(ctx, entity, entityFilter);
         JS_FreeValue(ctx, entityFilter);
         JSValue itemFilter = JS_GetPropertyStr(ctx, options, "itemFilter");
-        accepted = accepted && itemPassesFilter(ctx, itemFilter, item);
+        if (accepted && item.mDefinition != nullptr)
+            accepted = ScriptApi::itemPassesFilter(ctx, itemFilter, item.mDefinition->getIdentifier());
         JS_FreeValue(ctx, itemFilter);
         return accepted;
     }
