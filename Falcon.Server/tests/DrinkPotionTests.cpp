@@ -38,6 +38,23 @@ namespace {
             throw std::runtime_error(message);
     }
 
+    void checkPotionCatalog() {
+        for (int32_t id = 0; id < getPotionCount(); ++id) {
+            const std::string name = getPotionName(id);
+            require(findPotionId("minecraft:" + name) == id, "potion name does not round-trip: " + name);
+            const bool base = name == "water" || name == "mundane" || name == "long_mundane" || name == "thick"
+                              || name == "awkward";
+            const auto effects = getPotionEffects(id);
+            require(effects.empty() == base, "unexpected effect list for " + name);
+            for (const PotionEffect &effect: effects) {
+                MobEffectId parsed{};
+                require(parseMobEffect(getMobEffectName(effect.mId), parsed) && parsed == effect.mId,
+                        "unregistered effect for " + name);
+                require(effect.mInstant || effect.mDuration > 0, "missing duration for " + name);
+            }
+        }
+    }
+
     void playerPotions(ServerNetworkHandler &owner, Level &level) {
         const NetworkIdentifier id;
         ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 42).first->second;
@@ -193,6 +210,7 @@ namespace {
             drank = drank || dry.canUse(owner, *witch);
         require(!drank, "a potion was drunk though its filters failed");
 
+        checkPotionCatalog();
         playerPotions(owner, level);
         spawningEffects(owner, level);
     }
