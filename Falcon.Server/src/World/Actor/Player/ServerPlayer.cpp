@@ -96,6 +96,7 @@ namespace {
     const char *TAG_MOTION = "Motion";
     const char *TAG_ROTATION = "Rotation";
     const char *TAG_HEALTH = "Health";
+    const char *TAG_MAX_HEALTH = "MaxHealth";
     const char *TAG_FIRE = "Fire";
     const char *TAG_AIR = "Air";
     const char *TAG_GAME_MODE = "playerGameType";
@@ -1295,6 +1296,12 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     mDefinition.saveNbt(data);
     DefinitionTimer::save(_entity(), data);
     data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
+    // only a maximum a plugin chose: the definition's own follows the packs
+    ActorAttributes defined = ActorAttributes::createPlayerDefaults();
+    mDefinition.applyAttributes(defined);
+    const float baseMaxHealth = getAttributes().getBaseMaximum("minecraft:health");
+    if (baseMaxHealth > 0.0f && baseMaxHealth != defined.getBaseMaximum("minecraft:health"))
+        data.putFloat(TAG_MAX_HEALTH, baseMaxHealth);
     data.putInt(TAG_AIR, getAirSupply());
     mWardenTracker->mTracker.save(data);
     data.putString(TAG_LEVEL, levelName);
@@ -1427,6 +1434,9 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
     DefinitionTimer::load(_entity(), data);
     initializeAttributes();
     *mExhaustionCosts = mDefinition.getExhaustionCosts();
+    const float storedMaxHealth = data.getFloat(TAG_MAX_HEALTH, 0.0f);
+    if (std::isfinite(storedMaxHealth) && storedMaxHealth >= 1.0f)
+        setMaxHealth(storedMaxHealth);
     const float storedHealth = data.getFloat(TAG_HEALTH, getHealth());
     getAttributes().set("minecraft:health", storedHealth);
     setAirSupply(std::clamp(data.getInt(TAG_AIR, MAX_AIR_SUPPLY), -20, MAX_AIR_SUPPLY));

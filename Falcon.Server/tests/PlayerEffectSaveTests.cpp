@@ -45,6 +45,37 @@ namespace {
         const MobEffectInstance *fast = loaded.getEffect(MobEffectId::Speed);
         require(fast != nullptr && fast->mAmplifier == 1, "speed did not survive the save");
     }
+
+    // a maximum health a plugin chose outlives a save and a death; what a health boost adds does not join it
+    void checkMaxHealth() {
+        ServerNetworkHandler owner("Player maximum health save", "", 1);
+        NetworkIdentifier id;
+        ServerPlayer player(id, 5003);
+        player.initializeAttributes();
+        require(!player.saveNbt("world").contains("MaxHealth"), "an unchanged maximum was saved");
+
+        MobEffectInstance boost;
+        boost.mId = MobEffectId::HealthBoost;
+        boost.mDuration = 400;
+        player.addEffect(boost);
+        require(!player.saveNbt("world").contains("MaxHealth"), "a health boost was saved as the player's maximum");
+        player.setMaxHealth(40.0f);
+        require(player.getMaxHealth() == 44.0f, "a new maximum dropped the health boost");
+        player.setHealth(42.0f);
+
+        ServerPlayer loaded(id, 5004);
+        loaded.initializeAttributes();
+        loaded.loadNbt(player.saveNbt("world"), owner.getCodecContext());
+        require(loaded.getMaxHealth() == 44.0f && loaded.getHealth() == 42.0f,
+                "the maximum or the health did not survive the save");
+        loaded.removeEffect(MobEffectId::HealthBoost);
+        require(loaded.getMaxHealth() == 40.0f, "the health boost was counted in the saved maximum");
+
+        player.kill();
+        player.setDead(false);
+        player.setHealth(player.getMaxHealth());
+        require(player.getHealth() == 40.0f, "a respawned player lost the maximum it was given");
+    }
 }
 
 int main() {
@@ -57,6 +88,7 @@ int main() {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
         run();
+        checkMaxHealth();
     } catch (const std::exception &error) {
         std::clog << "Player effect save regression failed: " << error.what() << '\n';
         result = 1;

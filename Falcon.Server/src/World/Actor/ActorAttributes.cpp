@@ -145,9 +145,10 @@ void ActorAttributes::setBaseMaximum(const std::string &name, float maximum) {
         if (attribute.mName != name)
             continue;
 
-        _assign(attribute.mMaximum, std::max(attribute.mMinimum, maximum));
-        _assign(attribute.mDefaultMaximum, attribute.mMaximum);
-        _assign(attribute.mDefaultValue, attribute.mMaximum);
+        const float base = std::max(attribute.mMinimum, maximum);
+        _assign(attribute.mMaximum, base + (attribute.mMaximum - attribute.mDefaultMaximum));
+        _assign(attribute.mDefaultMaximum, base);
+        _assign(attribute.mDefaultValue, base);
         _assign(attribute.mValue, std::min(attribute.mValue, attribute.mMaximum));
         return;
     }
@@ -181,6 +182,14 @@ float ActorAttributes::getMaximum(const std::string &name) const {
     for (const AttributeData &attribute: mAttributes) {
         if (attribute.mName == name)
             return attribute.mMaximum;
+    }
+    return 0.0f;
+}
+
+float ActorAttributes::getBaseMaximum(const std::string &name) const {
+    for (const AttributeData &attribute: mAttributes) {
+        if (attribute.mName == name)
+            return attribute.mDefaultMaximum;
     }
     return 0.0f;
 }

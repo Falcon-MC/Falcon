@@ -26,6 +26,7 @@ public:
 
     void addMaximum(const std::string &name, float amount);
 
+    // what a health boost adds stays over the new maximum
     void setBaseMaximum(const std::string &name, float maximum);
 
     float get(const std::string &name) const;
@@ -35,6 +36,9 @@ public:
     float getMinimum(const std::string &name) const;
 
     float getMaximum(const std::string &name) const;
+
+    // the maximum without what the effects add
+    float getBaseMaximum(const std::string &name) const;
 
     void setClamped(const std::string &name, float value);
 
