@@ -87,7 +87,7 @@ class Trace:
         return False
 
 
-def run(command, folder, timeout=180):
+def run(command, folder, timeout=420):
     lines = Queue()
     tail = deque(maxlen=16)
     trace = Trace()
@@ -135,6 +135,23 @@ def run(command, folder, timeout=180):
                     print("  |", line[:500], file=sys.stderr)
 
 
+def near(reference, actual):
+    """Random behaviour: {"approx": {name: number}, "tolerance": {name: number}}, each number within its tolerance."""
+    a, b = reference.get("value"), actual.get("value")
+    if not isinstance(a, dict) or not isinstance(b, dict) or "approx" not in a or "approx" not in b:
+        return False
+    if a["tolerance"] != b["tolerance"] or a["approx"].keys() != b["approx"].keys():
+        return False
+    for name, left in a["approx"].items():
+        right = b["approx"][name]
+        if left is None or right is None:
+            if left is not right:
+                return False
+        elif abs(left - right) > a["tolerance"][name]:
+            return False
+    return True
+
+
 def compare(bds, falcon):
     if not bds or list(bds) != list(falcon):
         raise ValueError("Scenario lists differ or are empty")
@@ -143,7 +160,7 @@ def compare(bds, falcon):
         actual = falcon[name]
         if "error" in reference or "error" in actual:
             status = "error"
-        elif json.dumps(reference, sort_keys=True) == json.dumps(actual, sort_keys=True):
+        elif json.dumps(reference, sort_keys=True) == json.dumps(actual, sort_keys=True) or near(reference, actual):
             status = "match"
         else:
             status = "difference"

@@ -58,6 +58,15 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare({"a": {"value": 2}}, {})
 
+    def test_margins(self):
+        def row(value, margin=0.1):
+            return {"value": {"approx": {"share": value}, "tolerance": {"share": margin}}}
+        for left, right, status in [
+            (row(0.5), row(0.58), "match"), (row(0.5), row(0.7), "difference"), (row(None), row(None), "match"),
+            (row(None), row(0.0), "difference"), (row(0.5), row(0.5, 1), "difference"), (row(0.5), {"value": 0.5}, "difference")
+        ]:
+            self.assertEqual(compare({"a": left}, {"a": right})["a"]["status"], status)
+
     def test_process(self):
         program = """
 print('FALCON_PARITY {"offset":0,"begin":["a"]}')

@@ -1,5 +1,6 @@
 import { BlockPermutation, EffectTypes, ItemStack, system, world } from "@minecraft/server";
 
+import { aiCases } from "./ai.js";
 import { blockCases } from "./blocks.js";
 import { entityCases } from "./entities.js";
 import { itemCases } from "./items.js";
@@ -355,7 +356,7 @@ for (const id of effects) {
     };
 }
 
-for (const suite of [blockCases, entityCases, itemCases]) {
+for (const suite of [blockCases, entityCases, itemCases, aiCases]) {
     for (const [name, test] of Object.entries(suite)) {
         if (name in cases) throw new Error("Duplicate parity scenario " + name);
         cases[name] = test;
