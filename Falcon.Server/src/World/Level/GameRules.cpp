@@ -59,7 +59,7 @@ GameRules::GameRules() {
     _addInt("spawnradius", 5);
     _addBool("tntexplodes", true);
     _addBool("projectilescanbreakblocks", true);
-    _addBool("tntexplosiondropdecay", true);
+    _addBool("tntexplosiondropdecay", false);
     _addBool("showtags", true);
     _addBool("experimentalgameplay", true);
     _addInt("playerssleepingpercentage", 100);
