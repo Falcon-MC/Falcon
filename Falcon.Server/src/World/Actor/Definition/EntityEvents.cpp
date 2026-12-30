@@ -76,7 +76,7 @@ namespace {
     }
 }
 
-bool EntityEvents::has(const Actor &actor, const std::string &event) {
+bool EntityEvents::has(Actor &actor, const std::string &event) {
     const json::Value *definition = definitionOf(actor);
     const json::Value *events = definition == nullptr ? nullptr : definition->get("events");
     return events != nullptr && events->get(event) != nullptr;

@@ -31,7 +31,7 @@ public:
     // runs the upgrades past version; returns the new ActorVersion, the upgrade count of the definition
     static int32_t upgrade(ServerNetworkHandler &owner, MobActor &mob, int32_t version);
 
-    static bool has(const Actor &actor, const std::string &event);
+    static bool has(Actor &actor, const std::string &event);
 
 private:
     struct Modifiers {
