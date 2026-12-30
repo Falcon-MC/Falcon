@@ -127,7 +127,7 @@ namespace {
     void childrenPlay(Arena &arena) {
         MobActor &adult = arena.villager(Vector3f(6.5f, 64.0f, -6.5f), "adult");
         MobActor &child = arena.villager(Vector3f(7.5f, 64.0f, -6.5f), "baby");
-        MobActor &friendly = arena.villager(Vector3f(9.5f, 64.0f, -6.5f), "baby");
+        MobActor &friendly = arena.villager(Vector3f(10.5f, 64.0f, -6.5f), "baby");
         PlayGoal::Settings settings;
         settings.mSpeed = 0.3f;
         settings.mFollowDistance = 2.0f;

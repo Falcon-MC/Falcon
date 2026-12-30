@@ -841,7 +841,7 @@ system.runTimeout(() => {
     r.canDestroyOrder = sword.getCanDestroy().join(",");
     sword.setCanDestroy(["wooden_slab"]);
     r.canDestroySplit = sword.getCanDestroy().sort().join(",");
-    sword.setCanDestroy();
+    sword.setCanDestroy(["stone"]);
     const named = new ItemStack("ender_pearl", 40);
     named.nameTag = "Named";
     r.stackRules = [named.amount, named.isStackable, fail(() => { named.amount = 0; }),
