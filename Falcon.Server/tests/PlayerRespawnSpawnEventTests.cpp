@@ -2,7 +2,9 @@
 #include "Core/Event/GameEvents.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/RespawnPacket.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/ActorFlags.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -90,7 +92,29 @@ namespace {
 
         player.setHealth(0.0f);
         player.setDead(true);
+        // the client kept the small box of its death: it is told the size of the living one
+        float width = 0.0f;
+        float height = 0.0f;
+        server.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::SetActorData)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            SetActorDataPacket data;
+            data.readHeader(body);
+            data.read(body, server.getCodecContext());
+            for (const EntityDataEntry &entry: data.mMetadata.mEntries) {
+                if (entry.mId == ActorFlags::WIDTH_DATA_ID)
+                    width = entry.mFloatValue;
+                else if (entry.mId == ActorFlags::HEIGHT_DATA_ID)
+                    height = entry.mFloatValue;
+            }
+            return false;
+        });
         packet.handle(id, server);
+        server.getNetworkHandler().setOutboundFilter(nullptr);
+        require(width == 0.6f && height == 1.8f, "a respawned player was not given its size back");
         require(!player.isDead(), "the dead player was not respawned");
         require(spawns.size() == 1, "a respawn fired playerSpawn " + std::to_string(spawns.size()) + " times, expected 1");
         require(!spawns.front(), "a respawn fired playerSpawn with initialSpawn true");

@@ -3,6 +3,7 @@
 #include "Protocol/Packets/MoveActorAbsolutePacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
+#include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
@@ -82,6 +83,19 @@ namespace {
                                                                Vector3f(0.0f, 0.0f, 1.0f));
         require(snowball != nullptr, "no snowball was dispensed");
         snowballId = snowball->getRuntimeId();
+
+        // without its size the client shows the box of a player around it
+        EntityDataMap spawnData;
+        snowball->fillSpawnMetadata(spawnData);
+        const auto sizeSent = [&](int32_t id) {
+            for (const EntityDataEntry &entry: spawnData.mEntries) {
+                if (entry.mId == id)
+                    return entry.mFloatValue;
+            }
+            return 0.0f;
+        };
+        require(sizeSent(ActorFlags::WIDTH_DATA_ID) == 0.25f && sizeSent(ActorFlags::HEIGHT_DATA_ID) == 0.25f,
+                "a snowball was spawned without its size");
 
         for (int tick = 0; tick < 3; ++tick)
             owner.tickActors();

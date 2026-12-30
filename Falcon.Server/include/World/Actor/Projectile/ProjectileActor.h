@@ -19,6 +19,8 @@ public:
         _addKind<ProjectileFlagComponent>();
     }
 
+    void fillSpawnMetadata(EntityDataMap &metadata) const override;
+
     virtual float getGravity() const {
         return DEFAULT_GRAVITY;
     }

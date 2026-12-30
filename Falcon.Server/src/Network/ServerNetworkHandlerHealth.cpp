@@ -37,6 +37,7 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/RespawnPacket.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetHealthPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -761,6 +762,25 @@ Vector3f ServerNetworkHandler::_respawnPositionFor(ServerPlayer &player, Level *
     return Vector3f((float) stand.x + 0.5f, (float) stand.y + (onBed ? BED_HEIGHT : 0.0f), (float) stand.z + 0.5f);
 }
 
+namespace {
+    // the client shrinks its own box when it dies, and can keep the small one. after the health: a client that still
+    // counts itself dead would shrink it again
+    void sendBodySize(ServerNetworkHandler &owner, ServerPlayer &player) {
+        SetActorDataPacket packet;
+        packet.mRuntimeActorId = (int64_t) player.getRuntimeId();
+        packet.mTick = std::max<int64_t>(0, player.getMovementInputs().lastProcessedTick());
+        EntityDataEntry entry;
+        entry.mFormat = EntityDataFormat::Float;
+        entry.mId = ActorFlags::WIDTH_DATA_ID;
+        entry.mFloatValue = player.getBodyWidth();
+        packet.mMetadata.mEntries.push_back(entry);
+        entry.mId = ActorFlags::HEIGHT_DATA_ID;
+        entry.mFloatValue = player.getPoseHeight();
+        packet.mMetadata.mEntries.push_back(entry);
+        owner.sendPacketTo(player.getNetworkIdentifier(), packet);
+    }
+}
+
 void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
     if (!player.isDead())
         return;
@@ -836,6 +856,7 @@ void ServerNetworkHandler::_respawnPlayer(ServerPlayer &player) {
 
     _sendHealth(player);
     _sendEntityData(player);
+    sendBodySize(*this, player);
     _sendAbilities(player);
     _sendInventory(player);
     ItemActorHandler::sendItemActorsTo(*this, player);
