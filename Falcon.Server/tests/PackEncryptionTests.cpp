@@ -180,6 +180,17 @@ namespace {
                 "the second pack inherited files or a key");
         require(!before->mRequired && before->mPacks.size() == 1, "a previous login offer changed");
 
+        // archives beside the folders, named .zip or .mcpack
+        for (const char *name: {"packed.zip", "packed.mcpack"}) {
+            const std::filesystem::path archives = directory / name;
+            write(archives / name, archive(PLAIN));
+            ResourcePackManager zipped;
+            zipped.loadPluginFolder(archives.string(), "Zipped", true);
+            require(zipped.count() == 1 && zipped.getPacks()[0].mUuidString == PACK_ID
+                            && zipped.getOffer(false)->mRequired,
+                    "the archive of a plugin was not loaded");
+        }
+
         ResourcePackManager optional;
         optional.loadPluginFolder(root.string(), "NinjaSMP", false);
         require(optional.count() == 2 && !optional.getOffer(false)->mRequired, "optional plugin packs were forced");

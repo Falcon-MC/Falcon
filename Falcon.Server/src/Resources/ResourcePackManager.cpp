@@ -352,20 +352,49 @@ void ResourcePackManager::loadPluginFolder(const std::string &path, const std::s
     if (!fs::is_directory(path, error))
         return;
 
+    const auto report = [&](size_t before) {
+        if (mPacks.size() == before)
+            return false;
+        LOG_INFO(LogAreaID::Resource, "Plugin %s: loaded resource pack %s %s", label.c_str(),
+                 mPacks.back().mName.c_str(), mPacks.back().mVersion.c_str());
+        return true;
+    };
+
     // A root manifest owns the whole tree, including its subpacks.
     if (fs::exists(fs::path(path) / "manifest.json", error)) {
+        const size_t before = mPacks.size();
         _loadFolder(path, label, required);
+        report(before);
         return;
     }
 
-    std::vector<fs::path> folders;
+    std::vector<fs::path> found;
     for (fs::directory_iterator it(path, error), end; !error && it != end; it.increment(error)) {
-        if (it->is_directory(error))
-            folders.push_back(it->path());
+        const std::string extension = it->path().extension().string();
+        if (it->is_directory(error) || extension == ".zip" || extension == ".mcpack")
+            found.push_back(it->path());
     }
-    std::sort(folders.begin(), folders.end());
-    for (const fs::path &folder: folders)
-        _loadFolder(folder.string(), label + "/" + folder.filename().string(), required);
+    std::sort(found.begin(), found.end());
+    if (found.empty())
+        LOG_WARN(LogAreaID::Resource, "Plugin %s: no pack in %s, it needs a manifest.json, a folder with one, a .zip or "
+                                      "a .mcpack", label.c_str(), path.c_str());
+
+    for (const fs::path &pack: found) {
+        const std::string name = pack.filename().string();
+        const size_t before = mPacks.size();
+        if (!fs::is_directory(pack, error)) {
+            if (_loadPackFile(pack.string(), label + "/" + name))
+                mPacks.back().mRequired = required;
+        } else if (fs::exists(pack / "manifest.json", error)) {
+            _loadFolder(pack.string(), label + "/" + name, required);
+        } else {
+            LOG_WARN(LogAreaID::Resource, "Plugin %s: %s is no resource pack, it has no manifest.json at its root",
+                     label.c_str(), name.c_str());
+            continue;
+        }
+        if (!report(before))
+            LOG_WARN(LogAreaID::Resource, "Plugin %s: resource pack %s was not loaded", label.c_str(), name.c_str());
+    }
 }
 
 void ResourcePackManager::loadBundledAddonsFrom(const std::string &directory) {

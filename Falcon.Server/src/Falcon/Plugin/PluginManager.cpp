@@ -204,6 +204,11 @@ void PluginManager::loadAll(const std::string &directory) {
 
     for (std::unique_ptr<LoadedPlugin> &plugin: mPlugins) {
         const fs::path resourcePack = fs::path(plugin->mDirectory) / "resource_pack";
+        for (const char *misplaced: {"resource_packs", "resource_pack.zip", "resource_pack.mcpack"}) {
+            if (fs::exists(fs::path(plugin->mDirectory) / misplaced, errorCode))
+                LOG_WARN(LogAreaID::Resource, "Plugin %s: %s is not read, resource packs go in its resource_pack folder",
+                         plugin->mDescription.mName.c_str(), misplaced);
+        }
         mOwner.getResourcePacks().loadPluginFolder(resourcePack.string(), plugin->mDescription.mName,
                                                   mOwner.getProperties().getPluginResourcePacksRequired());
     }
