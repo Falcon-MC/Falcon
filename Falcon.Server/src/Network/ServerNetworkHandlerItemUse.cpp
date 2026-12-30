@@ -34,10 +34,8 @@
 
 namespace {
     const int64_t DEFAULT_USE_DURATION_TICKS = 32;
-    // the client reports the end of a meal from its own clock: how early it can be, and how long the tick waits
-    // for it before it ends the meal itself
+    // the client starts its next bite from its own clock: how early it can be
     const int64_t CLIENT_USE_END_EARLY_TICKS = 3;
-    const int64_t CLIENT_USE_END_WAIT_TICKS = 5;
     constexpr std::chrono::milliseconds TICK_TIME(50);
     // eating shows and sounds every fourth tick left, from this one on
     const int64_t EATING_EVENT_TICKS_LEFT = 25;
@@ -220,8 +218,8 @@ void ServerNetworkHandler::_tickItemUse(ServerPlayer &player) {
         getLevelFor(player).postGameEvent(GameEvents::EAT, player.getEyePosition(), &player);
     }
 
-    // ended here first, the flags sent would cut the next bite the client has already begun
-    if (consumable && ticksLeft <= (player.isSimulated() ? 0 : -CLIENT_USE_END_WAIT_TICKS)) {
+    // the client never reports the end of a meal: its food and item wait for this
+    if (consumable && ticksLeft <= 0) {
         hand.syncOnExit();
         _consumeHeldItem(player);
         return;
@@ -498,7 +496,7 @@ void ServerNetworkHandler::_consumeHeldItem(ServerPlayer &player, bool clientFin
         return;
 
     if (wasUsing) {
-        // even after the grace period the next start may still be on its way
+        // the client may already be on its next bite: the flags sent would cut it
         if (clientFinished || (consumable && player.isItemUseClientStarted())) {
             _endItemUseFromClient(player);
         } else {

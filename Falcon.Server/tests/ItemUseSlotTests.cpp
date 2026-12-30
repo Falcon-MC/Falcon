@@ -207,15 +207,15 @@ namespace {
             startEating();
             require(isEating(), "eating again right after letting go was refused");
             owner.updatePlayerNameTag(player, "Archer");
+
+            ServerTickProbe::advance(owner, 31);
+            owner._tickItemUse(player);
+            require(isEating() && left() == 8, "the server ended the meal a tick early");
+            ServerTickProbe::advance(owner, 1);
+            owner._tickItemUse(player);
+            require(!isEating() && left() == 7, "a meal that ran its full time was not eaten at once");
         });
         require(usingItemSent.empty(), "the client got back the uses it started and ended itself");
-
-        ServerTickProbe::advance(owner, 34);
-        owner._tickItemUse(player);
-        require(isEating() && left() == 8, "the server ended the meal before the client could report it");
-        ServerTickProbe::advance(owner, 3);
-        owner._tickItemUse(player);
-        require(!isEating() && left() == 7, "a meal the client never reported was not ended");
 
         // another food started before a tick saw the slot change
         startEating();
@@ -260,10 +260,7 @@ namespace {
                 if (tick == 32)
                     start();
             }
-            require(eating() && bites == 14, "holding use did not play both apples' eating events");
-            ServerTickProbe::advance(owner, 5);
-            owner._tickItemUse(player);
-            require(!eating(), "the second apple never finished");
+            require(!eating() && bites == 14, "holding use did not eat both apples or play their eating events");
             start();
             require(eating(), "a late start did not begin another apple");
             ServerTickProbe::advance(owner, 32);
