@@ -632,6 +632,7 @@ namespace {
         require(api.levelContainerSize(fixture.levelHandle(), nothing) == 0, "an empty spot has slots");
         FalconItem *diamonds = api.itemCreate("minecraft:diamond", 3);
         require(diamonds != nullptr, "no diamond item");
+        require(api.itemCreate("minecraft:air", 1) == nullptr, "air made an item");
         require(api.levelSetContainerItem(fixture.levelHandle(), chest, 5, diamonds) == 1, "the chest took nothing");
         require(api.levelSetContainerItem(fixture.levelHandle(), chest, 27, diamonds) == 0, "slot 27 was written");
         require(api.levelSetContainerItem(fixture.levelHandle(), nothing, 0, diamonds) == 0, "air took an item");

@@ -4,6 +4,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/InventoryManager.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/Item.h"
 #include "World/Item/ItemData.h"
@@ -31,6 +32,9 @@ ItemStack ServerNetworkHandler::createItemStack(const std::string &identifier, i
 
     Item item;
     if (!StringToItemParser::getInstance().parse(identifier, item))
+        return stack;
+    // air has a definition: a stack made of it fills a slot the client shows empty
+    if (item.getIdentifier() == BlockNames::AIR)
         return stack;
 
     stack.mDefinition = mItemDefinitions.getDefinition(item.getIdentifier());
