@@ -320,6 +320,11 @@ public:
         return getInt("spawn-protection");
     }
 
+    // true: around the corner where the coordinates of the spawn block meet, not around the block
+    bool isSpawnProtectionOnCorner() const {
+        return getString("spawn-protection-center") == "corner";
+    }
+
     int getAutoCompactionInterval() const {
         return getInt("auto-compaction-interval");
     }

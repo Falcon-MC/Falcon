@@ -662,6 +662,7 @@ Vector3i Level::getSpawnPosition() const {
 void Level::setOwner(ServerNetworkHandler *owner) {
     mOwner = owner;
     mSpawnProtectionRadius = owner ? owner->getProperties().getSpawnProtection() : -1;
+    mSpawnProtectionOnCorner = owner != nullptr && owner->getProperties().isSpawnProtectionOnCorner();
 }
 
 bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
@@ -673,7 +674,9 @@ bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
     const int64_t dx = (int64_t) position.x - spawn.x;
     const int64_t dz = (int64_t) position.z - spawn.z;
     const int64_t r = radius;
-    return dx >= -r && dx <= r && dz >= -r && dz <= r;
+    // the block at 0 is on the far side of the corner at 0: one less there
+    const int64_t far = mSpawnProtectionOnCorner && r > 0 ? r - 1 : r;
+    return dx >= -r && dx <= far && dz >= -r && dz <= far;
 }
 
 bool Level::isSpawnProtected(const Vector3i &position, const BlockState &state) {

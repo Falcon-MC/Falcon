@@ -835,6 +835,7 @@ private:
 
     ServerNetworkHandler *mOwner = nullptr;
     int mSpawnProtectionRadius = -1;
+    bool mSpawnProtectionOnCorner = false;
     Vector3i mSpawnPosition;
     Vector3i mDefaultSpawnPosition;
     bool mHasDefaultSpawnPosition = false;

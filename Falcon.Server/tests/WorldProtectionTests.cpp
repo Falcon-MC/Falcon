@@ -229,6 +229,22 @@ namespace {
                 "a large spawn radius has the wrong edge");
     }
 
+    // a spawn built around the corner of four blocks: as many blocks on each side of it
+    void protectionAroundACorner() {
+        Fixture fixture("spawn-protection=1\nspawn-protection-center=corner\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(Vector3i(0, 65, 0));
+        for (int32_t x = -3; x <= 3; ++x) {
+            for (int32_t z = -3; z <= 3; ++z) {
+                const bool inside = (x == -1 || x == 0) && (z == -1 || z == 0);
+                require(level.isSpawnProtected(Vector3i(x, 64, z)) == inside,
+                        "the four blocks around the corner of the spawn are not the protected ones");
+            }
+        }
+        require(level.isWithinSpawnRadius(Vector3i(0, 64, 0), 0) && !level.isWithinSpawnRadius(Vector3i(-1, 64, 0), 0),
+                "a radius of 0 is not the spawn column");
+    }
+
     // the client is shown deny blocks under the protected columns, never where the bottom is open
     void clientSeesDenyBlocks() {
         Fixture fixture("spawn-protection=5\n");
@@ -598,6 +614,7 @@ int main() {
         rainLaunchVelocity();
         visitorsOnlyLook();
         protectedColumns();
+        protectionAroundACorner();
         clientSeesDenyBlocks();
         indirectChanges();
         otherDimensionsHaveNoSpawn();
