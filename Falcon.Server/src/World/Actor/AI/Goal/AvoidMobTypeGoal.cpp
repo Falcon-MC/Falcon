@@ -163,11 +163,9 @@ bool AvoidMobTypeGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &m
         return false;
     if (!mob.getNavigation().isDone())
         return true;
-    // still too close at the end of the path: runs again
-    if (!_plan(owner, mob, *threat, *entry))
-        return false;
-    mob.getNavigation().moveTo(mDestination, mEntry->mWalkSpeed);
-    return true;
+    // still too close at the end of the path: the game draws a spot and does not set off, only a new start does. The
+    // mob stands there until a draw fails and the goal starts over
+    return _plan(owner, mob, *threat, *entry);
 }
 
 void AvoidMobTypeGoal::start(ServerNetworkHandler &owner, MobActor &mob) {

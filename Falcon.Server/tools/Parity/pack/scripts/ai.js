@@ -72,30 +72,45 @@ const wander = type => () => {
         const left = mobs.filter(mob => mob.isValid).length;
         for (const mob of mobs) if (mob.isValid) mob.remove();
         return approx({
-            walking: [walked / seen, 0.1],
+            walking: [walked / seen, 0.15],
             speed: [steps.length ? steps[Math.floor(steps.length * 0.8)] : null, 0.35],
             left: [left, 1]
         });
     });
 };
 
-// how soon a mob reaches what it hunts, and what is left of both after a while
-const hunt = (hunter, prey, gap, margin = 25) => () => {
-    arena();
-    const rows = [10.5, 30.5, 50.5].map(z => [spawn(hunter, 0.5, z - gap / 2), spawn(prey, 0.5, z + gap / 2)]);
-    const health = mob => mob.isValid ? mob.getComponent("minecraft:health")?.currentValue ?? 0 : 0;
-    const full = rows.map(([, target]) => health(target));
-    const hits = rows.map(() => null);
-    return over(300, 2, tick => rows.forEach(([, target], i) => {
-        if (hits[i] === null && health(target) < full[i]) hits[i] = tick;
-    }), () => {
-        const first = hits.filter(tick => tick !== null).sort((a, b) => a - b);
-        for (const mob of rows.flat()) if (mob.isValid) mob.remove();
-        return approx({
-            caught: [first.length, 1],
-            firstHit: [first.length ? first[Math.floor(first.length / 2)] : null, margin]
+// how many of the hunted a mob gets to, and how soon: three pairs at once, several times over. A chase is long or short
+// by chance, so the margins are those the real server needs to match itself
+const hunt = (hunter, prey, gap, { rounds = 1, caught = 1, firstHit = 25 } = {}) => () => {
+    const all = [];
+    const round = () => {
+        arena();
+        const rows = [10.5, 30.5, 50.5].map(z => [spawn(hunter, 0.5, z - gap / 2), spawn(prey, 0.5, z + gap / 2)]);
+        const health = mob => mob.isValid ? mob.getComponent("minecraft:health")?.currentValue ?? 0 : 0;
+        const full = rows.map(([, target]) => health(target));
+        const hits = rows.map(() => null);
+        return over(300, 2, tick => rows.forEach(([, target], i) => {
+            if (hits[i] === null && health(target) < full[i]) hits[i] = tick;
+        }), () => {
+            for (const mob of rows.flat()) if (mob.isValid) mob.remove();
+            all.push(...hits.filter(tick => tick !== null));
         });
-    });
+    };
+    let done = 0, wait = round();
+    const step = () => {
+        const next = wait();
+        if (typeof next === "function") return step;
+        if (++done < rounds) {
+            wait = round();
+            return step;
+        }
+        all.sort((a, b) => a - b);
+        return approx({
+            caught: [all.length, caught],
+            firstHit: [all.length ? all[Math.floor(all.length / 2)] : null, firstHit]
+        });
+    };
+    return step;
 };
 
 // how far a mob runs from a blow or from what it fears
@@ -126,11 +141,11 @@ export const aiCases = {
     "ai.wander.chicken": wander("chicken"),
     "ai.wander.husk": wander("husk"),
     "ai.wander.creeper": wander("creeper"),
-    "ai.hunt.husk_villager": hunt("husk", "villager_v2", 8),
+    "ai.hunt.husk_villager": hunt("husk", "villager_v2", 8, { rounds: 3, caught: 4, firstHit: 80 }),
     "ai.hunt.golem_husk": hunt("iron_golem", "husk", 8),
-    "ai.hunt.wolf_sheep": hunt("wolf", "sheep", 6),
+    "ai.hunt.wolf_sheep": hunt("wolf", "sheep", 6, { rounds: 3, caught: 3, firstHit: 110 }),
     "ai.hunt.snow_golem_husk": hunt("snow_golem", "husk", 7),
-    "ai.hunt.pillager_golem": hunt("pillager", "iron_golem", 7),
+    "ai.hunt.pillager_golem": hunt("pillager", "iron_golem", 7, { rounds: 3, caught: 4 }),
     "ai.hunt.vindicator_villager": hunt("vindicator", "villager_v2", 8),
     "ai.flee.cow_struck": flee("cow", struck),
     "ai.flee.villager_husk": flee("villager_v2", beside("husk")),

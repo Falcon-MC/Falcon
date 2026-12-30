@@ -19,6 +19,7 @@
 #include "Scripting/ScriptEngine.h"
 #include "Server/PropertiesSettings.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "Core/Event/EventBus.h"
 
 #include <algorithm>
@@ -793,6 +794,14 @@ namespace {
                                    api->host().getProperties().getDifficulty() == Difficulty::Peaceful
                                            ? "Attempting to spawn a hostile mob in a peaceful world."
                                            : "Could not spawn Entity");
+        // the script sees the entity its spawn event made, a baby or an adult
+        const int64_t uniqueId = actor->getUniqueId();
+        if (auto *mob = dynamic_cast<MobActor *>(actor)) {
+            mob->startDefinition(api->host());
+            actor = api->host().getActor(uniqueId);
+            if (actor == nullptr)
+                return api->throwError("EntitySpawnError", "Could not spawn Entity");
+        }
         return api->makeActor(*actor);
     }
 
