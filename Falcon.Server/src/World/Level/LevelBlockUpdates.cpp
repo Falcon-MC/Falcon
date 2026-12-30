@@ -13,6 +13,7 @@
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/CommandBlock.h"
+#include "World/Level/LevelGen/Structure/StructureConnections.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Core/Event/EventBus.h"
@@ -289,6 +290,7 @@ void Level::onBlockPlaced(const Vector3i &position, const BlockState &state, boo
     if (placed != nullptr)
         placed->onPlacedInLevel(owner, *this, position, state);
 
+    _joinAround(position);
     if (deferNeighbours)
         mDeferredNeighbourUpdates.push_back(position);
     else
@@ -297,12 +299,31 @@ void Level::onBlockPlaced(const Vector3i &position, const BlockState &state, boo
         FallingBlockSystem::onBlockPlaced(owner, *this, position, state);
 }
 
+// fences, panes, bars and stairs take their shape from the blocks beside them as soon as one changes
+void Level::_joinAround(const Vector3i &position) {
+    static const int32_t SIDES[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const StructureConnections::Lookup at = [this](int32_t x, int32_t y, int32_t z) {
+        const BlockState *state = peekBlockPtr(x, y, z);
+        return state == nullptr ? BlockState(BlockNames::AIR) : *state;
+    };
+    for (const auto &side: SIDES) {
+        const Vector3i joined(position.x + side[0], position.y, position.z + side[1]);
+        const BlockState *held = isChunkReady(*this, joined) ? peekBlockPtr(joined.x, joined.y, joined.z) : nullptr;
+        if (held == nullptr || !StructureConnections::joins(*held))
+            continue;
+        const BlockState shaped = StructureConnections::shaped(*held, joined.x, joined.y, joined.z, at);
+        if (!(shaped == *held))
+            setBlock(joined, shaped, false);
+    }
+}
+
 void Level::onBlockBroken(const Vector3i &position, const BlockState &previous) {
     if (mOwner == nullptr)
         return;
 
     (void) previous;
     cancelUpdate(position);
+    _joinAround(position);
     // six neighbours no update does anything to, the usual case under an explosion: none is run
     for (int face = 0; face < RedstoneFace::COUNT; ++face) {
         const Vector3i side = RedstoneFace::relative(position, face);

@@ -847,6 +847,8 @@ private:
     LiquidPhysicsSystem mLiquidPhysics;
     NamedTickQueue mNamedTicks;
     NeighborChangeQueue mNeighborChanges;
+    void _joinAround(const Vector3i &position);
+
     std::vector<Vector3i> mDeferredNeighbourUpdates;
     std::vector<std::string> mExperiments;
     BaseGameVersion mBaseGameVersion;

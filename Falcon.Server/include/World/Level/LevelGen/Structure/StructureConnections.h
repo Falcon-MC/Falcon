@@ -27,6 +27,9 @@ public:
 
     static bool needsShape(const BlockState &block);
 
+    // a fence, a thin fence or a stair: what follows its neighbours outside of the generation too
+    static bool joins(const BlockState &block);
+
     using Position = std::tuple<int32_t, int32_t, int32_t>;
     static void placeShaped(LevelChunk &chunk, BlockManager &features, const std::map<Position, BlockState> &blocks,
                             const Lookup &at);

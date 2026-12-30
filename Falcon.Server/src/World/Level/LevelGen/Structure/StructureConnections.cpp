@@ -1,6 +1,7 @@
 #include "World/Level/LevelGen/Structure/StructureConnections.h"
 
 #include "World/Level/Block/BannerBlock.h"
+#include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/Block/FenceBlock.h"
@@ -26,6 +27,8 @@ namespace {
         int32_t mX;
         int32_t mZ;
     };
+
+    const char *const NETHER_FENCE = "minecraft:nether_brick_fence";
 
     // by weirdo_direction, the side a stair climbs to
     const std::array<Side, 4> STAIR_BACKS = {{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
@@ -99,12 +102,20 @@ namespace {
         return sideX != 0 ? !alongX : alongX;
     }
 
-    bool postConnects(const BlockState &post, const BlockState &neighbour, int32_t sideX, int32_t sideZ) {
-        return gateConnects(post, neighbour, sideX, sideZ) || StructureConnections::connects(neighbour, sideX, sideZ);
-    }
-
     bool isWall(const BlockState &state) {
         return state.mStates.contains("wall_connection_type_east");
+    }
+
+    bool postConnects(const BlockState &post, const BlockState &neighbour, int32_t sideX, int32_t sideZ) {
+        const bool fence = VanillaBlocks::getAs<FenceBlock>(post.mName) != nullptr;
+        // nether brick fences and wooden ones ignore each other, and fences ignore panes and bars
+        if (VanillaBlocks::getAs<FenceBlock>(neighbour.mName) != nullptr)
+            return fence && (post.mName == NETHER_FENCE) == (neighbour.mName == NETHER_FENCE);
+        if (VanillaBlocks::getAs<ThinFenceBlock>(neighbour.mName) != nullptr)
+            return !fence;
+        if (!fence && (BlockIdentifier::endsWith(neighbour.mName, "glass") || isWall(neighbour)))
+            return true;
+        return gateConnects(post, neighbour, sideX, sideZ) || StructureConnections::connects(neighbour, sideX, sideZ);
     }
 
     bool isFullSolid(const BlockState &state) {
@@ -219,6 +230,13 @@ bool StructureConnections::needsShape(const BlockState &block) {
             return true;
     }
     return false;
+}
+
+bool StructureConnections::joins(const BlockState &block) {
+    return isStair(block)
+           || (isThinOrFence(block)
+               && (VanillaBlocks::getAs<FenceBlock>(block.mName) != nullptr
+                   || VanillaBlocks::getAs<ThinFenceBlock>(block.mName) != nullptr));
 }
 
 void StructureConnections::placeShaped(LevelChunk &chunk, BlockManager &features,

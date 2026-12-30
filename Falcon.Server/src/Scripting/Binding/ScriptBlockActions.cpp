@@ -8,9 +8,11 @@
 #include "Scripting/ScriptEngine.h"
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/BaseRailBlock.h"
 #include "World/Level/Block/BlockLightProperties.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
 
 #include <algorithm>
@@ -37,9 +39,14 @@ static bool writeBlock(ServerNetworkHandler &host, Level &level, int32_t x, int3
                        const BlockState &state, bool restoringActor) {
     const BlockState previous = level.getBlockState(x, y, z);
     const Vector3i position(x, y, z);
-    if (previous.mName != state.mName)
+    BlockState turned = state;
+    if (previous.mName != state.mName) {
         level.cancelUpdate(position);
-    level.setBlockState(x, y, z, state);
+        // a rail joins the ones around it at once
+        if (const auto *rail = restoringActor ? nullptr : VanillaBlocks::getAs<BaseRailBlock>(state.mName))
+            rail->onPlacing(host, level, position, turned);
+    }
+    level.setBlockState(x, y, z, turned);
 
     const BlockState placed = level.getBlockState(x, y, z);
     UpdateBlockPacket update;
