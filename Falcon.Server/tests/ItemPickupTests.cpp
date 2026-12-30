@@ -6,6 +6,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
@@ -211,6 +212,22 @@ namespace {
         owner.updateActorVisibility();
         owner.loadActorsForChunk(level, 0, 0);
         require(owner.getItemEntities().size() == 34, "the unloaded items did not come back once each");
+
+        // both chunks leaving on one tick share one write
+        const int64_t columns[] = {0, (int64_t) 1 << 32};
+        ServerActor *tnt = owner.spawnActor(level, "minecraft:tnt", Vector3f(20.5f, 100.0f, 1.5f));
+        require(tnt != nullptr, "the tnt did not spawn");
+        const int64_t tntId = tnt->getUniqueId();
+        owner.updateActorVisibility();
+        require(owner.unloadActorColumns(level, {columns[0], columns[1]}), "the two chunks were not saved");
+        require(owner.getItemEntities().empty() && owner.getActor(tntId) == nullptr,
+                "unloading both chunks kept something of them");
+        owner.loadActorsForChunk(level, 0, 0);
+        require(owner.getItemEntities().size() == 33 && owner.getActor(tntId) == nullptr,
+                "the first chunk did not get back what stood in it, and only that");
+        owner.loadActorsForChunk(level, 1, 0);
+        require(owner.getItemEntities().size() == 34 && owner.getActor(tntId) != nullptr,
+                "the second chunk did not get back what stood in it");
     }
 }
 

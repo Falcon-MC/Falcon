@@ -321,6 +321,67 @@ bool ServerNetworkHandler::saveActorsForChunk(Level &level, int32_t chunkX, int3
     return true;
 }
 
+bool ServerNetworkHandler::unloadActorColumns(Level &level, const std::vector<int64_t> &columns) {
+    struct LeavingColumn {
+        std::vector<Tag> mEntities;
+        std::vector<int64_t> mActors;
+        bool mHasItems = false;
+    };
+    std::unordered_map<int64_t, LeavingColumn> leaving;
+    leaving.reserve(columns.size());
+    for (const int64_t column: columns)
+        leaving.try_emplace(column);
+
+    for (auto &entry: mActors) {
+        ServerActor &actor = *entry.second;
+        int64_t column = 0;
+        if (!savedActorColumn(actor, level, column))
+            continue;
+        const auto found = leaving.find(column);
+        if (found == leaving.end())
+            continue;
+        found->second.mEntities.push_back(actor.saveNbt());
+        found->second.mActors.push_back(entry.first);
+    }
+
+    // a slowed down database holds every write for a millisecond: one for all the columns, not one each
+    if (!level.beginStorageBatch())
+        return false;
+    try {
+        bool saved = true;
+        for (auto &[column, content]: leaving) {
+            const int32_t chunkX = (int32_t) (column >> 32);
+            const int32_t chunkZ = (int32_t) (column & 0xffffffff);
+            const size_t actorCount = content.mEntities.size();
+            ItemActorHandler::saveItemsInChunk(*this, level, chunkX, chunkZ, content.mEntities);
+            content.mHasItems = content.mEntities.size() != actorCount;
+            saved = level.saveEntities(chunkX, chunkZ, content.mEntities)
+                    && saveBlockActorsForChunk(level, chunkX, chunkZ, false);
+            if (!saved)
+                break;
+        }
+        if (!saved || !level.commitStorageBatch()) {
+            level.discardStorageBatch();
+            return false;
+        }
+    } catch (...) {
+        level.discardStorageBatch();
+        throw;
+    }
+
+    for (const int64_t column: columns) {
+        const int32_t chunkX = (int32_t) (column >> 32);
+        const int32_t chunkZ = (int32_t) (column & 0xffffffff);
+        const LeavingColumn &content = leaving.at(column);
+        if (content.mHasItems)
+            ItemActorHandler::unloadItemsInChunk(*this, level, chunkX, chunkZ);
+        level.getBlockActors().unloadChunk(chunkX, chunkZ);
+        for (const int64_t uniqueId: content.mActors)
+            _unregisterActor(uniqueId);
+    }
+    return true;
+}
+
 bool ServerNetworkHandler::saveAllActors(SaveTransaction *transaction) {
     bool saved = true;
     for (Level *level: getLevels()) {
@@ -657,12 +718,17 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
         _checkpointBeforeUnload(level, leaving);
     }
 
-    for (const int64_t column: unloaded) {
-        const int32_t chunkX = (int32_t) (column >> 32);
-        const int32_t chunkZ = (int32_t) (column & 0xffffffff);
-        if (!saveActorsForChunk(level, chunkX, chunkZ, true))
-            continue;
-        loadedChunks.erase(column);
+    if (!unloaded.empty() && unloadActorColumns(level, unloaded)) {
+        for (const int64_t column: unloaded)
+            loadedChunks.erase(column);
+    } else {
+        // one that cannot be written keeps only itself loaded
+        for (const int64_t column: unloaded) {
+            const int32_t chunkX = (int32_t) (column >> 32);
+            const int32_t chunkZ = (int32_t) (column & 0xffffffff);
+            if (saveActorsForChunk(level, chunkX, chunkZ, true))
+                loadedChunks.erase(column);
+        }
     }
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);

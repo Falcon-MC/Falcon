@@ -733,6 +733,10 @@ public:
 
     bool saveActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
 
+    // saves the columns in one write and takes what stands in them out of the world; false when nothing was written,
+    // all of them staying as they are
+    bool unloadActorColumns(Level &level, const std::vector<int64_t> &columns);
+
     void loadBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ);
 
     bool saveBlockActorsForChunk(Level &level, int32_t chunkX, int32_t chunkZ, bool cull);
