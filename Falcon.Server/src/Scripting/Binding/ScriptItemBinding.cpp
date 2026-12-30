@@ -617,7 +617,13 @@ namespace {
         return view;
     }
 
-    template <ItemOp OP, bool WRITE>
+    JSValue invalidSlot(ScriptApi &api) {
+        return api.throwError("InvalidContainerSlotError",
+                              "The container slot is either empty or is no longer loaded.");
+    }
+
+    // EMPTY: the member answers on an empty slot, the others throw
+    template <ItemOp OP, bool WRITE, bool EMPTY = false>
     JSValue onItem(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         if (const ScriptItemRef *item = api->native<ScriptItemRef>(thisVal))
@@ -626,13 +632,14 @@ namespace {
         const ScriptContainerRef *ref = api->native<ScriptContainerRef>(thisVal);
         ScriptSlotView slot = ref == nullptr ? ScriptSlotView() : slotOf(*api, *ref);
         if (!slot)
-            return api->throwError("InvalidContainerSlotError", "");
+            return invalidSlot(*api);
 
         const ItemStack &current = slot.mGet();
         ScriptItemData data;
-        // an empty slot answers air and drops writes, not checked against the game
         if (current.isAir() || current.mDefinition == nullptr) {
-            data.mTypeId = "minecraft:air";
+            if (!EMPTY)
+                return invalidSlot(*api);
+            data.mTypeId = BlockNames::AIR;
             data.mAmount = 0;
             return OP(ctx, *api, data, argc, argv);
         }
@@ -2102,9 +2109,14 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    // the binding's bounds error; argument: the index of the slot in the call
+    // a negative slot breaks the argument's own bounds, one past the end is refused by the container
+    // argument: the index of the slot in the call
     JSValue checkSlot(JSContext *ctx, const ScriptContainerView &view, int32_t slot, int argument = 0) {
-        if (slot < 0 || slot >= view.mSize)
+        if (slot >= view.mSize)
+            return ScriptApi::fromContext(ctx)->throwError(
+                    "Error", "Invalid container slot provided '" + std::to_string(slot) + "'. Maximum slot is '"
+                                     + std::to_string(view.mSize - 1) + "'.");
+        if (slot < 0)
             return ScriptApi::fromContext(ctx)->throwError(
                     "ArgumentOutOfBoundsError",
                     "Unsupported or out of bounds value passed to function argument [" + std::to_string(argument)
@@ -2373,7 +2385,7 @@ namespace {
         return view ? JS_UNDEFINED : invalidContainer(ctx);
     }
 
-    // onto a slot holding another item moveItem does nothing, not checked against the game
+    // the destination ends up as the source was: nothing merges, and an empty source empties it
     JSValue containerMoveItem(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         if (argc < 3)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
@@ -2388,26 +2400,10 @@ namespace {
             || JS_IsException(checkSlot(ctx, to, toSlot, 1)))
             return JS_EXCEPTION;
         ItemStack moving = from.mGet(fromSlot);
-        if (moving.isAir())
-            return JS_UNDEFINED;
         if (JS_IsException(checkRules(ctx, argv[2], moving)))
             return JS_EXCEPTION;
-        const ItemStack &target = to.mGet(toSlot);
-        if (target.isAir()) {
-            from.mSet(fromSlot, ItemStack::air());
-            to.mSet(toSlot, std::move(moving));
-            return JS_UNDEFINED;
-        }
-        if (!PlayerInventory::canStack(target, moving))
-            return JS_UNDEFINED;
-        ItemStack merged = target;
-        const int moved = std::min(PlayerInventory::getMaxStackSize(merged) - merged.mCount, moving.mCount);
-        if (moved <= 0)
-            return JS_UNDEFINED;
-        merged.mCount += moved;
-        moving.mCount -= moved;
-        to.mSet(toSlot, std::move(merged));
-        from.mSet(fromSlot, moving.mCount > 0 ? std::move(moving) : ItemStack::air());
+        from.mSet(fromSlot, ItemStack::air());
+        to.mSet(toSlot, std::move(moving));
         return JS_UNDEFINED;
     }
 
@@ -2474,7 +2470,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptSlotView slot = slotOf(*api, *api->native<ScriptContainerRef>(thisVal));
         if (!slot)
-            return api->throwError("InvalidContainerSlotError", "");
+            return invalidSlot(*api);
         return api->makeItem(slot.mGet());
     }
 
@@ -2482,7 +2478,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptSlotView slot = slotOf(*api, *api->native<ScriptContainerRef>(thisVal));
         if (!slot)
-            return api->throwError("InvalidContainerSlotError", "");
+            return invalidSlot(*api);
         return JS_NewBool(ctx, !slot.mGet().isAir());
     }
 
@@ -2491,7 +2487,7 @@ namespace {
         const ScriptContainerRef *ref = api->native<ScriptContainerRef>(thisVal);
         const ScriptSlotView slot = slotOf(*api, *ref);
         if (!slot)
-            return api->throwError("InvalidContainerSlotError", "");
+            return invalidSlot(*api);
         const ScriptItemRef *item = argc >= 1 ? api->native<ScriptItemRef>(argv[0]) : nullptr;
         ItemStack stack;
         if (item != nullptr && !api->toItemStack(*item->mItem, stack))
@@ -2767,8 +2763,10 @@ void ScriptApi::_bindItemStack() {
     itemMember<itemGetLore>(*this, item, slot, "getLore", 0);
     itemMember<itemGetRawLore>(*this, item, slot, "getRawLore", 0);
     itemWriter<itemSetLore>(*this, item, slot, "setLore", 1);
-    itemMember<itemGetTags>(*this, item, slot, "getTags", 0);
-    itemMember<itemHasTag>(*this, item, slot, "hasTag", 1);
+    method(item, "ItemStack", "getTags", onItem<itemGetTags, false>, 0);
+    method(slot, "ContainerSlot", "getTags", onItem<itemGetTags, false, true>, 0);
+    method(item, "ItemStack", "hasTag", onItem<itemHasTag, false>, 1);
+    method(slot, "ContainerSlot", "hasTag", onItem<itemHasTag, false, true>, 1);
     itemMember<itemIsStackableWith>(*this, item, slot, "isStackableWith", 1);
     method(item, "ItemStack", "matches", onItem<itemMatches, false>, 2);
     method(item, "ItemStack", "clone", onItem<itemClone, false>, 0);
