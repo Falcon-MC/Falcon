@@ -10,5 +10,5 @@ public:
     void apply(LevelChunk &chunk) const;
 
 private:
-    static bool _isSolidState(const BlockState &state);
+    static bool _holdsSnow(const BlockState &state);
 };

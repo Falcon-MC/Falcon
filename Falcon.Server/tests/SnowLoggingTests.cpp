@@ -18,6 +18,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
+#include "World/Level/LevelGen/Overworld/Surface/SurfaceOverwriteBuilder.h"
 #include "World/Level/LightSystem.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
@@ -29,6 +30,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
     void require(bool condition, const std::string &message) {
@@ -54,6 +56,29 @@ namespace {
         state.mStates = Tag::ofCompound();
         state.mStates.putString(key, value);
         return state;
+    }
+
+    // new snowy plains: the frozen ponds stay bare, the ground and the opaque ices are covered
+    void checkGeneratedSnow() {
+        const std::pair<const char *, bool> grounds[] = {{"minecraft:grass_block", true},
+                                                         {"minecraft:packed_ice", true},
+                                                         {"minecraft:blue_ice", true},
+                                                         {"minecraft:ice", false}};
+        LevelChunk chunk(0, 0);
+        int32_t x = 0;
+        for (const auto &[ground, covered]: grounds) {
+            chunk.setColumnBiome(x, 0, BiomeIds::ICE_PLAINS);
+            chunk.setBlock(x, 62, 0, VanillaBlocks::fromIdentifier(ground)->toBlockState());
+            chunk.setHeight(x, 0, 62);
+            ++x;
+        }
+        SurfaceOverwriteBuilder().apply(chunk);
+        x = 0;
+        for (const auto &[ground, covered]: grounds) {
+            require((chunk.getBlock(x, 63, 0).mName == "minecraft:snow_layer") == covered,
+                    std::string("wrong snow over generated ") + ground);
+            ++x;
+        }
     }
 
     // a block clicked on either half of tall grass takes the place of that half, and the other half goes
@@ -427,6 +452,7 @@ namespace {
         }
         require(covered > 0, "falling snow never covered a poppy");
 
+        checkGeneratedSnow();
         checkSupport();
         checkLostSupport(owner, level);
         checkLightMelting(owner, level);
