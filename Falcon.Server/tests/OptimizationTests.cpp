@@ -1085,6 +1085,40 @@ int main() {
                     "A lever loaded with its chunk did not light the lamp beside it");
             level.closeStorage();
         });
+        check("a pre-generation goes on after a restart", [&]() {
+            uint32_t total = 0;
+            {
+                Level level("PregenResume", 4, 1);
+                require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not open pregen fixture");
+                level.startWorkers(1);
+                require(!level.isPregenActive() && level.startPregen(100, -100, 3), "The pre-generation did not start");
+                total = level.getPregenTotal();
+                require(total == 49, "A radius of 3 is no square of 7 by 7 chunks");
+                level.closeStorage();
+            }
+            {
+                Level level("PregenResume", 4, 1);
+                require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not reopen pregen fixture");
+                level.startWorkers(1);
+                require(level.isPregenActive() && level.getPregenTotal() == total,
+                        "The pre-generation did not go on after a restart");
+                for (int wait = 0; wait < 20000 && level.isPregenActive(); ++wait) {
+                    level.tick();
+                    level.drainCompletedChunks();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                require(!level.isPregenActive() && level.getPregenRequested() == total,
+                        "The pre-generation did not finish");
+                require(level.isChunkPopulated(97, -103) && level.isChunkPopulated(103, -97),
+                        "The corners of the square were left out");
+                level.closeStorage();
+            }
+            Level level("PregenResume", 4, 1);
+            require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not open the finished fixture");
+            level.startWorkers(1);
+            require(!level.isPregenActive(), "A finished pre-generation started again");
+            level.closeStorage();
+        });
         check("a load listener can drop a worker chunk before circuit registration", [&]() {
             ServerNetworkHandler host("DropOnLoad", "", 1);
             Level level("DropOnLoad", 4, 1);

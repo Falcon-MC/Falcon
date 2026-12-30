@@ -418,6 +418,7 @@ void Level::saveAll(bool wait) {
     }
 
     mVillageManager.save(*this);
+    _savePregen();
     if (mDimension == DimensionType::Overworld) {
         saveWeather();
         saveGameRules();
@@ -610,6 +611,7 @@ std::vector<Tag> Level::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
 }
 
 void Level::finishGeneration() {
+    _savePregen();
     mPregenActive = false;
     mPregenKeys.clear();
     if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
@@ -620,6 +622,7 @@ void Level::finishGeneration() {
 }
 
 void Level::closeStorage() {
+    _savePregen();
     mPregenActive = false;
     mPregenKeys.clear();
     if (mChunkWorker != nullptr) {
@@ -1333,21 +1336,79 @@ void Level::cancelChunkRequest(int32_t chunkX, int32_t chunkZ) {
     WorldGenMetrics::addCancelledRequest();
 }
 
+namespace {
+    // one a dimension: they share the storage of the world
+    std::string pregenKeyOf(DimensionType dimension) {
+        return "FalconPregen" + std::to_string((int32_t) dimension);
+    }
+}
+
 bool Level::startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius) {
     if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
         return false;
 
     mPregenCenterX = centerChunkX;
     mPregenCenterZ = centerChunkZ;
-    mPregenRadius = std::clamp(radius, 1, 256);
+    mPregenRadius = std::clamp(radius, 1, MAX_PREGEN_RADIUS);
     mPregenRing = 0;
     mPregenIndex = 0;
     mPregenRequested = 0;
-    mPregenTotal = 1;
-    for (int32_t ring = 1; ring <= mPregenRadius; ring++)
-        mPregenTotal += (uint32_t) (8 * ring);
+    mPregenTotal = pregenChunksWithin(mPregenRadius);
     mPregenActive = true;
+    _savePregen();
     return true;
+}
+
+uint32_t Level::pregenChunksWithin(int32_t radius) {
+    const uint32_t side = (uint32_t) radius * 2 + 1;
+    return side * side;
+}
+
+void Level::_savePregen() {
+    if (!mPregenActive || !mStorage.isOpen())
+        return;
+
+    // a chunk still with a worker is lost when the server stops: the next start takes it again
+    uint32_t done = mPregenRequested;
+    for (const auto &[key, place]: mPregenKeys)
+        done = std::min(done, place);
+
+    Tag data = Tag::ofCompound();
+    data.putInt("X", mPregenCenterX);
+    data.putInt("Z", mPregenCenterZ);
+    data.putInt("Radius", mPregenRadius);
+    data.putInt("Done", (int32_t) done);
+    mStorage.saveSavedData(pregenKeyOf(mDimension), data);
+}
+
+void Level::_forgetPregen() {
+    if (mStorage.isOpen())
+        mStorage.saveSavedData(pregenKeyOf(mDimension), Tag::ofCompound());
+}
+
+void Level::_resumePregen() {
+    Tag data;
+    if (mPregenActive || !mStorage.isOpen() || !mStorage.loadSavedData(pregenKeyOf(mDimension), data))
+        return;
+    const int32_t radius = data.getInt("Radius", 0);
+    const uint32_t done = (uint32_t) std::max(0, data.getInt("Done", 0));
+    if (radius < 1 || radius > MAX_PREGEN_RADIUS || done >= pregenChunksWithin(radius))
+        return;
+
+    const int32_t centerX = data.getInt("X", 0);
+    const int32_t centerZ = data.getInt("Z", 0);
+    mPregenCenterX = centerX;
+    mPregenCenterZ = centerZ;
+    mPregenRadius = radius;
+    mPregenTotal = pregenChunksWithin(radius);
+    mPregenRequested = done;
+    mPregenRing = 0;
+    while (pregenChunksWithin(mPregenRing) <= done)
+        ++mPregenRing;
+    mPregenIndex = (int32_t) (mPregenRing == 0 ? 0 : done - pregenChunksWithin(mPregenRing - 1));
+    mPregenActive = true;
+    LOG_INFO(LogAreaID::Server, "Pre-generation of %s goes on at %u/%u chunks", mName.c_str(), mPregenRequested,
+             mPregenTotal);
 }
 
 void Level::stopPregen() {
@@ -1356,7 +1417,7 @@ void Level::stopPregen() {
 
     mPregenActive = false;
     // requests in flight stay protected until cancelled here
-    for (const int64_t key: mPregenKeys) {
+    for (const auto &[key, place]: mPregenKeys) {
         const int32_t chunkX = (int32_t) (key >> 32);
         const int32_t chunkZ = (int32_t) (key & 0xffffffff);
         mPendingChunks.erase(key);
@@ -1364,6 +1425,7 @@ void Level::stopPregen() {
             mChunkWorker->cancelPending(chunkX, chunkZ);
     }
     mPregenKeys.clear();
+    _forgetPregen();
 }
 
 // one ring position: side first, offset within the side second
@@ -1409,10 +1471,19 @@ void Level::_tickPregen() {
         || mChunkWorker->getOutstandingGenerationCount() >= ChunkWorkerLimits::outstandingGeneration(*mGenerator) / 2)
         return;
 
+    // chunks can come faster than they are saved and unloaded: the memory they wait in is bounded
+    if (mChunks.size() > mChunkLoaders.size() + MAX_PREGEN_RESIDENT)
+        return;
+
     // half the generation credits at most, a few starts per tick
     for (int issued = 0; issued < 16;) {
         if (mPregenRing > mPregenRadius) {
+            // the last ones are still with the workers: the run ends once they are in
+            if (!mPregenKeys.empty())
+                return;
             mPregenActive = false;
+            _forgetPregen();
+            LOG_INFO(LogAreaID::Server, "Pre-generation of %s finished: %u chunks", mName.c_str(), mPregenTotal);
             return;
         }
 
@@ -1429,7 +1500,7 @@ void Level::_tickPregen() {
 
             // a resident chunk leaves no request to protect
             if (requested)
-                mPregenKeys.insert(key);
+                mPregenKeys.emplace(key, mPregenRequested);
             issued++;
         }
 
@@ -1569,7 +1640,8 @@ void Level::packIdleChunks() {
 }
 
 size_t Level::processChunkUnloads() {
-    if (++mUnloadSweepTicks >= UNLOAD_SWEEP_INTERVAL_TICKS) {
+    const size_t maxUnloads = mPregenActive ? MAX_PREGEN_UNLOADS_PER_TICK : MAX_CHUNK_UNLOADS_PER_TICK;
+    if (++mUnloadSweepTicks >= (mPregenActive ? PREGEN_SWEEP_INTERVAL_TICKS : UNLOAD_SWEEP_INTERVAL_TICKS)) {
         mUnloadSweepTicks = 0;
         _sweepOrphanChunks();
     }
@@ -1581,7 +1653,7 @@ size_t Level::processChunkUnloads() {
     size_t queuedSaves = 0;
 
     for (auto it = mUnloadQueue.begin();
-         it != mUnloadQueue.end() && unloaded + queuedSaves < MAX_CHUNK_UNLOADS_PER_TICK;) {
+         it != mUnloadQueue.end() && unloaded + queuedSaves < maxUnloads;) {
         const int64_t key = *it;
 
         if (mChunkLoaders.find(key) != mChunkLoaders.end() || mOccupiedColumns.find(key) != mOccupiedColumns.end()) {
@@ -1895,6 +1967,7 @@ void Level::startWorkers(size_t threadCount) {
         mChunkWorker.reset(new ChunkWorker(*mGenerator, mStorage));
 
     mChunkWorker->start(threadCount);
+    _resumePregen();
 }
 
 bool Level::isChunkRequested(int32_t chunkX, int32_t chunkZ) const {

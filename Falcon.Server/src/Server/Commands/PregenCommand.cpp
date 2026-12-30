@@ -5,13 +5,8 @@
 
 #include <cmath>
 
-namespace {
-    // in chunks: 263,169 of them at 256
-    constexpr int32_t MAX_RADIUS = 256;
-}
-
 PregenCommand::PregenCommand(ServerNetworkHandler &handler)
-        : Command("pregen", "Pre-generates chunks around the sender", "/pregen <radius> | /pregen stop"),
+        : Command("pregen", "Pre-generates a square of chunks around the sender, radius in chunks", "/pregen <radius> | /pregen stop"),
           mHandler(handler) {}
 
 CommandPermission PregenCommand::getRequiredPermission() const {
@@ -76,8 +71,8 @@ bool PregenCommand::execute(CommandOrigin &sender, const std::vector<std::string
         return false;
     }
 
-    if (radius < 1 || radius > MAX_RADIUS) {
-        sender.sendMessage("Radius must be between 1 and " + std::to_string(MAX_RADIUS));
+    if (radius < 1 || radius > Level::MAX_PREGEN_RADIUS) {
+        sender.sendMessage("Radius must be between 1 and " + std::to_string(Level::MAX_PREGEN_RADIUS));
         return false;
     }
 

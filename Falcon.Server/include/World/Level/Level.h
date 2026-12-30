@@ -508,8 +508,14 @@ public:
     // half the generation credits at most: the players already here keep the others
     bool canRequestAhead() const;
 
+    // in chunks on each side of the centre: 65,552 blocks across
+    static constexpr int32_t MAX_PREGEN_RADIUS = 2048;
+
+    // the chunks of the square of that radius
+    static uint32_t pregenChunksWithin(int32_t radius);
+
     // /pregen: walks a spiral out of the centre, a few chunks a tick and only while no player waits for one; a
-    // chunk lands in the map and is saved by the unload pass
+    // chunk lands in the map and is saved by the unload pass. Goes on at the next start when the server stops
     bool startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius);
 
     void stopPregen();
@@ -769,6 +775,12 @@ private:
 
     void _tickPregen();
 
+    void _savePregen();
+
+    void _forgetPregen();
+
+    void _resumePregen();
+
     // sky columns relit once at the end of a liquid tick instead of once a write
     void _flushLightBatch();
 
@@ -894,7 +906,8 @@ private:
     std::unordered_map<int64_t, std::vector<GeneratedBlockChange>> mPopulatingEdits;
     // pregen requests in flight; kept so cancelChunkRequest never drops them: they are outside every
     // player's radius by definition
-    std::unordered_set<int64_t> mPregenKeys;
+    // with their place in the spiral
+    std::unordered_map<int64_t, uint32_t> mPregenKeys;
     // spiral cursor of the running pregen; main thread only
     int32_t mPregenCenterX = 0;
     int32_t mPregenCenterZ = 0;
@@ -937,6 +950,9 @@ private:
     std::unordered_set<int64_t> mUnloadQueue;
     static constexpr size_t MAX_CHUNK_UNLOADS_PER_TICK = 8;
     static constexpr int32_t UNLOAD_SWEEP_INTERVAL_TICKS = 200;
+    static constexpr size_t MAX_PREGEN_RESIDENT = 4096;
+    static constexpr size_t MAX_PREGEN_UNLOADS_PER_TICK = 64;
+    static constexpr int32_t PREGEN_SWEEP_INTERVAL_TICKS = 40;
     static constexpr size_t HEAP_TRIM_UNLOAD_THRESHOLD = 256;
     static constexpr size_t MAX_PACK_VISITS_PER_TICK = 4096;
     static constexpr std::chrono::microseconds PACK_BUDGET{2000};
