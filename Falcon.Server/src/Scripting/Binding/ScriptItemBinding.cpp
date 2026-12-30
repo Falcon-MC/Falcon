@@ -4,6 +4,7 @@
 #include "World/Inventory/VirtualContainer.h"
 #include "World/Level/Block/Inventory/SimpleContainerInventory.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
+#include "World/Level/Block/ComposterBlock.h"
 #include "World/Level/Block/ContainerBlock.h"
 
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -226,8 +227,12 @@ namespace {
         std::string mUsingConvertsTo;
     };
 
+    // scripts only see the food of component based items: the apple's, not the older baked potato's
     bool foodOf(const ScriptItemData &data, FoodValues &food) {
-        if (const FoodItemComponent *component = gameComponents(data).get<FoodItemComponent>()) {
+        const ItemNetworkIdEntry *entry = ItemNetworkIdTable::find(data.mTypeId);
+        const FoodItemComponent *component =
+                entry == nullptr || entry->mComponentBased ? gameComponents(data).get<FoodItemComponent>() : nullptr;
+        if (component != nullptr) {
             food.mNutrition = component->getNutrition();
             food.mSaturationModifier = component->getSaturationModifier();
             food.mCanAlwaysEat = component->canAlwaysEat();
@@ -258,6 +263,12 @@ namespace {
         if (!gameStack(api, data, stack))
             return 64;
         return PlayerInventory::getMaxStackSize(stack);
+    }
+
+    // any item a composter takes, with or without a minecraft:compostable component
+    int32_t compostChanceOf(ScriptApi &api, const ScriptItemData &data) {
+        ItemStack stack;
+        return gameStack(api, data, stack) ? ComposterBlock::compostChance(stack) : 0;
     }
 
     Tag *displayOf(ScriptItemData &data, bool create) {
@@ -1300,7 +1311,9 @@ namespace {
         if (id == "minecraft:dyeable")
             return isDyeable(data) ? "ItemDyeableComponent" : nullptr;
         if (id == "minecraft:compostable")
-            return gameComponents(data).has<CompostableItemComponent>() ? "ItemCompostableComponent" : nullptr;
+            return api.surface().has("ItemCompostableComponent") && compostChanceOf(api, data) > 0
+                           ? "ItemCompostableComponent"
+                           : nullptr;
         // the item of a pack block: the game no longer hands it out on vanilla items
         if (id == "minecraft:block_dynamic_properties") {
             ItemStack stack;
@@ -1424,7 +1437,10 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         const int32_t max = maxDurabilityOf(data);
         if (value < 0 || value > max)
-            return ScriptApi::fromContext(ctx)->throwError("ArgumentOutOfBoundsError", "");
+            return ScriptApi::fromContext(ctx)->throwError(
+                    "Error", "Invalid damage value '" + std::to_string(value) + "' set on item '" + data.mTypeId
+                                     + "'. Damage values cannot be "
+                                     + (value < 0 ? "negative." : "greater than maxDurability."));
         data.mDamage = value;
         return JS_UNDEFINED;
     }
@@ -1444,30 +1460,38 @@ namespace {
     }
 
     // minecraft:durability damage_chance; the description defaults to 100..100
-    void damageChanceRange(const ScriptItemData &data, int32_t &min, int32_t &max) {
+    // false for the items without the component: every vanilla tool and armor but the spears
+    bool damageChanceRange(const ScriptItemData &data, int32_t &min, int32_t &max) {
         min = 100;
         max = 100;
         const Tag *durability = ItemNetworkIdTable::findComponent(data.mTypeId, "minecraft:durability");
-        const Tag *chance = durability == nullptr ? nullptr : durability->get("damage_chance");
-        if (chance != nullptr) {
+        if (durability == nullptr)
+            return customOf(data) != nullptr;
+        if (const Tag *chance = durability->get("damage_chance")) {
             min = (int32_t) numberIn(chance, "min", min);
             max = (int32_t) numberIn(chance, "max", max);
         }
+        return true;
     }
 
-    // the damage chance ignores the component range
-    JSValue durabilityGetDamageChance(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    // the damage chance ignores the component range; unbreaking never spares armor more than 40% of the time
+    JSValue durabilityGetDamageChance(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         int32_t unbreaking = 0;
         if (argc >= 1 && !JS_IsUndefined(argv[0]) && JS_ToInt32(ctx, &unbreaking, argv[0]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (unbreaking < 0 || unbreaking > 3)
             return ScriptApi::fromContext(ctx)->throwError("ArgumentOutOfBoundsError", "");
-        return JS_NewInt32(ctx, 100 / (unbreaking + 1));
+        // the elytra sits in the armor table without being armor: no points
+        const ArmorItemComponent *armor = gameComponents(componentData(ctx, thisVal)).get<ArmorItemComponent>();
+        const bool isArmor = armor != nullptr && armor->getPoints() > 0;
+        return JS_NewInt32(ctx, isArmor ? 60 + 40 / (unbreaking + 1) : 100 / (unbreaking + 1));
     }
 
     JSValue durabilityGetDamageChanceRange(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         int32_t min = 0, max = 0;
-        damageChanceRange(componentData(ctx, thisVal), min, max);
+        if (!damageChanceRange(componentData(ctx, thisVal), min, max))
+            return ScriptApi::fromContext(ctx)->throwError("Error",
+                                                           "Failed to call function 'getDamageChanceRange'.");
         JSValue range = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, range, "min", JS_NewInt32(ctx, min));
         JS_SetPropertyStr(ctx, range, "max", JS_NewInt32(ctx, max));
@@ -1537,8 +1561,7 @@ namespace {
     }
 
     JSValue compostableGetChance(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
-        const auto *compostable = gameComponents(componentData(ctx, thisVal)).get<CompostableItemComponent>();
-        return JS_NewInt32(ctx, compostable == nullptr ? 0 : (int32_t) compostable->getChance());
+        return JS_NewInt32(ctx, compostChanceOf(*ScriptApi::fromContext(ctx), componentData(ctx, thisVal)));
     }
 
     JSValue rgbObject(JSContext *ctx, uint32_t rgb) {
