@@ -29,23 +29,24 @@ bool SetWorldSpawnCommand::execute(CommandOrigin &sender, const std::vector<std:
         return false;
     }
 
-    ServerPlayer *self = sender.asPlayer();
-    if (self == nullptr) {
+    // the console has no place of its own to set, but can name one
+    Level *origin = sender.getLevel();
+    if (origin == nullptr || (arguments.empty() && sender.asPlayer() == nullptr)) {
         sender.sendTranslation("commands.generic.targetNotPlayer", {});
         return false;
     }
 
-    Level &level = mHandler.getLevelFor(*self);
+    Level &level = *origin;
     if (level.getDimensionType() != DimensionType::Overworld) {
         sender.sendTranslation("commands.setworldspawn.wrongDimension", {});
         return false;
     }
 
-    const Vector3f position = self->getPosition();
+    const Vector3f position = sender.getPosition();
     Vector3i spawn((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                    (int32_t) std::floor(position.z));
 
-    if (!arguments.empty() && !parseBlockPosition(arguments, 0, position, self->getRotation(), spawn)) {
+    if (!arguments.empty() && !parseBlockPosition(arguments, 0, position, sender.getRotation(), spawn)) {
         sendUsageError(sender);
         return false;
     }

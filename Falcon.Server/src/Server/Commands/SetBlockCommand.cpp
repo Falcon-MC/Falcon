@@ -1,5 +1,6 @@
 #include "Server/Commands/SetBlockCommand.h"
 
+#include "Server/Commands/BlockStatesArgument.h"
 #include "Server/Commands/CommandEnums.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -22,7 +23,7 @@ namespace {
 }
 
 SetBlockCommand::SetBlockCommand(ServerNetworkHandler &handler)
-        : Command("setblock", "commands.setblock.description", "/setblock <x> <y> <z> <block> [replace|destroy|keep]"),
+        : Command("setblock", "commands.setblock.description", "/setblock <x> <y> <z> <block> [blockStates] [replace|destroy|keep]"),
           mHandler(handler) {}
 
 std::vector<CommandOverloadData> SetBlockCommand::getOverloads() const {
@@ -40,12 +41,13 @@ std::vector<CommandOverloadData> SetBlockCommand::getOverloads() const {
     mode.mEnumData.mName = "SetBlockMode";
     mode.mEnumData.mValues = MODES;
 
-    CommandOverloadData overload;
-    overload.mParameters.push_back(position);
-    overload.mParameters.push_back(block);
-    overload.mParameters.push_back(mode);
+    CommandOverloadData plain;
+    plain.mParameters = {position, block, mode};
 
-    return {overload};
+    CommandOverloadData withStates;
+    withStates.mParameters = {position, block, makeTypedParameter("blockStates", CommandParamType::BlockStates), mode};
+
+    return {plain, withStates};
 }
 
 bool SetBlockCommand::resolveBlock(const std::string &name, BlockState &out) {
@@ -116,7 +118,7 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
 }
 
 bool SetBlockCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
-    if (arguments.size() < 4 || arguments.size() > 5) {
+    if (arguments.size() < 4 || arguments.size() > 6) {
         sendUsageError(sender);
         return false;
     }
@@ -142,8 +144,18 @@ bool SetBlockCommand::execute(CommandOrigin &sender, const std::vector<std::stri
         return false;
     }
 
-    const std::string mode = arguments.size() == 5 ? arguments[4] : "replace";
-    if (std::find(MODES.begin(), MODES.end(), mode) == MODES.end()) {
+    size_t next = 4;
+    if (next < arguments.size() && BlockStatesArgument::isToken(arguments[next])) {
+        Tag specified = Tag::ofCompound();
+        if (!BlockStatesArgument::parse(arguments[next], state, specified)) {
+            sendUsageError(sender);
+            return false;
+        }
+        ++next;
+    }
+
+    const std::string mode = next < arguments.size() ? arguments[next++] : "replace";
+    if (next != arguments.size() || std::find(MODES.begin(), MODES.end(), mode) == MODES.end()) {
         sendUsageError(sender);
         return false;
     }

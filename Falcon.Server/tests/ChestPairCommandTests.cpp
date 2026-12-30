@@ -187,6 +187,30 @@ namespace {
                 "moving the source destroyed the saved pair");
     }
 
+    // the states of a block, from the console: /setblock places them and /testforblock tells them apart
+    void blockStates() {
+        ServerNetworkHandler owner("StatesCommand", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.setOwner(&owner);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        RecordingOrigin console(&owner);
+        const auto run = [&](const std::string &command) { return owner.getCommands().dispatch(console, command); };
+        require(run(R"(setblock 4 70 4 glow_lichen ["multi_face_direction_bits"=8])")
+                        && level.getBlockState(4, 70, 4).mStates.getInt("multi_face_direction_bits", 0) == 8,
+                "/setblock lost the states of a block: " + console.mLast);
+        require(run(R"(setblock 4 70 4 glow_lichen ["multi_face_direction_bits"=4] replace)")
+                        && !run(R"(setblock 4 70 4 stone ["multi_face_direction_bits"=4])")
+                        && !run("setblock 4 70 4 stone replace keep"),
+                "/setblock took a state the block does not have or a second mode");
+        require(run("testforblock 4 70 4 glow_lichen")
+                        && run(R"(testforblock 4 70 4 glow_lichen ["multi_face_direction_bits"=4])")
+                        && !run(R"(testforblock 4 70 4 glow_lichen ["multi_face_direction_bits"=8])"),
+                "/testforblock does not tell the states of a block apart");
+        require(run("setworldspawn 4 71 4") && level.getSpawnPosition() == Vector3i(4, 71, 4) && !run("setworldspawn"),
+                "the console cannot name the world spawn");
+    }
+
     // no player places or opens anything: the item still goes from the ground to the furnace
     void hopperOverFurnace() {
         ServerNetworkHandler owner("HopperCommand", "", 1);
@@ -268,6 +292,7 @@ int main() {
         run();
         copiedChests();
         hopperOverFurnace();
+        blockStates();
         std::cout << "chest pair command checks passed\n";
     } catch (const std::exception &error) {
         std::clog << "Chest pair command regression failed: " << error.what() << '\n';

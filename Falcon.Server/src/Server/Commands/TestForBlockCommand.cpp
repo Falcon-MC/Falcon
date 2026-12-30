@@ -1,5 +1,6 @@
 #include "Server/Commands/TestForBlockCommand.h"
 
+#include "Server/Commands/BlockStatesArgument.h"
 #include "Server/Commands/CommandEnums.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -7,12 +8,13 @@
 #include <cmath>
 
 TestForBlockCommand::TestForBlockCommand()
-        : Command("testforblock", "commands.testforblock.description", "/testforblock <position> <tileName>") {}
+        : Command("testforblock", "commands.testforblock.description", "/testforblock <position> <tileName> [blockStates]") {}
 
 std::vector<CommandOverloadData> TestForBlockCommand::getOverloads() const {
     CommandOverloadData overload;
     overload.mParameters = {makeTypedParameter("position", CommandParamType::BlockPosition),
-                            makeEnumParameter("tileName", "Block", CommandEnums::blockValues())};
+                            makeEnumParameter("tileName", "Block", CommandEnums::blockValues()),
+                            makeTypedParameter("blockStates", CommandParamType::BlockStates, true)};
     return {overload};
 }
 
@@ -42,13 +44,17 @@ bool TestForBlockCommand::execute(CommandOrigin &sender, const std::vector<std::
         sender.sendTranslation("commands.setblock.notFound", {arguments[3]});
         return false;
     }
-    const std::string &expected = named.mName;
+    Tag states = Tag::ofCompound();
+    if (arguments.size() > 5 || (arguments.size() == 5 && !BlockStatesArgument::parse(arguments[4], named, states))) {
+        sendUsageError(sender);
+        return false;
+    }
 
-    const std::string actual = level->getBlockState(position.x, position.y, position.z).mName;
+    const BlockState actual = level->getBlockState(position.x, position.y, position.z);
     const std::vector<std::string> coordinates = {std::to_string(position.x), std::to_string(position.y),
                                                   std::to_string(position.z)};
 
-    if (actual != expected) {
+    if (actual.mName != named.mName || !BlockStatesArgument::matches(actual, states)) {
         sender.sendTranslation("commands.testforblock.failed.data", coordinates);
         return false;
     }
