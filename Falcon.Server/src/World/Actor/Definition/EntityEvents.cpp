@@ -76,6 +76,12 @@ namespace {
     }
 }
 
+bool EntityEvents::has(const Actor &actor, const std::string &event) {
+    const json::Value *definition = definitionOf(actor);
+    const json::Value *events = definition == nullptr ? nullptr : definition->get("events");
+    return events != nullptr && events->get(event) != nullptr;
+}
+
 bool EntityEvents::fire(ServerNetworkHandler &owner, Actor &actor, const std::string &event, int32_t depth,
                         Actor *other) {
     Modifiers modifiers;

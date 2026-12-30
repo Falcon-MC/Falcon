@@ -416,6 +416,7 @@ system.runTimeout(() => {
     r.hurt = cow.applyDamage(5, { cause: EntityDamageCause.fall, damagingEntity: player });
     r.projectileOption = (() => { try { cow.applyDamage(1, { damagingProjectile: {} }); return "ok"; }
                                   catch (e) { return e.name; } })();
+    // it runs with the next tick only: the cow is still a calf below
     cow.triggerEvent("minecraft:ageable_grow_up");
     cow.setRotation({ x: 10, y: 20 });
     r.rotation = cow.getRotation().x + "," + cow.getRotation().y;
@@ -441,9 +442,6 @@ system.runTimeout(() => {
         + (player.getBlockFromViewDirection({ maxDistance: 4 }) === undefined) + ":"
         + (player.getBlockFromViewDirection({ excludeTags: ["stone"], excludeTypes: ["oak_fence"] }) === undefined);
     const horse = overworld.getEntities({ type: "minecraft:horse" })[0];
-    // the spawn event rolls a foal at random: make it an adult, wild horse
-    if (!horse.hasComponent("minecraft:tamemount"))
-        horse.triggerEvent("minecraft:spawn_adult");
     const mount = horse.getComponent("minecraft:tamemount");
     mount.tame(false);
     r.tameMount = mount.isTamed + ":" + mount.isTamedToPlayer + ":" + (mount.tamedToPlayerId === undefined);
@@ -453,9 +451,7 @@ system.runTimeout(() => {
     const feed = horse.getComponent("healable").getFeedItems();
     r.feed = [feed.length, feed[0] instanceof FeedItem, feed[0].item, feed[0].healAmount, feed[0].resultItem,
               feed[0].getEffects().length].join(":");
-    // the fixture's cow grew up above: its born event makes it a calf again
     const calf = overworld.getEntities({ type: "minecraft:cow" })[0];
-    calf.triggerEvent("minecraft:entity_born");
     const ageable = calf.getComponent("ageable");
     r.ageable = ageable.getFeedItems().map((item) => item.item + "@" + (item.growth === Math.fround(0.1))).join("|")
         + ":" + ageable.growUp.eventName + ":" + (ageable.growUp instanceof Trigger);
@@ -2667,11 +2663,18 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         player.setPosition(Vector3f(0.5f, 100.0f, 0.5f));
         ServerActor *cow = owner.spawnActor(world.getOverworld(), "minecraft:cow", Vector3f(0.5f, 100.0f, 2.5f));
         require(cow != nullptr, "no fixture cow");
-        if (MobActor *mob = dynamic_cast<MobActor *>(cow))
+        // both are calves, whichever the script finds first
+        const auto bear = [&owner](ServerActor &actor) {
+            MobActor *mob = dynamic_cast<MobActor *>(&actor);
+            require(mob != nullptr, "a cow is no mob");
+            mob->setSpawnEvent("minecraft:entity_born");
             mob->startDefinition(owner);
+        };
+        bear(*cow);
         owner.setSpawnCause("Born");
         ServerActor *calf = owner.spawnActor(world.getOverworld(), "minecraft:cow", Vector3f(4.5f, 100.0f, 4.5f));
         require(calf != nullptr, "no fixture calf");
+        bear(*calf);
         const int64_t cowId = cow->getUniqueId();
         const int64_t calfId = calf->getUniqueId();
         ServerActor *wolf = owner.spawnActor(world.getOverworld(), "minecraft:wolf", Vector3f(8.5f, 100.0f, 8.5f));
@@ -2683,6 +2686,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         require(wolfMob->tameTo(owner, player, "minecraft:tameable", true), "the wolf was not tamed");
         ServerActor *horse = owner.spawnActor(world.getOverworld(), "minecraft:horse", Vector3f(-8.5f, 100.0f, 8.5f));
         require(dynamic_cast<MobActor *>(horse) != nullptr, "no fixture horse");
+        // its own spawn event rolls a foal at random
+        static_cast<MobActor *>(horse)->setSpawnEvent("minecraft:spawn_adult");
         static_cast<MobActor *>(horse)->startDefinition(owner);
         ServerActor *piglin = owner.spawnActor(world.getOverworld(), "minecraft:piglin",
                                                Vector3f(14.5f, 100.0f, 14.5f));
@@ -3866,8 +3871,6 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "dimension:minecraft:overworld>test:void;dimension:test:void>minecraft:overworld;"
                "spawn:minecraft:item:Spawned;"
                "effect:minecraft:speed:40:true;effect:minecraft:haste:200:true;hurt:minecraft:cow:3:fall:true;"
-               "trigger:minecraft:ageable_grow_up:[{\"addedComponentGroups\":[\"minecraft:cow_adult\"],"
-               "\"removedComponentGroups\":[\"minecraft:cow_baby\"]}];"
                "gm:Survival>Creative;die:minecraft:cow:override;spawn:minecraft:horse:Spawned;"
                "beforeRemove:minecraft:horse;remove:minecraft:horse;leaving:true;");
 

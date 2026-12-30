@@ -721,14 +721,22 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const std::string event = toString(ctx, argv[0]);
+        std::string event = toString(ctx, argv[0]);
         const std::string type = target.mActor->getIdentifier();
-        ServerNetworkHandler &host = target.mApi->host();
         // a name without a namespace is minecraft's when the definition does not have it as it is
-        if (EntityEvents::fire(host, *target.mActor, event)
-            || (event.find(':') == std::string::npos
-                && EntityEvents::fire(host, *target.mActor, "minecraft:" + event)))
+        if (!EntityEvents::has(*target.mActor, event) && event.find(':') == std::string::npos
+            && EntityEvents::has(*target.mActor, "minecraft:" + event))
+            event = "minecraft:" + event;
+        // the event runs with the next tick, as in the game: the script goes on with the entity as it was
+        if (EntityEvents::has(*target.mActor, event)) {
+            ServerNetworkHandler &host = target.mApi->host();
+            const int64_t uniqueId = target.mActor->getUniqueId();
+            host.postToMainThread([&host, uniqueId, event] {
+                if (Actor *actor = host.getEntity(uniqueId))
+                    EntityEvents::fire(host, *actor, event);
+            });
             return JS_UNDEFINED;
+        }
         return target.mApi->throwError("InvalidArgumentError", "The event " + event + " does not exist on " + type);
     }
 
