@@ -148,7 +148,6 @@ namespace {
 
 
     const float STROLL_DEFAULT_RANGE = 10.0f;
-    const float STROLL_DEFAULT_HEIGHT = 7.0f;
     const int32_t STROLL_DEFAULT_INTERVAL = 120;
 
     const float LOOK_DEFAULT_DISTANCE = 8.0f;
@@ -888,7 +887,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "random_stroll") {
         const int32_t range = (int32_t) numberOf(component, "xz_dist", STROLL_DEFAULT_RANGE);
         const int32_t interval = (int32_t) numberOf(component, "interval", (float) STROLL_DEFAULT_INTERVAL);
-        const int32_t height = (int32_t) numberOf(component, "y_dist", STROLL_DEFAULT_HEIGHT);
+        const int32_t height = (int32_t) numberOf(component, "y_dist", (float) RandomStrollGoal::DEFAULT_VERTICAL_RANGE);
         return std::make_unique<RandomStrollGoal>(speed, range, height, interval);
     }
 
