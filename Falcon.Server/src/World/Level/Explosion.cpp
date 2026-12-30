@@ -718,7 +718,7 @@ bool Explosion::_castRays(const BlastField &field, int from, int to, const Vecto
                     }
 
                     if (resistance != -1.0f) {
-                        blastForce -= ((double) resistance / 5.0 + 0.3) * STEP_LEN;
+                        blastForce -= ((double) resistance + 0.3) * STEP_LEN;
                         if (blastForce > 0.0)
                             reached.push_back(Reach{index, block});
                     }

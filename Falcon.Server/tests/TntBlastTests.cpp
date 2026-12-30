@@ -9,6 +9,7 @@
 #include "World/Actor/Misc/PrimedTntActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/TntBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -24,6 +25,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -52,6 +54,46 @@ namespace {
         const double impact = (1.0 - distance) * Explosion::getBlockDensity(level, source, box);
         return Vector3f(offset.x / length * (float) impact, offset.y / length * (float) impact,
                         offset.z / length * (float) impact);
+    }
+
+    // every kind of ground takes the blast resistance of the game, stone as much as cobblestone
+    void blastResistances() {
+        const std::pair<const char *, float> expected[] = {
+                {"minecraft:stone", 6.0f},      {"minecraft:cobblestone", 6.0f}, {"minecraft:deepslate", 6.0f},
+                {"minecraft:dirt", 0.5f},       {"minecraft:sand", 0.5f},        {"minecraft:grass_block", 0.6f},
+                {"minecraft:oak_planks", 3.0f}, {"minecraft:oak_log", 2.0f},     {"minecraft:packed_ice", 0.5f},
+                {"minecraft:water", 100.0f},    {"minecraft:obsidian", 1200.0f}};
+        for (const auto &[name, resistance]: expected) {
+            const BlockData *data = BlockDataTable::find(name);
+            require(data != nullptr && data->mResistance == resistance,
+                    std::string(name) + " does not resist explosions as in the game");
+        }
+    }
+
+    // a ray loses 1.89 to stone every 0.3 and starts with 3.9 at most: it dies in the block it starts from
+    void creeperCrater() {
+        ServerNetworkHandler owner("Creeper crater", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const Vector3i middle(8, 100, 8);
+        for (int32_t x = 2; x <= 14; x++) {
+            for (int32_t y = 94; y <= 106; y++) {
+                for (int32_t z = 2; z <= 14; z++)
+                    level.setBlockState(x, y, z, BlockState("minecraft:stone"));
+            }
+        }
+        Explosion explosion(owner, level, Vector3f(8.5f, 100.5f, 8.5f), 3.0, nullptr, false);
+        require(explosion.explode(), "the creeper explosion did not run");
+        require(level.getBlockState(middle.x, middle.y, middle.z).mName == "minecraft:air", "the crater is empty");
+        for (int32_t x = 2; x <= 14; x++) {
+            for (int32_t y = 94; y <= 106; y++) {
+                for (int32_t z = 2; z <= 14; z++) {
+                    const bool source = x == middle.x && y == middle.y && z == middle.z;
+                    require(source || level.getBlockState(x, y, z).mName == "minecraft:stone",
+                            "a creeper dug too far into stone");
+                }
+            }
+        }
     }
 
     void run() {
@@ -401,6 +443,8 @@ int main() {
 
     int result = 0;
     try {
+        blastResistances();
+        creeperCrater();
         run();
         LOG_INFO(LogAreaID::Server, "PASS: tnt blast");
     } catch (const std::exception &error) {

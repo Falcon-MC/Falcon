@@ -26,6 +26,7 @@ namespace {
     const float STEP = 0.3f;
     const float STEP_LOSS = 0.22500001f;
     const float BLOCK_LOSS = 0.3f;
+    // the component gives its cap in five times the unit of the blocks
     const float RESISTANCE_SCALE = 5.0f;
     // how far a burst reaches against its power
     const float REACH_PER_POWER = 2.0f;
@@ -127,7 +128,7 @@ std::vector<Vector3i> WindBurst::reachedBlocks(Level &level, const Vector3f &cen
                                           || (settings.mAllowUnderwater && isWater(state->mName));
                     if (!passable) {
                         const BlockData *data = BlockDataTable::find(state->mName.c_str());
-                        const float resistance = std::min(data == nullptr ? 0.0f : data->mResistance / RESISTANCE_SCALE,
+                        const float resistance = std::min(data == nullptr ? 0.0f : data->mResistance,
                                                           cap);
                         force -= (resistance + BLOCK_LOSS) * STEP;
                         if (force > 0.0f) {

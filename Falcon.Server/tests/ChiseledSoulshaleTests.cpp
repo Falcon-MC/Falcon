@@ -31,7 +31,7 @@ namespace {
         return item.mDefinition == nullptr ? std::string() : item.mDefinition->getIdentifier();
     }
 
-    // the 26.70 block definition: 2 to mine, 30 against explosions, faster with a pickaxe
+    // the 26.70 block definition: 2 to mine, 6 against explosions, faster with a pickaxe
     void blockValues() {
         const Block *block = VanillaBlocks::fromIdentifier(BlockNames::CHISELED_SOULSHALE);
         require(block != nullptr, "chiseled soulshale is not registered");
@@ -39,7 +39,7 @@ namespace {
         const BlockData *data = BlockDataTable::find(BlockNames::CHISELED_SOULSHALE);
         require(data != nullptr, "chiseled soulshale has no block data");
         require(data->mHardness == 2.0f, "chiseled soulshale does not take 2 to mine");
-        require(data->mResistance == 30.0f, "chiseled soulshale does not resist explosions with 30");
+        require(data->mResistance == 6.0f, "chiseled soulshale does not resist explosions with 6");
         require(data->mToolType == BlockToolType::Pickaxe, "a pickaxe does not mine chiseled soulshale faster");
         require(data->mSolid && !data->mTransparent, "chiseled soulshale is not a full opaque block");
 
