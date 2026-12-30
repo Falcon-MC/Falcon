@@ -24,6 +24,7 @@
 #include "World/Level/Block/Actor/BlockActor.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Level.h"
+#include "World/Level/Storage/Loot/LegacyItemMapper.h"
 #include "World/Level/Block/Inventory/EnderChestInventoryStore.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Network/Handler/InventoryHandler.h"
@@ -823,33 +824,71 @@ namespace {
         return JS_NewInt32(ctx, BundleInventory::getWeight(stack, api.host().getCodecContext()));
     }
 
+    std::vector<std::string> withoutNamespaces(std::vector<std::string> names) {
+        for (std::string &name: names)
+            name = withoutNamespace(name);
+        return names;
+    }
+
+    // pack blocks keep their namespace, not checked against the game
     JSValue itemGetCanDestroy(JSContext *ctx, ScriptApi &, ScriptItemData &data, int, JSValueConst *) {
-        return stringArray(ctx, data.mCanDestroy);
+        return stringArray(ctx, withoutNamespaces(data.mCanDestroy));
     }
 
     JSValue itemGetCanPlaceOn(JSContext *ctx, ScriptApi &, ScriptItemData &data, int, JSValueConst *) {
-        return stringArray(ctx, data.mCanPlaceOn);
+        return stringArray(ctx, withoutNamespaces(data.mCanPlaceOn));
     }
 
-    JSValue setBlockList(JSContext *ctx, std::vector<std::string> &target, int argc, JSValueConst *argv) {
-        std::vector<std::string> blocks;
-        if (!readStrings(ctx, argc >= 1 ? argv[0] : JS_UNDEFINED, blocks))
+    // FNV-1 of the bare name: the game orders these lists by it
+    uint64_t blockNameHash(const std::string &identifier) {
+        uint64_t hash = 0xCBF29CE484222325ull;
+        for (const char character: withoutNamespace(identifier))
+            hash = (hash * 0x100000001B3ull) ^ (uint8_t) character;
+        return hash;
+    }
+
+    // an identifier older versions split stands for every block it became: stone is also granite, diorite...
+    bool addBlocksNamed(const std::string &identifier, std::vector<std::string> &blocks) {
+        bool found = false;
+        const auto add = [&](const std::string &name) {
+            if (!ScriptBlockActions::isBlockType(name))
+                return;
+            found = true;
+            if (std::find(blocks.begin(), blocks.end(), name) == blocks.end())
+                blocks.push_back(name);
+        };
+        add(identifier);
+        for (const std::string &variant: LegacyItemMapper::getInstance().resolveVariants(identifier))
+            add(variant);
+        return found;
+    }
+
+    // an unknown block empties the list before the error
+    JSValue setBlockList(JSContext *ctx, ScriptApi &api, std::vector<std::string> &target, const char *function,
+                         int argc, JSValueConst *argv) {
+        std::vector<std::string> names;
+        if (!readStrings(ctx, argc >= 1 ? argv[0] : JS_UNDEFINED, names))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        for (std::string &block: blocks) {
-            block = withNamespace(block);
-            if (!ScriptBlockActions::isBlockType(block))
-                return JS_ThrowTypeError(ctx, "Invalid block identifier: %s", block.c_str());
+        target.clear();
+        std::vector<std::string> blocks;
+        for (const std::string &name: names) {
+            if (!addBlocksNamed(withNamespace(name), blocks))
+                return api.throwError("Error", std::string("Function ") + function
+                                                       + " failed. Invalid block identifier provided.");
         }
+        std::sort(blocks.begin(), blocks.end(), [](const std::string &left, const std::string &right) {
+            return blockNameHash(left) < blockNameHash(right);
+        });
         target = std::move(blocks);
         return JS_UNDEFINED;
     }
 
-    JSValue itemSetCanDestroy(JSContext *ctx, ScriptApi &, ScriptItemData &data, int argc, JSValueConst *argv) {
-        return setBlockList(ctx, data.mCanDestroy, argc, argv);
+    JSValue itemSetCanDestroy(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int argc, JSValueConst *argv) {
+        return setBlockList(ctx, api, data.mCanDestroy, "setCanDestroy", argc, argv);
     }
 
-    JSValue itemSetCanPlaceOn(JSContext *ctx, ScriptApi &, ScriptItemData &data, int argc, JSValueConst *argv) {
-        return setBlockList(ctx, data.mCanPlaceOn, argc, argv);
+    JSValue itemSetCanPlaceOn(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int argc, JSValueConst *argv) {
+        return setBlockList(ctx, api, data.mCanPlaceOn, "setCanPlaceOn", argc, argv);
     }
 
     JSValue itemGetDynamicProperty(JSContext *ctx, ScriptApi &, ScriptItemData &data, int argc, JSValueConst *argv) {
