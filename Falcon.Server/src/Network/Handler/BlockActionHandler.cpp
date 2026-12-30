@@ -915,10 +915,9 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
     destroyBlockByServer(owner, level, position, brokenState, !listening && !creative && harvested, heldItem,
                          &player, nullptr, &remains);
     if (listening) {
-        const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
         for (const ItemStack &drop: drops)
-            owner.dropItem(level, dropPosition, drop, ItemActorHandler::randomDropMotion(),
-                           ItemActorHandler::DROP_PICKUP_DELAY);
+            owner.dropItem(level, ItemActorHandler::randomPopPosition(position), drop,
+                           ItemActorHandler::randomDropMotion(), ItemActorHandler::DROP_PICKUP_DELAY);
     }
     BlockSensor::onBlockBroken(owner, level, position, brokenState, player);
     PluginBlock::brokenBy(player, position, brokenIdentifier);
@@ -944,9 +943,8 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
 
 void BlockActionHandler::spawnBlockDrops(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                          const BlockState &brokenState, const ItemStack &tool) {
-    const Vector3f dropPosition((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
     for (const ItemStack &drop: blockDrops(owner, &level, position, brokenState, tool))
-        owner.dropItem(level, dropPosition, drop, ItemActorHandler::randomDropMotion(),
+        owner.dropItem(level, ItemActorHandler::randomPopPosition(position), drop, ItemActorHandler::randomDropMotion(),
                        ItemActorHandler::DROP_PICKUP_DELAY);
 }
 

@@ -44,6 +44,9 @@
 #include <string>
 
 namespace {
+    const float ITEM_HALF_WIDTH = 0.125f;
+    const float ITEM_HEIGHT = 0.25f;
+
     std::mt19937 &dropRandom() {
         static std::mt19937 generator(0x5F3759DFu);
         return generator;
@@ -59,12 +62,12 @@ Vector3f ItemActorHandler::randomDropMotion() {
     return Vector3f(randomUnitFloat() * 0.2f - 0.1f, 0.2f, randomUnitFloat() * 0.2f - 0.1f);
 }
 
-// 0.15 to 0.85 inside the block on each axis
+// the middle of the item goes 0.15 to 0.85 inside the block on each axis: its box never leaves the block
 Vector3f ItemActorHandler::randomPopPosition(const Vector3i &block) {
     const float x = randomUnitFloat() * 0.7f + 0.15f;
     const float y = randomUnitFloat() * 0.7f + 0.15f;
     const float z = randomUnitFloat() * 0.7f + 0.15f;
-    return Vector3f((float) block.x + x, (float) block.y + y, (float) block.z + z);
+    return Vector3f((float) block.x + x, (float) block.y + y - ITEM_HEIGHT * 0.5f, (float) block.z + z);
 }
 
 Vector3f ItemActorHandler::randomDropAroundMotion() {
@@ -83,8 +86,6 @@ namespace {
     // every 25 ticks an item looks for its like half a block around its box
     const int MERGE_INTERVAL = 25;
     const float MERGE_REACH = 0.5f;
-    const float ITEM_HALF_WIDTH = 0.125f;
-    const float ITEM_HEIGHT = 0.25f;
     const uint8_t ACTOR_EVENT_UPDATE_STACK_SIZE = 69;
     const float ITEM_PICKUP_RANGE_SQUARED = 2.25f;
 
@@ -534,8 +535,11 @@ namespace {
             actor.setOnGround(false);
         }
 
-        const int32_t toChunkX = (int32_t) std::floor(position.x + motion.x) >> 4;
-        const int32_t toChunkZ = (int32_t) std::floor(position.z + motion.z) >> 4;
+        // the side of the box that moves ahead
+        const float aheadX = motion.x > 0.0f ? ITEM_HALF_WIDTH : motion.x < 0.0f ? -ITEM_HALF_WIDTH : 0.0f;
+        const float aheadZ = motion.z > 0.0f ? ITEM_HALF_WIDTH : motion.z < 0.0f ? -ITEM_HALF_WIDTH : 0.0f;
+        const int32_t toChunkX = (int32_t) std::floor(position.x + motion.x + aheadX) >> 4;
+        const int32_t toChunkZ = (int32_t) std::floor(position.z + motion.z + aheadZ) >> 4;
         if ((toChunkX != fromChunkX || toChunkZ != fromChunkZ)
             && (!level.isChunkResident(toChunkX, fromChunkZ) || !level.isChunkResident(fromChunkX, toChunkZ)
                 || !level.isChunkResident(toChunkX, toChunkZ)))
@@ -559,11 +563,21 @@ namespace {
 
         const int32_t currentY = (int32_t) std::floor(position.y);
         const int32_t currentZ = (int32_t) std::floor(position.z);
+        // in the air the box can stand in two blocks at once: a wall next to either one stops it
+        const int32_t topY = (int32_t) std::floor(position.y + ITEM_HEIGHT - ITEM_GROUND_PROBE_DEPTH);
+        const auto wallAt = [&](int32_t x, int32_t z) -> std::optional<int32_t> {
+            for (int32_t y = currentY; y <= topY; ++y) {
+                if (blocksItem(level, actor, x, y, z, position.y))
+                    return y;
+            }
+            return std::nullopt;
+        };
 
         if (motion.x != 0.0f) {
             const float candidateX = position.x + motion.x;
-            if (blocksItem(level, actor, (int32_t) std::floor(candidateX), currentY, currentZ, position.y)) {
-                if (hits((int32_t) std::floor(candidateX), currentY, currentZ))
+            const int32_t wallX = (int32_t) std::floor(candidateX + aheadX);
+            if (const std::optional<int32_t> wallY = wallAt(wallX, currentZ)) {
+                if (hits(wallX, *wallY, currentZ))
                     return;
                 motion.x = 0.0f;
             }
@@ -573,9 +587,10 @@ namespace {
 
         if (motion.z != 0.0f) {
             const float candidateZ = position.z + motion.z;
-            if (blocksItem(level, actor, (int32_t) std::floor(next.x), currentY, (int32_t) std::floor(candidateZ),
-                           position.y)) {
-                if (hits((int32_t) std::floor(next.x), currentY, (int32_t) std::floor(candidateZ)))
+            const int32_t wallX = (int32_t) std::floor(next.x);
+            const int32_t wallZ = (int32_t) std::floor(candidateZ + aheadZ);
+            if (const std::optional<int32_t> wallY = wallAt(wallX, wallZ)) {
+                if (hits(wallX, *wallY, wallZ))
                     return;
                 motion.z = 0.0f;
             }
@@ -607,12 +622,20 @@ namespace {
             }
         }
         const bool lands = motion.y < 0.0f && solid && next.y < landing;
+        // the top of the box stops it under a ceiling: its middle inside the ceiling would push it out through the top
+        const int32_t headY = (int32_t) std::floor(next.y + ITEM_HEIGHT);
+        const bool underCeiling = motion.y > 0.0f && headY > topY && level.isSolidAt(blockX, headY, blockZ);
         if (lands) {
             if (hits(blockX, landingY, blockZ))
                 return;
             next.y = landing;
             motion = Vector3f(0.0f, 0.0f, 0.0f);
             actor.setOnGround(true);
+        } else if (underCeiling) {
+            if (hits(blockX, headY, blockZ))
+                return;
+            next.y = std::max(position.y, (float) headY - ITEM_HEIGHT);
+            motion.y = 0.0f;
         } else if (motion.y > 0.0f && solid) {
             if (hits(blockX, blockY, blockZ))
                 return;
