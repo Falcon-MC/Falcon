@@ -95,6 +95,20 @@ namespace {
                 "a young bush hurt, or did not slow");
     }
 
+    // the top hurts as the sides do
+    void cactusHurtsOnTop() {
+        Arena arena;
+        arena.mLevel.setBlockState(0, 63, 0, VanillaBlocks::CACTUS().toBlockState());
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 64.0f, 0.5f));
+        const float health = cow.getHealth();
+        cow.setOnGround(false);
+        BlockContactSystem::tick(arena.mOwner, cow);
+        require(cow.getHealth() == health, "a cow jumping over a cactus was hurt");
+        cow.setOnGround(true);
+        BlockContactSystem::tick(arena.mOwner, cow);
+        require(cow.getHealth() == health - 1.0f, "a cow standing on a cactus was not hurt by 1");
+    }
+
     void slowestBlockWins() {
         Arena arena;
         const Vector3f middle(0.5f, 64.0f, 0.5f);
@@ -185,6 +199,7 @@ int main() {
     try {
         EntityDefinitions::initialize();
         thornsHurtWhatMoves();
+        cactusHurtsOnTop();
         slowestBlockWins();
         honeySlowsAlongItsSide();
         boatsBreakLilyPads();

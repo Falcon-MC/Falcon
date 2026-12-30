@@ -23,4 +23,7 @@ public:
 
     void onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
                        const BlockState &state) const override;
+
+    void onStepOn(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
+                  const BlockState &state) const override;
 };

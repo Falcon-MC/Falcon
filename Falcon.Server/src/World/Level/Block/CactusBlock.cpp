@@ -48,6 +48,12 @@ void CactusBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     owner.hurtActor(actor, CACTUS_DAMAGE, "death.attack.cactus", position);
 }
 
+// the collision fills the height of the cell: an actor on top never overlaps it
+void CactusBlock::onStepOn(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
+                           const BlockState &state) const {
+    onActorInside(owner, actor, position, state);
+}
+
 void CactusBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                const BlockState &state) const {
     (void) owner;
