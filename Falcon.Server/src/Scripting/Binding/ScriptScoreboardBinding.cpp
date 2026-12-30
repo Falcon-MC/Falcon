@@ -259,6 +259,9 @@ namespace {
         if (argc < 1 || !participantOf(api, argv[0], false, id))
             return conversionError(ctx);
         const int32_t *score = id == 0 ? nullptr : objective->find(id);
+        // an entity without a score throws, a name gives undefined
+        if (magic == 0 && score == nullptr && !JS_IsString(argv[0]))
+            return api.throwError("Error", "Failed to get the score: the participant has none on this objective.");
         if (magic == 0)
             return score == nullptr ? JS_UNDEFINED : JS_NewInt32(ctx, *score);
         if (magic == 1)

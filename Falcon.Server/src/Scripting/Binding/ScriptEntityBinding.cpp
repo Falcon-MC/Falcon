@@ -1,5 +1,7 @@
 #include "Scripting/Binding/ScriptApi.h"
 #include "Scripting/Binding/ScriptActorActions.h"
+#include "Scripting/Binding/ScriptTickState.h"
+#include "World/Actor/Movement/MovementPhysics.h"
 #include "Protocol/Packets/PlayerUpdateEntityOverridesPacket.h"
 
 #include "World/Actor/AI/Control/LookControl.h"
@@ -560,9 +562,12 @@ namespace {
 
     Vector3f viewDirectionOf(const Actor &actor) {
         const Vector3f &rotation = actor.getRotation();
+        // the game's own sine table; the cosine of the pitch is read from its positive side
         const float pitch = rotation.x * 0.017453292f;
         const float yaw = rotation.y * 0.017453292f;
-        return Vector3f(-std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch));
+        const float level = MovementPhysics::mojangCos(std::fabs(pitch));
+        return Vector3f(-MovementPhysics::mojangSin(yaw) * level, -MovementPhysics::mojangSin(pitch),
+                        MovementPhysics::mojangCos(yaw) * level);
     }
 
     bool readFlag(JSContext *ctx, JSValueConst options, const char *key) {
@@ -961,7 +966,9 @@ namespace {
     }
 
     JSValue entityGetVelocity(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
-        const Vector3f &motion = entityOf(ctx, thisVal).mActor->getMotion();
+        const EntityTarget target = entityOf(ctx, thisVal);
+        const Vector3f *kept = ScriptTickState::velocity(target.mApi->host(), target.mActor->getUniqueId());
+        const Vector3f motion = kept != nullptr ? *kept : target.mActor->getMotion();
         return vector3(ctx, motion.x, motion.y, motion.z);
     }
 
@@ -974,7 +981,9 @@ namespace {
     }
 
     JSValue entityClearVelocity(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
-        setMotion(entityOf(ctx, thisVal), Vector3f(0.0f, 0.0f, 0.0f));
+        const EntityTarget target = entityOf(ctx, thisVal);
+        ScriptTickState::forgetVelocity(target.mApi->host(), target.mActor->getUniqueId());
+        setMotion(target, Vector3f(0.0f, 0.0f, 0.0f));
         return JS_UNDEFINED;
     }
 
@@ -984,7 +993,8 @@ namespace {
         if (argc < 1 || !readVector3(ctx, argv[0], x, y, z))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
-        const Vector3f &motion = target.mActor->getMotion();
+        const Vector3f motion = target.mActor->getMotion();
+        ScriptTickState::rememberVelocity(target.mApi->host(), target.mActor->getUniqueId(), motion);
         if (!setMotion(target, Vector3f(motion.x + (float) x, motion.y + (float) y, motion.z + (float) z)))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return JS_UNDEFINED;
@@ -1017,7 +1027,8 @@ namespace {
             JS_ToFloat64(ctx, &vertical, argv[1]);
         }
 
-        const Vector3f &motion = target.mActor->getMotion();
+        const Vector3f motion = target.mActor->getMotion();
+        ScriptTickState::rememberVelocity(target.mApi->host(), target.mActor->getUniqueId(), motion);
         if (!setMotion(target, Vector3f(motion.x + (float) dx, (float) vertical, motion.z + (float) dz)))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return JS_UNDEFINED;
@@ -1096,13 +1107,20 @@ namespace {
         if (!readDamageSource(ctx, *target.mApi, *target.mActor, argc >= 2 ? argv[1] : JS_UNDEFINED, source))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
+        if (amount <= 0.0)
+            return JS_FALSE;
+        // a hit too weak for the moment after another one counts as applied, though no health goes
+        const bool absorbedByCooldown = target.mActor->isAlive() && target.mActor->getNoDamageTicks() > 0;
+        ScriptTickState::rememberVelocity(target.mApi->host(), target.mActor->getUniqueId(),
+                                          target.mActor->getMotion());
+        bool applied = false;
         if (target.mPlayer != nullptr) {
             const DamageResult result = target.mApi->host().hurt(*target.mPlayer, (float) amount, source);
-            return JS_NewBool(ctx, result == DamageResult::Dealt || result == DamageResult::Absorbed);
+            applied = result == DamageResult::Dealt || result == DamageResult::Absorbed;
+        } else if (target.mServerActor != nullptr) {
+            applied = target.mServerActor->hurt(target.mApi->host(), (float) amount, source);
         }
-        if (target.mServerActor != nullptr)
-            return JS_NewBool(ctx, target.mServerActor->hurt(target.mApi->host(), (float) amount, source));
-        return JS_FALSE;
+        return JS_NewBool(ctx, applied || absorbedByCooldown);
     }
 
     JSValue entityKill(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -1132,6 +1150,8 @@ namespace {
         return parseMobEffect(toString(ctx, value), id);
     }
 
+    constexpr int32_t MAX_EFFECT_TICKS = 20000000;
+
     JSValue entityAddEffect(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         if (argc < 2)
@@ -1158,13 +1178,26 @@ namespace {
             JS_FreeValue(ctx, particlesValue);
         }
 
+        const auto outOfBounds = [&](int argument, int32_t value, int32_t least, int32_t most) {
+            return target.mApi->throwError(
+                    "ArgumentOutOfBoundsError",
+                    "Unsupported or out of bounds value passed to function argument [" + std::to_string(argument)
+                            + "], Value: " + std::to_string(value) + ", Argument bounds: [" + std::to_string(least)
+                            + ", " + std::to_string(most) + "]");
+        };
+        if (duration < 1 || duration > MAX_EFFECT_TICKS)
+            return outOfBounds(1, duration, 1, MAX_EFFECT_TICKS);
+        if (amplifier < 0 || amplifier > 255)
+            return outOfBounds(2, amplifier, 0, 255);
+
         MobEffectInstance instance;
         instance.mId = id;
         instance.mDuration = duration;
         instance.mAmplifier = amplifier;
         instance.mParticles = showParticles;
+        // the effect in place is handed out when it is as strong or stronger
         if (!target.mActor->addEffect(instance))
-            return JS_UNDEFINED;
+            return target.mActor->hasEffect(id) ? target.mApi->makeEffect(*target.mActor, id) : JS_UNDEFINED;
 
         // players send their effect changes themselves
         if (target.mServerActor != nullptr) {
@@ -1222,9 +1255,11 @@ namespace {
 
     JSValue entityExtinguishFire(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const EntityTarget target = entityOf(ctx, thisVal);
+        const int64_t uniqueId = target.mActor->getUniqueId();
         if (!target.mActor->isOnFire())
-            return JS_FALSE;
+            return JS_NewBool(ctx, ScriptTickState::wasExtinguished(target.mApi->host(), uniqueId));
         target.mActor->extinguish();
+        ScriptTickState::rememberExtinguished(target.mApi->host(), uniqueId);
         if (target.mPlayer != nullptr)
             target.mApi->host()._sendEntityData(*target.mPlayer);
         else if (target.mServerActor != nullptr)
@@ -1274,10 +1309,19 @@ namespace {
         return result;
     }
 
+    constexpr size_t MAX_TAG_LENGTH = 255;
+
     JSValue entityAddTag(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         if (argc < 1)
             return JS_FALSE;
-        return JS_NewBool(ctx, entityOf(ctx, thisVal).mActor->addTag(toString(ctx, argv[0])));
+        const EntityTarget target = entityOf(ctx, thisVal);
+        const std::string tag = toString(ctx, argv[0]);
+        if (tag.size() > MAX_TAG_LENGTH)
+            return target.mApi->throwError("ArgumentOutOfBoundsError",
+                                           "Unsupported or out of bounds value passed to function argument [0], Value: "
+                                                   + std::to_string(tag.size()) + ", Argument bounds: [0, "
+                                                   + std::to_string(MAX_TAG_LENGTH) + "]");
+        return JS_NewBool(ctx, target.mActor->addTag(tag));
     }
 
     JSValue entityRemoveTag(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -2001,7 +2045,7 @@ namespace {
         Actor *actor = ref == nullptr ? nullptr : api->resolveEntity(ref->mEntity);
         *out = actor == nullptr ? nullptr : actor->getEffect((MobEffectId) ref->mEffectId);
         if (*out == nullptr)
-            return api->throwError("InvalidEntityError", "The effect is no longer active.");
+            return api->throwError("Error", "The effect is no longer active.");
         return JS_UNDEFINED;
     }
 

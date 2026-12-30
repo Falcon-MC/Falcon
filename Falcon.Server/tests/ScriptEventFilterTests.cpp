@@ -136,7 +136,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
             return;
         const kills = world.scoreboard.addObjective("kills", "Kills");
         kills.addScore(killer, 1);
-        log([killer.name, deadEntity.name, kills.getScore(killer), kills.getScore(deadEntity) ?? 0].join(","));
+        log([killer.name, deadEntity.name, kills.getScore(killer), kills.hasParticipant(deadEntity) ? 1 : 0].join(","));
     });
     log("armed");
 });

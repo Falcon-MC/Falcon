@@ -1,3 +1,4 @@
+#include "Scripting/Binding/ScriptTickState.h"
 #include "Scripting/Binding/ScriptApi.h"
 
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -157,7 +158,7 @@ std::vector<std::string> ScriptApi::entityFamilies(Actor &actor) {
 }
 
 namespace {
-    bool hasComponent(Actor &actor, const ComponentClass &component) {
+    bool hasComponent(const ServerNetworkHandler &host, Actor &actor, const ComponentClass &component) {
         ServerActor *serverActor = dynamic_cast<ServerActor *>(&actor);
         switch (component.mBacking) {
             case Backing::Definition:
@@ -170,7 +171,7 @@ namespace {
                 return definitionOf(actor, component.mId) != nullptr
                        || (serverActor != nullptr && serverActor->isProjectile());
             case Backing::OnFire:
-                return actor.isOnFire();
+                return actor.isOnFire() || ScriptTickState::wasExtinguished(host, actor.getUniqueId());
             case Backing::Riding:
                 return actor.isRiding();
             case Backing::Item:
@@ -202,7 +203,7 @@ namespace {
         target.mActor = target.mPart == nullptr ? nullptr : target.mApi->resolveEntity(target.mPart->mEntity);
         if (target.mActor != nullptr)
             return true;
-        target.mApi->throwError("InvalidEntityError", "Failed to get the component: the entity is invalid.");
+        target.mApi->throwError("Error", "Failed to get the component: the entity is invalid.");
         return false;
     }
 
@@ -636,6 +637,13 @@ namespace {
         double value = 0.0;
         if (argc < 1 || JS_ToFloat64(ctx, &value, argv[0]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        const AttributeData *attribute = attributeOf(*target.mActor, target.mPart->mComponentId);
+        if (attribute != nullptr && (value < attribute->mMinimum || value > attribute->mMaximum))
+            return target.mApi->throwError("ArgumentOutOfBoundsError",
+                                           "Unsupported or out of bounds value passed to function argument [0], Value: "
+                                                   + std::to_string(value) + ", Argument bounds: ["
+                                                   + std::to_string(attribute->mMinimum) + ", "
+                                                   + std::to_string(attribute->mMaximum) + "]");
         return JS_NewBool(ctx, setAttribute(target, (float) value));
     }
 
@@ -685,7 +693,7 @@ namespace {
         ComponentTarget target;
         if (!componentOf(ctx, thisVal, target))
             return JS_EXCEPTION;
-        return JS_NewInt32(ctx, target.mActor->getFireTicks());
+        return JS_NewInt32(ctx, target.mActor->isOnFire() ? target.mActor->getFireTicks() : -1);
     }
 
     struct AirSupply {
@@ -951,8 +959,15 @@ namespace {
             return JS_EXCEPTION;
         ServerActor *actor = dynamic_cast<ServerActor *>(target.mActor);
         const ScriptEntityRef *owner = argc >= 1 ? target.mApi->native<ScriptEntityRef>(argv[0]) : nullptr;
-        if (actor == nullptr || owner == nullptr)
+        if (actor == nullptr)
             return JS_UNDEFINED;
+        if (owner == nullptr) {
+            if (argc < 1 || JS_IsUndefined(argv[0])) {
+                actor->setOwnerPlayerHandle(0xFFFFFFFF);
+                actor->setOwnerUniqueId(-1);
+            }
+            return JS_UNDEFINED;
+        }
         if (owner->mKind == ScriptEntityRef::Kind::Player) {
             actor->setOwnerPlayerHandle((uint32_t) owner->mId);
             // the engine finds a shooter by unique id
@@ -1204,7 +1219,7 @@ namespace {
 JSValue ScriptApi::makeEntityComponent(Actor &actor, const ScriptEntityRef &ref, const std::string &requested) {
     const std::string id = requested.find(':') == std::string::npos ? "minecraft:" + requested : requested;
     const ComponentClass *component = findComponent(id);
-    if (component == nullptr || !mSurface.has(component->mClass) || !hasComponent(actor, *component))
+    if (component == nullptr || !mSurface.has(component->mClass) || !hasComponent(mHost, actor, *component))
         return JS_UNDEFINED;
 
     auto part = std::make_unique<ScriptEntityPart>();
@@ -1216,7 +1231,7 @@ JSValue ScriptApi::makeEntityComponent(Actor &actor, const ScriptEntityRef &ref,
 std::vector<std::string> ScriptApi::entityComponentIds(Actor &actor) {
     std::vector<std::string> ids;
     for (const ComponentClass &component: COMPONENTS) {
-        if (mSurface.has(component.mClass) && hasComponent(actor, component))
+        if (mSurface.has(component.mClass) && hasComponent(mHost, actor, component))
             ids.emplace_back(component.mId);
     }
     return ids;
