@@ -140,6 +140,7 @@ namespace {
         arena.holdMace({{EnchantmentIds::WIND_BURST, 1}});
         arena.hit(3.0f);
         require(!PostImpulseFallDamageSystem::startHeight(*arena.mPlayer).has_value(), "the landing after a launch does not hurt");
+        require(arena.mPlayer->getFallDistance() == 0.0f, "the fall before the launch still counts");
     }
 
     void countsTheFall() {

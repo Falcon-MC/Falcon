@@ -174,6 +174,8 @@ void MaceItem::pushNearby(ServerNetworkHandler &owner, const ServerPlayer &attac
 void MaceItem::applyWindBurst(ServerNetworkHandler &owner, ServerPlayer &attacker, int32_t level) {
     // unlike the smash and a wind charge, the launch spares no landing: only the next hit does
     PostImpulseFallDamageSystem::stop(attacker);
+    // the fall that led to the hit is spent: the client can touch the ground before the launch reaches it
+    attacker.resetFallDistance();
 
     WindBurst::Settings settings;
     settings.mPower = WIND_BURST_POWER;
