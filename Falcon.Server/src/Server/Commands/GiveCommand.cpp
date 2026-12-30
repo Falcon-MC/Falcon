@@ -16,7 +16,7 @@ bool GiveCommand::give(CommandOrigin &sender, const std::vector<ServerPlayer *> 
         return false;
     }
 
-    const int count = amount.has_value() ? (int) *amount : item.getMaxStackSize();
+    const int count = amount.has_value() ? (int) *amount : 1;
     const int damage = data.has_value() ? (int) *data : 0;
 
     for (ServerPlayer *target: targets) {

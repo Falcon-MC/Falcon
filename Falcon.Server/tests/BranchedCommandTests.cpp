@@ -162,7 +162,7 @@ namespace {
         arena.expect("/time SET Midnight", "ok commands.time.set|18000");
         arena.expect("/time stop", "ok commands.gamerule.success|dodaylightcycle|false");
 
-        arena.expect("/give Robin diamond", "ok commands.give.success|Diamond|64|Robin");
+        arena.expect("/give Robin diamond", "ok commands.give.success|Diamond|1|Robin");
         arena.expect("/give Robin diamond 3 0", "ok commands.give.success|Diamond|3|Robin");
         arena.expect("/give Robin nosuchitem", "no commands.give.item.notFound|nosuchitem");
     }
