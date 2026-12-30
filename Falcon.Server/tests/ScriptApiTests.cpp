@@ -423,6 +423,9 @@ system.runTimeout(() => {
     cow.lookAt({ x: cow.location.x, y: cow.location.y, z: cow.location.z + 10 });
     r.lookAt = Math.round(cow.getRotation().y);
     const viewer = overworld.getEntities({ type: "minecraft:wolf" })[0];
+    // the ticks before can have let the calf between the two wander off
+    for (const calf of overworld.getEntities({ type: "minecraft:cow" }))
+        if (calf.location.x > 2.5) calf.teleport({ x: 4.5, y: 100, z: 4.5 });
     viewer.lookAt(player.location);
     const seen = viewer.getEntitiesFromViewDirection({ maxDistance: 20, ignoreBlockCollision: true });
     r.entityRay = seen.length + ":" + (seen.length > 0 && seen[0].entity === player) + ":"

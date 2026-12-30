@@ -1029,6 +1029,26 @@ int main() {
             require(outstanding == 0, "Load was queued before persistence completed");
             gate.closeStorage();
         });
+        check("blocks built while a worker decorates their chunk stay", [&]() {
+            Level level("BuiltWhilePopulating", 4, 1);
+            level.startWorkers(1);
+            level.insertChunk(LevelChunk(0, 0)).setPopulated(false);
+            level.setBlockState(1, 200, 1, BlockState("minecraft:gold_block"));
+            level.requestChunkAsync(0, 0);
+            require(level.isChunkRequested(0, 0), "The worker did not take the chunk");
+            level.setBlockState(2, 200, 2, BlockState("minecraft:diamond_block"));
+            level.setBlockState(3, 200, 3, BlockState("minecraft:diamond_block"));
+            level.setBlockState(3, 200, 3, BlockState("minecraft:glowstone"));
+            for (int wait = 0; wait < 5000 && !level.isChunkPopulated(0, 0); ++wait) {
+                level.drainCompletedChunks();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            require(level.isChunkPopulated(0, 0), "The worker did not decorate the chunk");
+            require(level.getBlockState(1, 200, 1).mName == "minecraft:gold_block", "An older block was lost");
+            require(level.getBlockState(2, 200, 2).mName == "minecraft:diamond_block",
+                    "A block built during the decoration was lost");
+            require(level.getBlockState(3, 200, 3).mName == "minecraft:glowstone", "An older edit won");
+        });
         check("a circuit loaded by a worker answers its lever", [&]() {
             const Vector3i lever(4, 64, 8);
             const Vector3i lamp(5, 64, 8);

@@ -48,7 +48,7 @@ private:
 
     bool _mustSee(ServerNetworkHandler &owner, MobActor &mob, const Actor &target) const;
 
-    bool _scanDue(int64_t tick, const MobActor &mob);
+    bool _scanDue(const MobActor &mob);
 
     bool _keepsTarget(ServerNetworkHandler &owner, MobActor &mob);
 
@@ -56,7 +56,8 @@ private:
 
     float mRangeSquared;
     int32_t mScanInterval;
-    int64_t mLastScan = -1;
+    // negative until the first tick asks
+    int32_t mTicksUntilScan = -1;
     // set by canUse, consumed by start in the same selection: the scan runs once
     uint64_t mFoundTargetRuntimeId = 0;
     float mMaxRangeSquared;

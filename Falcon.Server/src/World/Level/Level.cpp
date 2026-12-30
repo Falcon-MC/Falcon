@@ -274,6 +274,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mChunks = std::move(other.mChunks);
     gChunkEpoch.fetch_add(1, std::memory_order_relaxed);
     mPendingChunks = std::move(other.mPendingChunks);
+    mPopulatingEdits = std::move(other.mPopulatingEdits);
     mActiveColumns = std::move(other.mActiveColumns);
     mActiveColumnOrder = std::move(other.mActiveColumnOrder);
     mActiveChunkOrder = std::move(other.mActiveChunkOrder);
@@ -989,6 +990,15 @@ void Level::_queueGeneratedChanges(std::vector<GeneratedBlockChange> changes) {
 
     mIncomingChanges.insert(mIncomingChanges.end(), std::make_move_iterator(changes.begin()),
                             std::make_move_iterator(changes.end()));
+}
+
+// a worker decorates a copy of the chunk: what is built in the original meanwhile goes on top of its result
+void Level::_keepWhilePopulating(const LevelChunk &chunk, int32_t x, int32_t y, int32_t z, int layer) {
+    if (chunk.isPopulated())
+        return;
+    const int64_t key = _packChunk(x >> 4, z >> 4);
+    if (mPendingChunks.count(key) != 0)
+        mPopulatingEdits[key].push_back({x, y, z, layer, &chunk.getBlock(x & 15, y, z & 15, layer)});
 }
 
 void Level::_replayPendingChanges(int64_t key) {
@@ -1924,6 +1934,8 @@ bool Level::requestChunkAsync(int32_t chunkX, int32_t chunkZ, int32_t priority) 
         return false;
 
     if (resident != mChunks.end()) {
+        // the copy holds everything built so far
+        mPopulatingEdits.erase(key);
         if (!mChunkWorker->requestPopulate(std::unique_ptr<LevelChunk>(new LevelChunk(resident->second))))
             mPendingChunks.erase(key);
         return false;
@@ -2020,6 +2032,11 @@ size_t Level::drainCompletedChunks() {
         const int64_t key = _packChunk(result.mX, result.mZ);
         mPendingChunks.erase(key);
         mPregenKeys.erase(key);
+        std::vector<GeneratedBlockChange> edits;
+        if (const auto kept = mPopulatingEdits.find(key); kept != mPopulatingEdits.end()) {
+            edits = std::move(kept->second);
+            mPopulatingEdits.erase(kept);
+        }
 
         auto resident = mChunks.find(key);
         const bool canInsert = resident == mChunks.end();
@@ -2036,6 +2053,7 @@ size_t Level::drainCompletedChunks() {
                 resident->second = std::move(*result.mChunk);
                 _loadPendingTicks(resident->second);
                 mRepopulatedChunks.insert(key);
+                _applyGeneratedChanges(edits);
             }
 
             added++;
@@ -2300,6 +2318,7 @@ void Level::setBlockState(int32_t x, int32_t y, int32_t z, const BlockState &sta
     // interned: still the old block once the chunk holds the new one
     const BlockState &previous = chunk.getBlock(x & 15, y, z & 15);
     chunk.setBlock(x & 15, y, z & 15, state);
+    _keepWhilePopulating(chunk, x, y, z, 0);
     ++mBlockRevision;
     if (previous.mName != state.mName) {
         mBlockActors.onBlockReplaced(Vector3i(x, y, z));
@@ -2363,6 +2382,7 @@ void Level::setBlockStateAtLayer(int32_t x, int32_t y, int32_t z, int layer, con
 
     const BlockState &previous = chunk.getBlock(x & 15, y, z & 15, layer);
     chunk.setBlock(x & 15, y, z & 15, layer, state);
+    _keepWhilePopulating(chunk, x, y, z, layer);
     ++mBlockRevision;
     mLiquidPhysics.onBlockChanged(Vector3i(x, y, z), layer, previous);
     if (mBlockWatcher)

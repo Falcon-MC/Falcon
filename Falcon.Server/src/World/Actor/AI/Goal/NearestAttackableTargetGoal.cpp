@@ -76,20 +76,20 @@ NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vecto
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 
-bool NearestAttackableTargetGoal::_scanDue(int64_t tick, const MobActor &mob) {
+bool NearestAttackableTargetGoal::_scanDue(const MobActor &mob) {
     if (mScanInterval <= 1)
         return true;
     // one scan an interval, each mob on its own tick of it
-    const int64_t turn = tick + (int64_t) (mob.getRuntimeId() % (uint64_t) mScanInterval);
-    if (turn / mScanInterval == mLastScan)
+    if (mTicksUntilScan < 0)
+        mTicksUntilScan = (int32_t) (mob.getRuntimeId() % (uint64_t) mScanInterval);
+    if (mTicksUntilScan-- > 0)
         return false;
-    const bool first = mLastScan < 0;
-    mLastScan = turn / mScanInterval;
-    return !first || turn % mScanInterval == 0;
+    mTicksUntilScan = mScanInterval - 1;
+    return true;
 }
 
 bool NearestAttackableTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    if (!_scanDue(owner.getCurrentTick(), mob))
+    if (!_scanDue(mob))
         return false;
 
     const Actor *nearest = _findNearest(owner, mob);

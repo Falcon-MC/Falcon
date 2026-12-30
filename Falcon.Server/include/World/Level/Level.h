@@ -796,6 +796,8 @@ private:
 
     void _replayPendingChanges(int64_t key);
 
+    void _keepWhilePopulating(const LevelChunk &chunk, int32_t x, int32_t y, int32_t z, int layer);
+
     void _restoreSpilledChanges(int64_t key, std::vector<GeneratedBlockChange> changes);
 
     void _flushPendingBlockChanges(bool includeInFlight);
@@ -888,6 +890,8 @@ private:
     ClientSideGeneration::StructureGuard mStructureGuard;
 
     std::unordered_set<int64_t> mPendingChunks;
+    // blocks set in a resident chunk while a worker populates its copy, in order
+    std::unordered_map<int64_t, std::vector<GeneratedBlockChange>> mPopulatingEdits;
     // pregen requests in flight; kept so cancelChunkRequest never drops them: they are outside every
     // player's radius by definition
     std::unordered_set<int64_t> mPregenKeys;
