@@ -691,14 +691,14 @@ namespace {
         return 1;
     }
 
-    // as the 2.0 Entity.applyKnockback: the horizontal force adds, the vertical strength replaces
+    // as the 2.0 Entity.applyKnockback: 0.4 of the horizontal force adds, the vertical strength replaces
     int entityApplyKnockback(FalconEntity *target, double x, double z, double vertical) {
         const Vector3f push((float) x, (float) vertical, (float) z);
         if (target == nullptr || !isFinite(push))
             return 0;
         Actor &actor = *entity(target);
         const Vector3f &motion = actor.getMotion();
-        ScriptActorActions::setMotion(owner(), actor, Vector3f(motion.x + push.x, push.y, motion.z + push.z));
+        ScriptActorActions::setMotion(owner(), actor, Vector3f(motion.x + push.x * 0.4f, push.y, motion.z + push.z * 0.4f));
         return 1;
     }
 

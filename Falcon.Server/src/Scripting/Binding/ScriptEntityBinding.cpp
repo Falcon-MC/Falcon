@@ -1009,6 +1009,9 @@ namespace {
         return JS_UNDEFINED;
     }
 
+    // the game keeps this much of the horizontal force a script asks for
+    constexpr float KNOCKBACK_SHARE = 0.4f;
+
     JSValue entityApplyKnockback(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         double dx = 0.0, dz = 0.0, vertical = 0.0;
@@ -1038,7 +1041,8 @@ namespace {
 
         const Vector3f motion = target.mActor->getMotion();
         ScriptTickState::rememberVelocity(target.mApi->host(), target.mActor->getUniqueId(), motion);
-        if (!setMotion(target, Vector3f(motion.x + (float) dx, (float) vertical, motion.z + (float) dz)))
+        if (!setMotion(target, Vector3f(motion.x + (float) dx * KNOCKBACK_SHARE, (float) vertical,
+                                         motion.z + (float) dz * KNOCKBACK_SHARE)))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         return JS_UNDEFINED;
     }
