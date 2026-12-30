@@ -642,6 +642,29 @@ namespace {
         }
         require(goal.canUse(arena.mOwner, cat), "a sitting cat did not breed: its breedable allows sitting");
     }
+
+    // a baby animal leaves nothing behind; a baby zombie and a grown animal keep their loot
+    void babiesDropNothing() {
+        Arena arena;
+        ServerPlayer &player = arena.player(7390);
+        const auto dropsOf = [&](MobActor &mob) {
+            ServerNetworkHandler::DropCapture capture;
+            ServerNetworkHandler::DropCapture *previous = arena.mOwner.setDropCapture(&capture);
+            mob.kill(arena.mOwner, &player);
+            arena.mOwner.setDropCapture(previous);
+            require(mob.isDead(), "a mob did not die");
+            return capture;
+        };
+        for (const char *animal: {"minecraft:cow", "minecraft:pig", "minecraft:chicken", "minecraft:sheep"}) {
+            const auto dropped = dropsOf(arena.spawn(animal, "minecraft:entity_born"));
+            require(dropped.mItems.empty() && dropped.mExperience == 0,
+                    std::string("a baby left loot or experience: ") + animal);
+        }
+        const auto grown = dropsOf(arena.spawn("minecraft:cow", "minecraft:spawn_adult"));
+        require(!grown.mItems.empty() && grown.mExperience > 0, "a grown cow left no loot or no experience");
+        require(arena.spawn("minecraft:zombie", "minecraft:as_baby").getLootTable() != nullptr,
+                "a baby zombie lost its loot");
+    }
 }
 
 int main() {
@@ -672,6 +695,7 @@ int main() {
         wolfPersistence();
         legacyTamingRegistry();
         catTaming();
+        babiesDropNothing();
         std::cout << "taming checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

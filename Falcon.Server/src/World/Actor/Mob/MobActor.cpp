@@ -3040,6 +3040,9 @@ void MobActor::applyDefaults(Difficulty difficulty) {
 }
 
 const LootTable *MobActor::getLootTable() const {
+    // most animals carry their loot in the adult group: a baby has only what its active groups give, as a zombie's
+    if (getComponent("minecraft:is_baby") != nullptr && getComponent("minecraft:loot") == nullptr)
+        return nullptr;
     return LootTableRegistry::getInstance().getForEntity(getTypeId());
 }
 
@@ -3101,7 +3104,7 @@ int32_t MobActor::takeDeathExperience(ServerNetworkHandler &owner) {
         return 0;
     mDeathExperienceTaken = true;
     const int reward = _experienceReward("on_death", nullptr, true);
-    return reward >= 0 ? reward : getExperienceDrop();
+    return reward >= 0 ? reward : _classExperience();
 }
 
 void MobActor::dropDeathRewards(ServerNetworkHandler &owner, ServerPlayer *killer, int32_t lootingLevel) {
@@ -3137,7 +3140,11 @@ int MobActor::_deathExperience(const ServerPlayer *killer) const {
     const int reward = _experienceReward("on_death", killer);
     if (reward >= 0)
         return reward;
-    return killer == nullptr ? 0 : getExperienceDrop();
+    return killer == nullptr ? 0 : _classExperience();
+}
+
+int MobActor::_classExperience() const {
+    return getComponent("minecraft:is_baby") != nullptr ? 0 : getExperienceDrop();
 }
 
 int MobActor::getBreedingExperience() const {

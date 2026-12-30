@@ -1040,6 +1040,9 @@ private:
 
     int _deathExperience(const ServerPlayer *killer) const;
 
+    // of the class, for a mob whose definition rewards no death; a baby gives none
+    int _classExperience() const;
+
     void _tickCelebration(ServerNetworkHandler &owner);
 
     void _startCelebration(ServerNetworkHandler &owner, const json::Value &component);
