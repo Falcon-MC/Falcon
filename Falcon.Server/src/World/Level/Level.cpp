@@ -669,9 +669,8 @@ bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
                            : mHasDefaultSpawnPosition ? mDefaultSpawnPosition : Vector3i(0, 0, 0);
     const int64_t dx = (int64_t) position.x - spawn.x;
     const int64_t dz = (int64_t) position.z - spawn.z;
-    // reject distant columns before squaring, including coordinates at opposite integer limits
     const int64_t r = radius;
-    return dx >= -r && dx <= r && dz >= -r && dz <= r && dx * dx + dz * dz <= r * r;
+    return dx >= -r && dx <= r && dz >= -r && dz <= r;
 }
 
 bool Level::isSpawnProtected(const Vector3i &position, const BlockState &state) {

@@ -211,10 +211,10 @@ namespace {
         Fixture fixture("spawn-protection=5\n");
         Level &level = fixture.mLevel;
         level.setSpawnPosition(Vector3i(5, 65, 2));
-        require(level.isSpawnProtected(Vector3i(8, level.getMinY(), 6))
-                        && level.isSpawnProtected(Vector3i(8, level.getMaxY(), 6))
-                        && !level.isSpawnProtected(Vector3i(9, 64, 6)),
-                "spawn must include the circular boundary at every height");
+        require(level.isSpawnProtected(Vector3i(10, level.getMinY(), 7))
+                        && level.isSpawnProtected(Vector3i(10, level.getMaxY(), 7))
+                        && !level.isSpawnProtected(Vector3i(11, 64, 2)) && !level.isSpawnProtected(Vector3i(5, 64, 8)),
+                "the protected spawn is no square up to its corners at every height");
         fixture.mPlayer->setOp(false);
         require(!BlockActionHandler::mayChangeBlock(fixture.mOwner, *fixture.mPlayer, ABOVE),
                 "a player could build on the protected edge");
@@ -225,7 +225,7 @@ namespace {
         require(!level.isSpawnProtected(ABOVE), "the old spawn stayed protected");
         require(level.isWithinSpawnRadius(Vector3i(50100, 0, 100), 50000)
                         && !level.isWithinSpawnRadius(Vector3i(50101, 0, 100), 50000),
-                "squaring a large spawn radius overflowed");
+                "a large spawn radius has the wrong edge");
     }
 
     void indirectChanges() {
