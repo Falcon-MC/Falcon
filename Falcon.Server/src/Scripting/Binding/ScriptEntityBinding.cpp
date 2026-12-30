@@ -732,6 +732,9 @@ namespace {
             ServerNetworkHandler &host = target.mApi->host();
             const int64_t uniqueId = target.mActor->getUniqueId();
             host.postToMainThread([&host, uniqueId, event] {
+                // an entity spawned in the same tick has its spawn event first: it would undo this one
+                if (auto *mob = dynamic_cast<MobActor *>(host.getEntity(uniqueId)))
+                    mob->startDefinition(host);
                 if (Actor *actor = host.getEntity(uniqueId))
                     EntityEvents::fire(host, *actor, event);
             });
