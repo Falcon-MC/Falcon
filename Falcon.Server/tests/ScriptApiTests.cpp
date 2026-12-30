@@ -423,18 +423,18 @@ system.runTimeout(() => {
     cow.lookAt({ x: cow.location.x, y: cow.location.y, z: cow.location.z + 10 });
     r.lookAt = Math.round(cow.getRotation().y);
     const viewer = overworld.getEntities({ type: "minecraft:wolf" })[0];
-    // the ray goes down to the player's feet: over a calf half way, through one near the end
-    const between = overworld.getEntities({ type: "minecraft:cow" }).find((found) => found.location.x > 2.5);
-    between.teleport({ x: 2.5, y: 100, z: 2.5 });
+    // lookAt goes from feet to feet: the ray runs level from the head of the wolf, over a calf but not over a horse
+    const between = overworld.getEntities({ type: "minecraft:horse" })[0];
+    between.teleport({ x: 4.5, y: 100, z: 4.5 });
     viewer.lookAt(player.location);
     const seen = viewer.getEntitiesFromViewDirection({ maxDistance: 20, ignoreBlockCollision: true });
     r.entityRay = seen.length + ":" + (seen.length > 0 && seen[0].entity === player) + ":"
-        + (seen.length > 0 && seen[0].distance > 7 && seen[0].distance < 10) + ":"
+        + (seen.length > 0 && seen[0].distance > 3 && seen[0].distance < 8) + ":"
         + (seen.length > 1 && seen[1].entity === player)
         + ":" + viewer.getEntitiesFromViewDirection({ maxDistance: 0, ignoreBlockCollision: true }).length
         + ":" + viewer.getEntitiesFromViewDirection({ maxDistance: 20, excludeTypes: ["minecraft:player"],
                                                     ignoreBlockCollision: true }).length;
-    between.teleport({ x: 4.5, y: 100, z: 4.5 });
+    between.teleport({ x: -8.5, y: 100, z: 8.5 });
     // either fixture cow can be listed first, and the one at x 0.5 faces the fence: look up, where no block is
     cow.setRotation({ x: -90, y: 0 });
     r.blockRay = cow.getBlockFromViewDirection() === undefined;
