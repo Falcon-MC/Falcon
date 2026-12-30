@@ -16,6 +16,7 @@ class AvoidMobTypeGoal : public Goal {
 public:
     struct Entry {
         CompiledEntityFilter mFilters;
+        // for check_if_outnumbered only
         float mMaxDistance = 3.0f;
         float mWalkSpeed = 0.25f;
         float mSprintSpeed = 0.25f;
@@ -26,6 +27,7 @@ public:
     struct Options {
         bool mRemoveTarget = false;
         bool mIgnoreVisibility = false;
+        float mMaxDistance = 3.0f;
         // how far the spot it runs to may be
         int32_t mHorizontalRange = 16;
         int32_t mVerticalRange = 7;

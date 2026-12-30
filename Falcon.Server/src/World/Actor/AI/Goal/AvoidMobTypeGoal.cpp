@@ -4,6 +4,7 @@
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Types/StartGameTypes.h"
@@ -17,6 +18,10 @@
 namespace {
     const float STRAIGHT_FLEE_DISTANCE = 7.0f;
     const float DEFAULT_GROUP_RADIUS = 16.0f;
+    // from the centre of a cube to its corner, a side counting for one
+    const float BOX_CORNER = 1.7320508f;
+    // the bodies count from their sides: the widest and tallest mobs still touch the box from this far
+    const float MAX_BODY_REACH = 8.0f;
 
     std::mt19937 &avoidMobRandom() {
         static std::mt19937 generator(std::random_device{}());
@@ -76,14 +81,16 @@ const Actor *AvoidMobTypeGoal::_findThreat(ServerNetworkHandler &owner, MobActor
     const Actor *nearest = nullptr;
     float nearestDistance = 0.0f;
 
+    // the game looks in a box around the mob, as wide as the max_dist of the goal: the one of each entry is not read
+    const float reach = mOptions.mMaxDistance;
+    const AxisAlignedBB area = ActorPushSystem::boundingBoxOf(mob).expand(reach, reach, reach);
     const auto consider = [&](const Actor &candidate) {
-        if (&candidate == &mob || !candidate.isAlive() || !candidate.sharesLevelWith(mob))
+        if (&candidate == &mob || !candidate.isAlive() || !candidate.sharesLevelWith(mob)
+            || !area.intersectsWith(ActorPushSystem::boundingBoxOf(candidate), 0.0f))
             return;
 
         const float distance = mob.distanceSquaredTo(candidate);
         for (const Entry &option: mEntries) {
-            if (distance > option.mMaxDistance * option.mMaxDistance)
-                continue;
             if (option.mFilters != nullptr && !EntityFilter::test(*option.mFilters, owner, mob, &candidate))
                 continue;
             if (option.mCheckIfOutnumbered && !_isOutnumbered(owner, mob, option))
@@ -96,9 +103,7 @@ const Actor *AvoidMobTypeGoal::_findThreat(ServerNetworkHandler &owner, MobActor
         }
     };
 
-    float searchRadius = 0.0f;
-    for (const Entry &option: mEntries)
-        searchRadius = std::max(searchRadius, option.mMaxDistance);
+    const float searchRadius = reach * BOX_CORNER + MAX_BODY_REACH;
     owner.forEachPlayerNear(mob.getPosition(), searchRadius, [&](const ServerPlayer &player) {
         if (isAvoidablePlayer(player))
             consider(player);

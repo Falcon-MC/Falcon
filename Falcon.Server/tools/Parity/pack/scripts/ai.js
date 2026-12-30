@@ -118,7 +118,7 @@ const struck = mobs => {
     for (const mob of mobs) mob.applyDamage(1);
     return [];
 };
-const beside = type => mobs => mobs.map(mob => spawn(type, mob.location.x, mob.location.z + 3));
+const beside = (type, gap = 3) => mobs => mobs.map(mob => spawn(type, mob.location.x, mob.location.z + gap));
 
 export const aiCases = {
     "ai.wander.cow": wander("cow"),
@@ -135,5 +135,7 @@ export const aiCases = {
     "ai.flee.cow_struck": flee("cow", struck),
     "ai.flee.villager_husk": flee("villager_v2", beside("husk")),
     "ai.flee.creeper_cat": flee("creeper", beside("cat")),
+    "ai.flee.creeper_cat_far": flee("creeper", beside("cat", 5)),
+    "ai.flee.villager_husk_far": flee("villager_v2", beside("husk", 6)),
     "ai.flee.rabbit_wolf": flee("rabbit", beside("wolf"))
 };
