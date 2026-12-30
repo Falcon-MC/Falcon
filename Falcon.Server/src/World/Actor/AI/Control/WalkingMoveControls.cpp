@@ -203,7 +203,8 @@ void SkipMoveControl::_hop(MobActor &mob, MoveControl &control, JumpControl &jum
 
 void SkipMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveControl &control,
                            JumpControl &jumpControl) {
-    Hop hop = control.getSpeed() > FAST_HOP_SPEED ? Hop::Fast : Hop::Regular;
+    // a landing takes the speed away: without a new one, the rest of the path is hopped as it began
+    Hop hop = control.getSpeed() > FAST_HOP_SPEED ? Hop::Fast : control.getSpeed() > 0.0f ? Hop::Regular : mPathHop;
     if (mDelay > 0)
         mDelay--;
 
@@ -220,6 +221,8 @@ void SkipMoveControl::tick(ServerNetworkHandler &owner, MobActor &mob, MoveContr
     if (onGround && mDelay == 0 && path != nullptr) {
         const Vector3f &next = path->current();
         turn(mob, yawOf(Vector3f(next.x - position.x, 0.0f, next.z - position.z)));
+        if (hop != Hop::None)
+            mPathHop = hop;
         _hop(mob, control, jumpControl, hop);
     }
 

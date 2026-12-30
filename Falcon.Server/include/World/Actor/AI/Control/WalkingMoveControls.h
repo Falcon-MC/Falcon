@@ -48,6 +48,8 @@ private:
     int32_t mDelay = 0;
     bool mWasOnGround = true;
     bool mHopping = false;
+    // how it hops along its path
+    Hop mPathHop = Hop::Regular;
 };
 
 // minecraft:movement.jump: a slime faces where it looks and hops that way after a random delay
