@@ -280,6 +280,7 @@ int ServerPlayer::getArmorFireProtection() const {
 void ServerPlayer::initializeAttributes() {
     getAttributes() = ActorAttributes::createPlayerDefaults();
     mDefinition.applyAttributes(getAttributes());
+    mDefinitionMaxHealth = getAttributes().getBaseMaximum("minecraft:health");
     _followDefinitionScale();
 }
 
@@ -339,7 +340,11 @@ void ServerPlayer::tickDefinition(ServerNetworkHandler &owner) {
 
     // once a tick, as the game does: a group an event swaps for another never shows between the two
     if (mDefinition.takeGroupsChanged()) {
+        const float previousMaxHealth = getAttributes().getBaseMaximum("minecraft:health");
         mDefinition.applyAddedAttributes(getAttributes());
+        const float maxHealth = getAttributes().getBaseMaximum("minecraft:health");
+        if (maxHealth != previousMaxHealth)
+            mDefinitionMaxHealth = maxHealth;
         _followDefinitionScale();
         // sends the attributes and the entity data, the variants included, on the next tick
         getEffects().refreshDerivedAttributes();
@@ -1297,10 +1302,8 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     DefinitionTimer::save(_entity(), data);
     data.putFloat(TAG_HEALTH, getAttributes().get("minecraft:health"));
     // only a maximum a plugin chose: the definition's own follows the packs
-    ActorAttributes defined = ActorAttributes::createPlayerDefaults();
-    mDefinition.applyAttributes(defined);
     const float baseMaxHealth = getAttributes().getBaseMaximum("minecraft:health");
-    if (baseMaxHealth > 0.0f && baseMaxHealth != defined.getBaseMaximum("minecraft:health"))
+    if (baseMaxHealth > 0.0f && baseMaxHealth != mDefinitionMaxHealth)
         data.putFloat(TAG_MAX_HEALTH, baseMaxHealth);
     data.putInt(TAG_AIR, getAirSupply());
     mWardenTracker->mTracker.save(data);

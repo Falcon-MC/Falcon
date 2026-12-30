@@ -1915,6 +1915,8 @@ private:
     bool mDefinitionStarted = false;
     // the scale last taken from the definition: a plugin's own stays until that one changes
     float mDefinitionScale = 1.0f;
+    // the base maximum the definition gave last: another one was chosen by a plugin, and is saved
+    float mDefinitionMaxHealth = 20.0f;
     PlayerRaidState mRaidState;
     PlayerBossBars mBossBars;
     PlayerScoreboard mPersonalScoreboard;
