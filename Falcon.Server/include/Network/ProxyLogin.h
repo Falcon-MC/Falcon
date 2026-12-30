@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+class NetworkIdentifier;
 class PluginServices;
 
 // what a proxy says of a player: it checks the Xbox account itself and signs a new login with its own key, only the
@@ -20,5 +21,5 @@ struct ProxyLogin {
 
     static ProxyLogin read(const std::string &clientData, const std::string &tokenXuid, PluginServices &services);
 
-    static bool isTrusted(const std::vector<std::string> &proxies, const std::string &address);
+    static bool isTrusted(const std::vector<std::string> &proxies, const NetworkIdentifier &id);
 };

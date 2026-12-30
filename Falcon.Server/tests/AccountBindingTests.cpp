@@ -68,14 +68,30 @@ namespace {
     }
 
     void onlyListedProxiesAreTrusted() {
+        const auto seenAt = [](const std::string &address) {
+            NetworkIdentifier id("1234567890", 7);
+            id.setRemoteAddress(address);
+            return id;
+        };
         const std::vector<std::string> proxies{"192.0.2.10", "FD00:0::5"};
         for (const std::string address: {"192.0.2.10", "::ffff:192.0.2.10", "fd00::5"})
-            require(ProxyLogin::isTrusted(proxies, address), "a configured proxy is a stranger");
+            require(ProxyLogin::isTrusted(proxies, seenAt(address)), "a configured proxy is a stranger");
         for (const std::string address: {"192.0.2.1", "192.0.2.100", "192.0.2.10.example", "example.test", ""})
-            require(!ProxyLogin::isTrusted(proxies, address), "a stranger passed as the proxy");
-        require(!ProxyLogin::isTrusted({}, "127.0.0.1") && !ProxyLogin::isTrusted({"", "example.test"}, "")
-                        && !ProxyLogin::isTrusted({"example.test"}, "example.test"),
+            require(!ProxyLogin::isTrusted(proxies, seenAt(address)), "a stranger passed as the proxy");
+        require(!ProxyLogin::isTrusted({}, seenAt("127.0.0.1"))
+                        && !ProxyLogin::isTrusted({"", "example.test"}, seenAt(""))
+                        && !ProxyLogin::isTrusted({"example.test"}, seenAt("example.test")),
                 "a server without proxies trusts one");
+
+        const RakNet::RakNetGUID guid(42);
+        require(ProxyLogin::isTrusted(proxies, NetworkIdentifier(guid, RakNet::SystemAddress("192.0.2.10", 19132))),
+                "a configured proxy is a stranger over RakNet");
+
+        // the peer picks its network id
+        NetworkIdentifier named("192.0.2.10", 7);
+        require(!ProxyLogin::isTrusted(proxies, named), "a network id written as the proxy's address passed as it");
+        named.setRemoteAddress("192.0.2.1");
+        require(!ProxyLogin::isTrusted(proxies, named), "a network id hid the address of the connection");
     }
 
     void aPluginReadsTheLoginsOfTheProxy() {

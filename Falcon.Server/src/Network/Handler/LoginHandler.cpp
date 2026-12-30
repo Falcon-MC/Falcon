@@ -388,10 +388,16 @@ void LoginHandler::handleLogin(ServerNetworkHandler &owner, const NetworkIdentif
     ProxyLogin proxied;
     const PropertiesSettings &properties = owner.getProperties();
     if (properties.getProxyMode()) {
+        const bool trusted = ProxyLogin::isTrusted(properties.getTrustedProxies(), id);
         // a proxy signs the login itself: one Xbox signed comes from a client beside it
-        if (verifier.isSigned() || !ProxyLogin::isTrusted(properties.getTrustedProxies(), id.getAddress())) {
-            LOG_WARN(LogAreaID::Network, "Refused a login from %s: proxy-mode is on, trusted-proxies does not list it",
-                     id.getAddress().c_str());
+        if (verifier.isSigned() || !trusted) {
+            const char *reason = "trusted-proxies does not list it";
+            if (trusted)
+                reason = "Xbox signed this login, a proxy has to sign its own";
+            else if (id.getObservedAddress().empty())
+                reason = "the address it connects from is unknown";
+            LOG_WARN(LogAreaID::Network, "Refused a login from %s: proxy-mode is on, %s", id.getAddress().c_str(),
+                     reason);
             owner._disconnect(id, DisconnectReason::NotAllowed, ServerNetworkHandler::NOT_ALLOW_LISTED_MESSAGE);
             owner.erasePlayer(id);
             return;

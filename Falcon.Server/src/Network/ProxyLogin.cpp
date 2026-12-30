@@ -1,6 +1,7 @@
 #include "Network/ProxyLogin.h"
 
 #include "Falcon/Plugin/PluginServices.h"
+#include "Network/NetworkIdentifier.h"
 #include "RakNet/RakNetTypes.h"
 
 #include <algorithm>
@@ -38,8 +39,8 @@ ProxyLogin ProxyLogin::read(const std::string &clientData, const std::string &to
     return {canonicalAddress(answer.substr(0, line)), isXuid(xuid) ? xuid : std::string()};
 }
 
-bool ProxyLogin::isTrusted(const std::vector<std::string> &proxies, const std::string &address) {
-    const std::string wanted = canonicalAddress(address);
+bool ProxyLogin::isTrusted(const std::vector<std::string> &proxies, const NetworkIdentifier &id) {
+    const std::string wanted = canonicalAddress(id.getObservedAddress());
     return !wanted.empty() && std::any_of(proxies.begin(), proxies.end(), [&wanted](const std::string &proxy) {
         return canonicalAddress(proxy) == wanted;
     });

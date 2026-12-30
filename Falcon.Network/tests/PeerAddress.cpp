@@ -24,10 +24,12 @@ namespace {
     void theAddressIsNotTheNetworkId() {
         NetworkIdentifier id(std::string("1234567890"), 7ULL);
         require(id.getAddress() == "1234567890", "the network id is not the address before the transport is up");
+        require(id.getObservedAddress().empty(), "the network id passed as an observed address");
 
         const NetworkIdentifier before = id;
         id.setRemoteAddress("192.0.2.14");
-        require(id.getAddress() == "192.0.2.14", "the transport address was not used");
+        require(id.getAddress() == "192.0.2.14" && id.getObservedAddress() == "192.0.2.14",
+                "the transport address was not used");
         require(id == before, "the address changed the identity");
         require(NetworkIdentifier::Hasher()(id) == NetworkIdentifier::Hasher()(before), "the address changed the hash");
         require(id.toString().find("192.0.2.14") != std::string::npos, "the address is missing from the text form");
