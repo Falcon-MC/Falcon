@@ -106,6 +106,7 @@ class HealthBoostMobEffect final : public MobEffect {
 public:
     void onAdd(Actor &, const MobEffectInstance &) const override;
     void onRemove(Actor &, const MobEffectInstance &) const override;
+    void onRefresh(Actor &, const MobEffectInstance &, const MobEffectInstance &) const override;
 };
 
 class HungerMobEffect final : public MobEffect {

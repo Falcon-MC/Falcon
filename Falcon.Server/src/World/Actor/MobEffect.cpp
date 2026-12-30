@@ -186,13 +186,19 @@ void AbsorptionMobEffect::onRemove(Actor &actor, const MobEffectInstance &) cons
 }
 
 void HealthBoostMobEffect::onAdd(Actor &actor, const MobEffectInstance &instance) const {
-    const float amount = 4.0f * (float) instance.level();
-    actor.getAttributes().addMaximum(HEALTH, amount);
-    actor.getAttributes().setClamped(HEALTH, actor.getHealth() + amount);
+    // only the maximum: the new hearts start empty
+    actor.getAttributes().addMaximum(HEALTH, 4.0f * (float) instance.level());
 }
 
 void HealthBoostMobEffect::onRemove(Actor &actor, const MobEffectInstance &instance) const {
     actor.getAttributes().addMaximum(HEALTH, -4.0f * (float) instance.level());
+    actor.getAttributes().setClamped(HEALTH, actor.getHealth());
+}
+
+// the maximum moves once: a refresh costs none of the boosted hearts
+void HealthBoostMobEffect::onRefresh(Actor &actor, const MobEffectInstance &previous,
+                                     const MobEffectInstance &instance) const {
+    actor.getAttributes().addMaximum(HEALTH, 4.0f * (float) (instance.level() - previous.level()));
     actor.getAttributes().setClamped(HEALTH, actor.getHealth());
 }
 

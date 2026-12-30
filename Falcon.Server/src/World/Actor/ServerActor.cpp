@@ -344,7 +344,8 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, Actor *attacke
 bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDamageSource &damageSource,
                        int32_t lootingLevel) {
     Actor *attacker = damageSource.mAttacker;
-    if (!isAlive() || amount < 0.0f || isInvulnerable() || (isFireImmune() && DamageCause::isFire(damageSource)))
+    if (!isAlive() || amount < 0.0f || isInvulnerable()
+        || ((isFireImmune() || hasEffect(MobEffectId::FireResistance)) && DamageCause::isFire(damageSource)))
         return false;
 
     // a mob struck for nothing still flinches and is pushed: other actors ignore it

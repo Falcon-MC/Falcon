@@ -134,9 +134,9 @@ namespace {
         boost.mDuration = 400;
         player.addEffect(boost);
         fire("test:normal");
-        require(player.getMaxHealth() == 24.0f && player.getHealth() == 16.0f, "the health boost was lost with the group");
+        require(player.getMaxHealth() == 24.0f && player.getHealth() == 12.0f, "the health boost was lost with the group");
         player.removeEffect(MobEffectId::HealthBoost);
-        require(player.getMaxHealth() == 20.0f && player.getHealth() == 16.0f, "the lowered maximum is wrong");
+        require(player.getMaxHealth() == 20.0f && player.getHealth() == 12.0f, "the lowered maximum is wrong");
         require(player.getDefinition().getUnarmedDamage() == 1.0f, "a removed group kept its attack");
 
         // the game does not take the maximum of a removed group back
