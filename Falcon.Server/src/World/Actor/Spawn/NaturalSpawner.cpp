@@ -6,7 +6,11 @@
 #include "World/Actor/Spawn/StructureSpawnOverrides.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockMaterial.h"
+#include "World/Level/Block/BlockSolidity.h"
 #include "World/Level/Block/LiquidView.h"
+#include "World/Level/Block/SlabBlock.h"
+#include "World/Level/Block/SnowLayerBlock.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/Level.h"
 #include "World/Level/Chunk/LevelChunk.h"
@@ -52,9 +56,20 @@ namespace {
         return data != nullptr && data->mSolid;
     }
 
+    // the search goes through leaves, glass, stairs and the like to the ground under them
+    bool isFloor(const BlockState &state) {
+        BlockMaterialType material;
+        if (!BlockMaterial::find(state, material) || (BlockMaterial::flagsOf(material) & BlockMaterial::FLAG_SOLID) == 0)
+            return false;
+        return material == BlockMaterialType::Ice || BlockSolidity::isSolid(state.mName)
+               || (SlabBlock::matches(state.mName) && SlabBlock::isTopSlab(state));
+    }
+
+    // a snow layer is no floor: mobs appear on the ground under it, inside the layer
     bool isPassable(const BlockState &state) {
         const LiquidView liquid(state);
-        return !isSolid(state) && !liquid.isLiquid() && !liquid.isBubbleColumn();
+        return (!isSolid(state) || SnowLayerBlock::matches(state.mName)) && !liquid.isLiquid()
+               && !liquid.isBubbleColumn();
     }
 
     bool testFilter(const json::Value &filter, int32_t biome, bool snowCovered);
@@ -201,13 +216,13 @@ void NaturalSpawner::_tickChunk(ServerNetworkHandler &owner, Level &level, int32
     const int32_t localZ = z & 15;
     const int32_t minY = level.getMinY();
     const BlockState *previous = nullptr;
-    bool previousSolid = false;
-    const auto solid = [&](const BlockState &state) {
+    bool previousFloor = false;
+    const auto floor = [&](const BlockState &state) {
         if (previous != &state) {
             previous = &state;
-            previousSolid = isSolid(state);
+            previousFloor = isFloor(state);
         }
-        return previousSolid;
+        return previousFloor;
     };
 
     // column walked down from the top: the first floor is surface, every one below underground; each spawns one
@@ -215,7 +230,7 @@ void NaturalSpawner::_tickChunk(ServerNetworkHandler &owner, Level &level, int32
     bool surface = true;
     int32_t y = level.getMaxY();
     while (y > minY) {
-        while (y > minY && solid(chunk->getBlock(localX, y, localZ)))
+        while (y > minY && floor(chunk->getBlock(localX, y, localZ)))
             --y;
         // Empty sections contain no floor. In a nonempty section, search the same column in order.
         while (y > minY) {
@@ -226,7 +241,7 @@ void NaturalSpawner::_tickChunk(ServerNetworkHandler &owner, Level &level, int32
                 y = bottom;
                 continue;
             }
-            while (y > bottom && !solid(section.getBlock(localX, (y - 1) & 15, localZ)))
+            while (y > bottom && !floor(section.getBlock(localX, (y - 1) & 15, localZ)))
                 --y;
             if (y > bottom)
                 break;

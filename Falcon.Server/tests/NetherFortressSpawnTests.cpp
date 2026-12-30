@@ -133,6 +133,12 @@ namespace {
         const std::vector<std::string> peaceful = spawner.candidatesAt(level, Vector3i(3, 61, 3), false, 0, players);
         require(!contains(peaceful, "minecraft:blaze"), "a blaze spawns on peaceful");
 
+        // on the ground under a snow layer, in the layer's own block
+        level.setBlockState(3, 61, 3, BlockState("minecraft:snow_layer"));
+        require(contains(spawner.candidatesAt(level, Vector3i(3, 61, 3), false, 2, players), "minecraft:blaze"),
+                "a snow layer keeps mobs from spawning");
+        level.setBlockState(3, 61, 3, BlockState());
+
         // the world's experiment picks the balanced list for the piece
         const std::vector<SpawnRule> *plain = StructureSpawnOverrides::find(level, Vector3i(3, 61, 3), "monster");
         require(plain != nullptr && plain->front().mConditions[0].mUndergroundDensity < 0,
@@ -240,6 +246,47 @@ namespace {
         require(mobCount == 200, "the near-cap fixture did not use its final spawn slot");
     }
 
+    // two leafy storeys between a hall and its roof: nothing appears on them, the hall under them still fills
+    void checkLeavesAreNoFloor(const std::filesystem::path &directory) {
+        ServerNetworkHandler owner("Leaf spawns", "", 1);
+        const std::filesystem::path path = directory / "normal.properties";
+        std::ofstream(path) << "difficulty=normal\n";
+        owner.setProperties(PropertiesSettings(path.string()));
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Nether);
+        for (int32_t x = -1; x <= 1; ++x) {
+            for (int32_t z = -1; z <= 1; ++z) {
+                level.dropChunk(x, z);
+                level.insertChunk(LevelChunk(x, z)).setPopulated(true);
+            }
+        }
+        for (int32_t x = 0; x <= 15; ++x) {
+            for (int32_t z = 0; z <= 15; ++z) {
+                level.setBlockState(x, 60, z, BlockState("minecraft:nether_brick"));
+                level.setBlockState(x, 64, z, BlockState("minecraft:oak_leaves"));
+                level.setBlockState(x, 68, z, BlockState("minecraft:oak_leaves"));
+                level.setBlockState(x, 72, z, BlockState("minecraft:nether_brick"));
+            }
+        }
+        const ChunkStructureBounds::Box box{0, 50, 0, 15, 80, 15};
+        level.getChunk(0, 0).getStructureBounds().addStart("minecraft:fortress", 0, box, {box},
+                                                           ChunkStructureBounds::chunkBox(0, 0, 0, 127));
+
+        NaturalSpawner spawner;
+        NaturalSpawnerTestAccess::seed(spawner, 1234);
+        int32_t mobCount = 0;
+        const std::vector<Vector3f> players = {Vector3f(3.5f, 61.0f, 40.5f)};
+        for (int32_t attempt = 0; attempt < 128; ++attempt)
+            NaturalSpawnerTestAccess::tickChunk(spawner, owner, level, mobCount, players);
+
+        bool hall = false;
+        for (const auto &entry: owner.getActorMap()) {
+            const float y = entry.second->getPosition().y;
+            require(y < 64.0f || y > 72.0f, "a mob spawned on leaves");
+            hall = hall || y < 64.0f;
+        }
+        require(hall, "no mob spawned on the ground under the leaves");
+    }
+
     void checkPopulationCountPerLevel() {
         ServerNetworkHandler owner("Spawn caps", "", 1);
         Level &overworld = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
@@ -270,6 +317,7 @@ int main() {
         checkCandidates(directory);
         checkNetherSpawningBalanceRules(directory);
         checkGlobalSpawnCap(directory);
+        checkLeavesAreNoFloor(directory);
         checkPopulationCountPerLevel();
         std::cout << "fortress spawn checks passed\n";
     } catch (const std::exception &error) {
