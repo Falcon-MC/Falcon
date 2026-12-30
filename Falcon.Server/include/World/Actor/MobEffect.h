@@ -159,7 +159,8 @@ public:
     int32_t getApplyInterval(const MobEffectInstance &) const override;
 };
 
-class SaturationMobEffect final : public InstantaneousMobEffect {
+// feeds on every tick it lasts
+class SaturationMobEffect final : public MobEffect {
 public:
     void tick(Actor &, const MobEffectInstance &, ServerNetworkHandler *owner = nullptr) const override;
 };

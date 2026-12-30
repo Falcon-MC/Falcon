@@ -121,6 +121,25 @@ namespace {
         require(tired->getFood() == 18.0f && tired->getExhaustion() == 1.0f, "a unit was spent under four of exhaustion");
     }
 
+    // an effort of a unit a tick takes nothing while the effect lasts, and it lasts its whole duration
+    void saturationEffect() {
+        auto fed = player(5.0f, 20.0f);
+        MobEffectInstance effect;
+        effect.mId = MobEffectId::Saturation;
+        effect.mDuration = 40;
+        effect.mAmplifier = 200;
+        require(fed->addEffect(effect), "the saturation effect was refused");
+        for (int ticks = 0; ticks < 39; ++ticks) {
+            fed->exhaust(4.0f);
+            tick(*fed, 1, NORMAL);
+            fed->getEffects().tick(1);
+            require(fed->getFood() == 20.0f && fed->getSaturation() == 20.0f, "the saturation effect let hunger in");
+        }
+        require(fed->hasEffect(MobEffectId::Saturation), "the saturation effect ended early");
+        fed->getEffects().tick(1);
+        require(!fed->hasEffect(MobEffectId::Saturation), "the saturation effect outlived its duration");
+    }
+
     void respawn() {
         auto fallen = player(3.0f, 20.0f);
         fallen->exhaust(2.0f);
@@ -137,6 +156,7 @@ int main() {
         starvation();
         peaceful();
         exhaustion();
+        saturationEffect();
         respawn();
         std::cout << "hunger checks passed\n";
     } catch (const std::exception &error) {
