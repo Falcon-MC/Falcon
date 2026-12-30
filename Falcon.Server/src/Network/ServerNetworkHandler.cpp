@@ -44,6 +44,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/LoginChainVerifier.h"
 #include "Network/Handler/LoginHandler.h"
+#include "Network/Handler/SpawnDenyBlocks.h"
 #include "Falcon/Plugin/PluginManager.h"
 #include "Server/ServerPaths.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
@@ -2671,7 +2672,10 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
 }
 
 void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
+    const bool wasOp = player.isOp();
     player.setOpLevel(level);
+    if (player.isOp() != wasOp)
+        SpawnDenyBlocks::showAll(*this, player, wasOp);
     mChannels.refresh();
     _sendAbilities(player);
 
@@ -3125,7 +3129,15 @@ void ServerNetworkHandler::changeDifficulty(Difficulty difficulty) {
 
 void ServerNetworkHandler::changeWorldSpawn(Level &level, const Vector3i &spawn) {
     const Vector3i previous = level.getSpawnPosition();
+    const auto showDenied = [&](bool denied) {
+        for (auto &entry: mPlayers) {
+            if (!entry.second.isOp() && entry.second.isIn(level))
+                SpawnDenyBlocks::showAll(*this, entry.second, denied);
+        }
+    };
+    showDenied(false);
     level.setSpawnPosition(spawn);
+    showDenied(true);
     level.saveLevelDat();
     EventSignal<WorldSpawnChangeAfterEvent> &spawnChange = mEventBus.after().mWorldSpawnChange;
     if (spawnChange.hasSubscribers()) {

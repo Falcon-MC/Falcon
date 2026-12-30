@@ -8,6 +8,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/ChunkEncodeAhead.h"
+#include "Network/Handler/SpawnDenyBlocks.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Event/EventBus.h"
 #include "Protocol/Packets/LevelChunkPacket.h"
@@ -482,6 +483,9 @@ namespace {
             sendChunk(owner, player, level, chunkX, chunkZ, hash);
             level.registerChunkLoader(player.getRuntimeId(), chunkX, chunkZ);
             player.rememberSentChunk(hash);
+            // with section requests the terrain comes later, and the deny blocks with it
+            if (!owner.getProperties().getSubChunkRequestsEnabled())
+                SpawnDenyBlocks::show(owner, player, chunkX, chunkZ);
             state.mTerrainRefresh.erase(hash);
             BlockActionHandler::invalidateViewerBatch();
             if (sent.size() >= ChunkStreamHandler::SPAWN_CHUNK_COUNT)

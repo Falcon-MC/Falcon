@@ -1,6 +1,7 @@
 #include "Core/Event/EventBus.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/InventoryHandler.h"
+#include "Network/Handler/SpawnDenyBlocks.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlayerActionPacket.h"
 #include "Protocol/Types/ItemUseTransaction.h"
@@ -226,6 +227,33 @@ namespace {
         require(level.isWithinSpawnRadius(Vector3i(50100, 0, 100), 50000)
                         && !level.isWithinSpawnRadius(Vector3i(50101, 0, 100), 50000),
                 "a large spawn radius has the wrong edge");
+    }
+
+    // the client is shown deny blocks under the protected columns, never where the bottom is open
+    void clientSeesDenyBlocks() {
+        Fixture fixture("spawn-protection=5\n");
+        Level &level = fixture.mLevel;
+        level.setSpawnPosition(Vector3i(5, 65, 2));
+        const int32_t bottom = level.getMinY();
+        for (int32_t x = 0; x < 16; ++x) {
+            for (int32_t z = 0; z < 16; ++z)
+                level.setBlockState(x, bottom, z, BlockState("minecraft:bedrock"));
+        }
+        level.setBlockState(3, bottom, 3, BlockState(BlockNames::AIR));
+
+        const auto denied = SpawnDenyBlocks::blocksOf(level, 0, 0, true).mStandardBlocks;
+        require(denied.size() == 11 * 8 - 1, "the deny blocks do not cover the protected columns");
+        for (const BlockChangeEntry &entry: denied) {
+            require(entry.mRuntimeId == (uint32_t) BlockState("minecraft:deny").getHash()
+                            && entry.mPosition.y == bottom && level.isSpawnProtected(entry.mPosition),
+                    "a deny block is out of place");
+        }
+        const auto real = SpawnDenyBlocks::blocksOf(level, 0, 0, false).mStandardBlocks;
+        require(real.size() == denied.size()
+                        && real.front().mRuntimeId == (uint32_t) BlockState("minecraft:bedrock").getHash(),
+                "an operator does not get the real blocks back");
+        require(SpawnDenyBlocks::blocksOf(level, 1, 0, true).mStandardBlocks.empty(),
+                "deny blocks were shown outside the spawn");
     }
 
     void indirectChanges() {
@@ -570,6 +598,7 @@ int main() {
         rainLaunchVelocity();
         visitorsOnlyLook();
         protectedColumns();
+        clientSeesDenyBlocks();
         indirectChanges();
         otherDimensionsHaveNoSpawn();
         bedAcrossBoundary();

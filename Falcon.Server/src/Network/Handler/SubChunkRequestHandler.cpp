@@ -6,6 +6,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Network/Handler/SpawnDenyBlocks.h"
 #include "Protocol/Codec/ProtocolCodec.h"
 #include "Protocol/Packets/SubChunkPacket.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
@@ -35,6 +36,7 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
     std::set<std::tuple<int32_t, int32_t, int32_t>> seen;
     // a column asked section by section reads its stored block actors once
     std::unordered_map<int64_t, std::vector<Tag>> storedBlockActors;
+    std::vector<int64_t> bottoms;
 
     for (const Vector3i &offset: packet.mPositionOffsets) {
         if (!seen.emplace(offset.x, offset.y, offset.z).second)
@@ -93,6 +95,8 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
             }
         }
         entry.mSection = cache.getSection(*chunk, index, context, blockEntities, tick);
+        if (index == 0)
+            bottoms.push_back(hash);
     }
 
     if (!context.getCodec().supports(SubChunkPacket::ID))
@@ -106,4 +110,7 @@ void SubChunkRequestHandler::handleRequest(ServerNetworkHandler &owner, ServerPl
         owner.getNetworkHandler().sendShared(id, response);
         remaining = remaining.subspan(count);
     }
+    for (const int64_t column: bottoms)
+        SpawnDenyBlocks::show(owner, player, ChunkStreamHandler::unpackChunkX(column),
+                              ChunkStreamHandler::unpackChunkZ(column));
 }
