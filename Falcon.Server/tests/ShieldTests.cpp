@@ -92,6 +92,13 @@ namespace {
         require(arena.isUp() && arena.hit(arena.zombieHit()) == DamageResult::Dealt,
                 "the shield did not come back up after the swing");
 
+        arena.mPlayer->setFlying(true);
+        arena.tick(1);
+        require(!arena.isUp(), "flying down raised the shield");
+        arena.mPlayer->setFlying(false);
+        arena.tick(1);
+        require(arena.isUp(), "the shield stayed down after the flight");
+
         arena.mPlayer->getFlags().set(ActorFlag::UsingItem, true);
         arena.tick(1);
         require(!arena.isUp(), "the shield stayed up while eating");

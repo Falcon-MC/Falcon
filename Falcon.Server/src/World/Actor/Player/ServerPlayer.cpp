@@ -759,7 +759,8 @@ const ItemStack *ServerPlayer::_findShield() const {
 
 bool ServerPlayer::_shouldRaiseShield(int64_t currentTick) const {
     const ActorFlags &flags = getFlags();
-    if (!isSpawned() || isDead() || isSpectator() || mSwingTicks > 0 || flags.get(ActorFlag::UsingItem)
+    // the sneak key brings a flying player down, it raises nothing
+    if (!isSpawned() || isDead() || isSpectator() || isFlying() || mSwingTicks > 0 || flags.get(ActorFlag::UsingItem)
         || flags.get(ActorFlag::Swimming))
         return false;
 
