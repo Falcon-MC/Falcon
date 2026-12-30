@@ -127,6 +127,8 @@ namespace {
                 return isNumber(token) ? 1 : 0;
             case CommandParamType::WildcardInt:
                 return token == "*" || isInteger(token) ? 1 : 0;
+            case CommandParamType::BlockStates:
+                return token.starts_with('[') ? 1 : 0;
             case CommandParamType::Operator: {
                 static const char *const OPERATORS[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
                 return std::any_of(std::begin(OPERATORS), std::end(OPERATORS),
