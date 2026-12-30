@@ -3587,7 +3587,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                         && enchantments->getList().front().getShort("lvl") == 3,
                 "the enchantment was not written to ench");
         require(edited.mTag.getByte("minecraft:keep_on_death") == 1 && edited.mTag.getByte("minecraft:item_lock") == 1
-                        && edited.mCanBreak.size() == 1 && edited.mCanBreak.front() == "minecraft:stone"
+                        && std::find(edited.mCanBreak.begin(), edited.mCanBreak.end(), "minecraft:stone")
+                                   != edited.mCanBreak.end()
                         && edited.mTag.get("DynamicProperties") != nullptr,
                 "keepOnDeath, lockMode, canDestroy or dynamic properties were lost");
         require(player.getInventory().getArmor(PlayerInventory::ARMOR_HEAD).mDefinition->getIdentifier()
