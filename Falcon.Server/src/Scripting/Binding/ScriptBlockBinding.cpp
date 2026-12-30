@@ -1207,6 +1207,7 @@ namespace {
             const ScriptItemRef *item = at.mApi->native<ScriptItemRef>(argv[0]);
             if (item == nullptr || !at.mApi->toItemStack(*item->mItem, stack))
                 return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            ScriptApi::clampToStackSize(stack);
         }
         const ItemFrameBlockActor *frame = frameAt(at);
         if (frame == nullptr)
@@ -1645,6 +1646,7 @@ namespace {
             const ScriptItemRef *item = at.mApi->native<ScriptItemRef>(argv[1]);
             if (item == nullptr || !at.mApi->toItemStack(*item->mItem, stack))
                 return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            ScriptApi::clampToStackSize(stack);
         }
         CrafterBlockActor *crafter = crafterAt(at);
         if (crafter == nullptr)
@@ -1879,6 +1881,7 @@ namespace {
             const ScriptItemRef *item = api->native<ScriptItemRef>(argv[1]);
             if (item == nullptr || !api->toItemStack(*item->mItem, stack))
                 return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            ScriptApi::clampToStackSize(stack);
         }
         const ContextAt at = contextAt(ctx, thisVal);
         if (at.mPlayer == nullptr)

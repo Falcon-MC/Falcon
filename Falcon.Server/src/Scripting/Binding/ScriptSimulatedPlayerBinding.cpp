@@ -212,7 +212,10 @@ namespace {
     // an ItemStack value, false for anything else
     bool itemOf(ScriptApi &api, JSValueConst value, ItemStack &item) {
         const ScriptItemRef *ref = api.native<ScriptItemRef>(value);
-        return ref != nullptr && ref->mComponentId.empty() && api.toItemStack(*ref->mItem, item);
+        if (ref == nullptr || !ref->mComponentId.empty() || !api.toItemStack(*ref->mItem, item))
+            return false;
+        ScriptApi::clampToStackSize(item);
+        return true;
     }
 
     Vector3i blockOf(JSContext *ctx, JSValueConst *argv) {

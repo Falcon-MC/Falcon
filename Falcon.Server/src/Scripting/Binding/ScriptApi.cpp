@@ -1244,6 +1244,11 @@ bool ScriptApi::toItemStack(const ScriptItemData &data, ItemStack &stack) {
     return true;
 }
 
+void ScriptApi::clampToStackSize(ItemStack &stack) {
+    if (!stack.isAir())
+        stack.mCount = std::min<int>(stack.mCount, PlayerInventory::getMaxStackSize(stack));
+}
+
 bool ScriptApi::giveItem(ServerPlayer &player, const std::string &typeId, int32_t amount) {
     ScriptItemData data;
     data.mTypeId = typeId;

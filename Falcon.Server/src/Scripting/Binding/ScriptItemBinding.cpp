@@ -42,6 +42,7 @@ using namespace ScriptValues;
 
 namespace {
     // ItemStack.amount, the constructor and ContainerSlot.amount: Bounds [1, 255]
+    const int32_t MIN_AMOUNT = 1;
     const int32_t MAX_AMOUNT = 255;
     const size_t MAX_NAME_TAG_LENGTH = 255;
     // setLore: at most 20 lines of 50 characters
@@ -680,8 +681,17 @@ namespace {
         int32_t amount = 0;
         if (argc < 1 || JS_ToInt32(ctx, &amount, argv[0]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        if (amount < 1 || amount > MAX_AMOUNT)
-            return api.throwError("ArgumentOutOfBoundsError", "");
+        if (amount < MIN_AMOUNT || amount > MAX_AMOUNT) {
+            JSValue fields = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, fields, "minValue", JS_NewInt32(ctx, MIN_AMOUNT));
+            JS_SetPropertyStr(ctx, fields, "maxValue", JS_NewInt32(ctx, MAX_AMOUNT));
+            JS_SetPropertyStr(ctx, fields, "value", JS_NewInt32(ctx, amount));
+            return api.throwError("PropertyOutOfBoundsError",
+                                  "Unsupported or out of bounds value set on Property: amount, Value: "
+                                          + std::to_string(amount) + ", Property bounds: ["
+                                          + std::to_string(MIN_AMOUNT) + ", " + std::to_string(MAX_AMOUNT) + "]",
+                                  fields);
+        }
         data.mAmount = std::min(amount, maxAmountOf(api, data));
         return JS_UNDEFINED;
     }
@@ -690,9 +700,9 @@ namespace {
         return JS_NewInt32(ctx, maxAmountOf(api, data));
     }
 
+    // the type alone decides: a name or lore changes nothing, whatever the official documentation says
     JSValue itemGetIsStackable(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int, JSValueConst *) {
-        const bool plain = data.mTag.getKeys().empty() && data.mDynamicProperties.empty();
-        return JS_NewBool(ctx, plain && maxAmountOf(api, data) > 1);
+        return JS_NewBool(ctx, maxAmountOf(api, data) > 1);
     }
 
     JSValue itemGetKeepOnDeath(JSContext *ctx, ScriptApi &, ScriptItemData &data, int, JSValueConst *) {
@@ -729,10 +739,12 @@ namespace {
         return name == nullptr ? JS_UNDEFINED : string(ctx, name->asString());
     }
 
-    JSValue itemSetNameTag(JSContext *ctx, ScriptApi &, ScriptItemData &data, int argc, JSValueConst *argv) {
+    JSValue itemSetNameTag(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int argc, JSValueConst *argv) {
         const std::string name = argc >= 1 && !JS_IsUndefined(argv[0]) ? toString(ctx, argv[0]) : std::string();
         if (name.size() > MAX_NAME_TAG_LENGTH)
-            return JS_ThrowRangeError(ctx, "Name tag is longer than 255 characters.");
+            return api.throwError("Error", "Name tag length (" + std::to_string(name.size())
+                                                   + ") is longer than maximum length ("
+                                                   + std::to_string(MAX_NAME_TAG_LENGTH) + ").");
         if (name.empty()) {
             if (Tag *display = displayOf(data, false)) {
                 display->remove(TAG_NAME);
@@ -905,16 +917,17 @@ namespace {
     }
 
     // only non-stackable items keep dynamic properties
-    JSValue requireUnstackable(JSContext *ctx, ScriptApi &api, ScriptItemData &data) {
+    JSValue requireUnstackable(ScriptApi &api, const ScriptItemData &data) {
         if (maxAmountOf(api, data) > 1)
-            return JS_ThrowTypeError(ctx, "Dynamic properties can only be set on non-stackable items.");
+            return api.throwError("UnsupportedFunctionalityError",
+                                  "Cannot set dynamic properties on stackable items.");
         return JS_UNDEFINED;
     }
 
     JSValue itemSetDynamicProperty(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int argc, JSValueConst *argv) {
         if (argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        if (JS_IsException(requireUnstackable(ctx, api, data)))
+        if (JS_IsException(requireUnstackable(api, data)))
             return JS_EXCEPTION;
         dynamicPropertySet(ctx, data.mDynamicProperties, toString(ctx, argv[0]), argc >= 2 ? argv[1] : JS_UNDEFINED);
         return JS_UNDEFINED;
@@ -924,7 +937,7 @@ namespace {
                                      JSValueConst *argv) {
         if (argc < 1 || !JS_IsObject(argv[0]))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        if (JS_IsException(requireUnstackable(ctx, api, data)))
+        if (JS_IsException(requireUnstackable(api, data)))
             return JS_EXCEPTION;
         return dynamicPropertySetAll(ctx, data.mDynamicProperties, argv[0]) ? JS_UNDEFINED : JS_EXCEPTION;
     }
@@ -1253,15 +1266,16 @@ namespace {
         int32_t amount = 1;
         if (argc >= 2 && !JS_IsUndefined(argv[1]) && JS_ToInt32(ctx, &amount, argv[1]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        if (amount < 1 || amount > MAX_AMOUNT)
+        if (amount < MIN_AMOUNT || amount > MAX_AMOUNT)
             return api->throwError("ArgumentOutOfBoundsError", "");
 
         ScriptItemData probe;
         probe.mTypeId = typeId;
         ItemStack stack;
         if (!api->toItemStack(probe, stack))
-            return JS_ThrowTypeError(ctx, "Invalid item identifier: %s", typeId.c_str());
-        return api->makeItemStack(typeId, std::min(amount, PlayerInventory::getMaxStackSize(stack)));
+            return api->throwError("Error", "Invalid item identifier '" + typeId + "'.");
+        // not clamped to the item's stack size, unlike the amount setter
+        return api->makeItemStack(typeId, amount);
     }
 
     // the item components a stack of this type carries; getComponent, getComponents and hasComponent use it
@@ -2341,12 +2355,6 @@ namespace {
         return api->makeInstance("ContainerSlot", std::move(ref));
     }
 
-    // an ItemStack's amount goes up to 255 for any item: a slot keeps no more than the item's max stack size
-    void clampToStackSize(ItemStack &stack) {
-        if (!stack.isAir())
-            stack.mCount = std::min<int>(stack.mCount, PlayerInventory::getMaxStackSize(stack));
-    }
-
     JSValue containerSetItem(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         int32_t slot = 0;
@@ -2363,7 +2371,7 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (JS_IsException(checkRules(ctx, thisVal, stack)))
             return JS_EXCEPTION;
-        clampToStackSize(stack);
+        ScriptApi::clampToStackSize(stack);
         view.mSet(slot, std::move(stack));
         return JS_UNDEFINED;
     }
@@ -2494,7 +2502,7 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (JS_IsException(checkRules(ctx, thisVal, stack)))
             return JS_EXCEPTION;
-        clampToStackSize(stack);
+        ScriptApi::clampToStackSize(stack);
         slot.mSet(std::move(stack));
         return JS_UNDEFINED;
     }
@@ -2582,6 +2590,7 @@ namespace {
         ItemStack stack;
         if (item != nullptr && !api->toItemStack(*item->mItem, stack))
             return JS_FALSE;
+        ScriptApi::clampToStackSize(stack);
         slot.mSet(std::move(stack));
         return JS_TRUE;
     }

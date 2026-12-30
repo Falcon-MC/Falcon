@@ -312,6 +312,9 @@ public:
     // false for an unknown item type
     bool toItemStack(const ScriptItemData &item, ItemStack &stack);
 
+    // a script's stack holds up to 255 of any item: what leaves it for the game keeps no more than the item's maximum
+    static void clampToStackSize(ItemStack &stack);
+
     bool setBlockType(Level &level, int32_t x, int32_t y, int32_t z, const std::string &typeId);
 
     // a CommandResult, or throws CommandError for a command that does not parse; entity null: the dimension runs it

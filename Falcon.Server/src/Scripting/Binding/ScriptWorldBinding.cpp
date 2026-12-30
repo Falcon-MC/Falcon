@@ -810,6 +810,7 @@ namespace {
         ItemStack stack;
         if (!api->toItemStack(*item->mItem, stack))
             return JS_UNDEFINED;
+        ScriptApi::clampToStackSize(stack);
         ItemActor *spawned = ItemActorHandler::dropItem(
                 api->host(), api->levelOf(thisVal), Vector3f((float) x, (float) y, (float) z), stack,
                 ItemActorHandler::randomDropMotion(), ItemActorHandler::DROP_PICKUP_DELAY);
