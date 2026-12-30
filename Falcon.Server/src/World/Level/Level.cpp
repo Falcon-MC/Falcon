@@ -675,8 +675,8 @@ bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
     const int64_t dz = (int64_t) position.z - spawn.z;
     const int64_t r = radius;
     // the block at 0 is on the far side of the corner at 0: one less there
-    const int64_t far = mSpawnProtectionOnCorner && r > 0 ? r - 1 : r;
-    return dx >= -r && dx <= far && dz >= -r && dz <= far;
+    const int64_t last = mSpawnProtectionOnCorner && r > 0 ? r - 1 : r;
+    return dx >= -r && dx <= last && dz >= -r && dz <= last;
 }
 
 bool Level::isSpawnProtected(const Vector3i &position, const BlockState &state) {
