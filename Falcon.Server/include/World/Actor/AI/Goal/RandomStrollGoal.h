@@ -5,40 +5,24 @@
 
 #include <cstdint>
 
-class Level;
-
+// minecraft:behavior.random_stroll: now and then a walk to a spot nearby, then nothing until the next one
 class RandomStrollGoal : public Goal {
 public:
-    RandomStrollGoal(float speed, int32_t range, int32_t interval, bool avoidWater, int32_t maxRetries);
+    // interval: one tick in so many starts a walk, 0 starts one at once
+    RandomStrollGoal(float speed, int32_t horizontalRange, int32_t verticalRange, int32_t interval);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
+
+    bool canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
     void start(ServerNetworkHandler &owner, MobActor &mob) override;
 
     void stop(ServerNetworkHandler &owner, MobActor &mob) override;
 
-    void tick(ServerNetworkHandler &owner, MobActor &mob) override;
-
-protected:
-    virtual bool shouldPickTarget(MobActor &mob) const;
-
-    int32_t getTicksSinceTarget() const {
-        return mTicksSinceTarget;
-    }
-
-    int32_t getInterval() const {
-        return mInterval;
-    }
-
 private:
-    Vector3f _randomTarget(const MobActor &mob) const;
-
-    bool _isAboveWater(Level &level, const Vector3f &target) const;
-
     float mSpeed;
-    int32_t mRange;
+    int32_t mHorizontalRange;
+    int32_t mVerticalRange;
     int32_t mInterval;
-    bool mAvoidWater;
-    int32_t mMaxRetries;
-    int32_t mTicksSinceTarget = 0;
+    Vector3f mTarget;
 };

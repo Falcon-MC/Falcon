@@ -146,9 +146,9 @@ namespace {
     // the goal's own starting reach
     const float TRADE_DEFAULT_MAX_DISTANCE = 8.0f;
 
-    const int32_t WATER_RETRIES = 10;
 
     const float STROLL_DEFAULT_RANGE = 10.0f;
+    const float STROLL_DEFAULT_HEIGHT = 7.0f;
     const int32_t STROLL_DEFAULT_INTERVAL = 120;
 
     const float LOOK_DEFAULT_DISTANCE = 8.0f;
@@ -888,7 +888,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
     if (behavior == "random_stroll") {
         const int32_t range = (int32_t) numberOf(component, "xz_dist", STROLL_DEFAULT_RANGE);
         const int32_t interval = (int32_t) numberOf(component, "interval", (float) STROLL_DEFAULT_INTERVAL);
-        return std::make_unique<RandomStrollGoal>(speed, range, interval, true, WATER_RETRIES);
+        const int32_t height = (int32_t) numberOf(component, "y_dist", STROLL_DEFAULT_HEIGHT);
+        return std::make_unique<RandomStrollGoal>(speed, range, height, interval);
     }
 
     if (behavior == "look_at_player") {
