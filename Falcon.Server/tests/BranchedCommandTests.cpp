@@ -164,6 +164,11 @@ namespace {
 
         arena.expect("/give Robin diamond", "ok commands.give.success|Diamond|1|Robin");
         arena.expect("/give Robin diamond 3 0", "ok commands.give.success|Diamond|3|Robin");
+        arena.expect("/effect Robin speed infinite 2 true", "ok commands.effect.success.infinite|speed|2|Robin");
+        arena.expect("/effect Robin clear speed", "ok commands.effect.success.removed|speed|Robin");
+        arena.expect("/effect Robin saturation 90 1", "ok commands.effect.success|saturation|1|Robin|90");
+        arena.expect("/effect Robin saturation 0", "ok commands.effect.success.removed|saturation|Robin");
+
         arena.expect("/give Robin nosuchitem", "no commands.give.item.notFound|nosuchitem");
     }
 

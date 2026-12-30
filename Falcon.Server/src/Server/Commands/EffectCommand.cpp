@@ -11,6 +11,15 @@
 #include <cstdlib>
 
 namespace {
+    const char *const FOREVER = "infinite";
+    const char *const CLEAR = "clear";
+    const int MAX_SECONDS = 1000000;
+
+    // these three last as many ticks as the command names seconds
+    bool lastsTicks(MobEffectId id) {
+        return id == MobEffectId::InstantHealth || id == MobEffectId::InstantDamage || id == MobEffectId::Saturation;
+    }
+
     bool parseInteger(const std::string &value, int &out) {
         if (value.empty())
             return false;
@@ -40,45 +49,30 @@ namespace {
 
 EffectCommand::EffectCommand(ServerNetworkHandler &handler)
         : Command("effect", "commands.effect.description",
-                  "/effect <player> <effect> [seconds] [amplifier] [hideParticles]"),
+                  "/effect <player> <effect|clear> [seconds|infinite] [amplifier] [hideParticles]"),
           mHandler(handler) {}
 
 std::vector<CommandOverloadData> EffectCommand::getOverloads() const {
-    CommandParamData effect;
-    effect.mName = "effect";
-    effect.mHasEnumData = true;
-    effect.mEnumData.mName = "MobEffect";
+    std::vector<std::string> effects;
     for (int id = 1; id <= MAX_MOB_EFFECT_ID; id++) {
         if (isKnownMobEffect(id))
-            effect.mEnumData.mValues.push_back(getMobEffectName((MobEffectId) id));
+            effects.push_back(getMobEffectName((MobEffectId) id));
     }
-    effect.mEnumData.mValues.push_back("clear");
+    const CommandParamData player = makePlayerParameter("player");
+    const CommandParamData effect = makeEnumParameter("effect", "MobEffect", effects);
+    const CommandParamData seconds = makeTypedParameter("seconds", CommandParamType::Int, true);
+    const CommandParamData infinite = makeEnumParameter("infinite", "InfiniteEffectDuration", {FOREVER});
+    const CommandParamData amplifier = makeTypedParameter("amplifier", CommandParamType::Int, true);
+    const CommandParamData hideParticles = makeEnumParameter("hideParticles", "Boolean", {"true", "false"}, true);
+    const CommandParamData clear = makeEnumParameter("clear", "ClearEffects", {CLEAR});
+    CommandParamData cleared = effect;
+    cleared.mOptional = true;
 
-    CommandParamData seconds;
-    seconds.mName = "seconds";
-    seconds.mOptional = true;
-    seconds.mHasType = true;
-    seconds.mType = CommandParamType::Int;
-
-    CommandParamData amplifier;
-    amplifier.mName = "amplifier";
-    amplifier.mOptional = true;
-    amplifier.mHasType = true;
-    amplifier.mType = CommandParamType::Int;
-
-    CommandParamData hideParticles;
-    hideParticles.mName = "hideParticles";
-    hideParticles.mOptional = true;
-    hideParticles.mHasType = true;
-    hideParticles.mType = CommandParamType::String;
-
-    CommandOverloadData overload;
-    overload.mParameters.push_back(makePlayerParameter("player"));
-    overload.mParameters.push_back(effect);
-    overload.mParameters.push_back(seconds);
-    overload.mParameters.push_back(amplifier);
-    overload.mParameters.push_back(hideParticles);
-    return {overload};
+    std::vector<CommandOverloadData> overloads(3);
+    overloads[0].mParameters = {player, effect, seconds, amplifier, hideParticles};
+    overloads[1].mParameters = {player, effect, infinite, amplifier, hideParticles};
+    overloads[2].mParameters = {player, clear, cleared};
+    return overloads;
 }
 
 bool EffectCommand::execute(CommandOrigin &sender, const std::vector<std::string> &arguments) {
@@ -98,11 +92,16 @@ bool EffectCommand::execute(CommandOrigin &sender, const std::vector<std::string
         return false;
     }
 
-    if (arguments[1] == "clear") {
+    // zero seconds of an effect take it away
+    int asked = 0;
+    const bool zeroSeconds = arguments[1] != CLEAR && arguments.size() > 2 && parseInteger(arguments[2], asked)
+                             && asked == 0;
+    if (arguments[1] == CLEAR || zeroSeconds) {
         MobEffectId only;
-        const bool clearOne = arguments.size() > 2 && parseMobEffect(arguments[2], only);
-        if (arguments.size() > 2 && !clearOne) {
-            sender.sendTranslation("commands.effect.notFound", {arguments[2]});
+        const std::string &named = zeroSeconds ? arguments[1] : arguments.size() > 2 ? arguments[2] : arguments[1];
+        const bool clearOne = (zeroSeconds || arguments.size() > 2) && parseMobEffect(named, only);
+        if ((zeroSeconds || arguments.size() > 2) && !clearOne) {
+            sender.sendTranslation("commands.effect.notFound", {named});
             return false;
         }
 
@@ -137,10 +136,10 @@ bool EffectCommand::execute(CommandOrigin &sender, const std::vector<std::string
 
     int seconds = 30;
     int amplifier = 0;
-    bool particles = true;
+    bool hidden = false;
     bool infinite = false;
     if (arguments.size() > 2) {
-        if (arguments[2] == "infinite") {
+        if (arguments[2] == FOREVER) {
             infinite = true;
         } else if (!parseInteger(arguments[2], seconds) || seconds < 1) {
             sendUsageError(sender);
@@ -151,18 +150,18 @@ bool EffectCommand::execute(CommandOrigin &sender, const std::vector<std::string
         sendUsageError(sender);
         return false;
     }
-    if (arguments.size() > 4 && !parseBoolean(arguments[4], particles)) {
+    if (arguments.size() > 4 && !parseBoolean(arguments[4], hidden)) {
         sendUsageError(sender);
         return false;
     }
 
     MobEffectInstance instance;
     instance.mId = id;
-    const long long durationTicks = (long long) seconds * 20LL;
-    instance.mDuration = infinite ? -1 : (int32_t) std::min(durationTicks, (long long) INT_MAX);
+    seconds = std::min(seconds, MAX_SECONDS);
+    instance.mDuration = infinite ? -1 : lastsTicks(id) ? seconds : seconds * 20;
     instance.mInfinite = infinite;
     instance.mAmplifier = amplifier;
-    instance.mParticles = particles;
+    instance.mParticles = !hidden;
 
     int applied = 0;
     for (Actor *target: targets)
