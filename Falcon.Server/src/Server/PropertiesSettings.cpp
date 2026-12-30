@@ -162,7 +162,7 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, the server reports its version, system, player count and check counts to the Falcon service"},
             {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, the server does not ask GitHub which Falcon release is the latest"},
+             "off, the server does not ask GitHub which Falcon release, or nightly for a nightly, is the latest"},
             {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr,
              "on, clients are told not to use vibrant visuals"},
             {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,

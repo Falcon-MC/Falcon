@@ -29,6 +29,9 @@ namespace {
     }
 
     const char *LATEST_RELEASE_URL = "https://api.github.com/repos/Falcon-MC/Falcon/releases/latest";
+    const char *NIGHTLY_RELEASE_URL = "https://api.github.com/repos/Falcon-MC/Falcon/releases/tags/nightly";
+    // the tag of the nightly never changes: its version is in the title
+    const std::string NIGHTLY_TITLE = "Falcon nightly (";
 
     std::vector<long long> parseVersion(const std::string &version) {
         std::vector<long long> parts;
@@ -66,19 +69,28 @@ namespace {
         return 0;
     }
 
-    void runCheck(AvailableUpdate &update) {
-        std::string body;
-        if (!HttpsClient::get(LATEST_RELEASE_URL, body))
-            return;
+    std::string nightlyVersionOf(const std::string &body) {
+        const size_t title = body.find(NIGHTLY_TITLE);
+        if (title == std::string::npos)
+            return {};
+        const size_t start = title + NIGHTLY_TITLE.size();
+        const size_t end = body.find(')', start);
+        return end == std::string::npos ? std::string() : body.substr(start, end - start);
+    }
 
+    std::string releaseVersionOf(const std::string &body) {
         const std::string tag = ConnectionRequest::findJsonString(body, "tag_name");
-        if (tag.empty())
+        return !tag.empty() && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
+    }
+
+    void runCheck(AvailableUpdate &update) {
+        // a nightly is ahead of the latest release: it is compared with the nightly out now
+        const bool nightly = std::string(FalconBuildInfo::kVersion).find("-nightly") != std::string::npos;
+        std::string body;
+        if (!HttpsClient::get(nightly ? NIGHTLY_RELEASE_URL : LATEST_RELEASE_URL, body))
             return;
 
-        std::string latest = tag;
-        if (!latest.empty() && (latest[0] == 'v' || latest[0] == 'V'))
-            latest = latest.substr(1);
-
+        const std::string latest = nightly ? nightlyVersionOf(body) : releaseVersionOf(body);
         const std::vector<long long> latestParts = parseVersion(latest);
         const std::vector<long long> currentParts = parseVersion(FalconBuildInfo::kVersion);
 
@@ -86,8 +98,13 @@ namespace {
             return;
 
         if (compareVersions(latestParts, currentParts) > 0) {
-            LOG_INFO(LogAreaID::Server, "A newer version of Falcon is available: %s (current version is %s)",
-                     latest.c_str(), FalconBuildInfo::kVersion);
+            if (nightly)
+                LOG_WARN(LogAreaID::Server, "A newer nightly is available: %s (you run %s): "
+                                            "https://github.com/Falcon-MC/Falcon/releases/tag/nightly",
+                         latest.c_str(), FalconBuildInfo::kVersion);
+            else
+                LOG_INFO(LogAreaID::Server, "A newer version of Falcon is available: %s (current version is %s)",
+                         latest.c_str(), FalconBuildInfo::kVersion);
             std::lock_guard lock(update.mMutex);
             update.mData = std::move(body);
             update.mReady.store(true, std::memory_order_release);
