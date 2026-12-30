@@ -377,6 +377,14 @@ bool ServerHost::start(const ServerHostOptions &options) {
     Localization::setServerLocale(properties.getLanguage());
     logStartupBanner(properties);
 
+    // a newer build brings settings the file does not have yet: they are shown there, ready to be edited
+    std::string added;
+    for (const std::string &key: properties.addMissingProperties())
+        added += (added.empty() ? "" : ", ") + key;
+    if (!added.empty())
+        LOG_INFO(LogAreaID::Server, "New settings added at the end of %s, at the value already in use: %s",
+                 PROPERTIES_FILE, added.c_str());
+
     if (properties.getContentLogFileEnabled()) {
         mContentLogEndPoint = openContentLog(properties.getContentLogLevel());
         if (mContentLogEndPoint != nullptr)

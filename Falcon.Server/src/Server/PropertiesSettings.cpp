@@ -55,6 +55,18 @@ namespace {
     }
 }
 
+namespace {
+    // other names of a setting accepted on input, never generated alongside: name, the setting it stands for
+    const std::map<std::string, std::string, std::less<>> INPUT_ONLY = {
+            // BDS spelling
+            {"server-authoritative-block-breaking-pick-range-scalar", "server-authoritative-block-breaking-range-scalar"},
+            {"simulation", "movement-simulation"}};
+
+    bool isInputOnly(const std::string &key) {
+        return INPUT_ONLY.contains(key);
+    }
+}
+
 const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
     static const std::vector<PropertyDefinition> definitions = {
             {"server-name", "Falcon Server", PropertyKind::String, 0, 0, nullptr,
@@ -283,9 +295,8 @@ std::string PropertiesSettings::getContents(const std::unordered_map<std::string
     std::string contents;
 
     for (const PropertyDefinition &definition: getDefinitions()) {
-        // BDS spelling and former names accepted on input, never generated alongside
         const std::string key = definition.mKey;
-        if (key == "server-authoritative-block-breaking-pick-range-scalar" || key == "simulation")
+        if (isInputOnly(key))
             continue;
 
         const auto value = values.find(key);
@@ -576,6 +587,59 @@ bool PropertiesSettings::setProperty(const std::string &key, const std::string &
         output << entry << "\n";
 
     return true;
+}
+
+std::vector<std::string> PropertiesSettings::addMissingProperties() {
+    if (!mLoaded)
+        return {};
+
+    std::vector<std::pair<std::string, std::string>> missing;
+    std::string contents;
+    for (const PropertyDefinition &definition: getDefinitions()) {
+        const std::string key = definition.mKey;
+        // set under its other name: written too, it would win over the line the owner edits
+        bool named = hasProperty(key) || isInputOnly(key);
+        for (const auto &[other, setting]: INPUT_ONLY)
+            named |= setting == key && hasProperty(other);
+        if (named)
+            continue;
+
+        // its value follows another setting while the file lacks it: the one in use is kept
+        const std::string value = key == "movement-simulation" ? (mMovementSimulation ? "true" : "false")
+                                                               : definition.mDefault;
+        contents += std::string("# ") + definition.mDescription + "\n" + key + "=" + value + "\n";
+        missing.emplace_back(key, value);
+    }
+    if (missing.empty())
+        return {};
+
+    // the last line of a file edited by hand often has no end
+    bool ended = true;
+    {
+        std::ifstream input(mPath, std::ios::binary | std::ios::ate);
+        if (input.is_open() && input.tellg() > 0) {
+            input.seekg(-1, std::ios::end);
+            ended = input.get() == '\n';
+        }
+    }
+
+    // added at the end, never written over: a failure leaves what the owner had
+    std::ofstream output(mPath, std::ios::app);
+    if (!output.is_open())
+        return {};
+    if (!ended)
+        output << "\n";
+    output << contents;
+    output.flush();
+    if (!output)
+        return {};
+
+    std::vector<std::string> added;
+    for (auto &[key, value]: missing) {
+        added.push_back(key);
+        mProperties[key] = std::move(value);
+    }
+    return added;
 }
 
 bool PropertiesSettings::_isKnownProperty(const std::string &key) {

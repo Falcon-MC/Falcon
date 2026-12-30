@@ -1,11 +1,14 @@
 #include "Server/PropertiesSettings.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
     void require(bool condition, const char *message) {
@@ -95,6 +98,39 @@ namespace {
                 "the former name won over the new one");
     }
 
+    // a file from an older build gets the settings it lacks, and nothing of it changes
+    void checkMissing(const std::filesystem::path &directory) {
+        const auto file = directory / "test.properties";
+        const std::string mine = "# mine\nmax-players = 42\nmy-own=kept\nserver-authoritative-movement-strict=true";
+        PropertiesSettings old = settings(directory, mine);
+        const std::vector<std::string> added = old.addMissingProperties();
+        const auto wasAdded = [](const std::vector<std::string> &keys, const std::string &key) {
+            return std::find(keys.begin(), keys.end(), key) != keys.end();
+        };
+        require(wasAdded(added, "spawn-protection-center") && !wasAdded(added, "max-players"),
+                "the wrong settings were added");
+        const std::string written = textOf(file);
+        require(written.starts_with(mine + "\n# "), "the lines already there changed");
+        require(written.find("\nspawn-protection-center=block\n") != std::string::npos, "a missing setting was not written");
+        require(written.find("\nmax-players=") == std::string::npos, "a setting already there was written again");
+        require(written.find("\nsimulation=") == std::string::npos, "a former name was added");
+
+        PropertiesSettings again(file.string());
+        require(again.getMaxPlayers() == 42 && again.getMovementSimulation() && again.getInvalidProperties().empty(),
+                "the completed file does not read as the old one");
+        require(again.addMissingProperties().empty() && textOf(file) == written, "a complete file was written again");
+
+        PropertiesSettings named = settings(directory, "simulation=true\n"
+                                                       "server-authoritative-block-breaking-pick-range-scalar=2.5\n");
+        const std::vector<std::string> others = named.addMissingProperties();
+        require(!wasAdded(others, "movement-simulation")
+                        && !wasAdded(others, "server-authoritative-block-breaking-range-scalar"),
+                "a setting written under its other name was added");
+
+        PropertiesSettings generated = settings(directory, PropertiesSettings::getDefaultContents());
+        require(generated.addMissingProperties().empty(), "a generated file lacks a setting");
+    }
+
     void checkValues(const std::filesystem::path &directory) {
         require(!settings(directory, "plugin-resource-packs-required=false\n").getPluginResourcePacksRequired(),
                 "plugin packs cannot be made optional");
@@ -142,6 +178,7 @@ int main() {
         checkDefaults();
         checkContents(directory);
         checkRenamed(directory);
+        checkMissing(directory);
         checkValues(directory);
     } catch (const std::exception &error) {
         std::clog << "Signaling properties regression failed: " << error.what() << '\n';

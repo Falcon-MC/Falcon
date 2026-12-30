@@ -421,6 +421,10 @@ public:
 
     bool setProperty(const std::string &key, const std::string &value);
 
+    // writes at the end of the file, under their descriptions, the settings it lacks: those a newer build brought.
+    // What is there stays as it is; returns the settings written, none when the file cannot be
+    std::vector<std::string> addMissingProperties();
+
     // the way BDS reports them at startup
     std::string getUnknownContents() const;
 
