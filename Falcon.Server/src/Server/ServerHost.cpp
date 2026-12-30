@@ -37,6 +37,7 @@
 #include <atomic>
 #include <exception>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include "World/Level/WorldManager.h"
 
@@ -269,6 +270,15 @@ namespace {
         LOG_WARN(LogAreaID::Server, "=======================================================");
     }
 
+    void logNightlyWarning() {
+        LOG_WARN(LogAreaID::Server, "================== NIGHTLY BUILD ======================");
+        LOG_WARN(LogAreaID::Server, "This is a nightly build of Falcon (%s): it has the newest fixes, and can have new "
+                                    "bugs.", FalconBuildInfo::kVersion);
+        LOG_WARN(LogAreaID::Server, "Back up your worlds. For a public server, prefer the latest release: "
+                                    "https://github.com/Falcon-MC/Falcon/releases/latest");
+        LOG_WARN(LogAreaID::Server, "=======================================================");
+    }
+
     std::exception_ptr loadProperties(PropertiesSettings &properties, const std::string &path,
                                       const ServerHostOptions &options) {
         try {
@@ -408,6 +418,9 @@ bool ServerHost::start(const ServerHostOptions &options) {
     mHandler->setProtocolVersion(options.protocolVersion, options.gameVersion);
     mHandler->setPluginsEnabled(options.plugins);
     mHandler->setProperties(properties);
+
+    if (std::string_view(FalconBuildInfo::kVersion).find("-nightly") != std::string_view::npos)
+        logNightlyWarning();
 
     if (properties.getAllowList() && mHandler->getAllowList().isEmpty())
         logAllowListWarning();
