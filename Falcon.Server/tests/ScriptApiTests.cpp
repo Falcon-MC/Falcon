@@ -830,7 +830,7 @@ system.runTimeout(() => {
         + (sword.type instanceof ItemType) + ":" + sword.type.id;
     r.badType = fail(() => new ItemStack("minecraft:nope"));
     r.badAmount = fail(() => new ItemStack("stone", 256));
-    r.clamped = new ItemStack("ender_pearl", 40).amount;
+    r.unclamped = new ItemStack("ender_pearl", 40).amount;
     sword.nameTag = "Blade";
     sword.setLore(["first", { rawtext: [{ text: "second" }] }]);
     sword.keepOnDeath = true;
@@ -839,7 +839,17 @@ system.runTimeout(() => {
         + sword.getRawLore()[0].text + ":" + sword.keepOnDeath + ":" + sword.lockMode;
     r.loreBounds = fail(() => sword.setLore(["x".repeat(51)]));
     sword.setCanDestroy(["stone"]);
-    r.canDestroy = sword.getCanDestroy().join(",") + ":" + fail(() => sword.setCanDestroy(["nope:block"]));
+    r.canDestroy = sword.getCanDestroy().join(",") + ":" + fail(() => sword.setCanDestroy(["nope:block"])) + ":"
+        + sword.getCanDestroy().length;
+    sword.setCanDestroy(["stone", "obsidian"]);
+    r.canDestroyOrder = sword.getCanDestroy().join(",");
+    sword.setCanDestroy(["wooden_slab"]);
+    r.canDestroySplit = sword.getCanDestroy().sort().join(",");
+    sword.setCanDestroy();
+    const named = new ItemStack("ender_pearl", 40);
+    named.nameTag = "Named";
+    r.stackRules = [named.amount, named.isStackable, fail(() => { named.amount = 0; }),
+        fail(() => { named.nameTag = "x".repeat(256); }), named.nameTag].join(":");
     sword.setDynamicProperty("test:owner", "me");
     r.dynamic = sword.getDynamicProperty("test:owner") + ":" + fail(() => new ItemStack("stone").setDynamicProperty("a", 1));
     const copy = sword.clone();
@@ -862,17 +872,31 @@ system.runTimeout(() => {
     r.enchantErrors = [fail(() => enchantable.addEnchantment({ type: "nope", level: 1 })),
         fail(() => enchantable.addEnchantment({ type: "sharpness", level: 9 })),
         fail(() => enchantable.addEnchantment({ type: "power", level: 1 })),
-        enchantable.canAddEnchantment({ type: "smite", level: 1 }),
+        fail(() => enchantable.canAddEnchantment({ type: "smite", level: 1 })),
         enchantable.canAddEnchantment({ type: "unbreaking", level: 1 })].join(",");
     r.enchantTypes = EnchantmentTypes.get("minecraft:flame").id + ":" + EnchantmentTypes.get("flame").maxLevel + ":"
         + (EnchantmentTypes.getAll().length > 30) + ":" + (EnchantmentTypes.get("nope") === undefined) + ":"
         + EnchantmentSlot.Sword;
     r.components = sword.getComponents().map((c) => c.typeId).sort().join(",");
 
+    const axe = new ItemStack("iron_axe").getComponent("enchantable");
+    const levels = () => axe.getEnchantments().map((e) => e.type.id + e.level).join(",");
+    const merged = [];
+    for (const level of [2, 1, 2]) {
+        axe.addEnchantment({ type: "efficiency", level });
+        merged.push(levels());
+    }
+    axe.addEnchantment({ type: "efficiency", level: 5 });
+    merged.push(fail(() => axe.canAddEnchantment({ type: "efficiency", level: 1 })));
+    merged.push(fail(() => axe.addEnchantments([{ type: "unbreaking", level: 1 }, { type: "power", level: 1 }])));
+    merged.push(levels());
+    r.enchantMerge = merged.join(":");
+
     const apple = new ItemStack("apple");
     const food = apple.getComponent("food");
     r.food = (food instanceof ItemFoodComponent) + ":" + food.nutrition + ":" + food.saturationModifier.toFixed(1)
-        + ":" + food.canAlwaysEat + ":" + (apple.getComponent("durability") === undefined);
+        + ":" + food.canAlwaysEat + ":" + (apple.getComponent("durability") === undefined) + ":"
+        + new ItemStack("baked_potato").hasComponent("food");
     const pearl = new ItemStack("ender_pearl").getComponent("cooldown");
     r.cooldown = (pearl instanceof ItemCooldownComponent) + ":" + pearl.cooldownCategory + ":"
         + pearl.isCooldownCategory(pearl.cooldownCategory);
@@ -921,9 +945,21 @@ system.runTimeout(() => {
     slot.amount = 1;
     r.slot = (slot instanceof ContainerSlot) + ":" + slot.hasItem() + ":" + container.getItem(5).nameTag + ":"
         + slot.typeId + ":" + slot.getComponent + ":" + slot.isValid + ":" + slot.getLore().length;
+    const empty = container.getSlot(30);
+    r.emptySlot = [empty.isValid, empty.hasItem(), empty.getItem() === undefined, empty.getTags().length,
+        empty.hasTag("minecraft:is_food"), fail(() => empty.typeId), fail(() => empty.amount),
+        fail(() => { empty.nameTag = "x"; })].join(":");
     container.swapItems(3, 12, container);
     container.moveItem(12, 20, container);
     r.moved = container.getItem(3).amount + ":" + (container.getItem(12) === undefined) + ":" + container.getItem(20).amount;
+    container.setItem(30, new ItemStack("emerald", 5));
+    container.setItem(31, new ItemStack("emerald", 7));
+    container.moveItem(30, 31, container);
+    r.moveOver = [container.getItem(30) === undefined, container.getItem(31).amount,
+        fail(() => container.moveItem(31, 36, container)), fail(() => container.moveItem(31, -1, container)),
+        container.getItem(31).amount].join(":");
+    container.moveItem(30, 31, container);
+    r.moveNothing = container.getItem(31) === undefined;
     const transferred = container.transferItem(20, bundle.getComponent("inventory").container);
     r.transferred = (transferred === undefined) + ":" + (container.getItem(20) === undefined);
 
@@ -958,7 +994,7 @@ system.runTimeout(() => {
     const toolDurability = tool.getComponent("durability");
     toolDurability.unbreakable = true;
     r.toolMore = tool.getDynamicPropertyIds().length + ":" + tool.getCanPlaceOn().join(",") + ":"
-        + toolDurability.unbreakable + ":" + JSON.stringify(toolDurability.getDamageChanceRange()) + ":"
+        + toolDurability.unbreakable + ":" + fail(() => toolDurability.getDamageChanceRange()) + ":"
         + toolDurability.getDamageChance(1) + ":" + tool.matches("minecraft:iron_pickaxe") + ":" + tool.matches("stone");
     const toolEnchant = tool.getComponent("enchantable");
     toolEnchant.addEnchantments([{ type: "efficiency", level: 2 }, { type: "unbreaking", level: 1 }]);
@@ -969,7 +1005,11 @@ system.runTimeout(() => {
     const leather = new ItemStack("leather_helmet").getComponent("dyeable");
     // no vanilla item declares minecraft:dyeable, leather armor included
     r.dye = (leather === undefined) + ":" + (new ItemStack("stone").getComponent("dyeable") === undefined);
-    r.compost = new ItemStack("red_shrub").getComponent("compostable").compostingChance;
+    r.damageChance = JSON.stringify(new ItemStack("iron_spear").getComponent("durability").getDamageChanceRange()) + ":"
+        + [0, 1, 2, 3].map((level) => new ItemStack("iron_boots").getComponent("durability").getDamageChance(level));
+    r.compost = ["red_shrub", "wheat_seeds", "apple", "test:ration"]
+        .map((id) => new ItemStack(id).getComponent("compostable").compostingChance).join(",") + ":"
+        + new ItemStack("stone").hasComponent("compostable");
     // the book component only references its stack: keep the stack alive
     const quillStack = new ItemStack("writable_book");
     const quill = quillStack.getComponent("book");
@@ -3836,23 +3876,31 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         if (it.get("error") != nullptr)
             require(false, "the items pack threw: " + text(it, "error"));
         expect(it, "constructed", "minecraft:diamond_sword:1:1:false:true:minecraft:diamond_sword");
-        expect(it, "badType", "TypeError");
+        expect(it, "badType", "Error");
         expect(it, "badAmount", "ArgumentOutOfBoundsError");
-        expect(it, "clamped", "16");
+        expect(it, "unclamped", "40");
+        expect(it, "stackRules", "40:true:PropertyOutOfBoundsError:Error:Named");
         expect(it, "meta", "Blade:2:second:first:true:slot");
         expect(it, "loreBounds", "ArgumentOutOfBoundsError");
-        expect(it, "canDestroy", "minecraft:stone:TypeError");
-        expect(it, "dynamic", "me:TypeError");
+        expect(it, "canDestroy",
+               "andesite,polished_diorite,stone,diorite,granite,polished_andesite,polished_granite:Error:0");
+        expect(it, "canDestroyOrder",
+               "andesite,obsidian,polished_diorite,stone,diorite,granite,polished_andesite,polished_granite");
+        expect(it, "canDestroySplit", "acacia_slab,birch_slab,dark_oak_slab,jungle_slab,oak_slab,spruce_slab");
+        expect(it, "dynamic", "me:UnsupportedFunctionalityError");
         expect(it, "clone", "2:true:Blade:me");
         expect(it, "stackable", "true:false:true");
-        expect(it, "durability", "true:1561:10:ArgumentOutOfBoundsError:ArgumentOutOfBoundsError");
+        expect(it, "durability", "true:1561:10:Error:ArgumentOutOfBoundsError");
         expect(it, "enchant", "true:1:3:false:Sword");
         expect(it, "enchantErrors",
                "EnchantmentTypeUnknownIdError,EnchantmentLevelOutOfBoundsError,"
-               "EnchantmentTypeNotCompatibleError,false,true");
-        expect(it, "enchantTypes", "minecraft:flame:1:true:true:Sword");
+               "EnchantmentTypeNotCompatibleError,EnchantmentLevelOutOfBoundsError,true");
+        expect(it, "enchantMerge",
+               "efficiency2:efficiency2:efficiency3:EnchantmentLevelOutOfBoundsError:"
+               "EnchantmentTypeNotCompatibleError:efficiency5");
+        expect(it, "enchantTypes", "flame:1:true:true:Sword");
         expect(it, "components", "minecraft:durability,minecraft:enchantable");
-        expect(it, "food", "true:4:0.3:false:true");
+        expect(it, "food", "true:4:0.3:false:true:false");
         expect(it, "cooldown", "true:minecraft:ender_pearl:true");
         expect(it, "potion",
                "minecraft:splash_potion:true:minecraft:swiftness:ThrownSplash:3600:true:3:"
@@ -3862,7 +3910,12 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "bookSigned", "minecraft:written_book:true:Story:ScriptPlayer");
         expect(it, "bundle", "true:3:1:3:2");
         expect(it, "inventory", "true:true:36:36:36");
-        expect(it, "container", "true:Blade:0:12:3:true:ArgumentOutOfBoundsError");
+        expect(it, "container", "true:Blade:0:12:3:true:Error");
+        expect(it, "emptySlot",
+               "true:false:true:0:false:InvalidContainerSlotError:InvalidContainerSlotError:"
+               "InvalidContainerSlotError");
+        expect(it, "moveOver", "true:5:Error:ArgumentOutOfBoundsError:5");
+        expect(it, "moveNothing", "true");
         expect(it, "slot", "true:true:Renamed:minecraft:diamond_sword:undefined:true:2");
         expect(it, "moved", "1:true:2");
         expect(it, "transferred", "true:true");
@@ -3875,11 +3928,12 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "mob", "8:none:false:3:minecraft:golden_sword:true");
         expect(it, "itemTypes", "true:item.apple.name");
         expect(it, "dynamicMore", "test:a,test:b:true");
-        expect(it, "toolMore", "0:minecraft:dirt:true:{\"min\":100,\"max\":100}:50:true:false");
-        expect(it, "enchantMore", "minecraft:unbreaking1");
+        expect(it, "toolMore", "0:dirt,coarse_dirt:true:Error:50:true:false");
+        expect(it, "enchantMore", "unbreaking1");
         expect(it, "enchantCleared", "0:Pickaxe");
         expect(it, "dye", "true:true");
-        expect(it, "compost", "30");
+        expect(it, "compost", "30,30,65,65:false");
+        expect(it, "damageChance", "{\"min\":0,\"max\":100}:100,80,73,70");
         expect(it, "bookMore", "a,~:~,b:true:true");
         expect(it, "deadBook",
                "false;minecraft:book;InvalidItemStackError|true|minecraft:writable_book|Failed to get property "
