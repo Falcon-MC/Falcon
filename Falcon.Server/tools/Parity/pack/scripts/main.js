@@ -261,6 +261,43 @@ cases["blocks.support.carpet_later"] = () => {
     return () => [immediate, carpet.typeId];
 };
 
+// what a component event and a push show now, then later: both are only visible from the next tick
+cases["entity.event_timing"] = () => {
+    const pig = dim.spawnEntity("minecraft:pig", pos(4, 11));
+    const baby = () => pig.hasComponent("minecraft:is_baby");
+    pig.triggerEvent("minecraft:ageable_grow_up");
+    return () => {
+        const grown = baby();
+        pig.triggerEvent("minecraft:entity_born");
+        const now = baby();
+        const next = [];
+        system.run(() => next.push(baby()));
+        return () => {
+            const later = baby();
+            pig.triggerEvent("minecraft:ageable_grow_up");
+            const stays = baby();
+            pig.remove();
+            return [grown, now, next[0] ?? null, later, stays];
+        };
+    };
+};
+
+cases["entity.push_timing"] = () => {
+    const pig = dim.spawnEntity("minecraft:pig", pos(4, 11));
+    return () => {
+        const moves = () => pig.getVelocity().y > 0.05;
+        const before = moves();
+        pig.applyImpulse({ x: 0, y: 0.4, z: 0 });
+        const now = moves();
+        const next = [];
+        system.run(() => next.push(moves()));
+        return () => {
+            pig.remove();
+            return [before, now, next[0] ?? null];
+        };
+    };
+};
+
 function observeChest(x, z) {
     const placed = block(x, z);
     return [placed.typeId, placed.getComponent("minecraft:inventory")?.container?.size ?? null];
