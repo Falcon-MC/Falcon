@@ -7,6 +7,7 @@
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
+#include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/Systems/LiquidBlocksFetch.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
@@ -90,6 +91,26 @@ void ScriptActorActions::lookAt(ServerNetworkHandler &host, Actor &actor, const 
                                 ? std::atan2(dy, std::sqrt(dz * dz + dx * dx)) * -57.295776f
                                 : 0.0f;
     setRotation(host, actor, pitch, yaw);
+}
+
+ScriptActorActions::DestinationState ScriptActorActions::destinationState(Level &level, const Vector3f &position,
+                                                                          const ActorSize &size) {
+    const float half = size.mWidth / 2.0f;
+    DestinationState result = DestinationState::Clear;
+    for (int32_t x = (int32_t) std::floor(position.x - half); x <= (int32_t) std::floor(position.x + half); ++x) {
+        for (int32_t y = (int32_t) std::floor(position.y); y <= (int32_t) std::floor(position.y + size.mHeight); ++y) {
+            for (int32_t z = (int32_t) std::floor(position.z - half); z <= (int32_t) std::floor(position.z + half);
+                 ++z) {
+                const BlockState *state = level.peekBlockPtr(x, y, z);
+                if (state == nullptr)
+                    return DestinationState::Unloaded;
+                const BlockData *data = BlockDataTable::find(state->mName.c_str());
+                if (data != nullptr && data->mSolid)
+                    result = DestinationState::Blocked;
+            }
+        }
+    }
+    return result;
 }
 
 void ScriptActorActions::setMotion(ServerNetworkHandler &host, Actor &actor, const Vector3f &motion) {

@@ -11,6 +11,7 @@ class Actor;
 class Level;
 class ServerNetworkHandler;
 class ServerPlayer;
+struct ActorSize;
 
 // what an Entity or Player of scripts does to an actor, without the script values: plugins take the same paths
 namespace ScriptActorActions {
@@ -30,6 +31,11 @@ namespace ScriptActorActions {
 
     // from the eyes of a player, the feet of anything else; a zero direction gives 0
     void lookAt(ServerNetworkHandler &host, Actor &actor, const Vector3f &target);
+
+    enum class DestinationState { Clear, Blocked, Unloaded };
+
+    // what a box of that size standing at the position meets: a chunk that is not loaded wins over a solid block
+    DestinationState destinationState(Level &level, const Vector3f &position, const ActorSize &size);
 
     void setMotion(ServerNetworkHandler &host, Actor &actor, const Vector3f &motion);
 

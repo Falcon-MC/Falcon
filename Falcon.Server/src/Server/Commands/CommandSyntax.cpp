@@ -123,8 +123,10 @@ namespace {
             case CommandParamType::Int:
                 return isInteger(token) ? 1 : 0;
             case CommandParamType::Float:
-            case CommandParamType::Value:
                 return isNumber(token) ? 1 : 0;
+            // a number that may be relative
+            case CommandParamType::Value:
+                return token[0] != '^' && isCoordinate(token, false) ? 1 : 0;
             case CommandParamType::WildcardInt:
                 return token == "*" || isInteger(token) ? 1 : 0;
             case CommandParamType::BlockStates:

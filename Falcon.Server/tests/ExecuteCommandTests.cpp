@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -45,6 +46,49 @@ namespace {
 
         std::vector<std::string> mKeys;
     };
+
+    void teleports(ServerNetworkHandler &owner, Level &level, ServerActor &zombie) {
+        const auto tp = [&owner](const std::string &line) {
+            RecordingOrigin origin(&owner);
+            const bool moved = owner.getCommands().dispatch(origin, "tp " + line);
+            require(!origin.sent("commands.generic.syntax"), "tp " + line + " was refused as a syntax error");
+            return moved;
+        };
+        const auto stands = [&zombie](float x, float y, float z) {
+            const Vector3f &at = zombie.getPosition();
+            return at.x == x && at.y == y && at.z == z;
+        };
+        const auto looks = [&zombie](float pitch, float yaw) {
+            const Vector3f &rotation = zombie.getRotation();
+            return std::abs(rotation.x - pitch) < 0.01f && std::abs(rotation.y - yaw) < 0.01f;
+        };
+        const std::string who = "@e[type=zombie] ";
+
+        require(tp(who + "4 100 4 90 10") && stands(4.5f, 100.0f, 4.5f) && looks(10.0f, 90.0f),
+                "tp with a rotation did not turn the zombie");
+        require(tp(who + "4 100 4 ~-30 ~5") && looks(15.0f, 60.0f), "a relative rotation was not added to the zombie's");
+        require(tp(who + "4 100 4") && looks(15.0f, 60.0f), "tp without a rotation turned the zombie");
+        require(tp(who + "4 100 4 facing 4 100 8") && looks(0.0f, 0.0f), "facing a point to the south is not yaw 0");
+        require(tp(who + "4 100 4 facing 4 104 4") && looks(-90.0f, 0.0f), "facing a point above does not look up");
+        require(tp(who + "8.5 100 0.5 facing @e[type=cow]") && stands(8.5f, 100.0f, 0.5f) && looks(0.0f, 90.0f),
+                "facing the cow to the west is not yaw 90");
+        require(tp(who + "@e[type=cow]") && stands(0.5f, 100.0f, 0.5f), "tp did not take the zombie to the cow");
+
+        // an origin with no place of its own counts from 0 0 0, not from the one it moves
+        require(tp(who + "~2 100 ~3") && stands(2.0f, 100.0f, 3.0f), "a relative position counted from the victim");
+
+        level.setBlockState(4, 101, 4, BlockState("minecraft:stone"));
+        RecordingOrigin blocked(&owner);
+        require(!owner.getCommands().dispatch(blocked, "tp " + who + "4 100 4 true")
+                        && blocked.sent("commands.tp.safeTeleportFail") && stands(2.0f, 100.0f, 3.0f),
+                "checkForBlocks let the zombie into a block");
+        RecordingOrigin unloaded(&owner);
+        require(!owner.getCommands().dispatch(unloaded, "tp " + who + "100000 100 100000 true")
+                        && unloaded.sent("commands.tp.far"),
+                "checkForBlocks let the zombie into an unloaded chunk");
+        require(tp(who + "4 100 4 false") && stands(4.5f, 100.0f, 4.5f), "tp checks the blocks without being asked");
+        level.setBlockState(4, 101, 4, BlockState());
+    }
 
     void run(const std::filesystem::path &directory) {
         ServerNetworkHandler owner("Execute command", "", 1);
@@ -115,6 +159,8 @@ namespace {
         RecordingOrigin noneOrigin(&owner);
         require(!effect.execute(noneOrigin, {"@e[type=creeper]", "speed"}), "effect ran with no target");
         require(noneOrigin.sent(NO_TARGET), "an effect without a target was not answered as no target");
+
+        teleports(owner, level, *zombie);
     }
 }
 

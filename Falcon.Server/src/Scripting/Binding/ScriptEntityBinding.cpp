@@ -836,28 +836,6 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    // a solid block inside the collision box at the destination
-    // 2 for an unloaded chunk, 1 for a solid block, 0 when clear, like
-    int destinationBlocked(Level &level, const Vector3f &position, const ActorSize &size) {
-        const float half = size.mWidth / 2.0f;
-        int result = 0;
-        for (int32_t x = (int32_t) std::floor(position.x - half); x <= (int32_t) std::floor(position.x + half); ++x) {
-            for (int32_t y = (int32_t) std::floor(position.y); y <= (int32_t) std::floor(position.y + size.mHeight);
-                 ++y) {
-                for (int32_t z = (int32_t) std::floor(position.z - half); z <= (int32_t) std::floor(position.z + half);
-                     ++z) {
-                    const BlockState *state = level.peekBlockPtr(x, y, z);
-                    if (state == nullptr)
-                        return 2;
-                    const BlockData *data = BlockDataTable::find(state->mName.c_str());
-                    if (data != nullptr && data->mSolid)
-                        result = 1;
-                }
-            }
-        }
-        return result;
-    }
-
     // tryTeleport reports blocked destinations and refused level changes
     JSValue teleportEntity(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, bool trying) {
         const EntityTarget target = entityOf(ctx, thisVal);
@@ -922,8 +900,10 @@ namespace {
         }
         // only tryTeleport looks: an unloaded chunk always fails, blocks only when checkForBlocks is set
         if (trying) {
-            const int blocked = destinationBlocked(*destination, position, sizeOf(target));
-            if (blocked == 2 || (blocked == 1 && checkForBlocks))
+            using ScriptActorActions::DestinationState;
+            const DestinationState state =
+                    ScriptActorActions::destinationState(*destination, position, sizeOf(target));
+            if (state == DestinationState::Unloaded || (state == DestinationState::Blocked && checkForBlocks))
                 return JS_FALSE;
         }
 
