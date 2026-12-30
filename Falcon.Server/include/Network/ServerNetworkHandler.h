@@ -1293,6 +1293,8 @@ public:
 
     void _sendAvailableCommands(ServerPlayer &player);
 
+    void _loadResourcePacks();
+
     void sendPacketTo(const NetworkIdentifier &id, const Packet &packet) override;
 
     void queueConsoleCommand(const std::string &commandLine);

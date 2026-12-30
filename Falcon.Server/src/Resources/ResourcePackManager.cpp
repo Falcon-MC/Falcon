@@ -207,7 +207,30 @@ std::string ResourcePackManager::_sha256(const std::string &data) {
     return std::string(reinterpret_cast<const char *>(digest), SHA256_DIGEST_LENGTH);
 }
 
-bool ResourcePackManager::_loadPackBytes(std::string data, const std::string &label, const std::string &contentKey,
+std::string ResourcePackManager::_keptKeyOf(const std::string &uuid) const {
+    // the uuid comes from the pack and becomes a file name
+    if (uuid.size() != 36 || uuid.find_first_not_of("0123456789abcdefABCDEF-") != std::string::npos)
+        return {};
+    const std::filesystem::path path = std::filesystem::path(mKeyFolder) / (uuid + ".key");
+    std::string key;
+    std::error_code error;
+    if (std::filesystem::exists(path, error)) {
+        if (!_readWholeFile(path.string(), key))
+            return {};
+        while (!key.empty() && std::isspace((unsigned char) key.back()))
+            key.pop_back();
+        return PackEncryption::isKey(key) ? key : std::string();
+    }
+
+    key = PackEncryption::createKey();
+    std::filesystem::create_directories(mKeyFolder, error);
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << key << '\n';
+    file.close();
+    return file ? key : std::string();
+}
+
+bool ResourcePackManager::_loadPackBytes(std::string data, const std::string &label, const std::string &givenKey,
                                          size_t maxManifestSize) {
     std::string manifest;
     if (!_extractZipEntry(data, "manifest.json", manifest, maxManifestSize)) {
@@ -227,6 +250,16 @@ bool ResourcePackManager::_loadPackBytes(std::string data, const std::string &la
         if (existing.mUuidString == uuid) {
             LOG_WARN(LogAreaID::Resource, "Skipping duplicate resource pack %s (uuid %s already loaded)", label.c_str(),
                      uuid.c_str());
+            return false;
+        }
+    }
+
+    std::string contentKey = givenKey;
+    if (!mKeyFolder.empty() && contentKey.empty() && !PackEncryption::isEncrypted(data)) {
+        contentKey = _keptKeyOf(uuid);
+        if (contentKey.empty() || !_encrypt(data, contentKey)) {
+            LOG_ERROR(LogAreaID::Resource, "Could not encrypt resource pack %s with a key of %s: it is not offered",
+                      label.c_str(), mKeyFolder.c_str());
             return false;
         }
     }
@@ -542,6 +575,7 @@ bool ResourcePackManager::replacePluginPacks(const std::string &owner,
                                              std::vector<std::pair<std::string, std::string>> archives,
                                              bool required) {
     ResourcePackManager staged;
+    staged.mKeyFolder = mKeyFolder;
     for (auto &[data, key]: archives) {
         if (PackEncryption::isKey(key) && !PackEncryption::isEncrypted(data) && !_encrypt(data, key))
             return false;

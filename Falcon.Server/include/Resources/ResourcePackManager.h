@@ -34,6 +34,12 @@ struct ResourcePackOffer {
 
 class ResourcePackManager {
 public:
+    // every pack loaded from here on without a key gets one, kept in this folder under its uuid; empty: only the packs
+    // that come with a key are encrypted
+    void encryptAll(const std::string &keyFolder) {
+        mKeyFolder = keyFolder;
+    }
+
     void loadFromDirectory(const std::string &directory);
 
     void loadBundledAddonsFrom(const std::string &directory);
@@ -77,6 +83,9 @@ private:
 
     static bool _encrypt(std::string &data, const std::string &key);
 
+    // the kept key of a pack, made the first time; empty when it cannot be kept
+    std::string _keptKeyOf(const std::string &uuid) const;
+
     void _loadFolder(const std::string &path, const std::string &label, bool required);
 
     void _loadAddon(const std::string &data);
@@ -89,6 +98,7 @@ private:
 
     static std::string _sha256(const std::string &data);
 
+    std::string mKeyFolder;
     std::vector<ResourcePack> mPacks;
     std::map<std::string, ResourcePackOffer> mPluginStacks;
     std::shared_ptr<const ResourcePackOffer> mCachedOffer;

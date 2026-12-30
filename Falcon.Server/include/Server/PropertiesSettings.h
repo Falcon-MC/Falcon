@@ -227,6 +227,11 @@ public:
         return getBool("plugin-resource-packs-required");
     }
 
+    // on, a resource pack without a key of its own is encrypted with one the server makes and keeps
+    bool getEncryptAllResourcePacks() const {
+        return getBool("encrypt-all-resource-packs");
+    }
+
     // false: only the newest protocol may join
     // client checks are only known for the newest version: other versions are let in only when the
     // checks are off, whatever the file says

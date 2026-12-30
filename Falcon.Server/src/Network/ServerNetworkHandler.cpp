@@ -509,9 +509,7 @@ ServerNetworkHandler::ServerNetworkHandler(const std::string &serverName, const 
     _registerCommands();
     _bindScoreboard();
 
-    mResourcePacks.loadFromDirectory(ServerPaths::file("resource_packs"));
-    mResourcePacks.loadBundledAddonsFrom(ServerPaths::file("behavior_packs"));
-    mResourcePacks.loadCdnConfig(ServerPaths::file("cdn_config.json"));
+    _loadResourcePacks();
     _registerVanillaDefinitions();
     _validateServerboundPackets();
 
@@ -686,8 +684,19 @@ void ServerNetworkHandler::setProtocolVersion(int protocolVersion, const std::st
     mAnnouncement.mGameVersion = gameVersion;
 }
 
+void ServerNetworkHandler::_loadResourcePacks() {
+    mResourcePacks.loadFromDirectory(ServerPaths::file("resource_packs"));
+    mResourcePacks.loadBundledAddonsFrom(ServerPaths::file("behavior_packs"));
+    mResourcePacks.loadCdnConfig(ServerPaths::file("cdn_config.json"));
+}
+
 void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     mProperties = properties;
+    // the packs were read before the settings came; those of plugins come after both
+    if (mProperties.getEncryptAllResourcePacks()) {
+        mResourcePacks.encryptAll(ServerPaths::file("resource_pack_keys"));
+        _loadResourcePacks();
+    }
     mRedstoneEnabled = properties.getEnableRedstone();
     mMobAiEnabled = properties.getEnableMobAi();
     _updateDiscoveryProperties();

@@ -197,6 +197,30 @@ namespace {
         require(optional.getOffer(true)->mRequired, "optional plugin packs overrode the server requirement");
     }
 
+    // encrypt-all-resource-packs: folders, archives and what plugins register, under a key that stays the same
+    void encryptAll(const std::filesystem::path &directory) {
+        const std::filesystem::path keys = directory / "keys";
+        write(directory / "packs" / "plain.zip", archive(PLAIN));
+        ResourcePackManager first;
+        first.encryptAll(keys.string());
+        first.loadFromDirectory((directory / "packs").string());
+        require(first.count() == 1 && PackEncryption::isEncrypted(first.getPacks()[0].mData)
+                        && PackEncryption::isKey(first.getPacks()[0].mContentKey),
+                "a pack without a key was sent readable");
+        require(read(directory / "packs" / "plain.zip") == archive(PLAIN), "the pack on the disk was changed");
+
+        ResourcePackManager again;
+        again.encryptAll(keys.string());
+        require(again.replacePluginPacks("Plugin", {{archive(PLAIN), ""}}, false), "a plugin's pack was refused");
+        require(again.getOffer(false)->mPacks[0].mContentKey == first.getPacks()[0].mContentKey
+                        && again.getOffer(false)->mPacks[0].mData == first.getPacks()[0].mData,
+                "a pack changed after a restart: players would download it again");
+
+        write(directory / "packs" / "plain.key", KEY);
+        first.loadFromDirectory((directory / "packs").string());
+        require(first.count() == 1 && first.getPacks()[0].mContentKey == KEY, "the key of a pack was not preferred");
+    }
+
     void keyFiles(const std::filesystem::path &directory) {
         const auto load = [&](ResourcePackManager &packs) { packs.loadFromDirectory(directory.string()); };
 
@@ -294,6 +318,7 @@ int main() {
         sameFilesSameArchive();
         keyFiles(directory);
         pluginFolders(directory);
+        encryptAll(directory / "all");
         std::cout << "pack encryption checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
