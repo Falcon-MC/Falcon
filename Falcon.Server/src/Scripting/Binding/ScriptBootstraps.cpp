@@ -64,11 +64,15 @@ namespace {
         return text.includes(":") ? text : "minecraft:" + text;
     };
 
+    // scripts still read this state, with its only value; the block the clients know no longer has it
+    const shownStates = (id, states) => id === "minecraft:cobblestone_wall" && !("wall_block_type" in states)
+        ? Object.assign({}, states, { wall_block_type: "cobblestone" }) : states;
+
     const permutationCache = new Map();
     const permutationsOf = (id) => {
         if (!permutationCache.has(id)) {
             const list = native.permutations(id);
-            permutationCache.set(id, list === undefined ? null : list);
+            permutationCache.set(id, list === undefined ? null : list.map((states) => shownStates(id, states)));
         }
         return permutationCache.get(id);
     };
@@ -106,7 +110,7 @@ namespace {
             guard(key, "BlockPermutation");
             // the registered type when there is one: permutation.type === BlockTypes.get(id)
             this.#type = allBlockTypes().get(id) || new BlockType(token, id);
-            this.#states = states;
+            this.#states = shownStates(id, states);
         }
 
         get type() {

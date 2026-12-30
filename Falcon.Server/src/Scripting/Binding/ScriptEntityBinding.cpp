@@ -414,7 +414,8 @@ namespace {
                 JSValue wanted = JS_GetProperty(ctx, states, properties[i].atom);
                 const Tag *actual = state.mStates.isCompound() ? state.mStates.get(toString(ctx, key)) : nullptr;
                 if (actual == nullptr)
-                    matches = false;
+                    // a state only scripts see
+                    matches = toString(ctx, key) == "wall_block_type";
                 else if (actual->getType() == Tag::Type::String)
                     matches = toString(ctx, wanted) == actual->asString();
                 else if (actual->getType() == Tag::Type::Byte)

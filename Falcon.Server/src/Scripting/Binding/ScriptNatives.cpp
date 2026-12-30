@@ -205,7 +205,8 @@ namespace ScriptValues {
                     int32_t number = 0;
                     JS_ToInt32(ctx, &number, value);
                     states.putInt(name, number);
-                } else if (JS_IsString(value))
+                } else if (JS_IsString(value) && std::string(name) != "wall_block_type")
+                    // a state only scripts see, unknown to the clients
                     states.putString(name, toString(ctx, value));
                 JS_FreeCString(ctx, name);
             }
