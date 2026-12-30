@@ -423,16 +423,18 @@ system.runTimeout(() => {
     cow.lookAt({ x: cow.location.x, y: cow.location.y, z: cow.location.z + 10 });
     r.lookAt = Math.round(cow.getRotation().y);
     const viewer = overworld.getEntities({ type: "minecraft:wolf" })[0];
-    // the ticks before can have let the calf between the two wander off
-    for (const calf of overworld.getEntities({ type: "minecraft:cow" }))
-        if (calf.location.x > 2.5) calf.teleport({ x: 4.5, y: 100, z: 4.5 });
+    // the ray goes down to the player's feet: over a calf half way, through one near the end
+    const between = overworld.getEntities({ type: "minecraft:cow" }).find((found) => found.location.x > 2.5);
+    between.teleport({ x: 2.5, y: 100, z: 2.5 });
     viewer.lookAt(player.location);
     const seen = viewer.getEntitiesFromViewDirection({ maxDistance: 20, ignoreBlockCollision: true });
     r.entityRay = seen.length + ":" + (seen.length > 0 && seen[0].entity === player) + ":"
-        + (seen.length > 0 ? seen[0].distance.toFixed(2) : "-")
+        + (seen.length > 0 && seen[0].distance > 7 && seen[0].distance < 10) + ":"
+        + (seen.length > 1 && seen[1].entity === player)
         + ":" + viewer.getEntitiesFromViewDirection({ maxDistance: 0, ignoreBlockCollision: true }).length
         + ":" + viewer.getEntitiesFromViewDirection({ maxDistance: 20, excludeTypes: ["minecraft:player"],
                                                     ignoreBlockCollision: true }).length;
+    between.teleport({ x: 4.5, y: 100, z: 4.5 });
     // either fixture cow can be listed first, and the one at x 0.5 faces the fence: look up, where no block is
     cow.setRotation({ x: -90, y: 0 });
     r.blockRay = cow.getBlockFromViewDirection() === undefined;
@@ -3793,7 +3795,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "projectileOption", "TypeError");
         expect(e, "rotation", "10,20");
         expect(e, "lookAt", "0");
-        expect(e, "entityRay", "2:false:5.74:0:1");
+        expect(e, "entityRay", "2:false:true:true:0:1");
         expect(e, "blockRay", "true");
         expect(e, "shapeRay", "minecraft:oak_fence:North:0.375");
         expect(e, "filterRay", "8:8:true:true");

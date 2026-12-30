@@ -297,6 +297,8 @@ namespace {
                 level.setBlockState(x, 63, z, BlockState("minecraft:dirt"));
         }
         owner.executeConsoleCommand("gamerule tntexplosiondropdecay false");
+        // the protected spawn covers this whole chunk
+        level.setSpawnPosition(Vector3i(500, 64, 500));
 
         std::vector<ServerPlayer *> players;
         for (uint64_t i = 0; i < 3; ++i) {
