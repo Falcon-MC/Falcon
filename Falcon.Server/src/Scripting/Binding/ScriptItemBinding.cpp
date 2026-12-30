@@ -1630,8 +1630,9 @@ namespace {
         return EnchantmentTable::findByName(id);
     }
 
+    // ids carry no namespace, as in the official MinecraftEnchantmentTypes
     JSValue makeEnchantmentType(ScriptApi &api, const EnchantmentData &enchantment) {
-        return makeNamed(api, "EnchantmentType", std::string("minecraft:") + enchantment.mName);
+        return makeNamed(api, "EnchantmentType", enchantment.mName);
     }
 
     JSValue enchantmentTypeConstructor(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -1669,6 +1670,16 @@ namespace {
         return object;
     }
 
+    // the game's own spelling
+    JSValue throwEnchantmentLevel(ScriptApi &api, const char *when, const EnchantmentData &enchantment,
+                                  int32_t level) {
+        return api.throwError("EnchantmentLevelOutOfBoundsError",
+                              std::string("When trying to ") + when
+                                      + " enchantment instance - Tyring to set enchantment level to "
+                                      + std::to_string(level) + ", range for type " + enchantment.mName + " is [0 - "
+                                      + std::to_string(enchantment.mMaxLevel) + "].");
+    }
+
     // reads an Enchantment interface; throws the official errors for an unknown type or a bad level
     JSValue readEnchantment(JSContext *ctx, JSValueConst value, const EnchantmentData *&enchantment, int32_t &level) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
@@ -1683,13 +1694,48 @@ namespace {
         const int failed = JS_ToInt32(ctx, &level, levelValue);
         JS_FreeValue(ctx, levelValue);
         if (failed != 0 || level < 1 || level > enchantment->mMaxLevel)
-            return api->throwError("EnchantmentLevelOutOfBoundsError", "");
+            return throwEnchantmentLevel(*api, "create", *enchantment, level);
         return JS_UNDEFINED;
     }
 
     // ItemEnchantments works on a game stack: only the ench list comes back to the script's data
     bool enchantStack(ScriptApi &api, const ScriptItemData &data, ItemStack &stack) {
         return api.toItemStack(data, stack);
+    }
+
+    // merges as an anvil does: the higher level wins, two equal ones make the next
+    // false when the enchantment is already at its maximum or conflicts with another: the game reports both as a level
+    bool mergeEnchantment(std::vector<EnchantmentInstance> &enchantments, const EnchantmentData &enchantment,
+                          int32_t level) {
+        for (EnchantmentInstance &instance: enchantments) {
+            if (instance.mId == enchantment.mId) {
+                if (instance.mLevel >= enchantment.mMaxLevel)
+                    return false;
+                instance.mLevel = instance.mLevel == level ? level + 1 : std::max(instance.mLevel, level);
+                return true;
+            }
+            const EnchantmentData *existing = EnchantmentTable::findById(instance.mId);
+            if (existing != nullptr && (existing->mIncompatibleGroups & enchantment.mIncompatibleGroups) != 0)
+                return false;
+        }
+        EnchantmentInstance added;
+        added.mId = enchantment.mId;
+        added.mLevel = level;
+        enchantments.push_back(added);
+        return true;
+    }
+
+    // throws what addEnchantment throws for an enchantment the item's type takes
+    JSValue checkEnchantment(ScriptApi &api, std::vector<EnchantmentInstance> enchantments,
+                             const EnchantmentData &enchantment, int32_t level) {
+        int32_t current = 0;
+        for (const EnchantmentInstance &instance: enchantments) {
+            if (instance.mId == enchantment.mId)
+                current = instance.mLevel;
+        }
+        return mergeEnchantment(enchantments, enchantment, level)
+                       ? JS_UNDEFINED
+                       : throwEnchantmentLevel(api, "add", enchantment, current + level);
     }
 
     void takeEnchantments(ScriptItemData &data, const ItemStack &stack) {
@@ -1700,21 +1746,39 @@ namespace {
             data.mTag.put(ItemEnchantments::TAG_ENCHANTMENTS, *list);
     }
 
-    JSValue enchantableAdd(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
+    using EnchantmentToAdd = std::pair<const EnchantmentData *, int32_t>;
+
+    // every enchantment is checked against the item as it was, and none is added when one is refused
+    JSValue addEnchantments(JSContext *ctx, JSValueConst thisVal, const std::vector<EnchantmentToAdd> &added) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
+        ScriptItemData &data = componentData(ctx, thisVal);
+        ItemStack stack;
+        const bool known = enchantStack(*api, data, stack);
+        const std::vector<EnchantmentInstance> before =
+                known ? ItemEnchantments::read(stack) : std::vector<EnchantmentInstance>();
+        std::vector<EnchantmentInstance> after = before;
+        for (const auto &[enchantment, level]: added) {
+            if (!known || !ItemEnchantments::canApply(stack.mDefinition->getIdentifier(), *enchantment))
+                return api->throwError("EnchantmentTypeNotCompatibleError",
+                                       "Enchantment of type " + std::string(enchantment->mName)
+                                               + " is not compatible with item.");
+            if (JS_IsException(checkEnchantment(*api, before, *enchantment, level)))
+                return JS_EXCEPTION;
+            mergeEnchantment(after, *enchantment, level);
+        }
+        if (!known)
+            return JS_UNDEFINED;
+        ItemEnchantments::write(stack, after);
+        takeEnchantments(data, stack);
+        return JS_UNDEFINED;
+    }
+
+    JSValue enchantableAdd(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EnchantmentData *enchantment = nullptr;
         int32_t level = 0;
         if (JS_IsException(readEnchantment(ctx, argc >= 1 ? argv[0] : JS_UNDEFINED, enchantment, level)))
             return JS_EXCEPTION;
-        ScriptItemData &data = componentData(ctx, thisVal);
-        ItemStack stack;
-        if (!enchantStack(*api, data, stack)
-            || ItemEnchantments::apply(stack, *enchantment, level, nullptr) != EnchantmentApplyResult::Success)
-            return api->throwError("EnchantmentTypeNotCompatibleError",
-                                   "Enchantment of type minecraft:" + std::string(enchantment->mName)
-                                           + " is not compatible with item.");
-        takeEnchantments(data, stack);
-        return JS_UNDEFINED;
+        return addEnchantments(ctx, thisVal, {{enchantment, level}});
     }
 
     JSValue enchantableAddAll(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -1724,27 +1788,35 @@ namespace {
         JSValue lengthValue = JS_GetPropertyStr(ctx, argv[0], "length");
         JS_ToUint32(ctx, &length, lengthValue);
         JS_FreeValue(ctx, lengthValue);
+        std::vector<EnchantmentToAdd> added;
         for (uint32_t index = 0; index < length; ++index) {
+            const EnchantmentData *enchantment = nullptr;
+            int32_t level = 0;
             JSValue element = JS_GetPropertyUint32(ctx, argv[0], index);
-            JSValue result = enchantableAdd(ctx, thisVal, 1, &element);
+            JSValue result = readEnchantment(ctx, element, enchantment, level);
             JS_FreeValue(ctx, element);
             if (JS_IsException(result))
                 return JS_EXCEPTION;
+            added.emplace_back(enchantment, level);
         }
-        return JS_UNDEFINED;
+        return addEnchantments(ctx, thisVal, added);
     }
 
+    // false only for an item the enchantment can't go on: a conflict or a level already at its maximum throws
     JSValue enchantableCanAdd(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const EnchantmentData *enchantment = nullptr;
         int32_t level = 0;
         if (JS_IsException(readEnchantment(ctx, argc >= 1 ? argv[0] : JS_UNDEFINED, enchantment, level)))
             return JS_EXCEPTION;
+        const ScriptItemData &data = componentData(ctx, thisVal);
         ItemStack stack;
-        if (!enchantStack(*api, componentData(ctx, thisVal), stack))
+        if (!enchantStack(*api, data, stack)
+            || !ItemEnchantments::canApply(stack.mDefinition->getIdentifier(), *enchantment))
             return JS_FALSE;
-        return JS_NewBool(ctx, ItemEnchantments::apply(stack, *enchantment, level, nullptr)
-                                       == EnchantmentApplyResult::Success);
+        if (JS_IsException(checkEnchantment(*api, ItemEnchantments::read(stack), *enchantment, level)))
+            return JS_EXCEPTION;
+        return JS_TRUE;
     }
 
     JSValue enchantableGet(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
