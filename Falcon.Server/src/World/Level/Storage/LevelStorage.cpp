@@ -504,10 +504,15 @@ bool LevelStorage::loadChunk(LevelChunk &chunk) {
         ReadOnlyBinaryStream stream(data);
         stream.setEncodingSettings(_storageEncodingSettings());
 
+        // read aside: a damaged section is left empty, never half read. Any error of the data stops here, it would end
+        // the server from a chunk worker
         try {
-            if (chunk.getSubChunk(i)._readPersistent(stream, &paletteCache))
+            SubChunk section(subY);
+            if (section._readPersistent(stream, &paletteCache)) {
+                chunk.getSubChunk(i) = std::move(section);
                 loadedAny = true;
-        } catch (const BinaryDataException &exception) {
+            }
+        } catch (const std::exception &exception) {
             LOG_WARN(LogAreaID::Server, "Malformed sub chunk %d %d %d: %s", chunk.getX(), chunk.getZ(), (int) subY,
                      exception.what());
         }

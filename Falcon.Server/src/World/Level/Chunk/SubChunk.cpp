@@ -7,6 +7,7 @@
 #include "World/Level/Storage/BlockStateUpgrades.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Core/NBT/NbtIo.h"
+#include "Core/Utility/BinaryDataException.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/LiquidView.h"
 
@@ -885,6 +886,8 @@ bool SubChunk::_readStorage(ReadOnlyBinaryStream &stream, std::vector<const Bloc
         }
 
         const Tag tag = NbtIo::readTag(stream, NbtVariant::LittleEndian);
+        if (!tag.isCompound())
+            throw BinaryDataException("a palette entry is no compound");
         const Tag *storedStates = tag.get("states");
         BlockStateData stored(tag.getString("name", "minecraft:air"),
                               storedStates != nullptr && storedStates->isCompound() ? *storedStates : Tag::ofCompound(),

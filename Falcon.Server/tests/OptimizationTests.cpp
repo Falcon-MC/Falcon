@@ -27,6 +27,7 @@
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/LightStorage.h"
+#include "Core/Utility/BinaryDataException.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
@@ -1048,6 +1049,19 @@ int main() {
             require(level.getBlockState(2, 200, 2).mName == "minecraft:diamond_block",
                     "A block built during the decoration was lost");
             require(level.getBlockState(3, 200, 3).mName == "minecraft:glowstone", "An older edit won");
+        });
+        check("a damaged section is refused, not fatal", [&]() {
+            // version 9, one layer, y 0, a single block whose palette entry is a number
+            const std::string raw("\x09\x01\x00\x00\x03\x00\x00\x01\x00\x00\x00", 11);
+            ReadOnlyBinaryStream input(raw);
+            SubChunk section(0);
+            bool refused = false;
+            try {
+                section.readPersistent(input);
+            } catch (const BinaryDataException &) {
+                refused = true;
+            }
+            require(refused, "A palette entry that is no compound was read as a block");
         });
         check("a circuit loaded by a worker answers its lever", [&]() {
             const Vector3i lever(4, 64, 8);
