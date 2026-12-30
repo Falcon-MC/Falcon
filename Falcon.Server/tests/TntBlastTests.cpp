@@ -344,11 +344,16 @@ namespace {
         // target from the first one only. Each target gets the push of the per ray reading of the blocks
         // as they stood for each explosion, the far platforms being left to the level
         std::vector<Vector3f> firstPushes;
+        // the push once the dirt is gone and the slab still stands: the slab holds, breaks at the first
+        // explosion or breaks at the second one, as the strength of the rays is drawn
+        std::vector<Vector3f> slabPushes;
         // the ticks above left them a little motion of their own
         for (ServerActor *actor: pushed)
             actor->setMotion(Vector3f());
         for (int32_t rank = 0; rank < 20; rank++) {
             const int32_t baseX = 80 + rank * 30;
+            for (size_t index = (size_t) rank * 5; index < (size_t) rank * 5 + 5; index++)
+                slabPushes.push_back(expectedPush(level, blasts[(size_t) rank].mSource, pushed[index]->getPosition()));
             level.setBlockState(baseX + 1, (int32_t) FLOOR, 0, BlockState("minecraft:dirt"));
             for (size_t index = (size_t) rank * 5; index < (size_t) rank * 5 + 5; index++)
                 firstPushes.push_back(expectedPush(level, blasts[(size_t) rank].mSource, pushed[index]->getPosition()));
@@ -377,7 +382,10 @@ namespace {
                 dirtHid = dirtHid || first.x != second.x || first.y != second.y || first.z != second.z;
                 const Vector3f both(first.x + second.x, first.y + second.y, first.z + second.z);
                 const Vector3f motion = pushed[index]->getMotion();
-                require(motion.x == both.x && motion.y == both.y && motion.z == both.z,
+                const Vector3f &slab = slabPushes[index];
+                const Vector3f held(first.x + slab.x, first.y + slab.y, first.z + slab.z);
+                require((motion.x == both.x && motion.y == both.y && motion.z == both.z)
+                                || (motion.x == held.x && motion.y == held.y && motion.z == held.z),
                         "apart target " + std::to_string(index) + " was pushed " + std::to_string(motion.x) + " "
                                 + std::to_string(motion.y) + " " + std::to_string(motion.z) + ", expected "
                                 + std::to_string(both.x) + " " + std::to_string(both.y) + " "
