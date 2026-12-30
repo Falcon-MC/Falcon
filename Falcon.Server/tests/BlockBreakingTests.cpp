@@ -100,7 +100,8 @@ namespace {
         require(finish(15, 1.0, true, true), "A break finished on the tick of entering water was refused");
         require(!finish(15, 0.5, false, false), "An airborne finish without enough progress was accepted");
         require(!finish(15, 0.5, true, true), "A finish in water without enough progress was accepted");
-        require(!finish(5, 1.0, true, false), "A break finished before its fastest time was accepted");
+        // a better tool put away on the way: its progress stays, however slow the hand that ends the break
+        require(finish(5, 1.0, true, false), "A break a better tool began was refused to the hand that ended it");
     }
 
     // times measured on the 26.70 client: 1.5 times the hardness, the one of the held item when the block names it

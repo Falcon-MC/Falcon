@@ -374,14 +374,6 @@ namespace {
         return std::max<int64_t>(0, (int64_t) ticks);
     }
 
-    bool hasReachedBreakTime(ServerNetworkHandler &owner, ServerPlayer &player, const BlockState &state) {
-        if (!player.isBreakingBlock())
-            return false;
-
-        const int64_t elapsedTicks = owner.getCurrentTick() - player.getBreakStartTick();
-        return elapsedTicks + BREAK_TICK_TOLERANCE >= expectedBreakTicks(player, state);
-    }
-
     bool finiteClickPosition(const Vector3f &clickPosition) {
         return std::isfinite(clickPosition.x) && std::isfinite(clickPosition.y) && std::isfinite(clickPosition.z);
     }
@@ -1344,12 +1336,10 @@ void BlockActionHandler::completeBreakingBlock(ServerNetworkHandler &owner, Serv
             return;
         }
 
-        if (!hasReachedBreakTime(owner, player, state)
-            || player.getBreakProgress() + player.getBreakSpeed() * (double) BREAK_TICK_TOLERANCE
-                               + BREAK_PROGRESS_EPSILON
-                       < 1.0) {
-            reportBreakRejection(owner, player, position,
-                                 !hasReachedBreakTime(owner, player, state) ? "too early" : "progress short", &state);
+        // the progress alone tells: the item can change on the way, each tick counts at the speed of the one held then
+        if (player.getBreakProgress() + player.getBreakSpeed() * (double) BREAK_TICK_TOLERANCE + BREAK_PROGRESS_EPSILON
+            < 1.0) {
+            reportBreakRejection(owner, player, position, "progress short", &state);
             sendCurrentBlockState(owner, player, position);
             return;
         }
