@@ -1,5 +1,6 @@
 #include "World/Actor/AI/Goal/AvoidMobTypeGoal.h"
 
+#include "World/Actor/AI/Goal/RandomGroundPosition.h"
 #include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -14,7 +15,7 @@
 #include <utility>
 
 namespace {
-    const float FLEE_DISTANCE = 7.0f;
+    const float STRAIGHT_FLEE_DISTANCE = 7.0f;
     const float DEFAULT_GROUP_RADIUS = 16.0f;
 
     std::mt19937 &avoidMobRandom() {
@@ -107,38 +108,65 @@ const Actor *AvoidMobTypeGoal::_findThreat(ServerNetworkHandler &owner, MobActor
     return nearest;
 }
 
+bool AvoidMobTypeGoal::_plan(ServerNetworkHandler &owner, MobActor &mob, const Actor &threat, const Entry &entry) {
+    if (!mOptions.mIgnoreVisibility && !mob.canSee(owner, threat))
+        return false;
+
+    const Vector3f position = mob.getPosition();
+    const Vector3f from = threat.getPosition();
+    const Vector3f away(position.x - from.x, 0.0f, position.z - from.z);
+    Vector3i spot;
+    if (RandomGroundPosition::find(owner.getLevelFor(mob), mob, mOptions.mHorizontalRange, mOptions.mVerticalRange,
+                                   &away, avoidMobRandom(), spot)) {
+        mDestination = Vector3f((float) spot.x + 0.5f, (float) spot.y, (float) spot.z + 0.5f);
+        // never past the threat
+        if (distanceSquared(from, mDestination) < distanceSquared(from, position))
+            return false;
+    } else if (!_fleeStraight(mob, away)) {
+        return false;
+    }
+
+    mThreatId = threat.getRuntimeId();
+    mEntry = &entry;
+    return true;
+}
+
+// a swimmer or a flyer has no ground to run to
+bool AvoidMobTypeGoal::_fleeStraight(const MobActor &mob, const Vector3f &away) {
+    if (!mob.canSwim() && !mob.getNavigation().getOptions().mCanFly)
+        return false;
+
+    const Vector3f position = mob.getPosition();
+    const float length = std::sqrt(away.x * away.x + away.z * away.z);
+    const Vector3f direction = length < 0.001f ? Vector3f(1.0f, 0.0f, 0.0f)
+                                               : Vector3f(away.x / length, 0.0f, away.z / length);
+    mDestination = Vector3f(position.x + direction.x * STRAIGHT_FLEE_DISTANCE, position.y,
+                            position.z + direction.z * STRAIGHT_FLEE_DISTANCE);
+    return true;
+}
+
 bool AvoidMobTypeGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
+    const Entry *entry = nullptr;
+    const Actor *threat = _findThreat(owner, mob, entry);
+    return threat != nullptr && _plan(owner, mob, *threat, *entry);
+}
+
+bool AvoidMobTypeGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
     const Entry *entry = nullptr;
     const Actor *threat = _findThreat(owner, mob, entry);
     if (threat == nullptr)
         return false;
-
-    const Vector3f position = mob.getPosition();
-    mThreatPosition = threat->getPosition();
-    float awayX = position.x - mThreatPosition.x;
-    float awayZ = position.z - mThreatPosition.z;
-    const float length = std::sqrt(awayX * awayX + awayZ * awayZ);
-    if (length < 0.001f) {
-        awayX = 1.0f;
-        awayZ = 0.0f;
-    } else {
-        awayX /= length;
-        awayZ /= length;
-    }
-
-    mDestination = Vector3f(position.x + awayX * FLEE_DISTANCE, position.y, position.z + awayZ * FLEE_DISTANCE);
-    mEntry = entry;
+    if (!mob.getNavigation().isDone())
+        return true;
+    // still too close at the end of the path: runs again
+    if (!_plan(owner, mob, *threat, *entry))
+        return false;
+    mob.getNavigation().moveTo(mDestination, mEntry->mWalkSpeed);
     return true;
-}
-
-bool AvoidMobTypeGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    (void) owner;
-    return mEntry != nullptr && !mob.getNavigation().isDone();
 }
 
 void AvoidMobTypeGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
-    mSprinting = false;
     mSoundTicks = 0;
     if (mOptions.mRemoveTarget)
         mob.clearTarget();
@@ -147,10 +175,14 @@ void AvoidMobTypeGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void AvoidMobTypeGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
-    const bool escaped = mEntry != nullptr;
+    const Entry *entry = nullptr;
+    const bool escaped = mEntry != nullptr && _findThreat(owner, mob, entry) == nullptr;
+    // out of reach, the mob walks the rest of its path
+    if (mEntry != nullptr)
+        mob.getNavigation().setSpeed(mEntry->mWalkSpeed);
     mEntry = nullptr;
+    mThreatId = 0;
     mob.setAvoidingMobs(false);
-    mob.getNavigation().stop(mob);
     if (escaped)
         EntityEvents::fireTrigger(owner, mob, mOptions.mOnEscape.get());
 }
@@ -164,11 +196,11 @@ void AvoidMobTypeGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
         mob.playDefinitionSound(owner, mOptions.mSound);
     }
 
-    const bool sprint = distanceSquared(mob.getPosition(), mThreatPosition)
-                        < mEntry->mSprintDistance * mEntry->mSprintDistance;
-    if (sprint == mSprinting)
+    // set on every tick: a rabbit's hops change the speed of its path
+    const Actor *threat = MobActor::findActor(owner, mThreatId);
+    if (threat == nullptr)
         return;
-
-    mSprinting = sprint;
-    mob.getNavigation().moveTo(mDestination, sprint ? mEntry->mSprintSpeed : mEntry->mWalkSpeed);
+    const bool sprints = distanceSquared(mob.getPosition(), threat->getPosition())
+                         < mEntry->mSprintDistance * mEntry->mSprintDistance;
+    mob.getNavigation().setSpeed(sprints ? mEntry->mSprintSpeed : mEntry->mWalkSpeed);
 }

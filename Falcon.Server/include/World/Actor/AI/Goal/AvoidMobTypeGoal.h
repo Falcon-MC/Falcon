@@ -25,6 +25,10 @@ public:
 
     struct Options {
         bool mRemoveTarget = false;
+        bool mIgnoreVisibility = false;
+        // how far the spot it runs to may be
+        int32_t mHorizontalRange = 16;
+        int32_t mVerticalRange = 7;
         std::shared_ptr<json::Value> mOnEscape;
         std::string mSound;
         int32_t mMinSoundInterval = 1;
@@ -48,13 +52,16 @@ private:
 
     bool _isOutnumbered(ServerNetworkHandler &owner, MobActor &mob, const Entry &entry) const;
 
+    bool _plan(ServerNetworkHandler &owner, MobActor &mob, const Actor &threat, const Entry &entry);
+
+    bool _fleeStraight(const MobActor &mob, const Vector3f &away);
+
     int32_t _nextSound() const;
 
     std::vector<Entry> mEntries;
     Options mOptions;
     const Entry *mEntry = nullptr;
-    Vector3f mThreatPosition;
+    uint64_t mThreatId = 0;
     Vector3f mDestination;
-    bool mSprinting = false;
     int32_t mSoundTicks = 0;
 };

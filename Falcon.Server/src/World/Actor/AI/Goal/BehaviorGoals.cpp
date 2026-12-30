@@ -1341,6 +1341,9 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
         AvoidMobTypeGoal::Options options;
         options.mRemoveTarget = isFlagSet(component, "remove_target");
+        options.mIgnoreVisibility = isFlagSet(component, "ignore_visibility");
+        options.mHorizontalRange = std::max(1, (int32_t) numberOf(component, "avoid_target_xz", 16.0f));
+        options.mVerticalRange = std::max(1, (int32_t) numberOf(component, "avoid_target_y", 7.0f));
         options.mOnEscape = cloneOf(component.get("on_escape_event"));
         options.mSound = stringOf(component, "avoid_mob_sound");
         options.mMinSoundInterval = soundIntervalTicks(component, true);

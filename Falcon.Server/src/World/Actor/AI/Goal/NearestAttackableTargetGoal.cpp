@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <random>
 #include <string>
 #include <utility>
 
@@ -57,10 +56,6 @@ namespace {
         return std::max(MIN_ARMOR_COVER, (float) pieces * ARMOR_PIECE_COVER);
     }
 
-    std::mt19937 &targetScanRandom() {
-        static std::mt19937 generator(std::random_device{}());
-        return generator;
-    }
 }
 
 NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vector<Entry> entries, int32_t scanInterval,
@@ -81,12 +76,20 @@ NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vecto
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 
-bool NearestAttackableTargetGoal::_scanDue() {
-    return mScanInterval <= 0 || std::uniform_int_distribution<int32_t>(0, mScanInterval - 1)(targetScanRandom()) == 0;
+bool NearestAttackableTargetGoal::_scanDue(int64_t tick, const MobActor &mob) {
+    if (mScanInterval <= 1)
+        return true;
+    // one scan an interval, each mob on its own tick of it
+    const int64_t turn = tick + (int64_t) (mob.getRuntimeId() % (uint64_t) mScanInterval);
+    if (turn / mScanInterval == mLastScan)
+        return false;
+    const bool first = mLastScan < 0;
+    mLastScan = turn / mScanInterval;
+    return !first || turn % mScanInterval == 0;
 }
 
 bool NearestAttackableTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    if (!_scanDue())
+    if (!_scanDue(owner.getCurrentTick(), mob))
         return false;
 
     const Actor *nearest = _findNearest(owner, mob);
@@ -95,8 +98,17 @@ bool NearestAttackableTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &
 }
 
 bool NearestAttackableTargetGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
+    if (_keepsTarget(owner, mob))
+        return true;
+    mob.clearTarget();
+    return false;
+}
+
+bool NearestAttackableTargetGoal::_keepsTarget(ServerNetworkHandler &owner, MobActor &mob) {
     const Actor *target = mob.getTarget(owner);
-    if (target == nullptr || mob.distanceSquaredTo(*target) > mRangeSquared)
+    // found within the goal's radius, held within the follow range
+    const float held = mob.getFollowRange();
+    if (target == nullptr || mob.distanceSquaredTo(*target) > std::max(mRangeSquared, held * held))
         return false;
 
     if (target->getRuntimeId() != mSightTargetId)
@@ -109,7 +121,7 @@ bool NearestAttackableTargetGoal::canContinueToUse(ServerNetworkHandler &owner, 
             return false;
     }
 
-    // TODO: the game's reselect cadence is unverified, rescanned at the scan interval for now
+    // the game looks for a nearer one every tick: at the scan interval here, a crowd would search all the time
     if (mSight.mReselect && ++mReselectTicks >= std::max(1, mScanInterval)) {
         mReselectTicks = 0;
         const Actor *nearest = _findNearest(owner, mob);
@@ -136,8 +148,9 @@ void NearestAttackableTargetGoal::_resolveSight(ServerNetworkHandler &owner, Mob
 }
 
 void NearestAttackableTargetGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
+    // the target outlives the goal: a wolf that turns angry loses the goal it found its prey with and still hunts it
     (void) owner;
-    mob.clearTarget();
+    (void) mob;
 }
 
 float NearestAttackableTargetGoal::_visibilitySquared(const MobActor &mob, const Actor &candidate) const {

@@ -27,7 +27,10 @@ bool HurtByTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 bool HurtByTargetGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
-    return mob.getTarget(owner) != nullptr;
+    if (mob.getTarget(owner) != nullptr)
+        return true;
+    mob.clearTarget();
+    return false;
 }
 
 void HurtByTargetGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
@@ -36,6 +39,7 @@ void HurtByTargetGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void HurtByTargetGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
+    // the target outlives the goal, as with the one that looks for prey
     (void) owner;
-    mob.clearTarget();
+    (void) mob;
 }

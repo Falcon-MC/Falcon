@@ -48,12 +48,15 @@ private:
 
     bool _mustSee(ServerNetworkHandler &owner, MobActor &mob, const Actor &target) const;
 
-    bool _scanDue();
+    bool _scanDue(int64_t tick, const MobActor &mob);
+
+    bool _keepsTarget(ServerNetworkHandler &owner, MobActor &mob);
 
     void _resolveSight(ServerNetworkHandler &owner, MobActor &mob, const Actor &target);
 
     float mRangeSquared;
     int32_t mScanInterval;
+    int64_t mLastScan = -1;
     // set by canUse, consumed by start in the same selection: the scan runs once
     uint64_t mFoundTargetRuntimeId = 0;
     float mMaxRangeSquared;
