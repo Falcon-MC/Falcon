@@ -16,7 +16,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: bedrock-parity-${{ github.repository }}
+  group: bedrock-parity-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
