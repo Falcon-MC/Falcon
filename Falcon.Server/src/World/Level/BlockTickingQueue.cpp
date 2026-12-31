@@ -1,5 +1,6 @@
 #include "World/Level/BlockTickingQueue.h"
 
+#include "Core/Debug/BedrockLog.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Chunk/LevelChunk.h"
 
@@ -48,6 +49,19 @@ BlockTickingQueue::Queue &BlockTickingQueue::_queueAt(int32_t x, int32_t z) {
     queue.lastTicked = mTicking && _isBefore(mCurrentColumn, key) ? mTick - 1 : mTick;
     queue.tick = mRandomClock ? 0 : queue.lastTicked;
     return queue;
+}
+
+bool BlockTickingQueue::_isFull(Queue &queue, int32_t x, int32_t z) const {
+    if (mLimit == 0 || queue.heap.size() < mLimit)
+        return false;
+    if (!queue.warned) {
+        queue.warned = true;
+        LOG_WARN(LogAreaID::Level,
+                 "The chunk at %d, %d has %zu block ticks waiting, the most max-pending-ticks-per-chunk allows: new ones "
+                 "are dropped until it catches up",
+                 (x >> 4) * 16, (z >> 4) * 16, queue.heap.size());
+    }
+    return true;
 }
 
 void BlockTickingQueue::_track(const Entry &entry) {
@@ -124,6 +138,8 @@ void BlockTickingQueue::add(const Vector3i &position, const Block *block, int32_
         return;
 
     Queue &queue = _queueAt(position.x, position.z);
+    if (_isFull(queue, position.x, position.z))
+        return;
     const Entry entry{position.x, position.y, position.z, priority, queue.tick + delay, block};
     _pushHeap(queue.heap, entry);
     _track(entry);
@@ -169,6 +185,8 @@ void BlockTickingQueue::loadColumn(int32_t chunkX, int32_t chunkZ, int64_t saved
         if (saved.x >> 4 != chunkX || saved.z >> 4 != chunkZ)
             continue;
         Queue &queue = _queueAt(saved.x, saved.z);
+        if (_isFull(queue, saved.x, saved.z))
+            break;
         Entry entry = saved;
         entry.due = saved.due - savedTick + queue.tick;
         _pushHeap(queue.heap, entry);

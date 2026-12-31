@@ -95,6 +95,11 @@ public:
     // records refreshed from the queues; true when either changed
     bool savePendingTicks(LevelChunk &chunk) const;
 
+    void setPendingTickLimit(size_t limit) {
+        mTicks.setLimit(limit);
+        mRandomTicks.setLimit(limit);
+    }
+
     void dropPendingTicks(int32_t chunkX, int32_t chunkZ) {
         mTicks.dropColumn(chunkX, chunkZ);
         mRandomTicks.dropColumn(chunkX, chunkZ);

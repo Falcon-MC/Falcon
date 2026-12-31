@@ -204,6 +204,10 @@ public:
         return getInt("autosave-interval");
     }
 
+    size_t getMaxPendingTicksPerChunk() const {
+        return (size_t) getInt("max-pending-ticks-per-chunk");
+    }
+
     bool getSaveJournal() const {
         return getBool("save-journal");
     }

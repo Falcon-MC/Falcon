@@ -677,6 +677,7 @@ void Level::setOwner(ServerNetworkHandler *owner) {
     mOwner = owner;
     mSpawnProtectionRadius = owner ? owner->getProperties().getSpawnProtection() : -1;
     mSpawnProtectionOnCorner = owner != nullptr && owner->getProperties().isSpawnProtectionOnCorner();
+    mLiquidPhysics.setPendingTickLimit(owner != nullptr ? owner->getProperties().getMaxPendingTicksPerChunk() : 0);
 }
 
 bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {

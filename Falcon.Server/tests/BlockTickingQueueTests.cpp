@@ -68,6 +68,21 @@ namespace {
         require(runTick(queue, 2, columns).size() == 50, "the rest runs on the next tick");
     }
 
+    // a flooded chunk stops at its limit, the others go on, and it takes ticks again once some have run
+    void chunkLimit() {
+        BlockTickingQueue queue;
+        queue.setLimit(200);
+        for (int32_t index = 0; index < 1000; ++index)
+            queue.add(Vector3i(index % 16, 64 + index / 16, 0), water(), 1);
+        require(queue.getScheduledCount() == 200, "a chunk went over its limit");
+        queue.add(Vector3i(16, 64, 0), water(), 1);
+        require(queue.getScheduledCount() == 201, "a full chunk stopped the one beside it");
+        const std::vector<int64_t> columns{BlockTickingQueue::column(0, 0)};
+        require(runTick(queue, 1, columns).size() == BlockTickingQueue::MAX_TICKS_PER_CHUNK, "a full chunk stopped");
+        queue.add(Vector3i(0, 64, 0), water(), 1);
+        require(queue.getScheduledCount() == 102, "a chunk that caught up refuses ticks");
+    }
+
     void liquidWaitsForNeighbours() {
         BlockTickingQueue queue;
         const Vector3i position(8, 64, 8);
@@ -197,6 +212,7 @@ int main() {
         dueOrder();
         duplicates();
         chunkBudget();
+        chunkLimit();
         liquidWaitsForNeighbours();
         laggingColumn();
         randomClock();

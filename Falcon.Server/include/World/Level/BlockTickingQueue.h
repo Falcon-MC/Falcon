@@ -29,6 +29,11 @@ public:
 
     void moveStateFrom(BlockTickingQueue &&other);
 
+    // the ticks one chunk may hold, 0 for any number as in the game; those past it are refused
+    void setLimit(size_t limit) {
+        mLimit = limit;
+    }
+
     // `block` is the block the tick fires for: it runs only if that block is still there
     void add(const Vector3i &position, const Block *block, int32_t delay, int32_t priority = 0);
 
@@ -73,6 +78,7 @@ private:
         int64_t tick = 0;
         int64_t lastTicked = 0;
         std::vector<Entry> heap;
+        bool warned = false;
     };
 
     struct Key {
@@ -103,6 +109,9 @@ private:
 
     Queue &_queueAt(int32_t x, int32_t z);
 
+    // told once a chunk, until its queue has emptied
+    bool _isFull(Queue &queue, int32_t x, int32_t z) const;
+
     void _track(const Entry &entry);
     void _untrack(const Entry &entry);
 
@@ -114,6 +123,7 @@ private:
     // entries still in a queue heap, counted: the same tick may be queued twice
     std::unordered_map<Key, uint32_t, KeyHash> mPending;
     std::vector<Entry> mActive;
+    size_t mLimit = 0;
     bool mRandomClock;
     int32_t mAdvance = 0;
     bool mTicking = false;

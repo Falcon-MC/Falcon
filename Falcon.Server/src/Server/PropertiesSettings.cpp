@@ -125,6 +125,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"save-journal", "true", PropertyKind::Bool, 0, 0, nullptr,
              "Falcon only: on, a crash during a save never leaves the worlds and the players apart; off, saves write "
              "less to the disk, but a crash can lose or duplicate items. Plugin transactions always use it"},
+            {"max-pending-ticks-per-chunk", "32768", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "Falcon only: block ticks a chunk can have waiting; a machine built to flood it cannot fill the memory. 0 "
+             "sets no limit, as Bedrock Dedicated Server"},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
              "folder of the default world under worlds/"},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr,
