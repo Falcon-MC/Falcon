@@ -1183,6 +1183,8 @@ private:
     // true when an attribute the client must hear about changed
     bool _syncMovementAttributes();
 
+    bool _syncMovementSpeed();
+
     bool _syncHealthComponent();
 
     void _appendDefinitionData(EntityDataMap &metadata) const;

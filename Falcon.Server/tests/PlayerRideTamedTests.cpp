@@ -1,10 +1,14 @@
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/AI/Control/MoveControl.h"
 #include "World/Actor/AI/Goal/PlayerRideTamedGoal.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/RideControlSystem.h"
+#include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/RideSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
@@ -110,6 +114,47 @@ namespace {
         const int32_t aloneWalking = arena.ticksWalking(alone, minute);
         require(aloneWalking > 0, "a tamed donkey without a rider never strolled");
     }
+
+    // the rider gets off at a gallop: the horse stops, where the client also thinks it is
+    void leftHorseStops() {
+        Arena arena;
+        const NetworkIdentifier id("left-horse", 1);
+        ServerPlayer &rider = arena.mOwner.getPlayers().try_emplace(id, id, 9001).first->second;
+        rider.getAttributes() = ActorAttributes::createPlayerDefaults();
+        rider.moveToLevel(arena.mLevel);
+        rider.setPosition(Vector3f(0.5f, FLOOR_Y + 1.0f, -24.5f));
+        rider.setLoginState(ServerPlayer::LoginState::Spawned);
+        rider.getInventoryManager().attach(&rider, &arena.mOwner);
+
+        MobActor &horse = arena.spawn("minecraft:horse", Vector3f(0.5f, FLOOR_Y + 1.0f, -24.5f));
+        horse.startDefinition(arena.mOwner);
+        require(horse.tameTo(arena.mOwner, rider, "minecraft:tamemount", false), "the horse was not tamed");
+        horse.fireEvent(arena.mOwner, "minecraft:horse_saddled");
+        require(RideSystem::mount(arena.mOwner, rider, horse, true), "the rider could not mount");
+
+        ServerTickProbe::advance(arena.mOwner);
+        arena.mOwner.tickActors();
+        const ActorAttributes &attributes = horse.getAttributes();
+        require(attributes.get("minecraft:movement") == horse.getMovementSpeed(),
+                "the client was not told the speed the horse has on the server");
+
+        PlayerAuthInputPacket packet;
+        packet.mMotionY = 1.0f;
+        for (int32_t tick = 0; tick < 40; ++tick) {
+            RideControlSystem::receiveInput(arena.mOwner, rider, packet);
+            ServerTickProbe::advance(arena.mOwner);
+            arena.mOwner.tickActors();
+        }
+        const float left = horse.getPosition().z;
+        require(left > -20.0f, "the ridden horse did not move");
+        RideSystem::dismount(arena.mOwner, rider, true);
+        for (int32_t tick = 0; tick < 20; ++tick) {
+            RideControlSystem::receiveInput(arena.mOwner, rider, packet);
+            ServerTickProbe::advance(arena.mOwner);
+            arena.mOwner.tickActors();
+        }
+        require(horse.getPosition().z - left < 1.0f, "the horse went on after its rider got off");
+    }
 }
 
 int main() {
@@ -123,6 +168,7 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         conditions();
+        leftHorseStops();
         riddenDonkeyStaysPut();
         std::cout << "player ride tamed checks passed\n";
     } catch (const std::exception &error) {

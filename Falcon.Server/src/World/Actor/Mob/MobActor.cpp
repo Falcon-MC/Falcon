@@ -227,6 +227,7 @@ namespace {
     using MovementPhysics::PLAYER_EYE_HEIGHT;
     const char *const ADD_RIDER_COMPONENT = "minecraft:addrider";
     const char *const TRADE_RESUPPLY_COMPONENT = "minecraft:trade_resupply";
+    const char *const MOVEMENT_ATTRIBUTE = "minecraft:movement";
     const char *const JUMP_STRENGTH_COMPONENT = "minecraft:horse.jump_strength";
     const float DEFAULT_JUMP_STRENGTH = 0.7f;
     const char *const TAG_TEMPER = "Temper";
@@ -2079,7 +2080,20 @@ bool MobActor::_syncMovementAttributes() {
         attributes.setClamped(attribute.mAttribute, value);
         changed = true;
     }
-    return changed;
+    return _syncMovementSpeed() || changed;
+}
+
+// a rider's client moves its mount by itself: at another speed than the server's the two drift apart
+bool MobActor::_syncMovementSpeed() {
+    ActorAttributes &attributes = getAttributes();
+    const float speed = getMovementSpeed();
+    if (_component(ComponentId::Movement) == nullptr || attributes.getDefault(MOVEMENT_ATTRIBUTE) == speed)
+        return false;
+
+    attributes.define(MOVEMENT_ATTRIBUTE, attributes.getMinimum(MOVEMENT_ATTRIBUTE),
+                      attributes.getBaseMaximum(MOVEMENT_ATTRIBUTE), speed, false);
+    getEffects().refreshDerivedAttributes();
+    return true;
 }
 
 void MobActor::_appendDefinitionData(EntityDataMap &metadata) const {
@@ -2837,7 +2851,7 @@ void MobActor::loadNbt(const Tag &data) {
     mAdmiration.resumeAfterLoad();
     if (data.contains(TAG_AIR))
         setAirSupply(data.getShort(TAG_AIR, 0));
-    mRolledMovementSpeed = data.getFloat(TAG_MOVEMENT_SPEED, attributeIn(data, "minecraft:movement", -1.0f));
+    mRolledMovementSpeed = data.getFloat(TAG_MOVEMENT_SPEED, attributeIn(data, MOVEMENT_ATTRIBUTE, -1.0f));
     mRolledJumpStrength = data.getFloat(TAG_JUMP_STRENGTH, attributeIn(data, JUMP_STRENGTH_COMPONENT, -1.0f));
     const Tag *home = data.get(TAG_HOME);
     if (home != nullptr && home->isList() && home->getList().size() == 3) {
