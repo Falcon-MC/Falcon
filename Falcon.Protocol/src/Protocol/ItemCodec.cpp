@@ -121,6 +121,7 @@ ItemStack ItemCodec::readItemInstance(ReadOnlyBinaryStream &stream, const Packet
     }
 
     ReadOnlyBinaryStream userData(userDataBytes);
+    userData.limitNbtTags(stream.getNbtTagsLeft());
 
     uint16_t nbtSize = userData.getLShort();
     if (nbtSize == 0xffff) {
@@ -257,6 +258,7 @@ ItemStack ItemCodec::readRequestItemDescriptor(ReadOnlyBinaryStream &stream, con
     }
 
     ReadOnlyBinaryStream userData(userDataBytes);
+    userData.limitNbtTags(stream.getNbtTagsLeft());
     uint16_t nbtSize = userData.getLShort();
     if (nbtSize == 0xffff) {
         unsigned char tagCount = userData.getByte();
@@ -326,6 +328,7 @@ ItemStack ItemCodec::readNetworkItemStackDescriptor(ReadOnlyBinaryStream &stream
     }
 
     ReadOnlyBinaryStream userData(userDataBytes);
+    userData.limitNbtTags(stream.getNbtTagsLeft());
 
     uint16_t nbtSize = userData.getLShort();
     if (nbtSize == 0xffff) {

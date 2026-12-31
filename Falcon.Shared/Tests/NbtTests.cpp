@@ -437,6 +437,31 @@ namespace {
         check(bigDecoded == big, "50000-entry compound round trip");
     }
 
+    // a list of empty compounds: one byte each on the wire, a whole Tag each in memory
+    void testTagLimit() {
+        const std::string list = bytes({9, 0, 0, 10, 100, 0, 0, 0}) + std::string(100, '\0');
+
+        size_t tagsLeft = 101;
+        ReadOnlyBinaryStream exact(list);
+        exact.limitNbtTags(&tagsLeft);
+        check(NbtIo::readTag(exact, NbtVariant::LittleEndian).size() == 100, "tag limit: reads up to the limit");
+        check(tagsLeft == 0, "tag limit: counts the list and its entries");
+
+        tagsLeft = 100;
+        ReadOnlyBinaryStream over(list);
+        over.limitNbtTags(&tagsLeft);
+        bool refused = false;
+        try {
+            NbtIo::readTag(over, NbtVariant::LittleEndian);
+        } catch (const NbtTagLimitException &) {
+            refused = true;
+        }
+        check(refused, "tag limit: refuses one tag more");
+
+        ReadOnlyBinaryStream unlimited(list);
+        check(NbtIo::readTag(unlimited, NbtVariant::LittleEndian).size() == 100, "tag limit: none unless asked for");
+    }
+
 }
 
 int main() {
@@ -451,6 +476,7 @@ int main() {
     testPackJsonComments();
     testTagApi();
     testLargeCompound();
+    testTagLimit();
 
     std::printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
