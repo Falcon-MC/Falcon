@@ -203,6 +203,42 @@ namespace {
                 "a reloaded comparator did not restore its lit state");
     }
 
+    // two powered repeaters into the sides of a repeater, then of a comparator: broken, it leaves no trace in them
+    void sideInputsForgetWhatIsBroken() {
+        const auto facing = [](Block block, const char *direction) {
+            BlockState state = block.toBlockState();
+            state.mStates.putString("minecraft:cardinal_direction", direction);
+            return state;
+        };
+        const BlockState air(BlockNames::AIR);
+        for (const BlockState &middle: {facing(VanillaBlocks::UNPOWERED_REPEATER(), "north"),
+                                        facing(VanillaBlocks::UNPOWERED_COMPARATOR(), "north")}) {
+            RedstoneFixture fixture;
+            const CircuitSystem &circuit = RedstoneSystem::circuitOf(fixture.mLevel);
+            const Vector3i east(ORIGIN.x + 1, ORIGIN.y, ORIGIN.z);
+            const Vector3i west(ORIGIN.x - 1, ORIGIN.y, ORIGIN.z);
+            fixture.set(ORIGIN, middle);
+            fixture.set(east, facing(VanillaBlocks::UNPOWERED_REPEATER(), "east"));
+            fixture.set(west, facing(VanillaBlocks::UNPOWERED_REPEATER(), "west"));
+            fixture.set(Vector3i(ORIGIN.x + 2, ORIGIN.y, ORIGIN.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.set(Vector3i(ORIGIN.x - 2, ORIGIN.y, ORIGIN.z), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.run(12);
+
+            const auto linked = [&](const Vector3i &position) {
+                const BaseCircuitComponent *side = circuit.getComponent(position);
+                require(side != nullptr, "a repeater has no circuit component");
+                return !side->getDestinations().empty();
+            };
+            require(linked(east) && linked(west), "the repeaters do not reach the sides of " + middle.mName);
+            fixture.set(ORIGIN, air);
+            fixture.run(4);
+            require(!linked(east) && !linked(west), "a broken " + middle.mName + " is still held by its sides");
+            fixture.set(east, air);
+            fixture.set(west, air);
+            fixture.run(4);
+        }
+    }
+
     void comparatorStateIsLevelScoped() {
         RedstoneFixture fixture;
         Level other("Other", 4, 0, DimensionType::Overworld);
@@ -540,6 +576,7 @@ int main() {
         comparatorThroughBlock();
         comparatorReload();
         comparatorStateIsLevelScoped();
+        sideInputsForgetWhatIsBroken();
         hopperLock();
         hopperPlacedPowered();
         openablePlacedPowered();

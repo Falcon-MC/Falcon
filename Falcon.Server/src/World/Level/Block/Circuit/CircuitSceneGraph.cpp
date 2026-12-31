@@ -191,6 +191,13 @@ void CircuitSceneGraph::_processRemoves() {
             if (item.mComponent != nullptr)
                 item.mComponent->forgetDestination(owned.get());
         }
+        // a repeater's lock and a comparator's sides point here too: they would keep the freed component
+        if (const std::vector<CircuitSourceItem> *sides = owned->getSideSources()) {
+            for (const CircuitSourceItem &item: *sides) {
+                if (item.mComponent != nullptr)
+                    item.mComponent->forgetDestination(owned.get());
+            }
+        }
 
         // whoever took power from it forgets it, and searches again when it is a source
         const std::map<BaseCircuitComponent *, int> destinations = owned->getDestinations();

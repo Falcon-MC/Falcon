@@ -181,6 +181,11 @@ public:
         return mSources;
     }
 
+    // capacitors only: what comes in by their sides, kept apart from the sources
+    virtual const std::vector<CircuitSourceItem> *getSideSources() const {
+        return nullptr;
+    }
+
     const std::map<BaseCircuitComponent *, int> &getDestinations() const {
         return mDestinations;
     }
@@ -588,6 +593,10 @@ public:
 
     void removeFromAnySourceList(const BaseCircuitComponent *component) override;
 
+    const std::vector<CircuitSourceItem> *getSideSources() const override {
+        return &mSideComponents;
+    }
+
     CircuitComponentType getInstanceType() const override {
         return CircuitComponentType::Repeater;
     }
@@ -648,6 +657,10 @@ public:
     }
 
     void removeFromAnySourceList(const BaseCircuitComponent *component) override;
+
+    const std::vector<CircuitSourceItem> *getSideSources() const override {
+        return &mSideComponents;
+    }
 
     CircuitComponentType getInstanceType() const override {
         return CircuitComponentType::Comparator;
