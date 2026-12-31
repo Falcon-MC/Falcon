@@ -7,6 +7,7 @@
 
 class BlockState;
 class Level;
+class ServerActor;
 class ServerNetworkHandler;
 class ServerPlayer;
 
@@ -40,6 +41,9 @@ public:
 
     static void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                   const BlockState &state);
+
+    // an actor whose box crosses fire; players burn as they move
+    static void touchActor(ServerNetworkHandler &owner, ServerActor &actor, const Vector3i &position, float damage);
 
     static void scheduleUpdate(Level &level, const Vector3i &position, int64_t delay);
 

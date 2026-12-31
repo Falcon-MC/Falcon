@@ -150,6 +150,8 @@ namespace {
 }
 
 namespace {
+    const float HUMID_DOWNFALL = 0.85f;
+
     // level.dat "experiments": a byte per toggle name beside two bookkeeping flags
     std::vector<std::string> readExperiments(const Tag &levelDat) {
         std::vector<std::string> names;
@@ -2600,6 +2602,12 @@ bool Level::canRainAt(int32_t x, int32_t z) {
         return true;
 
     return climate->mRain && climate->mDownfall > 0.0f;
+}
+
+bool Level::isHumidAt(int32_t x, int32_t z) {
+    const int32_t biomeId = (int32_t) getChunk(x >> 4, z >> 4).getColumnBiome(x & 15, z & 15);
+    const ClimateAttributes *climate = ClimateAttributes::getForBiome(biomeId);
+    return climate != nullptr && climate->mDownfall > HUMID_DOWNFALL;
 }
 
 void Level::initializeWeather() {

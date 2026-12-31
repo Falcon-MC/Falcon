@@ -274,6 +274,9 @@ public:
 
     bool canRainAt(int32_t x, int32_t z);
 
+    // a biome so wet that fire burns faster and spreads less
+    bool isHumidAt(int32_t x, int32_t z);
+
     bool openStorage(const std::string &worldsDirectory);
 
     bool attachStorage(Level &overworld);
