@@ -2,6 +2,7 @@
 
 import argparse
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -42,7 +43,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def prepare(folder):
+def prepare(folder, port=29132):
     shutil.copytree(PACK, folder / "behavior_packs" / "parity")
     header = json.loads((PACK / "manifest.json").read_text())["header"]
     world = folder / "worlds" / "Parity"
@@ -50,7 +51,8 @@ def prepare(folder):
     (world / "world_behavior_packs.json").write_text(json.dumps([
         {"pack_id": header["uuid"], "version": header["version"]}
     ]))
-    (folder / "server.properties").write_text(PROPERTIES)
+    (folder / "server.properties").write_text(
+        PROPERTIES.replace("29133", str(port + 1)).replace("29132", str(port)))
 
 
 class Trace:
@@ -87,7 +89,7 @@ class Trace:
         return False
 
 
-def run(command, folder, timeout=720):
+def run(command, folder, timeout=1080):
     lines = Queue()
     tail = deque(maxlen=16)
     trace = Trace()
@@ -219,13 +221,18 @@ def main():
             with zipfile.ZipFile(archive) as source:
                 source.extractall(root / "bds")
             (root / "bds" / "bedrock_server").chmod(0o700)
+            # side by side: one after the other, the two suites pass the job's time limit
+            servers = {"bds": (["./bedrock_server"], 29132),
+                       "falcon": ([str(args.falcon.resolve()), "--no-wizard"], 29134)}
+            with ThreadPoolExecutor(len(servers)) as pool:
+                runs = {}
+                for name, (command, port) in servers.items():
+                    prepare(root / name, port)
+                    print(f"Running {name}", flush=True)
+                    runs[name] = pool.submit(run, ["stdbuf", "-oL", "-eL", *command], root / name)
             traces = {}
-            for stage, command in (("bds", ["./bedrock_server"]),
-                                   ("falcon", [str(args.falcon.resolve()), "--no-wizard"])):
-                folder = root / stage
-                prepare(folder)
-                print(f"Running {stage}", flush=True)
-                traces[stage] = run(["stdbuf", "-oL", "-eL", *command], folder)
+            for stage, trace in runs.items():
+                traces[stage] = trace.result()
             stage = "compare"
             result["cases"] = compare(traces["bds"], traces["falcon"])
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
