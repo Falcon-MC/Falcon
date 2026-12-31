@@ -230,6 +230,7 @@ namespace {
     const char *const MOVEMENT_ATTRIBUTE = "minecraft:movement";
     const char *const JUMP_STRENGTH_COMPONENT = "minecraft:horse.jump_strength";
     const float DEFAULT_JUMP_STRENGTH = 0.7f;
+    const float MAXIMUM_JUMP_STRENGTH = 2.0f;
     const char *const TAG_TEMPER = "Temper";
     const char *const TAG_TARGET_CAPTAIN = "TargetCaptainID";
     const char *const ON_HURT_COMPONENT = "minecraft:on_hurt";
@@ -2080,7 +2081,8 @@ bool MobActor::_syncMovementAttributes() {
         attributes.setClamped(attribute.mAttribute, value);
         changed = true;
     }
-    return _syncMovementSpeed() || changed;
+    changed = _syncMovementSpeed() || changed;
+    return _syncJumpStrength() || changed;
 }
 
 // a rider's client moves its mount by itself: at another speed than the server's the two drift apart
@@ -2093,6 +2095,22 @@ bool MobActor::_syncMovementSpeed() {
     attributes.define(MOVEMENT_ATTRIBUTE, attributes.getMinimum(MOVEMENT_ATTRIBUTE),
                       attributes.getBaseMaximum(MOVEMENT_ATTRIBUTE), speed, false);
     getEffects().refreshDerivedAttributes();
+    return true;
+}
+
+// without it the client takes the mount for one that can't jump: the jump key gets its rider off
+bool MobActor::_syncJumpStrength() {
+    if (_component(ComponentId::JumpStrength) == nullptr)
+        return false;
+
+    ActorAttributes &attributes = getAttributes();
+    const float strength = getJumpStrength();
+    if (attributes.ensure(JUMP_STRENGTH_COMPONENT, 0.0f, MAXIMUM_JUMP_STRENGTH, strength))
+        return true;
+    if (attributes.getDefault(JUMP_STRENGTH_COMPONENT) == strength)
+        return false;
+
+    attributes.define(JUMP_STRENGTH_COMPONENT, 0.0f, MAXIMUM_JUMP_STRENGTH, strength, false);
     return true;
 }
 

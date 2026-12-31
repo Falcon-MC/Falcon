@@ -602,6 +602,11 @@ void RideControlSystem::syncFlags(ServerNetworkHandler &owner, MobActor &mob) {
     const bool air = type == RideControlType::Air;
     const bool water = type == RideControlType::Water;
 
+    // a rider's client moves the mount by itself: without the gravity a jump never comes down
+    const MobActor::DefinitionPhysics &physics = mob._getDefinitionPhysics();
+    setRideFlag(owner, mob, ActorFlag::HasGravity,
+                physics.mHasGravity && !mob.getEffects().has(MobEffectId::Levitation));
+    setRideFlag(owner, mob, ActorFlag::HasCollision, physics.mHasCollision);
     setRideFlag(owner, mob, ActorFlag::Tamed, mob.isTamed() || mob.getComponent(IS_TAMED) != nullptr);
     setRideFlag(owner, mob, ActorFlag::Saddled, mob.getComponent(IS_SADDLED) != nullptr);
     setRideFlag(owner, mob, ActorFlag::Chested, mob.getComponent(IS_CHESTED) != nullptr);

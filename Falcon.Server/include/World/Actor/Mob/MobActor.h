@@ -1185,6 +1185,8 @@ private:
 
     bool _syncMovementSpeed();
 
+    bool _syncJumpStrength();
+
     bool _syncHealthComponent();
 
     void _appendDefinitionData(EntityDataMap &metadata) const;

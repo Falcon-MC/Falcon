@@ -137,6 +137,11 @@ namespace {
         const ActorAttributes &attributes = horse.getAttributes();
         require(attributes.get("minecraft:movement") == horse.getMovementSpeed(),
                 "the client was not told the speed the horse has on the server");
+        require(attributes.get("minecraft:horse.jump_strength") == horse.getJumpStrength()
+                        && horse.getJumpStrength() >= 0.4f,
+                "the client was not told how high the horse jumps");
+        require(horse.getFlags().get(ActorFlag::HasGravity) && horse.getFlags().get(ActorFlag::HasCollision),
+                "the client was not told the horse falls and stands on blocks");
 
         PlayerAuthInputPacket packet;
         packet.mMotionY = 1.0f;
