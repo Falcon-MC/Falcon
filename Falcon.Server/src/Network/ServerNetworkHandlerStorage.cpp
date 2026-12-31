@@ -573,7 +573,7 @@ void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wai
     if (!saveAllActors(&transaction))
         throw std::runtime_error("Could not save world entities");
 
-    getSaveJournal().commit(std::move(transaction), wait);
+    getSaveJournal().commit(std::move(transaction), wait, mProperties.getSaveJournal());
     mState->mDepartedPlayers.clear();
     for (auto &entry: mPlayers)
         entry.second.getInventoryManager().clearTouchedColumns();
@@ -642,7 +642,7 @@ void ServerNetworkHandler::_checkpointBeforeUnload(Level &level, const std::unor
         return;
 
     saveCheckpoint({}, false);
-    // from there the journal holds the players: their files need not be written for the columns to go
+    // from there the journal, when it is on, holds the players: their files need not be written for the columns to go
     getSaveJournal().finishWorlds();
 }
 

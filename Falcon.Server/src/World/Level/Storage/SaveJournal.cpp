@@ -207,6 +207,12 @@ void SaveTransaction::write(leveldb::DB &journal, std::promise<void> &worldsWrit
     syncBatch(journal, cleanup);
 }
 
+void SaveTransaction::writeDirectly(std::promise<void> &worldsWritten) {
+    applyWorlds();
+    worldsWritten.set_value();
+    installPlayers(mPlayers);
+}
+
 void SaveTransaction::applyWorlds() {
     // only final values and deletions: replaying a partially applied save is idempotent
     for (const auto &[name, world]: mWorlds)
@@ -367,8 +373,9 @@ void SaveJournal::finishWorlds() {
     }
 }
 
-void SaveJournal::commit(SaveTransaction transaction, bool wait) {
+void SaveJournal::commit(SaveTransaction transaction, bool wait, bool journaled) {
     finish();
+    journaled = journaled || !transaction.mPluginChanges.empty();
     _database();
     {
         std::lock_guard lock(writerMutex);
@@ -377,11 +384,14 @@ void SaveJournal::commit(SaveTransaction transaction, bool wait) {
         std::promise<void> worldsWritten;
         pendingWorlds = worldsWritten.get_future().share();
         // a write that fails early breaks the promise: the ones waiting for the worlds go on
-        mWriter = std::async(std::launch::async, [db = mDatabase, save = std::move(transaction),
+        mWriter = std::async(std::launch::async, [db = mDatabase, journaled, save = std::move(transaction),
                                                   worlds = std::move(worldsWritten)]() mutable {
                       std::promise<void> written = std::move(worlds);
                       SaveTransaction snapshot = std::move(save);
-                      snapshot.write(*db, written);
+                      if (journaled)
+                          snapshot.write(*db, written);
+                      else
+                          snapshot.writeDirectly(written);
                   }).share();
         pending = mWriter;
     }

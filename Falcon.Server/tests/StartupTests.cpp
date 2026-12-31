@@ -10,6 +10,7 @@
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/Level.h"
+#include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
@@ -213,6 +214,65 @@ namespace {
         Tag loaded;
         require(!journal.read("balance") && players.loadPlayerData("Alex", "123", loaded) && loaded == player,
                 "A second recovery replayed an old checkpoint");
+        ServerPaths::setRoot(previous);
+    }
+
+    void checkSaveWithoutJournal(const std::filesystem::path &directory) {
+        PropertiesSettings settings;
+        require(settings.getSaveJournal(), "The save journal is off by default");
+        settings.setProperty("save-journal", "false");
+        require(!settings.getSaveJournal(), "The save journal cannot be turned off");
+
+        const auto previous = ServerPaths::getRoot();
+        ServerPaths::setRoot(directory);
+        const auto blocked = directory / "players" / "accounts" / "456.dat.tmp";
+        PlayerDataProvider players(ServerPaths::file("players"));
+        require(players.claimData("Steve", "456"), "Could not claim a player");
+        Tag player = Tag::ofCompound();
+        player.putString(PlayerDataProvider::TAG_OWNER_XUID, "456");
+        player.putInt("count", 1);
+        const Tag chest = unknownBlockActor("Chest", Vector3i(1, 100, 1));
+        Tag loaded;
+
+        // returns whether the save went through
+        const auto save = [&](int32_t chunkX, bool plugin) {
+            LevelStorage world;
+            require(world.open(ServerPaths::file("worlds"), "Direct"), "Could not open the world");
+            SaveTransaction transaction;
+            require(world.beginBatch() && world.saveBlockEntities(chunkX, 0, {chest})
+                            && world.commitBatch(&transaction)
+                            && players.savePlayerData("Steve", "456", player, &transaction),
+                    "Could not stage a save");
+            if (plugin)
+                transaction.mPluginChanges["direct"] = "1";
+            SaveJournal journal;
+            try {
+                journal.commit(std::move(transaction), true, false);
+            } catch (const std::exception &) {
+                return false;
+            }
+            return world.loadBlockEntities(chunkX, 0).size() == 1;
+        };
+
+        require(save(0, false) && players.loadPlayerData("Steve", "456", loaded) && loaded == player,
+                "A save without the journal did not write the world and the player");
+
+        const Tag before = player;
+        player.putInt("count", 2);
+        std::filesystem::create_directory(blocked);
+        require(!save(2, false), "A blocked player file did not fail the save");
+        std::filesystem::remove(blocked);
+        SaveJournal::recover();
+        require(players.loadPlayerData("Steve", "456", loaded) && loaded == before,
+                "A save without the journal was recovered from it");
+
+        std::filesystem::create_directory(blocked);
+        require(!save(4, true), "A blocked player file did not fail the plugin save");
+        std::filesystem::remove(blocked);
+        SaveJournal::recover();
+        require(players.loadPlayerData("Steve", "456", loaded) && loaded == player
+                        && SaveJournal().read("direct") == "1",
+                "A plugin transaction skipped the journal");
         ServerPaths::setRoot(previous);
     }
 
@@ -451,6 +511,7 @@ int main() {
         checkUnknownBlockActors(directory);
         checkEntitySaveBatch(directory);
         checkInterruptedSave(directory);
+        checkSaveWithoutJournal(directory);
         checkBlockActorChunks();
         {
             LevelStorage legacy;
