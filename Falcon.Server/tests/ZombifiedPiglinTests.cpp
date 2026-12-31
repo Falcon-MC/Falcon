@@ -124,6 +124,24 @@ namespace {
         require(loaded->hasComponentGroup("minecraft:pig_zombie_angry"), "the anger was lost on reload");
     }
 
+    // the first wolf to see a sheep hands it to the other, which does not go for the one beside it
+    void wolvesShareTheirPrey() {
+        for (int32_t round = 0; round < 10; ++round) {
+            Arena arena(DimensionType::Overworld);
+            // the wolves search two ticks apart, at another point of their interval each round
+            for (int32_t skipped = 0; skipped < round; ++skipped)
+                arena.mOwner.allocateActorUniqueId();
+            MobActor &west = arena.spawn("minecraft:wolf", Vector3f(-2.5f, 64.0f, 0.5f), "minecraft:spawn_wild_adult");
+            MobActor &westSheep = arena.spawn("minecraft:sheep", Vector3f(-8.5f, 64.0f, 0.5f), "spawn_adult");
+            MobActor &east = arena.spawn("minecraft:wolf", Vector3f(16.5f, 64.0f, 0.5f), "minecraft:spawn_wild_adult");
+            MobActor &eastSheep = arena.spawn("minecraft:sheep", Vector3f(22.5f, 64.0f, 0.5f), "spawn_adult");
+            arena.ticks(14);
+            const Actor *prey = west.getTarget(arena.mOwner);
+            require(prey == &westSheep || prey == &eastSheep, "a wolf ignored a sheep six blocks off");
+            require(east.getTarget(arena.mOwner) == prey, "a wolf left the sheep another one handed it");
+        }
+    }
+
     // a bolt on a pig: no damage, then a zombified piglin after the half second delay
     void pigStruckByLightning() {
         Arena arena(DimensionType::Overworld);
@@ -196,6 +214,7 @@ int main() {
     try {
         EntityDefinitions::initialize();
         groupAnger();
+        wolvesShareTheirPrey();
         pigStruckByLightning();
         babyPigStruckByLightning();
         piglinZombifiesWithItsSound();

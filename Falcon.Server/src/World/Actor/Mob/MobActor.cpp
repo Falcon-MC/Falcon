@@ -402,8 +402,12 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         _syncBody(owner);
 
     _tickLifecycle(owner);
-    if (aiEnabled)
+    if (aiEnabled) {
         _tickSensors(owner);
+        // a wolf handed the prey of another must lose the goal that would pick its own before the goals run
+        if (mGoalsDirty)
+            _registerGoals(owner);
+    }
     // sensors and lifecycle events add components mid-tick: a stale mask would delay its systems a tick
     if (mTickSystemsDirty)
         _refreshTickSystemsMask();

@@ -57,7 +57,7 @@ private:
 
     bool _mustSee(ServerNetworkHandler &owner, MobActor &mob, const Actor &target) const;
 
-    bool _scanDue(const MobActor &mob);
+    bool _scanDue(const ServerNetworkHandler &owner, const MobActor &mob);
 
     bool _drawsSearch() const;
 

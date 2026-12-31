@@ -82,14 +82,17 @@ NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vecto
     setRequiredControlFlags((uint8_t) GoalControlFlag::Target);
 }
 
-bool NearestAttackableTargetGoal::_scanDue(const MobActor &mob) {
+bool NearestAttackableTargetGoal::_scanDue(const ServerNetworkHandler &owner, const MobActor &mob) {
     if (mSearch.mAttackInterval > 0)
         return std::uniform_int_distribution<int32_t>(0, mSearch.mAttackInterval - 1)(searchRandom()) == 0;
     if (mSearch.mScanInterval <= 1)
         return true;
-    // one scan an interval, each mob on its own tick of it
-    if (mTicksUntilScan < 0)
-        mTicksUntilScan = (int32_t) (mob.getRuntimeId() % (uint64_t) mSearch.mScanInterval);
+    // the ticks the unique id completes to a whole interval: of mobs spawned together, the last one looks first
+    if (mTicksUntilScan < 0) {
+        const uint64_t phase = ((uint64_t) owner.getCurrentTick() + (uint64_t) mob.getUniqueId())
+                               % (uint64_t) mSearch.mScanInterval;
+        mTicksUntilScan = phase == 0 ? 0 : mSearch.mScanInterval - (int32_t) phase;
+    }
     if (mTicksUntilScan-- > 0)
         return false;
     mTicksUntilScan = mSearch.mScanInterval - 1;
@@ -102,7 +105,7 @@ bool NearestAttackableTargetGoal::_drawsSearch() const {
 }
 
 bool NearestAttackableTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    if (!_scanDue(mob) || !_drawsSearch())
+    if (!_scanDue(owner, mob) || !_drawsSearch())
         return false;
 
     const Actor *nearest = _findNearest(owner, mob);
@@ -164,6 +167,7 @@ void NearestAttackableTargetGoal::stop(ServerNetworkHandler &owner, MobActor &mo
     // the target outlives the goal: a wolf that turns angry loses the goal it found its prey with and still hunts it
     (void) owner;
     (void) mob;
+    mTicksUntilScan = -1;
 }
 
 float NearestAttackableTargetGoal::_visibilitySquared(const MobActor &mob, const Actor &candidate) const {
