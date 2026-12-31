@@ -99,8 +99,6 @@ public:
         return false;
     }
 
-    bool catchFireFrom(const Actor &attacker, Difficulty difficulty);
-
     // a sound as a definition names it: a level sound event, or a sound of sound_definitions.json with its dots
     void playDefinitionSound(ServerNetworkHandler &owner, const std::string &sound);
 

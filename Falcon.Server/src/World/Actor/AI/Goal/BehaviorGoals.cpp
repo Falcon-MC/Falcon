@@ -583,6 +583,7 @@ namespace {
         options.mFieldOfView = numberOf(component, "melee_fov", MELEE_BOX_DEFAULT_FOV);
         options.mAttackOnce = isFlagSet(component, "attack_once");
         options.mRandomStopInterval = (int32_t) numberOf(component, "random_stop_interval", 0.0f);
+        options.mSpreadsFire = isFlagSet(component, "can_spread_on_fire");
         options.mOnAttack = triggerOf(component, "on_attack");
         options.mOnKill = triggerOf(component, "on_kill");
         return options;

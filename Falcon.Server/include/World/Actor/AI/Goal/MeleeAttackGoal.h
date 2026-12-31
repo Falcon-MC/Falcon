@@ -19,6 +19,8 @@ public:
         bool mAttackOnce = false;
         // one chance in that many each tick to drop the target, 0 for never
         int32_t mRandomStopInterval = 0;
+        // a burning mob with an empty hand lights what it hits
+        bool mSpreadsFire = false;
         std::shared_ptr<json::Value> mOnAttack;
         std::shared_ptr<json::Value> mOnKill;
     };
@@ -46,6 +48,8 @@ protected:
     virtual void _tryAttack(ServerNetworkHandler &owner, MobActor &mob, Actor &target);
 
     void _attack(ServerNetworkHandler &owner, MobActor &mob, Actor &target);
+
+    void _spreadFire(ServerNetworkHandler &owner, const MobActor &mob, Actor &target) const;
 
     int32_t mCoolDown;
     float mAttackRangeSquared;

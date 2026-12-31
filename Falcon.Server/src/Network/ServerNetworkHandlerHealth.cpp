@@ -375,11 +375,6 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     strikeThorns(player, source);
     knockBackFrom(player, source, amount, knockback);
 
-    // a burning mob's own hit, never its projectile
-    if (source.mAttacker != nullptr && !source.mProjectile
-        && player.catchFireFrom(*source.mAttacker, difficulty))
-        _sendEntityData(player);
-
     _sendHealth(player);
     _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
     // with the hurt event, from the one hurt

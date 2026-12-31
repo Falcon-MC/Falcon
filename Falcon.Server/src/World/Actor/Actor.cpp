@@ -292,18 +292,6 @@ void Actor::playDefinitionSound(ServerNetworkHandler &owner, const std::string &
         owner.playLevelSound(level, sound, getPosition(), getIdentifier());
 }
 
-bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
-    if (!attacker.isOnFire() || attacker.isPlayer() || hasEffect(MobEffectId::FireResistance))
-        return false;
-
-    const int fireTicks = 2 * (int) difficulty * 20;
-    if (fireTicks <= getFireTicks())
-        return false;
-
-    setFireTicks(fireTicks);
-    return true;
-}
-
 std::string Actor::getName() const {
     const std::string identifier = getIdentifier();
     const size_t separator = identifier.find(':');

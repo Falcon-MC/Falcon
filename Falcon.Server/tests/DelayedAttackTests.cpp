@@ -119,6 +119,36 @@ namespace {
         require(!bear.getFlags().get(ActorFlag::Rearing), "the bear stayed up after its stomp");
     }
 
+    // a burning husk lights what it hits for two seconds on normal, but not with a weapon in hand
+    int32_t fireAfterHit(const std::string &difficulty, bool armed) {
+        Arena arena;
+        arena.mOwner.setDifficulty(difficulty);
+        MobActor &husk = arena.spawn("minecraft:husk", Vector3f(0.5f, 100.0f, 0.5f));
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(0.5f, 100.0f, 1.3f));
+        require(husk.setTarget(arena.mOwner, villager.getRuntimeId()), "target refused");
+        husk.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+        husk.getEquipment().setSlot(MobEquipment::MAINHAND,
+                                    armed ? arena.mOwner.createItemStack("minecraft:iron_sword", 1) : ItemStack());
+        husk.setOnFire();
+
+        MeleeBoxAttackGoal goal(0.3f, 32.0f, 1, 0.8f, 180.0f);
+        MeleeAttackGoal::Options options;
+        options.mSpreadsFire = true;
+        goal.setOptions(options);
+        goal.start(arena.mOwner, husk);
+        const float health = villager.getHealth();
+        for (int32_t tick = 0; tick < 5 && villager.getHealth() == health; tick++)
+            goal.tick(arena.mOwner, husk);
+        require(villager.getHealth() < health, "the burning husk did not hit");
+        return villager.getFireTicks();
+    }
+
+    void burningHuskLightsItsTarget() {
+        require(fireAfterHit("easy", false) == 0, "an easy husk lit its target");
+        require(fireAfterHit("normal", false) == 40, "a normal husk did not light its target for 2 seconds");
+        require(fireAfterHit("normal", true) == 0, "an armed husk lit its target");
+    }
+
     void attacksOnce() {
         Arena arena;
         MobActor &husk = arena.spawn("minecraft:husk", Vector3f(0.5f, 100.0f, 0.5f));
@@ -154,6 +184,7 @@ int main() {
         swingsThenHits();
         reachGrowsWithTheMob();
         standsBeforeItStomps();
+        burningHuskLightsItsTarget();
         attacksOnce();
         std::cout << "delayed attack checks passed\n";
     } catch (const std::exception &error) {
