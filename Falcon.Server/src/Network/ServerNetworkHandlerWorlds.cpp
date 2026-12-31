@@ -3,17 +3,45 @@
 
 #include "Core/Debug/BedrockLog.h"
 #include "World/Level/Storage/AutoCompaction.h"
+#include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/LevelGen/GeneratorRegistry.h"
 #include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 #include <stdexcept>
 
-World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, bool starting) {
+namespace {
+    const char *const DEFAULT_WORLD_HINT = ": the world of level-name opens before the plugins, this one goes in "
+                                           "worlds-autoload";
+}
+
+World &ServerNetworkHandler::_openWorld(const std::string &name, int64_t seed, bool starting,
+                                        const std::string &generator) {
     const bool newWorld = !WorldManager::exists(name);
+    const std::string stored = WorldManager::getStoredGenerator(name);
+    const std::string &terrain = stored.empty() ? generator : stored;
+    // before anything is opened: vanilla terrain next to the generator's would be there for good
+    if (!terrain.empty() && !GeneratorRegistry::isOverworldGenerator(terrain))
+        throw std::runtime_error("world " + name + " is made by the generator " + terrain
+                                 + ", and no enabled plugin registers it"
+                                 + (mWorlds.hasDefault() ? "" : DEFAULT_WORLD_HINT));
+
     World &world = mWorlds.add(name, _getServerViewDistance(), seed);
+    if (!terrain.empty() && !world.getOverworld().useGenerator(terrain)) {
+        mWorlds.remove(world.getId());
+        throw std::runtime_error("The generator " + terrain + " could not start for world " + name);
+    }
+    if (newWorld && !terrain.empty()) {
+        LevelChunk first(0, 0);
+        if (!world.getOverworld().getGenerator().tryGenerate(first)) {
+            mWorlds.remove(world.getId());
+            throw std::runtime_error("The generator " + terrain + " failed the first chunk of world " + name);
+        }
+    }
     const Level::PacketBroadcaster broadcaster = [this](Level &level, const Vector3f &position, const Packet &packet) {
         BlockActionHandler::broadcastToViewers(*this, level, position, packet);
     };
@@ -75,6 +103,32 @@ World *ServerNetworkHandler::loadWorld(const std::string &name, bool create, int
     } catch (const std::exception &exception) {
         LOG_ERROR(LogAreaID::Server, "Could not load world %s: %s", name.c_str(), exception.what());
         return nullptr;
+    }
+}
+
+World *ServerNetworkHandler::createWorld(const std::string &name, int64_t seed, const std::string &generator) {
+    if (!WorldManager::isValidName(name) || generator.empty() || mWorlds.find(name) != nullptr
+        || !WorldManager::findOnDisk(name).empty())
+        return nullptr;
+
+    try {
+        return &_openWorld(name, seed, false, generator);
+    } catch (const std::exception &exception) {
+        LOG_ERROR(LogAreaID::Server, "Could not create world %s: %s", name.c_str(), exception.what());
+        return nullptr;
+    }
+}
+
+void ServerNetworkHandler::_openDeferredWorlds() {
+    for (const std::string &name: std::exchange(mDeferredWorlds, {})) {
+        // a plugin may have loaded it in onEnable
+        if (mWorlds.find(name) != nullptr)
+            continue;
+        try {
+            _openWorld(name, randomSeed(), true);
+        } catch (const std::exception &exception) {
+            LOG_ERROR(LogAreaID::Server, "Could not load world %s: %s", name.c_str(), exception.what());
+        }
     }
 }
 

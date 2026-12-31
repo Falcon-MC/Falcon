@@ -13,10 +13,14 @@
 #include <vector>
 
 struct LoadedPlugin;
+class WasmGenerators;
 
-// main thread only: a store must never be entered from two threads, hence no wasm runAsync
+// main thread only: a store must never be entered from two threads, hence no wasm runAsync. World generators run in
+// instances of their own, lent to one thread at a time
 class WasmPlugin {
 public:
+    enum class Role { Plugin, Generator };
+
     enum class Export : size_t {
         Load,
         Enable,
@@ -33,6 +37,7 @@ public:
         EntityInteract,
         WindowClose,
         ContainerClose,
+        GenerateChunk,
         Count
     };
 
@@ -67,7 +72,8 @@ public:
 
     void forgetContainer(uint32_t id);
 
-    WasmPlugin(LoadedPlugin &plugin, wasmtime_store_t *store, uint64_t fuel, uint64_t diskLimit = 0);
+    WasmPlugin(LoadedPlugin &plugin, wasmtime_store_t *store, uint64_t fuel, uint64_t diskLimit = 0,
+               Role role = Role::Plugin);
 
     ~WasmPlugin();
 
@@ -122,6 +128,22 @@ public:
     bool runCommand(uint32_t handler, FalconCommandSender *sender, const char *const *arguments, uint32_t count);
 
     const char *runService(Binding &binding, const char *request);
+
+    bool isGenerator() const {
+        return mRole == Role::Generator;
+    }
+
+    // of a generator instance; false when the guest gave up, trapped or answered with the wrong sizes
+    bool generateChunk(uint32_t handler, const FalconChunkRequest &request, uint16_t *blocks, uint8_t *biomes);
+
+    // for the generator instances, made on first use; null without the export
+    WasmGenerators *getGenerators() const {
+        return mGenerators.get();
+    }
+
+    void setGenerators(std::shared_ptr<WasmGenerators> generators) {
+        mGenerators = std::move(generators);
+    }
 
     FalconEvent *getEvent() const {
         return mEvent;
@@ -192,6 +214,8 @@ private:
                         wasmtime_func_t &out, bool &found, std::string &error);
 
     LoadedPlugin &mPlugin;
+    const Role mRole;
+    std::shared_ptr<WasmGenerators> mGenerators;
     wasmtime_store_t *mStore;
     wasmtime_context_t *mContext;
     uint64_t mFuel;
@@ -225,8 +249,10 @@ private:
     wasmtime_memory_t mMemory{};
     wasmtime_func_t mRealloc{};
     wasmtime_func_t mServicePostReturn{};
+    wasmtime_func_t mChunkPostReturn{};
     bool mHasRealloc = false;
     bool mHasServicePostReturn = false;
+    bool mHasChunkPostReturn = false;
     wasmtime_func_t mExports[(size_t) Export::Count]{};
     bool mHasExport[(size_t) Export::Count]{};
 

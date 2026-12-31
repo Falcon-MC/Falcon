@@ -16,6 +16,7 @@
 #include "Falcon/Plugin/PluginCommand.h"
 #include "Falcon/Plugin/PluginContainers.h"
 #include "Falcon/Plugin/PluginContentRegistry.h"
+#include "Falcon/Plugin/PluginGenerators.h"
 #include "Falcon/Plugin/PluginPackets.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/WasmHost.h"
@@ -84,6 +85,13 @@ PluginManager::~PluginManager() {
     mScheduler.shutdown();
     mSubscriptions.clear();
     _unhookBusEvents();
+    // a wasm plugin that never got enabled was not disabled either
+    for (std::unique_ptr<LoadedPlugin> &plugin: mPlugins) {
+        if (PluginGenerators::getInstance().close(*plugin))
+            PluginGenerators::getInstance().removePlugin(*plugin);
+        else
+            _detain(*plugin);
+    }
     _purgeDetained();
     mPlugins.clear();
     mRetired.clear();
@@ -455,8 +463,9 @@ void PluginManager::_disable(LoadedPlugin &plugin) {
     // before onDisable: it may release what the close callbacks and the completions use
     _closeWindows(plugin);
     const bool jobsSettled = mScheduler.stopPlugin(plugin, wasEnabled);
+    const bool generatorsSettled = PluginGenerators::getInstance().close(plugin);
     plugin.mEnabled = false;
-    if (!jobsSettled && !_awaitStuckJobs(plugin)) {
+    if (!generatorsSettled || (!jobsSettled && !_awaitStuckJobs(plugin))) {
         _detain(plugin);
         return;
     }
@@ -494,10 +503,12 @@ void PluginManager::_closeWindows(LoadedPlugin &plugin) {
 void PluginManager::_release(LoadedPlugin &plugin) {
     // tasks onDisable scheduled, or everything of a load that failed
     const bool jobsSettled = mScheduler.stopPlugin(plugin, false);
-    if (!jobsSettled && !_awaitStuckJobs(plugin)) {
+    const bool generatorsSettled = PluginGenerators::getInstance().close(plugin);
+    if (!generatorsSettled || (!jobsSettled && !_awaitStuckJobs(plugin))) {
         _detain(plugin);
         return;
     }
+    PluginGenerators::getInstance().removePlugin(plugin);
     _closeWindows(plugin);
     PluginContainers::getInstance().removePlugin(plugin);
 
@@ -547,7 +558,9 @@ void PluginManager::_detain(LoadedPlugin &plugin) {
     plugin.mStopping = true;
     plugin.mStopped = true;
     plugin.mDetained = true;
-    LOG_ERROR(LogAreaID::Server, "[%s] An asynchronous task never finished: the plugin is kept loaded until the server exits",
+    LOG_ERROR(LogAreaID::Server,
+              "[%s] An asynchronous task or a world generator never finished: the plugin is kept loaded until the "
+              "server exits",
               plugin.mDescription.mName.c_str());
 }
 

@@ -730,6 +730,14 @@ public:
         return *mGenerator;
     }
 
+    // before openStorage: the terrain of a registered generator, whose name level.dat keeps; false when there is none
+    bool useGenerator(const std::string &name);
+
+    // empty for the generators the game knows
+    const std::string &getGeneratorName() const {
+        return mGeneratorName;
+    }
+
     // for work outliving the level (biome search on its own thread)
     std::shared_ptr<const ChunkGenerator> shareGenerator() const {
         return mGenerator;
@@ -856,6 +864,7 @@ private:
     DimensionType mDimension;
     uint32_t mWorldId = 0;
     std::shared_ptr<ChunkGenerator> mGenerator;
+    std::string mGeneratorName;
     TerrainCache *mTerrainCache = nullptr;
     const LevelChunk *mStructureCentre = nullptr;
     LevelStorage mStorage;

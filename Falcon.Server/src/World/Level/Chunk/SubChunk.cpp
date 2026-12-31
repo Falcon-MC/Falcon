@@ -534,6 +534,21 @@ void SubChunk::setBlockColumn(int x, int y, int z, const std::array<const BlockS
     }
 }
 
+void SubChunk::setGeneratedBlocks(const std::array<const BlockState *, BLOCK_COUNT> &states) {
+    std::array<uint16_t, BLOCK_COUNT> indices;
+    uint16_t largest = 0;
+    uint16_t index = 0;
+    for (size_t i = 0; i < states.size(); ++i) {
+        if (i == 0 || states[i] != states[i - 1])
+            index = _paletteIndexFor(*states[i]);
+        indices[i] = index;
+        largest = std::max(largest, index);
+    }
+    if (largest != 0)
+        mBlocks.assignDecoded(indices.size(), indices.data(), largest);
+    _forgetPaletteQueries();
+}
+
 void SubChunk::fillBlockLayer(int y, const BlockState &state) {
     if (mBlocks.empty()) {
         if (mPalette[0] == &state || *mPalette[0] == state)

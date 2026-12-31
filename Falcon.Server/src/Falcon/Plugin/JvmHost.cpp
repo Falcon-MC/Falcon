@@ -17,6 +17,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #if defined(_WIN32)
@@ -246,6 +247,34 @@ namespace {
         // the done callback owns the call from here
         call.release();
         return id;
+    }
+
+    struct GeneratorCall {
+        FalconChunkHandler mHandler;
+        void *mUserData;
+    };
+
+    // kept until the plugin goes: the chunk threads read them
+    std::unordered_map<const FalconPlugin *, std::vector<std::unique_ptr<GeneratorCall>>> gGenerators;
+
+    int generateAttached(const FalconChunkRequest *request, uint16_t *blocks, uint8_t *biomes, void *userData) {
+        const auto *call = static_cast<const GeneratorCall *>(userData);
+        const ThreadAttachment attachment;
+        return attachment.ready() ? call->mHandler(request, blocks, biomes, call->mUserData) : 0;
+    }
+
+    int registerGeneratorAttached(FalconPlugin *plugin, const FalconGeneratorDescriptor *descriptor) {
+        if (descriptor == nullptr || descriptor->handler == nullptr)
+            return 0;
+
+        auto call = std::make_unique<GeneratorCall>(GeneratorCall{descriptor->handler, descriptor->userData});
+        FalconGeneratorDescriptor attached = *descriptor;
+        attached.handler = &generateAttached;
+        attached.userData = call.get();
+        if (PluginServerApi::get().registerGenerator(plugin, &attached) == 0)
+            return 0;
+        gGenerators[plugin].push_back(std::move(call));
+        return 1;
     }
 
     bool parseNumber(const std::string &text, uint32_t &value) {
@@ -514,6 +543,7 @@ namespace {
 
         gApi = PluginServerApi::get();
         gApi.runAsync = &runAsyncAttached;
+        gApi.registerGenerator = &registerGeneratorAttached;
         LOG_INFO(LogAreaID::Server, "Started the Java runtime from %s with %s", home.string().c_str(),
                  sdk.filename().string().c_str());
         return true;
@@ -632,6 +662,7 @@ bool JvmHost::load(LoadedPlugin &plugin) {
 }
 
 void JvmHost::release(LoadedPlugin &plugin) {
+    gGenerators.erase(PluginManager::toHandle(plugin));
     if (plugin.mCallbacks.userData == nullptr)
         return;
 

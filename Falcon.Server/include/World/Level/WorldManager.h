@@ -42,6 +42,9 @@ public:
     // that differ by case are one folder on Windows and macOS: opening both would open its database twice
     static std::string findOnDisk(const std::string &name);
 
+    // empty for a world of the game's own generators, or none on disk
+    static std::string getStoredGenerator(const std::string &name);
+
     static bool isValidName(const std::string &name);
 
 private:

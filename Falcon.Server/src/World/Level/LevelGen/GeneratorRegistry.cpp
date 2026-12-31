@@ -2,6 +2,7 @@
 
 #include "Falcon/Plugin/PluginRegistrationScope.h"
 
+#include <utility>
 #include <vector>
 
 namespace {
@@ -30,7 +31,27 @@ namespace {
 }
 
 GeneratorRegistry::Registration::Registration(const std::string &name, Factory factory) {
-    entries().push_back({name, factory, PluginRegistrationScope::getOwner(), PluginRegistrationScope::isActive()});
+    entries().push_back({name, std::move(factory), PluginRegistrationScope::getOwner(),
+                         PluginRegistrationScope::isActive()});
+}
+
+bool GeneratorRegistry::add(const std::string &name, Factory factory, const void *owner) {
+    if (contains(name))
+        return false;
+    entries().push_back({name, std::move(factory), owner, true});
+    return true;
+}
+
+bool GeneratorRegistry::contains(const std::string &name) {
+    return findEntry(name) != nullptr;
+}
+
+bool GeneratorRegistry::isOverworldGenerator(const std::string &name) {
+    return name != "nether" && name != "the_end" && contains(name);
+}
+
+void GeneratorRegistry::forget(const void *owner) {
+    std::erase_if(entries(), [owner](const Entry &entry) { return entry.mOwner == owner; });
 }
 
 std::unique_ptr<ChunkGenerator> GeneratorRegistry::create(const std::string &name, DimensionType dimension,

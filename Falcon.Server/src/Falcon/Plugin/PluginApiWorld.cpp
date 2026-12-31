@@ -14,6 +14,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
+#include "Falcon/Plugin/PluginGenerators.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Block/BlockTags.h"
@@ -505,6 +506,18 @@ namespace {
         return owner().unloadWorld(name, error) ? 1 : 0;
     }
 
+    int registerGenerator(FalconPlugin *source, const FalconGeneratorDescriptor *descriptor) {
+        return descriptor != nullptr && PluginGenerators::getInstance().add(*plugin(source), *descriptor) ? 1 : 0;
+    }
+
+    int serverCreateWorld(const char *name, const char *seed, const char *generator) {
+        if (name == nullptr || generator == nullptr)
+            return 0;
+        const int64_t parsed = seed == nullptr || *seed == '\0' ? ServerNetworkHandler::randomSeed()
+                                                                : OverworldGenerator::parseSeed(seed);
+        return owner().createWorld(name, parsed, generator) != nullptr ? 1 : 0;
+    }
+
     void levelCreateExplosion(FalconLevel *handle, FalconVec3 position, float power, int breakBlocks) {
         if (!(power > 0.0f) || !std::isfinite(power) || !std::isfinite(position.x) || !std::isfinite(position.y)
             || !std::isfinite(position.z))
@@ -666,7 +679,13 @@ namespace {
     }
 }
 
+bool PluginApiHelpers::resolveBlock(const std::string &name, const char *statesJson, BlockState &out) {
+    return resolveState(withNamespace(name), statesJson, out);
+}
+
 void PluginServerApi::fillWorld(FalconServerApi &api) {
+    api.registerGenerator = FALCON_API_GUARD(registerGenerator);
+    api.serverCreateWorld = FALCON_API_GUARD(serverCreateWorld);
     api.levelFillBlocks = FALCON_API_GUARD(levelFillBlocks);
     api.levelCloneBlocks = FALCON_API_GUARD(levelCloneBlocks);
     api.levelGetBlocks = FALCON_API_GUARD(levelGetBlocks);

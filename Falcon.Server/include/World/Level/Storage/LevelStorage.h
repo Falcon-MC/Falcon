@@ -165,11 +165,17 @@ public:
     void writeLevelDat(const std::string &levelName, int32_t spawnX, int32_t spawnY, int32_t spawnZ, int32_t gameType,
                        int32_t difficulty, int64_t seed, int64_t time, int64_t worldTick, bool bonusChestEnabled,
                        bool bonusChestSpawned,
-                       int64_t worldStartCount, bool loadedInCreative) const;
+                       int64_t worldStartCount, bool loadedInCreative,
+                       const std::string &generatorName = std::string()) const;
 
     bool readLevelDat(Tag &out) const;
 
+    // the generator the world of that folder was made with, empty for the ones the game knows
+    static std::string readGeneratorName(const std::string &worldDirectory);
+
 private:
+    static bool _readLevelDat(const std::string &worldDirectory, Tag &out);
+
     bool _recordWrite(bool success) const;
     std::string _makeKey(int32_t chunkX, int32_t chunkZ, LevelDbTag tag) const;
 

@@ -5,6 +5,7 @@
 #include "World/Actor/Component/DimensionTypeComponent.h"
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
+#include "World/Level/LevelGen/GeneratorRegistry.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
 #include "World/Level/LevelGen/Overworld/Biome/ClimateAttributes.h"
 #include "World/Level/Particle/Particle.h"
@@ -269,6 +270,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mDefaultSpawnPosition = other.mDefaultSpawnPosition;
     mHasDefaultSpawnPosition = other.mHasDefaultSpawnPosition;
     mGenerator = std::move(other.mGenerator);
+    mGeneratorName = std::move(other.mGeneratorName);
     mTerrainCache = other.mTerrainCache;
     mStorage = std::move(other.mStorage);
     mChunks = std::move(other.mChunks);
@@ -354,7 +356,10 @@ bool Level::openStorage(const std::string &worldsDirectory) {
 
             const auto generator = (DimensionFactory::GeneratorType) levelDat.getInt(
                     "Generator", (int32_t) DimensionFactory::GeneratorType::Overworld);
-            if (reseeded || generator == DimensionFactory::GeneratorType::Flat)
+            if (!mGeneratorName.empty()) {
+                if (reseeded && !useGenerator(mGeneratorName))
+                    return false;
+            } else if (reseeded || generator == DimensionFactory::GeneratorType::Flat)
                 mGenerator = DimensionFactory::createGenerator(mDimension, mSeed, generator,
                                                                levelDat.getString("FlatWorldLayers"));
 
@@ -393,7 +398,8 @@ void Level::saveLevelDat() {
                            (int64_t) (uint32_t) (mWorldStartCount - 1),
                            mLoadedInCreative
                                    || (mOwner != nullptr
-                                       && mOwner->getProperties().getGameType() == GameType::Creative));
+                                       && mOwner->getProperties().getGameType() == GameType::Creative),
+                           mGeneratorName);
 }
 
 bool Level::attachStorage(Level &overworld) {
@@ -782,7 +788,25 @@ int64_t Level::_packChunk(int32_t x, int32_t z) {
 }
 
 void Level::_generate(LevelChunk &chunk) {
-    mGenerator->generate(chunk);
+    if (!mGenerator->canFail()) {
+        mGenerator->generate(chunk);
+        return;
+    }
+    if (!mGenerator->tryGenerate(chunk))
+        return;
+    LightSystem::computeHeightmap(chunk);
+    LightSystem::computeBlockLight(chunk);
+}
+
+bool Level::useGenerator(const std::string &name) {
+    std::unique_ptr<ChunkGenerator> generator = GeneratorRegistry::create(
+            name, mDimension, mSeed, DimensionFactory::GeneratorType::Overworld, std::string());
+    if (generator == nullptr)
+        return false;
+
+    mGenerator = std::move(generator);
+    mGeneratorName = name;
+    return true;
 }
 
 LevelChunk &Level::getChunk(int32_t chunkX, int32_t chunkZ) {

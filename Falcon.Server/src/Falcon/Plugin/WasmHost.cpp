@@ -3,6 +3,7 @@
 #include "Core/Debug/BedrockLog.h"
 #include "Falcon/Plugin/LoadedPlugin.h"
 #include "Falcon/Plugin/PluginManager.h"
+#include "Falcon/Plugin/WasmGenerators.h"
 #include "Falcon/Plugin/WasmPlugin.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
@@ -19,6 +20,8 @@
 
 namespace {
     constexpr uint64_t HOST_CALL_FUEL = 1000;
+    // a chunk has about a hundred thousand blocks, and it is not made in the tick
+    constexpr uint64_t GENERATOR_FUEL_FACTOR = 10;
     constexpr int64_t MAX_TABLE_ELEMENTS = 100000;
     constexpr int64_t MAX_TABLES = 10;
 
@@ -73,6 +76,10 @@ namespace {
     wasm_trap_t *invoke(void *environment, wasmtime_caller_t *caller, wasmtime_val_raw_t *values, size_t) {
         const auto &definition = *static_cast<const WasmImports::Definition *>(environment);
         auto &plugin = *static_cast<WasmPlugin *>(wasmtime_context_get_data(wasmtime_caller_context(caller)));
+        if (plugin.isGenerator()) {
+            static const char message[] = "a world generator cannot call the server";
+            return wasmtime_trap_new(message, sizeof(message) - 1);
+        }
         if (plugin.isFaulted()) {
             static const char message[] = "the plugin was stopped";
             return wasmtime_trap_new(message, sizeof(message) - 1);
@@ -195,6 +202,13 @@ namespace {
         std::string mFailure;
     };
 
+    wasmtime_store_t *limitedStore(wasm_engine_t *engine, int64_t memory) {
+        wasmtime_store_t *store = wasmtime_store_new(engine, nullptr, nullptr);
+        // -1 means unlimited: tables need finite caps or table.grow escapes the memory limit
+        wasmtime_store_limiter(store, memory, MAX_TABLE_ELEMENTS, 1, MAX_TABLES, 1);
+        return store;
+    }
+
     WasmPlugin &instanceOf(void *userData) {
         return *static_cast<WasmPlugin *>(userData);
     }
@@ -251,19 +265,32 @@ bool WasmHost::load(LoadedPlugin &plugin) {
         return false;
     }
 
+    const std::shared_ptr<wasmtime_module_t> shared(module, &wasmtime_module_delete);
     const PropertiesSettings &properties = PluginManager::getInstance().getOwner().getProperties();
-    wasmtime_store_t *store = wasmtime_store_new(runtime.getEngine(), nullptr, nullptr);
-    // -1 means unlimited: tables need finite caps or table.grow escapes the memory limit
-    wasmtime_store_limiter(store, (int64_t) properties.getWasmPluginMemoryMb() * 1024 * 1024, MAX_TABLE_ELEMENTS, 1,
-                           MAX_TABLES, 1);
+    const int64_t memory = (int64_t) properties.getWasmPluginMemoryMb() * 1024 * 1024;
+    const auto fuel = (uint64_t) properties.getWasmPluginFuel();
 
-    auto instance = std::make_shared<WasmPlugin>(plugin, store, (uint64_t) properties.getWasmPluginFuel(),
+    auto instance = std::make_shared<WasmPlugin>(plugin, limitedStore(runtime.getEngine(), memory), fuel,
                                                  (uint64_t) properties.getWasmPluginDiskMb() * 1024 * 1024);
     const bool instantiated = instance->instantiate(runtime.getLinker(), *module, error);
-    wasmtime_module_delete(module);
     if (!instantiated) {
         LOG_ERROR(LogAreaID::Server, "Could not load plugin %s: %s", name.c_str(), error.c_str());
         return false;
+    }
+
+    if (instance->hasExport(WasmPlugin::Export::GenerateChunk)) {
+        instance->setGenerators(std::make_shared<WasmGenerators>([&plugin, shared, memory, fuel]() {
+            Runtime &host = Runtime::get();
+            auto generator = std::make_unique<WasmPlugin>(plugin, limitedStore(host.getEngine(), memory),
+                                                          fuel * GENERATOR_FUEL_FACTOR, 0,
+                                                          WasmPlugin::Role::Generator);
+            std::string reason;
+            if (generator->instantiate(host.getLinker(), *shared, reason))
+                return generator;
+            LOG_ERROR(LogAreaID::Server, "[%s] A world generator could not start: %s",
+                      plugin.mDescription.mName.c_str(), reason.c_str());
+            return std::unique_ptr<WasmPlugin>();
+        }));
     }
 
     plugin.mCallbacks.onLoad = &onLoad;

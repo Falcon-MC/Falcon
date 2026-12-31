@@ -20,6 +20,17 @@ public:
 
     virtual void generate(LevelChunk &chunk) const = 0;
 
+    // false when the terrain could not be made: the chunk is to be dropped or left unpopulated, and asked for again
+    virtual bool tryGenerate(LevelChunk &chunk) const {
+        generate(chunk);
+        return true;
+    }
+
+    // tryGenerate can be false: an unpopulated chunk then holds no terrain
+    virtual bool canFail() const {
+        return false;
+    }
+
     virtual bool hasDecoration() const {
         return true;
     }

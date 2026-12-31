@@ -1,6 +1,7 @@
 #include "World/Level/WorldManager.h"
 
 #include "Server/ServerPaths.h"
+#include "World/Level/Storage/LevelStorage.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -88,6 +89,12 @@ std::string WorldManager::findOnDisk(const std::string &name) {
             found = world;
     }
     return found;
+}
+
+std::string WorldManager::getStoredGenerator(const std::string &name) {
+    if (!isValidName(name))
+        return std::string();
+    return LevelStorage::readGeneratorName((std::filesystem::path(getWorldsDirectory()) / name).string());
 }
 
 bool WorldManager::isValidName(const std::string &name) {
