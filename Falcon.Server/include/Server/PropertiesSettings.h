@@ -334,6 +334,10 @@ public:
         return getInt("auto-compaction-interval");
     }
 
+    int getMaxGamePacketsPerSecond() const {
+        return getInt("max-game-packets-per-second");
+    }
+
     int getMaxInboundPacketsPerSecond() const {
         return getInt("max-inbound-packets-per-second");
     }

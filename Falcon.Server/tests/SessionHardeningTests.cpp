@@ -1,19 +1,30 @@
 #include "Core/Utility/BinaryDataException.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
+#include "Network/GamePacketLimiter.h"
 #include "Network/PacketRateLimiter.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/PacketCodecContext.h"
+#include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Protocol/Packets/RequestAbilityPacket.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Protocol/Types/SerializedSkin.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/SubChunk.h"
 
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+class ServerTickProbe {
+public:
+    static bool isLeaving(const ServerNetworkHandler &server, const NetworkIdentifier &id) {
+        return server.mLeaveReasons.contains(id);
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -78,6 +89,56 @@ namespace {
                 "a packet no longer costs one token");
     }
 
+    void playersSpendAPacketBudget() {
+        using Clock = GamePacketLimiter::Clock;
+        const Clock::time_point start = Clock::now();
+        GamePacketLimiter limiter(80, start);
+        const auto spend = [&limiter](int packets, Clock::time_point now) {
+            int accepted = 0;
+            for (int index = 0; index < packets; ++index)
+                accepted += limiter.tryAcquire(now) ? 1 : 0;
+            return accepted;
+        };
+        require(spend(1000, start) == 200, "a burst was not held to the reserve");
+        require(spend(1000, start + std::chrono::seconds(1)) == 80, "the budget did not refill at its rate");
+
+        Clock::time_point now = start + std::chrono::minutes(1);
+        for (int tick = 0; tick < 20 * 60; ++tick, now += std::chrono::milliseconds(50))
+            require(spend(3, now) == 3, "a busy player ran out of budget");
+
+        // what queued up while the server was stuck is read at once
+        now += std::chrono::seconds(20);
+        require(spend(20 * 60, now) == 20 * 60, "a stall of the server spent the budget of a normal player");
+        now += std::chrono::milliseconds(50);
+        require(spend(1000, now) <= 204, "the credit of a stall outlived it");
+    }
+
+    ServerPlayer &join(ServerNetworkHandler &owner, const NetworkIdentifier &id, uint64_t runtimeId) {
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+        player.setLoginState(ServerPlayer::LoginState::StartGameSent);
+        return player;
+    }
+
+    void receive(ServerNetworkHandler &owner, const NetworkIdentifier &id, const Packet &packet) {
+        BinaryStream stream;
+        packet.writeWithHeader(stream, owner.getCodecContext());
+        static_cast<NetworkHandler::Listener &>(owner).onDataReceived(id, stream.getBuffer());
+    }
+
+    void floodingPlayersLeave() {
+        ServerNetworkHandler owner("Packet budget", "", 4);
+        const NetworkIdentifier flooder("flooder", 1);
+        const NetworkIdentifier streaming("streaming", 2);
+        join(owner, flooder, 9001);
+        join(owner, streaming, 9002);
+        for (int index = 0; index < 1000; ++index) {
+            receive(owner, flooder, RequestAbilityPacket());
+            receive(owner, streaming, NetworkStackLatencyPacket());
+        }
+        require(ServerTickProbe::isLeaving(owner, flooder), "a flooding player was kept");
+        require(!ServerTickProbe::isLeaving(owner, streaming), "answers to the server spent the packet budget");
+    }
+
     void skinsAreBounded() {
         require(ServerNetworkHandler::isSkinWithinLimits(plainSkin()), "a plain skin was refused");
 
@@ -117,6 +178,8 @@ int main() {
     try {
         inputFlagsAreBounded();
         rateLimitCountsWhatIsAsked();
+        playersSpendAPacketBudget();
+        floodingPlayersLeave();
         skinsAreBounded();
         std::cout << "session hardening checks passed\n";
         return 0;

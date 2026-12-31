@@ -9,7 +9,9 @@
 
 class BatchedNetworkPeer : public NetworkPeer {
 public:
-    explicit BatchedNetworkPeer(std::shared_ptr<NetworkPeer> peer);
+    static constexpr size_t MAX_PACKETS_PER_BATCH = 65536;
+
+    explicit BatchedNetworkPeer(std::shared_ptr<NetworkPeer> peer, size_t maxPacketsPerBatch = MAX_PACKETS_PER_BATCH);
 
     void sendPacket(const std::string &data, Reliability reliability, Compressibility compressibility) override;
 
@@ -38,6 +40,7 @@ private:
     void _sendBatch();
 
     std::shared_ptr<NetworkPeer> mPeer;
+    size_t mMaxPacketsPerBatch;
 
     static const size_t MAX_BATCH_SIZE = 1024 * 1024;
 
