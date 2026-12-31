@@ -218,7 +218,8 @@ void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag
 
         // unique ids are unique only per world database: a clashing actor from another world gets a fresh id;
         // generated mobs have none yet: chunk workers can't allocate one
-        const bool idTaken = loaded != mActors.end() || !tag.contains("UniqueID");
+        const bool idTaken = loaded != mActors.end() || !tag.contains("UniqueID")
+                             || isPlayerUniqueId(tag.getLong("UniqueID"));
 
         const uint64_t runtimeId = allocateRuntimeId();
 

@@ -342,11 +342,24 @@ ItemActor *ServerNetworkHandler::getItemEntityByRuntimeId(uint64_t runtimeId) {
 }
 
 int64_t ServerNetworkHandler::allocateActorUniqueId() {
-    return (int64_t) (((uint64_t) getLevel().getWorldStartCount() << 32) | ++mActorUniqueIdCounter);
+    int64_t uniqueId;
+    do
+        uniqueId = (int64_t) (((uint64_t) getLevel().getWorldStartCount() << 32) | ++mActorUniqueIdCounter);
+    while (isPlayerUniqueId(uniqueId));
+    return uniqueId;
+}
+
+bool ServerNetworkHandler::isPlayerUniqueId(int64_t uniqueId) const {
+    for (const auto &entry: mPlayers) {
+        if (entry.second.getUniqueId() == uniqueId)
+            return true;
+    }
+    return false;
 }
 
 ServerActor *ServerNetworkHandler::_registerActor(std::unique_ptr<ServerActor> actor) {
-    if (!actor->hasAssignedUniqueId() || mActors.count(actor->getUniqueId()) != 0)
+    if (!actor->hasAssignedUniqueId() || mActors.count(actor->getUniqueId()) != 0
+        || isPlayerUniqueId(actor->getUniqueId()))
         actor->setUniqueId(allocateActorUniqueId());
 
     ServerActor *result = actor.get();

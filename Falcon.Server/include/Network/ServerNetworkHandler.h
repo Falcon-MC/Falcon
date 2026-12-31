@@ -807,6 +807,9 @@ public:
 
     int64_t allocateActorUniqueId();
 
+    // a player keeps its id from one session, and one world, to the next: an actor of this world may have the same
+    bool isPlayerUniqueId(int64_t uniqueId) const;
+
     // gametest: a player with no client, fed inputs by the server; nothing is sent to it;
     // null once this tick's spawn headroom is used up
     ServerPlayer *spawnSimulatedPlayer(const std::string &name, Level &level, const Vector3f &position, float yaw,
