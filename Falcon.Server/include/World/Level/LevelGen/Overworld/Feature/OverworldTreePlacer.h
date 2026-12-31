@@ -17,7 +17,7 @@ class OverworldTreePlacer {
 public:
     enum class Trunk { Simple, Fancy, Fallen, Mega, Acacia, Mangrove, Cherry, Poplar };
 
-    enum class Canopy { None, Simple, Fancy, Spruce, Pine, MegaPine, Mega, Roofed, Acacia, Mangrove, Cherry };
+    enum class Canopy { None, Simple, Fancy, Spruce, Pine, MegaPine, Mega, Roofed, Acacia, Mangrove, Cherry, Spread };
 
     // a range of the feature's JSON, its maximum excluded
     struct Range {
@@ -56,6 +56,14 @@ public:
         int32_t mVineSteps;
         uint32_t mPropaguleNumerator;
         uint32_t mPropaguleDenominator;
+    };
+
+    // random_spread_canopy: leaves thrown around the top of the trunk
+    struct SpreadCanopy {
+        int32_t mHeight;
+        int32_t mRadius;
+        int32_t mLeafAttempts;
+        std::vector<std::pair<Block (*)(), int32_t>> mLeaves;
     };
 
     // cherry_trunk and the cherry_canopy of its top and branches; the inclusive ranges keep their maximum
@@ -120,6 +128,9 @@ public:
         const Mangrove *mMangrove = nullptr;
         const Cherry *mCherry = nullptr;
         const Poplar *mPoplar = nullptr;
+        const SpreadCanopy *mSpread = nullptr;
+        // base_block of the acacia trunk, dirt or coarse dirt when null
+        Block (*mBaseBlock)() = nullptr;
         // a data-driven tree's may_replace, may_grow_on and may_grow_through block names;
         // the vanilla sets when null
         const std::vector<std::string> *mPackMayReplace = nullptr;
@@ -255,6 +266,9 @@ private:
 
     static void _mangroveTrunk(BlockManager &blocks, const Definition &tree, const Mangrove &mangrove, int32_t x,
                                int32_t y, int32_t z, int32_t height, std::mt19937 &random);
+
+    static void _spreadCanopy(BlockManager &blocks, const Definition &tree, const SpreadCanopy &canopy, int32_t x,
+                              int32_t y, int32_t z, std::mt19937 &random);
 
     static void _mangroveCanopy(BlockManager &blocks, const Definition &tree, const Mangrove &mangrove,
                                 const std::vector<std::array<int32_t, 3>> &attachments, std::mt19937 &random);

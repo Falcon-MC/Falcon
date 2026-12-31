@@ -41,6 +41,8 @@
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/CactusFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCrevasseFeature.h"
+#include "World/Level/LevelGen/Overworld/Feature/Decoration/LavaLakeFeature.h"
+#include "World/Level/LevelGen/Overworld/Feature/Decoration/MonsterRoomFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SculkPatchFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/FeatureRandom.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldTreePlacer.h"
@@ -703,6 +705,194 @@ namespace {
                 blocks.setBlockStateAt(melonX, melonY, melonZ, melon);
         }
         return true;
+    }
+
+    // survives as a small plant of the ground
+    bool isPlantGround(const BlockState &support) {
+        return IFeature::isSupportDirt(support);
+    }
+
+    // wildflowers and pink petals: the amount, then the direction, drawn even where nothing fits
+    template <Block (*FLOWER)()>
+    bool placeFlowerBed(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+        static const char *const CARDINALS[4] = {"south", "west", "north", "east"};
+        static const BlockState flower = FLOWER().toBlockState();
+        const int32_t growth = nextInt(random, 4);
+        const int32_t direction = nextInt(random, 4);
+        if (!DecorationSupport::isAir(blocks.getBlockAt(x, y, z)) || !isPlantGround(blocks.getBlockAt(x, y - 1, z)))
+            return false;
+
+        blocks.setBlockStateAt(x, y, z, withState(withState(flower, "growth", growth), "minecraft:cardinal_direction",
+                                                  CARDINALS[direction]));
+        return true;
+    }
+
+    // 96 tries, the first at the position itself, each on a grass block with a direction of its own
+    bool placePumpkins(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+        static const char *const CARDINALS[4] = {"south", "west", "north", "east"};
+        static const BlockState pumpkin = VanillaBlocks::PUMPKIN().toBlockState();
+        int32_t atX = x;
+        int32_t atY = y;
+        int32_t atZ = z;
+        for (int32_t attempt = 0; attempt < 96; attempt++) {
+            if (DecorationSupport::isAir(blocks.getBlockAt(atX, atY, atZ))
+                && DecorationSupport::isGrass(blocks.getBlockAt(atX, atY - 1, atZ)))
+                blocks.setBlockStateAt(atX, atY, atZ, withState(pumpkin, "minecraft:cardinal_direction",
+                                                                CARDINALS[nextInt(random, 4)]));
+
+            const auto awayX = static_cast<int32_t>(random() & 7);
+            atX = x + awayX - static_cast<int32_t>(random() & 7);
+            const auto awayZ = static_cast<int32_t>(random() & 7);
+            atZ = z + awayZ - static_cast<int32_t>(random() & 7);
+            const auto awayY = static_cast<int32_t>(random() & 3);
+            atY = y + awayY - static_cast<int32_t>(random() & 3);
+        }
+        return true;
+    }
+
+    bool isBesideWater(BlockManager &blocks, int32_t x, int32_t y, int32_t z) {
+        return isWater(blocks.getBlockAt(x - 1, y, z)) || isWater(blocks.getBlockAt(x + 1, y, z))
+               || isWater(blocks.getBlockAt(x, y, z - 1)) || isWater(blocks.getBlockAt(x, y, z + 1));
+    }
+
+    // 20 tries around the position, sugar canes two to four high where the ground touches water
+    bool placeReeds(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+        static const BlockState reeds = VanillaBlocks::REEDS().toBlockState();
+        for (int32_t attempt = 0; attempt < 20; attempt++) {
+            const auto awayX = static_cast<int32_t>(random() & 7);
+            const int32_t atX = x + awayX - static_cast<int32_t>(random() & 7);
+            const auto awayZ = static_cast<int32_t>(random() & 7);
+            const int32_t atZ = z + awayZ - static_cast<int32_t>(random() & 7);
+            if (!DecorationSupport::isAir(blocks.getBlockAt(atX, y, atZ)) || !isBesideWater(blocks, atX, y - 1, atZ))
+                continue;
+
+            const int32_t height = nextInt(random, nextInt(random, 3) + 1) + 2;
+            const BlockState &ground = blocks.getBlockAt(atX, y - 1, atZ);
+            if (ground.mName != reeds.mName && !isPlantGround(ground) && !DecorationSupport::isSand(ground))
+                continue;
+
+            for (int32_t i = 0; i < height && DecorationSupport::isAir(blocks.getBlockAt(atX, y + i, atZ)); i++)
+                blocks.setBlockStateAt(atX, y + i, atZ, reeds);
+        }
+        return true;
+    }
+
+    // one bush found in 20 tries, beside water or not, then one to three more around it in 20 tries
+    template <bool BESIDE_WATER>
+    bool placeFireflyBushes(BlockManager &blocks, int32_t x, int32_t, int32_t z, std::mt19937 &random) {
+        static const BlockState bush = VanillaBlocks::FIREFLY_BUSH().toBlockState();
+        int32_t at[3]{};
+        const auto draw = [&](int32_t aroundX, int32_t aroundZ) {
+            at[0] = aroundX + nextInt(random, 9) - 4;
+            at[2] = aroundZ + nextInt(random, 9) - 4;
+            at[1] = heightmapAt(blocks.getLevel(), at[0], at[2]);
+            return BlockSupport::isReplaceable(blocks.getBlockAt(at[0], at[1], at[2]))
+                   && isPlantGround(blocks.getBlockAt(at[0], at[1] - 1, at[2]));
+        };
+
+        bool found = false;
+        for (int32_t attempt = 0; attempt < 20 && !found; attempt++)
+            found = draw(x, z) && (!BESIDE_WATER || isBesideWater(blocks, at[0], at[1] - 1, at[2]));
+        if (!found)
+            return false;
+
+        blocks.setBlockStateAt(at[0], at[1], at[2], bush);
+        const int32_t centerX = at[0];
+        const int32_t centerZ = at[2];
+        int32_t remaining = nextInt(random, 3) + 1;
+        for (int32_t attempt = 0; attempt < 20 && remaining > 0; attempt++) {
+            if (!draw(centerX, centerZ))
+                continue;
+
+            blocks.setBlockStateAt(at[0], at[1], at[2], bush);
+            remaining--;
+        }
+        return true;
+    }
+
+    // four tries around the block under the highest ground of the column
+    bool placeDeadBushes(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+        static const BlockState bush = VanillaBlocks::DEADBUSH().toBlockState();
+        bool open = true;
+        while (open && y > LevelChunk::MIN_Y) {
+            const BlockState &state = blocks.getBlockAt(x, y, z);
+            open = DecorationSupport::isAir(state) || VanillaBlocks::getAs<LeavesBlock>(state.mName) != nullptr;
+            y--;
+        }
+
+        for (int32_t attempt = 0; attempt < 4; attempt++) {
+            const auto awayZ = static_cast<int32_t>(random() & 7);
+            const int32_t atZ = z + awayZ - static_cast<int32_t>(random() & 7);
+            const auto awayY = static_cast<int32_t>(random() & 3);
+            const int32_t atY = y + awayY - static_cast<int32_t>(random() & 3);
+            const auto awayX = static_cast<int32_t>(random() & 7);
+            const int32_t atX = x + awayX - static_cast<int32_t>(random() & 7);
+            const BlockState &ground = blocks.getBlockAt(atX, atY - 1, atZ);
+            const bool clay = ground.mName == "minecraft:hardened_clay"
+                              || (BlockIdentifier::endsWith(ground.mName, "_terracotta")
+                                  && !BlockIdentifier::endsWith(ground.mName, "_glazed_terracotta"));
+            if (DecorationSupport::isAir(blocks.getBlockAt(atX, atY, atZ))
+                && (clay || isPlantGround(ground) || DecorationSupport::isSand(ground)))
+                blocks.setBlockStateAt(atX, atY, atZ, bush);
+        }
+        return true;
+    }
+
+    // one vine on the first of north, east, south and west with a full block
+    bool placeSingleVine(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &) {
+        // support offset and vine_direction_bits
+        static const int32_t FACES[4][3] = {{0, -1, 4}, {1, 0, 8}, {0, 1, 1}, {-1, 0, 2}};
+        static const BlockState vine = VanillaBlocks::VINE().toBlockState();
+        if (!DecorationSupport::isAir(blocks.getBlockAt(x, y, z)))
+            return false;
+
+        for (const int32_t *face: FACES) {
+            if (!DecorationSupport::isFullBlock(blocks.getBlockAt(x + face[0], y, z + face[1])))
+                continue;
+
+            blocks.setBlockStateAt(x, y, z, withState(vine, "vine_direction_bits", face[2]));
+            return true;
+        }
+        return false;
+    }
+
+    // a single block feature: its only block is drawn all the same
+    bool placeSporeBlossom(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+        static const BlockState blossom = VanillaBlocks::SPORE_BLOSSOM().toBlockState();
+        nextInt(random, 1);
+        if (!BlockSupport::isSolid(blocks.getBlockAt(x, y + 1, z)))
+            return false;
+
+        blocks.setBlockStateAt(x, y, z, blossom);
+        return true;
+    }
+
+    // before every rule, from a random of their own: one lava lake in eight chunks, near the sea level or drawn
+    // again above it, then the dungeon tries, four in the deep and ten from y 0 up
+    void placeLakesAndDungeons(BlockManager &blocks, const LevelChunk &chunk, uint32_t decorationSeed) {
+        constexpr int32_t SEA_LEVEL = 63;
+        constexpr int32_t DEEPEST = LevelChunk::MIN_Y + 6;
+        std::mt19937 random(decorationSeed);
+        const int32_t originX = chunk.getX() * 16;
+        const int32_t originZ = chunk.getZ() * 16;
+        if (nextInt(random, 8) == 0) {
+            const int32_t x = originX + nextInt(random, 9) + 3;
+            const int32_t y = nextInt(random, nextInt(random, 120) + 8);
+            const int32_t z = originZ + nextInt(random, 9) + 3;
+            if (y >= SEA_LEVEL - 3 && (y <= SEA_LEVEL || nextInt(random, 10) == 0))
+                LavaLakeFeature::place(blocks, x, y, z, random);
+        }
+
+        const auto dungeon = [&](int32_t from, int32_t height) {
+            const int32_t x = originX + 8 + nextInt(random, 16);
+            const int32_t y = from + nextInt(random, height);
+            const int32_t z = originZ + 8 + nextInt(random, 16);
+            MonsterRoomFeature::place(blocks, x, y, z, random);
+        };
+        for (int32_t i = 0; i < 4; i++)
+            dungeon(DEEPEST, -DEEPEST);
+        for (int32_t i = 0; i < 10; i++)
+            dungeon(0, LevelChunk::MAX_Y + 1);
     }
 
     // shelf_mushroom_feature:
@@ -2768,6 +2958,42 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
                                                     5,
                                                     mushroom(&VanillaBlocks::RED_MUSHROOM)};
 
+    // BDS 1.26.70 behavior packs, features/scatter_*wildflowers_feature.json and pink_petals_scatter_feature.json
+    static const ScatterDefinition FLOWER_BEDS[] = {{"minecraft:scatter_birch_forest_wildflowers_feature",
+                                                     "64",
+                                                     {{6, "-6", "6"}, {6, "-2", "2"}, {6, "-6", "6"}},
+                                                     5,
+                                                     function(&placeFlowerBed<&VanillaBlocks::WILDFLOWERS>)},
+                                                    {"minecraft:scatter_meadow_wildflowers_feature",
+                                                     "8",
+                                                     {{6, "-6", "6"}, {6, "-2", "2"}, {6, "-6", "6"}},
+                                                     5,
+                                                     function(&placeFlowerBed<&VanillaBlocks::WILDFLOWERS>)},
+                                                    {"minecraft:pink_petals_scatter_feature",
+                                                     "96",
+                                                     {{6, "-5", "5"}, {6, "-2", "2"}, {6, "-5", "5"}},
+                                                     4,
+                                                     function(&placeFlowerBed<&VanillaBlocks::PINK_PETALS>)}};
+    static const SnapDefinition AZALEA_ROOT_SNAP = {"minecraft:azalea_root_system_snap_to_ceiling_feature",
+                                                    function(&OverworldRulePlacer::_placeAzaleaRoots),
+                                                    64, 0, true, false, false, false, {}};
+    static const SnapDefinition SPORE_BLOSSOM_SNAP = {"minecraft:spore_blossom_snap_to_ceiling_feature",
+                                                      function(&placeSporeBlossom),
+                                                      12, 0, true, false, false, false, {}};
+    // the game's own plants, the same in every pass
+    static const std::pair<const char *, Placed> PLANTS[] = {
+            {"minecraft:pumpkin_feature", function(&placePumpkins)},
+            {"minecraft:reeds_feature", function(&placeReeds)},
+            {"minecraft:firefly_bush_water_cluster_feature", function(&placeFireflyBushes<true>)},
+            {"minecraft:firefly_bush_cluster_feature", function(&placeFireflyBushes<false>)},
+            {"minecraft:dead_bush_feature", function(&placeDeadBushes)},
+            {"minecraft:vines_single_face_feature", function(&placeSingleVine)},
+            {SPORE_BLOSSOM_SNAP.mIdentifier, snap(SPORE_BLOSSOM_SNAP)},
+            {AZALEA_ROOT_SNAP.mIdentifier, snap(AZALEA_ROOT_SNAP)},
+            {FLOWER_BEDS[0].mIdentifier, scatter(FLOWER_BEDS[0])},
+            {FLOWER_BEDS[1].mIdentifier, scatter(FLOWER_BEDS[1])},
+            {FLOWER_BEDS[2].mIdentifier, scatter(FLOWER_BEDS[2])}};
+
     struct NetherPlaced {
         const char *mIdentifier;
         bool (*mFunction)(BlockManager &, int32_t, int32_t, int32_t, std::mt19937 &);
@@ -2788,6 +3014,10 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
             {"minecraft:deepslate_diamond_fossil_feature", "minecraft:deepslate_diamond_ore", 4}};
 
     Feature feature;
+    for (const auto &plant: PLANTS) {
+        if (entry.mFeature == plant.first)
+            feature.mPlaced = plant.second;
+    }
     if (entry.mPass == AFTER_SURFACE_PASS) {
         feature.mKelp = entry.mFeature == "minecraft:kelp_feature";
         // the silverfish veins come after the surface
@@ -4958,6 +5188,9 @@ void OverworldRulePlacer::_apply(BlockManager &blocks, const LevelChunk &chunk, 
     placementContext.mDecoration = decoration != nullptr ? decoration : &ownDecoration;
     placementContext.mClimate = climate;
 
+    if (climate != nullptr)
+        placeLakesAndDungeons(blocks, chunk, decorationSeed);
+
     // each pass, every biome of the chunk, then its rules in order
     for (size_t pass = 0; pass < std::size(PASSES); ++pass) {
         for (int32_t biome: biomes) {
@@ -5182,7 +5415,9 @@ bool OverworldRulePlacer::placeOreVein(BlockManager &blocks, int32_t count, Bloc
 
 bool OverworldRulePlacer::_placeFossil(BlockManager &blocks, const FossilDefinition &fossil, int32_t x, int32_t y,
                                        int32_t z, std::mt19937 &random, uint32_t integritySeed) {
-    // the game first gives up inside a structure's bounds, not tracked yet
+    if (blocks.getLevel().getGenerator().isInStructure(x, y, z))
+        return false;
+
     static const char *const TEMPLATES[] = {"fossils/fossil_spine_01.nbt", "fossils/fossil_spine_02.nbt",
                                             "fossils/fossil_spine_03.nbt", "fossils/fossil_spine_04.nbt",
                                             "fossils/fossil_skull_01.nbt", "fossils/fossil_skull_02.nbt",
@@ -6949,9 +7184,119 @@ bool OverworldRulePlacer::_placeKelp(BlockManager &blocks, int32_t x, int32_t y,
     return true;
 }
 
+bool OverworldRulePlacer::_placeAzaleaRoots(BlockManager &blocks, int32_t x, int32_t y, int32_t z,
+                                            std::mt19937 &random) {
+    // an azalea tree on the first ground above that takes it, rooted dirt up to it, hanging roots below
+    using Tree = OverworldTreePlacer;
+    static const std::vector<std::string> MAY_REPLACE = {
+            "minecraft:air", "minecraft:snow_layer", "minecraft:water", "minecraft:flowing_water", "minecraft:azalea",
+            "minecraft:flowering_azalea", "minecraft:moss_carpet", "minecraft:short_grass", "minecraft:fern",
+            "minecraft:grass_block", "minecraft:sunflower", "minecraft:lilac", "minecraft:tall_grass",
+            "minecraft:large_fern", "minecraft:rose_bush", "minecraft:peony", "minecraft:wildflowers",
+            "minecraft:leaf_litter"};
+    static const std::vector<std::string> GROUND = {
+            "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:grass_block", "minecraft:podzol",
+            "minecraft:mycelium", "minecraft:dirt_with_roots", "minecraft:moss_block", "minecraft:pale_moss_block",
+            "minecraft:mud", "minecraft:muddy_mangrove_roots", "minecraft:clay"};
+    static const Tree::Acacia TRUNK = {1, 4, {2}, 3, {2, 3}, {3, 4}, {1, 2}, true, {0, 0}, {0, 0}, 0,
+                                       0, 0, false, 0, 0, 0, 0, 0, 0, 0};
+    static const Tree::SpreadCanopy CANOPY = {
+            2, 3, 50, {{&VanillaBlocks::AZALEA_LEAVES, 3}, {&VanillaBlocks::AZALEA_LEAVES_FLOWERED, 1}}};
+    static const TreeDefinition AZALEA = [] {
+        TreeDefinition definition = {{"minecraft:azalea_tree_feature",
+                                      Tree::Trunk::Acacia,
+                                      &VanillaBlocks::OAK_LOG,
+                                      {0, 0},
+                                      {0, 0},
+                                      Tree::Canopy::Spread,
+                                      &VanillaBlocks::AZALEA_LEAVES,
+                                      {0, 0},
+                                      {0, 0},
+                                      {0, 0},
+                                      0,
+                                      0.0f,
+                                      false},
+                                     nullptr,
+                                     {},
+                                     nullptr,
+                                     &TRUNK};
+        definition.mTree.mSpread = &CANOPY;
+        definition.mTree.mBaseBlock = &VanillaBlocks::DIRT_WITH_ROOTS;
+        definition.mTree.mPackMayReplace = &MAY_REPLACE;
+        definition.mTree.mPackMayGrowOn = &GROUND;
+        definition.mTree.mPackMayGrowThrough = &GROUND;
+        return definition;
+    }();
+    static const BlockStateSet ROOTED = {
+            "minecraft:clay", "minecraft:moss_block", "minecraft:sand", "minecraft:gravel", "minecraft:dirt",
+            "minecraft:podzol", "minecraft:dirt_with_roots", "minecraft:grass_block", "minecraft:mycelium",
+            "minecraft:stone", "minecraft:deepslate", "minecraft:tuff", "minecraft:cave_vines",
+            "minecraft:cave_vines_head_with_berries", "minecraft:moss_carpet", "minecraft:short_grass",
+            "minecraft:fern"};
+
+    // three open blocks over a solid one, water in the lowest two at most
+    const auto hasRoom = [&](int32_t atY) {
+        if (!BlockSupport::isSolid(blocks.getBlockAt(x, atY - 1, z)))
+            return false;
+        bool submerged = true;
+        for (int32_t above = 0; above < 3; above++) {
+            const BlockState &state = blocks.getBlockAt(x, atY + above, z);
+            if (isWater(state)) {
+                if (above == 2 && submerged)
+                    return false;
+                continue;
+            }
+            if (!DecorationSupport::isAir(state))
+                return false;
+            submerged = false;
+        }
+        return true;
+    };
+
+    const int32_t highest = heightmapAt(blocks.getLevel(), x, z);
+    int32_t treeY = y;
+    int32_t left = 184;
+    while (!hasRoom(treeY) || !_placeTree(blocks, AZALEA, x, treeY, z, random)) {
+        if (treeY++ >= highest || --left == 0)
+            return false;
+    }
+
+    static const BlockState rooted = VanillaBlocks::DIRT_WITH_ROOTS().toBlockState();
+    for (int32_t atY = y + 1; atY <= treeY; atY++) {
+        for (int32_t attempt = 0; attempt < 20; attempt++) {
+            const int32_t awayX = nextInt(random, 3);
+            const int32_t atX = x + awayX - nextInt(random, 3);
+            const int32_t awayZ = nextInt(random, 3);
+            const int32_t atZ = z + awayZ - nextInt(random, 3);
+            if (ROOTED.contains(blocks.getBlockAt(atX, atY, atZ)))
+                blocks.setBlockStateAt(atX, atY, atZ, rooted);
+        }
+    }
+
+    // each step starts from the last one
+    static const BlockState hanging = VanillaBlocks::HANGING_ROOTS().toBlockState();
+    int32_t atX = x;
+    int32_t atY = y;
+    int32_t atZ = z;
+    for (int32_t step = 0; step < 20; step++) {
+        const int32_t awayX = nextInt(random, 3);
+        atX += awayX - nextInt(random, 3);
+        const int32_t awayZ = nextInt(random, 3);
+        atZ += awayZ - nextInt(random, 3);
+        const int32_t awayY = nextInt(random, 2);
+        atY += awayY - nextInt(random, 2);
+        if (DecorationSupport::isAir(blocks.getBlockAt(atX, atY, atZ))
+            && BlockSupport::isSolid(blocks.getBlockAt(atX, atY + 1, atZ)))
+            blocks.setBlockStateAt(atX, atY, atZ, hanging);
+    }
+    return true;
+}
+
 bool OverworldRulePlacer::_placeGeode(BlockManager &blocks, const GeodeDefinition &geode, int32_t x, int32_t y,
                                       int32_t z, std::mt19937 &random) {
-    // its leading structure overlap test has no counterpart here
+    if (blocks.getLevel().getGenerator().isInStructure(x, y, z))
+        return false;
+
     const int32_t pointCount = between(random, geode.mMinDistributionPoints, geode.mMaxDistributionPoints);
     const NormalNoise noise(random, -4, {1.0f});
 

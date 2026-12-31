@@ -20,6 +20,10 @@ public:
                    && mMaxY >= other.mMinY && mMinY <= other.mMaxY;
         }
 
+        bool contains(int32_t x, int32_t y, int32_t z) const {
+            return x >= mMinX && x <= mMaxX && y >= mMinY && y <= mMaxY && z >= mMinZ && z <= mMaxZ;
+        }
+
         void move(int32_t x, int32_t y, int32_t z) {
             mMinX += x;
             mMinY += y;

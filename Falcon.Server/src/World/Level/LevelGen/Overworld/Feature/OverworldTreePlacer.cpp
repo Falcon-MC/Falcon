@@ -92,7 +92,7 @@ namespace {
             return true;
         // a data-driven tree replaces only what its may_replace names
         if (tree.mPackMayReplace != nullptr)
-            return packNames(*tree.mPackMayReplace, state);
+            return packNames(*tree.mPackMayReplace, state) || (tree.mSpread != nullptr && isLeaves(state));
         return mayReplace(state) || (tree.mInWater && isWater(state));
     }
 
@@ -1150,6 +1150,29 @@ void OverworldTreePlacer::_mangroveTrunk(BlockManager &blocks, const Definition 
         _mangroveCanopy(blocks, tree, mangrove, attachments, random);
 }
 
+void OverworldTreePlacer::_spreadCanopy(BlockManager &blocks, const Definition &tree, const SpreadCanopy &canopy,
+                                        int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+    int32_t total = 0;
+    for (const auto &leaves: canopy.mLeaves)
+        total += leaves.second;
+
+    for (int32_t attempt = 0; attempt < canopy.mLeafAttempts; attempt++) {
+        int32_t roll = nextInt(random, total);
+        size_t picked = 0;
+        while (roll >= canopy.mLeaves[picked].second)
+            roll -= canopy.mLeaves[picked++].second;
+
+        const int32_t awayX = nextInt(random, canopy.mRadius);
+        const int32_t leafX = x + awayX - nextInt(random, canopy.mRadius);
+        const int32_t awayY = nextInt(random, canopy.mHeight);
+        const int32_t leafY = y + awayY - nextInt(random, canopy.mHeight);
+        const int32_t awayZ = nextInt(random, canopy.mRadius);
+        const int32_t leafZ = z + awayZ - nextInt(random, canopy.mRadius);
+        if (logReplaces(tree, blocks.getBlockAt(leafX, leafY, leafZ)))
+            blocks.setBlockStateAt(leafX, leafY, leafZ, canopy.mLeaves[picked].first().toBlockState());
+    }
+}
+
 void OverworldTreePlacer::_mangroveCanopy(BlockManager &blocks, const Definition &tree, const Mangrove &mangrove,
                                           const std::vector<std::array<int32_t, 3>> &attachments,
                                           std::mt19937 &random) {
@@ -1423,7 +1446,9 @@ bool OverworldTreePlacer::_diagonalAcaciaTrunk(BlockManager &blocks, const Defin
     // the last log, then one branch from the base column the other way, unless it draws the lean's direction
     if (!_canPlace(blocks, tree, x, y, z, height) || y >= LevelChunk::MAX_Y + 1 - height - 1)
         return false;
-    if (!isBaseBlock(blocks.getBlockAt(x, y - 1, z)))
+    if (tree.mBaseBlock != nullptr)
+        blocks.setBlockStateAt(x, y - 1, z, tree.mBaseBlock().toBlockState());
+    else if (!isBaseBlock(blocks.getBlockAt(x, y - 1, z)))
         blocks.setBlockStateAt(x, y - 1, z, VanillaBlocks::DIRT().toBlockState());
 
     // south, west, north, east
@@ -1466,6 +1491,8 @@ bool OverworldTreePlacer::_diagonalAcaciaTrunk(BlockManager &blocks, const Defin
     }
     if (topped && tree.mCanopy == Canopy::Acacia)
         _acaciaCanopy(blocks, tree, acacia.mCanopySize, false, topX, topY, topZ);
+    if (topped && tree.mSpread != nullptr)
+        _spreadCanopy(blocks, tree, *tree.mSpread, topX, topY, topZ, random);
 
     const int32_t branchDirection = nextInt(random, 4);
     if (branchDirection == direction)

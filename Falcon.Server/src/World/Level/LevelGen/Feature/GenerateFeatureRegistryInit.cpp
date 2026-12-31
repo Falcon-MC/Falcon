@@ -1,8 +1,6 @@
 #include "World/Level/LevelGen/Feature/GenerateFeatureRegistry.h"
 
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/AzaleaRootSystemFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/HugeMushroomFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Tree/AzaleaTree.h"
 #include "World/Level/LevelGen/Overworld/Feature/Tree/HugeMushroom.h"
 
 #include <memory>
@@ -17,10 +15,6 @@ void registerDecorationFeatures();
 namespace {
     ObjectGeneratorPtr createHugeMushroom() {
         return std::make_shared<HugeMushroom>();
-    }
-
-    ObjectGeneratorPtr createAzaleaTree() {
-        return std::make_shared<AzaleaTree>();
     }
 
     std::mutex &registrationMutex() {
@@ -39,7 +33,6 @@ void GenerateFeatureRegistry::initialize() {
     const std::lock_guard<std::mutex> guard(registrationMutex());
 
     HugeMushroomFeature::setGeneratorFactory(&createHugeMushroom);
-    AzaleaRootSystemFeature::setGeneratorFactory(&createAzaleaTree);
 
     registerOreFeatures();
     registerTreeFeatures();

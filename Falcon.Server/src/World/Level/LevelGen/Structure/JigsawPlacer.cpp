@@ -82,6 +82,20 @@ JigsawPlacer::JigsawPlacer(NextInt nextInt, PoolLookup pools, TemplateLookup tem
         : mNextInt(std::move(nextInt)), mPools(std::move(pools)), mTemplates(std::move(templates)),
           mHeight(std::move(height)) {}
 
+bool JigsawPlacer::boundsContain(const std::vector<Piece> &pieces, int32_t x, int32_t y, int32_t z) {
+    if (pieces.empty())
+        return false;
+
+    Box whole = pieces.front().mBox;
+    for (const Piece &piece: pieces) {
+        const Box &box = piece.mBox;
+        whole = {std::min(whole.mMinX, box.mMinX), std::min(whole.mMinY, box.mMinY),
+                 std::min(whole.mMinZ, box.mMinZ), std::max(whole.mMaxX, box.mMaxX),
+                 std::max(whole.mMaxY, box.mMaxY), std::max(whole.mMaxZ, box.mMaxZ)};
+    }
+    return ::contains(whole, x, y, z);
+}
+
 JigsawPlacer::Facing JigsawPlacer::turn(Facing facing, int32_t quarterTurns) {
     if (facing < 2)
         return facing;

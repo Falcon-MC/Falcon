@@ -1,17 +1,13 @@
 #include "World/Level/LevelGen/Feature/GenerateFeatureRegistry.h"
 
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/AzaleaRootSystemFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/BambooFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/CactusFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/CoralCrustFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/CoralHangFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/CoralTreeFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/DeadBushFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DoublePlantFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DryGrassDiscFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/EyeblossomFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/FireflyBushClusterFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/FireflyBushWaterClusterFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/FlowerBedFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/FlowerForestFoliageFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/ForestFlowerFoliageFeature.h"
@@ -21,32 +17,23 @@
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/LegacySmallBrownMushroomsFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/LegacySmallMushroomsFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/MesaFoliageFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/MonsterRoomFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/PaleMossPatchFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/PumpkinFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/ReedsFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SeaAnemoneFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SeaPickleFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SwampFlowerDiscFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SweetBerryBushFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/TaigaGrassFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/WaterlilyFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/WildflowersBedFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Multi/OverworldCaveCarverAggregateFeature.h"
 
 void registerDecorationFeatures() {
-    GenerateFeatureRegistry::registerFeature(std::make_shared<AzaleaRootSystemFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<BambooFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<CactusFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<CoralCrustFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<CoralHangFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<CoralTreeFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<DeadBushFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<DoublePlantFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<DryGrassDiscFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<EyeblossomFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<FireflyBushClusterFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<FireflyBushWaterClusterFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<FlowerBedFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<FlowerForestFoliageFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<ForestFlowerFoliageFeature>());
@@ -56,16 +43,11 @@ void registerDecorationFeatures() {
     GenerateFeatureRegistry::registerFeature(std::make_shared<LegacySmallBrownMushroomsFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<LegacySmallMushroomsFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<MesaFoliageFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<MonsterRoomFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<PaleMossPatchFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<PumpkinFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<ReedsFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SeaAnemoneFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SeaPickleFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SwampFlowerDiscFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SweetBerryBushFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<TaigaGrassFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<WaterlilyFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<WildflowersBedFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<OverworldCaveCarverAggregateFeature>());
 }

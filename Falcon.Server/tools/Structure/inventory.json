@@ -5022,14 +5022,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/AzaleaRootSystemFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/AzaleaRootSystemFeature.h",
-      "sha256": "5d0f1ab66eb689d8e5f25f42f78f290b6e4b4e0faad64a0b86a9d6407a2444f7",
-      "classes": [
-        "AzaleaRootSystemFeature"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/BambooFeature.h",
       "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/BambooFeature.h",
       "sha256": "4a96f44f751468aaa3d0df2a5dd24c1283f99d731d65346b329e29958a4b59e0",
@@ -5078,14 +5070,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/DeadBushFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/DeadBushFeature.h",
-      "sha256": "044536307f7eac82250d66da10259d4abbce17d08b4cd287af7d4b8bde0071ba",
-      "classes": [
-        "DeadBushFeature"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/DecorationSupport.h",
       "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h",
       "sha256": "948e5a45251bf26739a89196ecdd32aa5fe27a490a5154d2f078f2729d501a0f",
@@ -5123,22 +5107,6 @@
       "sha256": "2a8fb4ae6147b6baf9e629cfd891d1df96f1a3204ef512f4a189424af15384a9",
       "classes": [
         "EyeblossomFeature"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/FireflyBushClusterFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/FireflyBushClusterFeature.h",
-      "sha256": "a65292f8d482be2e2675e85b4ea73e69bf4aa5f3fcb6e969aac17dbff644e4aa",
-      "classes": [
-        "FireflyBushClusterFeature"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/FireflyBushWaterClusterFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/FireflyBushWaterClusterFeature.h",
-      "sha256": "ecf12a3bb84542cdb5c4665e7ab16073b171580c425831ee267312f1d0a1dee9",
-      "classes": [
-        "FireflyBushWaterClusterFeature"
       ]
     },
     {
@@ -5230,22 +5198,6 @@
       ]
     },
     {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/PumpkinFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/PumpkinFeature.h",
-      "sha256": "390959c0504a9c793140f76a197f7875edfdb57821ceccb1e190470e76e201f4",
-      "classes": [
-        "PumpkinFeature"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/ReedsFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/ReedsFeature.h",
-      "sha256": "2dc1f9740a28ea96bb7eba2ab5fbaa0923f5934f10e438c3a6023d9bbcf48acb",
-      "classes": [
-        "ReedsFeature"
-      ]
-    },
-    {
       "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/ScanSurfaceFeature.h",
       "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/ScanSurfaceFeature.h",
       "sha256": "6a9dbcf8c2e92d3373fa081564f18b3d2a18cbaa8218e84a77e32e8b59033851",
@@ -5315,22 +5267,6 @@
       "sha256": "9969efa67c0bb2f8e5c95422c205a5baee45712f3fe0f10b9ff20eb3d145a274",
       "classes": [
         "WaterlilyFeature"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Decoration/WildflowersBedFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Decoration/WildflowersBedFeature.h",
-      "sha256": "0d2497874e70a3302fc6b46c80bbbef87ff69e29469bd47b7b0eb4b813d44135",
-      "classes": [
-        "WildflowersBedFeature"
-      ]
-    },
-    {
-      "old": "Falcon.Server/include/Level/Generator/Overworld/Feature/Multi/OverworldCaveCarverAggregateFeature.h",
-      "path": "Falcon.Server/include/World/Level/LevelGen/Overworld/Feature/Multi/OverworldCaveCarverAggregateFeature.h",
-      "sha256": "f14296c8d4633965e08ed4ca6098bebdffb85292fa619eb2441f07f0a991eb0d",
-      "classes": [
-        "OverworldCaveCarverAggregateFeature"
       ]
     },
     {
@@ -8997,11 +8933,6 @@
       "sha256": "9626fe9f248dec9fc31f8e95f0a856a035d949c79258eea3514311d42f92b6c3"
     },
     {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/AzaleaRootSystemFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/AzaleaRootSystemFeature.cpp",
-      "sha256": "7037559e7abc62435777493d6f387ad207724cf1ccc7fd9251d6581ff9428554"
-    },
-    {
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/BambooFeature.cpp",
       "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/BambooFeature.cpp",
       "sha256": "5a64c985584b939d33cc3234300d159a6e1a791d5ee5ce2facf11a610c38f928"
@@ -9032,11 +8963,6 @@
       "sha256": "71d2d15616e749c5fb362e9449e99fa39bb0f45be0014e39356fd4e8b9661cdc"
     },
     {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/DeadBushFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/DeadBushFeature.cpp",
-      "sha256": "9a9cef00cf4562c64d03ba365fd6a7157ef9e6e255d0cfa19afcc1b9ec8b7eee"
-    },
-    {
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/DecorationSupport.cpp",
       "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.cpp",
       "sha256": "a386ac5b7fbb059c59d1555cd1bfbf982a6af918d0cf5e5d891e1d786e1c779d"
@@ -9060,16 +8986,6 @@
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/EyeblossomFeature.cpp",
       "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/EyeblossomFeature.cpp",
       "sha256": "30a6ecfcfd515b6711806b8c7ed483fabbd8ab44c6bde672152019380bf9bbcb"
-    },
-    {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/FireflyBushClusterFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/FireflyBushClusterFeature.cpp",
-      "sha256": "e47d5d02f788207053b004950337ccd3d6a18da8ac874429a28721e2e478a549"
-    },
-    {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/FireflyBushWaterClusterFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/FireflyBushWaterClusterFeature.cpp",
-      "sha256": "bc37b2c560bb6e998c005cf7ae4768555c7feb32c7fbf40aac74caa2f5654a68"
     },
     {
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/FlowerBedFeature.cpp",
@@ -9130,16 +9046,6 @@
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/PaleMossPatchFeature.cpp",
       "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/PaleMossPatchFeature.cpp",
       "sha256": "64beba21e3acdeb271eca01dd9acc30b4b52e67cb7b6aac66a76c071b745b5da"
-    },
-    {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/PumpkinFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/PumpkinFeature.cpp",
-      "sha256": "7e5b87cc48db89788deb7d7361ad478fe23852ff30c38fdb8867acdedcbee39a"
-    },
-    {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/ReedsFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/ReedsFeature.cpp",
-      "sha256": "8d987d9b50205542e1b2c194a766fd8413d7ec853e40c6ccece7f86409c27c73"
     },
     {
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/RegisterDecorationFeatures.cpp",
@@ -9210,16 +9116,6 @@
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/WaterlilyFeature.cpp",
       "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/WaterlilyFeature.cpp",
       "sha256": "b9b64da0434262b071bb3ec818582ad5d642d04bff2bf4c6aacda2ba64da8786"
-    },
-    {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Decoration/WildflowersBedFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Decoration/WildflowersBedFeature.cpp",
-      "sha256": "8c87cb44ac94b6148b1afda8bb22642a1fecd9cbee4c14e12a94fc18d21dc27a"
-    },
-    {
-      "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Multi/OverworldCaveCarverAggregateFeature.cpp",
-      "path": "Falcon.Server/src/World/Level/LevelGen/Overworld/Feature/Multi/OverworldCaveCarverAggregateFeature.cpp",
-      "sha256": "077fedaec1965c099cbcbd7e1100defebcfe8b2b7ace862297350b62f11fac39"
     },
     {
       "old": "Falcon.Server/src/Level/Generator/Overworld/Feature/Ore/InfestedOreFeature.cpp",
