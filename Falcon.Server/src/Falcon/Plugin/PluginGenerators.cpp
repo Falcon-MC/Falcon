@@ -5,6 +5,7 @@
 #include "Falcon/Plugin/PluginApiGuard.h"
 #include "Falcon/Plugin/PluginApiHelpers.h"
 #include "Protocol/BlockStateHasher.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
@@ -99,6 +100,7 @@ private:
     const char *_call(const FalconChunkRequest &request, std::vector<uint16_t> &blocks,
                       std::array<uint8_t, COLUMNS> &biomes) {
         try {
+            blocks.assign(COLUMNS * HEIGHT, 0);
             const PluginApiGuard::CallScope scope(mPlugin);
             // on the main thread too: reading a level from there would ask for the chunk being made
             const PluginApiGuard::OffMainScope offMain;
@@ -149,7 +151,6 @@ namespace {
             // 192 KB a chunk, kept by the thread
             thread_local std::vector<uint16_t> blocks;
             std::array<uint8_t, COLUMNS> biomes{};
-            blocks.assign(COLUMNS * HEIGHT, 0);
             const FalconChunkRequest request{mSeed, chunk.getX(), chunk.getZ(), LevelChunk::MIN_Y, HEIGHT};
             if (!mSource->run(request, blocks, biomes))
                 return false;
@@ -158,6 +159,7 @@ namespace {
             made.setDimension(DimensionType::Overworld);
             _placeBiomes(made, biomes);
             _placeBlocks(made, blocks);
+            _keepBlocks(made, chunk);
             made.setPopulated(true);
             made.clearDirty();
             chunk = std::move(made);
@@ -218,6 +220,26 @@ namespace {
                 }
                 if (!empty)
                     chunk.getSubChunk(index).setGeneratedBlocks(section);
+            }
+        }
+
+        // a chunk whose terrain failed is resident without any: its blocks were all placed since
+        void _keepBlocks(LevelChunk &made, const LevelChunk &chunk) const {
+            for (int index = 0; index < LevelChunk::SUB_CHUNK_COUNT; ++index) {
+                const SubChunk &section = chunk.getSubChunk(index);
+                if (section.isEmpty())
+                    continue;
+
+                for (int position = 0; position < SubChunk::BLOCK_COUNT; ++position) {
+                    const int x = position >> 8;
+                    const int z = position >> 4 & 15;
+                    const int y = position & 15;
+                    for (int layer = 0; layer < 2; ++layer) {
+                        const BlockState &state = section.getBlock(x, y, z, layer);
+                        if (state.mName != BlockNames::AIR)
+                            made.setBlock(x, LevelChunk::MIN_Y + index * 16 + y, z, layer, state);
+                    }
+                }
             }
         }
 

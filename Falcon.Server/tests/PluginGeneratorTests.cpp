@@ -146,6 +146,21 @@ namespace {
                 how + ": the biomes are wrong");
     }
 
+    void buildOn(Level &level, int32_t chunkX, int32_t chunkZ) {
+        level.setBlockState(chunkX * 16 + 8, 64, chunkZ * 16 + 8, BlockState("minecraft:gold_block"));
+        level.setBlockState(chunkX * 16 + 8, LevelChunk::MIN_Y, chunkZ * 16 + 8, BlockState("minecraft:gold_block"));
+        level.getChunk(chunkX, chunkZ).setBlock(8, 64, 8, 1, BlockState("minecraft:water"));
+    }
+
+    void requireBuilding(Level &level, int32_t chunkX, int32_t chunkZ, const std::string &how) {
+        require(blockAt(level, chunkX * 16 + 8, 64, chunkZ * 16 + 8) == "minecraft:gold_block"
+                        && blockAt(level, chunkX * 16 + 8, LevelChunk::MIN_Y, chunkZ * 16 + 8)
+                                   == "minecraft:gold_block",
+                how + ": the blocks placed before its terrain are gone");
+        require(level.getChunk(chunkX, chunkZ).getBlock(8, 64, 8, 1).mName == "minecraft:water",
+                how + ": the second layer placed before its terrain is gone");
+    }
+
     // through the workers, as a player's view does
     void stream(Level &level, const std::vector<std::pair<int32_t, int32_t>> &chunks, std::chrono::milliseconds limit) {
         const auto deadline = std::chrono::steady_clock::now() + limit;
@@ -265,10 +280,14 @@ namespace {
             level.getChunk(61, 60);
             require(!level.isChunkPopulated(61, 60) && !level.getChunk(61, 60).isDirty(),
                     "a failed chunk would be saved");
+            buildOn(level, 61, 60);
+            level.getChunk(62, 60);
+            buildOn(level, 62, 60);
             terrain.mBehaviour = Behaviour::Terrain;
             stream(level, {{60, 60}, {61, 60}}, std::chrono::seconds(5));
             requireTerrain(level, 60, 60, "a chunk that failed once");
             requireTerrain(level, 61, 60, "a chunk read at once that failed");
+            requireBuilding(level, 61, 60, "a chunk that failed once");
 
             // built over, saved, and not made again
             level.setBlockState(-36 * 16, 10, 20 * 16, BlockState("minecraft:gold_block"));
@@ -280,6 +299,9 @@ namespace {
             again.getChunk(-36, 20);
             requireTerrain(again, -36, 20, "a saved chunk");
             require(blockAt(again, -36 * 16, 10, 20 * 16) == "minecraft:gold_block", "a change was lost");
+            stream(again, {{62, 60}}, std::chrono::seconds(5));
+            requireTerrain(again, 62, 60, "a failed chunk saved with blocks");
+            requireBuilding(again, 62, 60, "a failed chunk saved with blocks");
             again.getChunk(80, 80);
             requireTerrain(again, 80, 80, "a new chunk of a reloaded world");
 
