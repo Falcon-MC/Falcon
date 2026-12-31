@@ -492,6 +492,11 @@ public:
         _setFlag(owner, ActorFlag::Sitting, sitting);
     }
 
+    // up on its hind legs
+    void setRearingFlag(ServerNetworkHandler &owner, bool rearing) {
+        _setFlag(owner, ActorFlag::Rearing, rearing);
+    }
+
     void setRestingFlag(ServerNetworkHandler &owner, bool resting) {
         _setFlag(owner, ActorFlag::Resting, resting);
     }

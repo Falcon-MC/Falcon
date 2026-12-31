@@ -1004,7 +1004,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         const float noDamageMultiplier = numberOf(component, "no_damage_range_multiplier",
                                                   STOMP_DEFAULT_NO_DAMAGE_MULTIPLIER);
         return withMeleeOptions(std::make_unique<StompAttackGoal>(speed, followRange(mob), meleeCoolDown(component),
-                                                                  stompMultiplier, noDamageMultiplier),
+                                                                  stompMultiplier, noDamageMultiplier,
+                                                                  isFlagSet(component, "track_target")),
                                 component);
     }
 

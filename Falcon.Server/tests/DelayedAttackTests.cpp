@@ -3,6 +3,7 @@
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/AI/Goal/DelayedAttackGoal.h"
 #include "World/Actor/AI/Goal/MeleeBoxAttackGoal.h"
+#include "World/Actor/AI/Goal/StompAttackGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Block/BlockState.h"
@@ -94,6 +95,30 @@ namespace {
         require(std::abs(wide - 15.81f) < 0.05f, "a ravager does not reach (2 * 1.95)^2 + 0.6");
     }
 
+    // a polar bear stands up for half its wait, then comes down on its target
+    void standsBeforeItStomps() {
+        Arena arena;
+        const int32_t coolDown = 20;
+        MobActor &bear = arena.spawn("minecraft:polar_bear", Vector3f(0.5f, 100.0f, 0.5f));
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(2.0f, 100.0f, 0.5f));
+        require(bear.setTarget(arena.mOwner, villager.getRuntimeId()), "target refused");
+        StompAttackGoal goal(0.3f, 32.0f, coolDown, 2.0f, 2.0f, true);
+        goal.start(arena.mOwner, bear);
+        const float health = villager.getHealth();
+
+        for (int32_t tick = 1; tick < coolDown / 2; tick++)
+            goal.tick(arena.mOwner, bear);
+        require(!bear.getFlags().get(ActorFlag::Rearing), "the bear stood up too early");
+        goal.tick(arena.mOwner, bear);
+        require(bear.getFlags().get(ActorFlag::Rearing), "the bear did not stand up");
+        for (int32_t tick = coolDown / 2 + 1; tick < coolDown; tick++)
+            goal.tick(arena.mOwner, bear);
+        require(villager.getHealth() == health, "the bear hit before its wait was over");
+        goal.tick(arena.mOwner, bear);
+        require(villager.getHealth() < health, "the bear did not stomp");
+        require(!bear.getFlags().get(ActorFlag::Rearing), "the bear stayed up after its stomp");
+    }
+
     void attacksOnce() {
         Arena arena;
         MobActor &husk = arena.spawn("minecraft:husk", Vector3f(0.5f, 100.0f, 0.5f));
@@ -128,6 +153,7 @@ int main() {
         EntityDefinitions::initialize();
         swingsThenHits();
         reachGrowsWithTheMob();
+        standsBeforeItStomps();
         attacksOnce();
         std::cout << "delayed attack checks passed\n";
     } catch (const std::exception &error) {
