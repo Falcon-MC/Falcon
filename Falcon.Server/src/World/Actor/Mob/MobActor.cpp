@@ -3152,7 +3152,7 @@ void MobActor::applyDefaults(Difficulty difficulty) {
         health = std::min(health, maximum);
     }
     setMaxHealth(maximum);
-    setHealth(health);
+    setHealth(getSpawnHealth(health));
 }
 
 const LootTable *MobActor::getLootTable() const {

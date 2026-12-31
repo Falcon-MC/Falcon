@@ -215,6 +215,11 @@ public:
 
     virtual float resolveMaxHealth(Difficulty difficulty) const;
 
+    // what it has of its full health when it appears
+    virtual float getSpawnHealth(float health) const {
+        return health;
+    }
+
     virtual void finalizeSpawn() {}
 
     void kill(ServerNetworkHandler &owner, ServerPlayer *source = nullptr, int32_t lootingLevel = 0) override;

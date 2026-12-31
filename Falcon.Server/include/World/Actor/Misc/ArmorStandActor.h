@@ -51,6 +51,11 @@ public:
 
     void tick(ServerNetworkHandler &owner) override;
 
+    void initializeAttributes() override {
+        setMaxHealth(MAX_HEALTH);
+        setHealth(MAX_HEALTH);
+    }
+
     bool onInteractAt(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3f &clickPosition) override;
 
     bool senseDamage(ServerNetworkHandler &owner, float &amount, const ActorDamageSource &source) override;

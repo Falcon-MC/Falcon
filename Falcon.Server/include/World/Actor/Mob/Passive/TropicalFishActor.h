@@ -13,7 +13,7 @@ public:
     }
 
     float getDefaultMaxHealth() const override {
-        return 6.0f;
+        return 3.0f;
     }
 
     std::optional<MobFlop> getFlop() const override {

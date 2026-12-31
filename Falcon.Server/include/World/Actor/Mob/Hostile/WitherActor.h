@@ -46,6 +46,11 @@ public:
 
     float resolveMaxHealth(Difficulty difficulty) const override;
 
+    // it grows its health back during the spawn frames
+    float getSpawnHealth(float) const override {
+        return 1.0f;
+    }
+
     // no block slows it
     bool ignoresMovementSlowdown(const std::string &) const override {
         return true;

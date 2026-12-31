@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
+#include <unordered_set>
 
 using namespace ScriptValues;
 
@@ -158,12 +160,31 @@ std::vector<std::string> ScriptApi::entityFamilies(Actor &actor) {
 }
 
 namespace {
+    // every actor keeps a health attribute here; in the game vehicles, projectiles, items and the like have none
+    bool isWithoutHealth(const Actor &actor) {
+        static const std::unordered_set<std::string> IDENTIFIERS = {
+                "minecraft:area_effect_cloud", "minecraft:balloon", "minecraft:boat", "minecraft:chest_boat",
+                "minecraft:chest_minecart", "minecraft:command_block_minecart", "minecraft:cushion",
+                "minecraft:elder_guardian_ghost", "minecraft:ender_crystal", "minecraft:evocation_fang",
+                "minecraft:eye_of_ender_signal", "minecraft:falling_block", "minecraft:fireworks_rocket",
+                "minecraft:fishing_hook", "minecraft:hopper_minecart", "minecraft:item", "minecraft:leash_knot",
+                "minecraft:lightning_bolt", "minecraft:minecart", "minecraft:ominous_item_spawner",
+                "minecraft:painting", "minecraft:tnt", "minecraft:tnt_minecart", "minecraft:tripod_camera",
+                "minecraft:xp_orb"};
+        const std::string identifier = actor.getIdentifier();
+        const auto *serverActor = dynamic_cast<const ServerActor *>(&actor);
+        return IDENTIFIERS.contains(identifier)
+               || (serverActor != nullptr && serverActor->isProjectile() && identifier.starts_with("minecraft:"));
+    }
+
     bool hasComponent(const ServerNetworkHandler &host, Actor &actor, const ComponentClass &component) {
         ServerActor *serverActor = dynamic_cast<ServerActor *>(&actor);
         switch (component.mBacking) {
             case Backing::Definition:
                 return definitionOf(actor, component.mId) != nullptr;
             case Backing::Attribute:
+                if (component.mId == std::string_view("minecraft:health") && isWithoutHealth(actor))
+                    return false;
                 return attributeOf(actor, component.mId) != nullptr || definitionOf(actor, component.mId) != nullptr;
             case Backing::TypeFamily:
                 return !ScriptApi::entityFamilies(actor).empty();

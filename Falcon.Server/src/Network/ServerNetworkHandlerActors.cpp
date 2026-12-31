@@ -167,6 +167,7 @@ ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &i
                                                  : ActorClassRegistry::create(runtimeId, identifier);
     actor->setUniqueId(allocateActorUniqueId());
     actor->getAttributes() = ActorAttributes::createActorDefaults();
+    actor->initializeAttributes();
     actor->moveToLevel(level);
     actor->setPosition(position);
     actor->resetFallDistance();

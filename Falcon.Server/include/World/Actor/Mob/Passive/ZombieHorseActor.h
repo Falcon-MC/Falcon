@@ -13,7 +13,7 @@ public:
     }
 
     float getDefaultMaxHealth() const override {
-        return 15.0f;
+        return 25.0f;
     }
 
     AABBRelativeSizeUpdateComponent getPointShares() const override {

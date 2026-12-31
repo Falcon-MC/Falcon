@@ -50,6 +50,9 @@ public:
 
     virtual void tick(ServerNetworkHandler &owner);
 
+    // its own values over the defaults every actor starts with
+    virtual void initializeAttributes() {}
+
     // an actor steering its own flight overrides this
     virtual void tickMovement(ServerNetworkHandler &owner);
 
