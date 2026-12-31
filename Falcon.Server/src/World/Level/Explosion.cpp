@@ -49,7 +49,7 @@ namespace {
     const int RAYS = 16;
     const double STEP_LEN = 0.3;
     const double DEFAULT_FIRE_CHANCE = 1.0 / 3.0;
-    const float EYE_HEIGHT_RATIO = 0.85f;
+    const float EYE_HEIGHT_RATIO = 0.9f;
     const char *DEATH_KEY = "death.attack.explosion";
     const char *NETHER_STAR = "minecraft:nether_star";
 
@@ -424,6 +424,11 @@ namespace {
         return std::sqrt(x * x + y * y + z * z);
     }
 
+    // cheap and never wrong about a target whose side is in reach
+    bool maybeReached(const Vector3f &position, float width, const Vector3f &source, double reach) {
+        return maybeWithin(position, source, reach + (double) width * 0.5);
+    }
+
     // the game takes half the width of anything but a player off the distance
     double blastDistance(const Vector3f &position, float width, const Vector3f &source) {
         return std::max(0.0, distanceBetween(position, source) - (double) width * 0.5);
@@ -434,13 +439,30 @@ namespace {
         return normalized(Vector3f(position.x - source.x, position.y + aimHeight - source.y, position.z - source.z));
     }
 
+    bool hasEyes(const ServerActor &actor) {
+        return dynamic_cast<const MobActor *>(&actor) != nullptr
+               || dynamic_cast<const ArmorStandActor *>(&actor) != nullptr;
+    }
+
     float aimHeightOf(const ServerActor &actor, float height) {
-        // from where it blows up itself: two on one floor push each other flat
+        // a tnt is pushed at its middle, above the point it goes off from: two on one floor lift each other
         if (dynamic_cast<const PrimedTntActor *>(&actor) != nullptr)
-            return (float) PrimedTntActor::EXPLOSION_Y_OFFSET;
-        const bool hasEyes = dynamic_cast<const MobActor *>(&actor) != nullptr
-                             || dynamic_cast<const ArmorStandActor *>(&actor) != nullptr;
-        return hasEyes ? height * EYE_HEIGHT_RATIO : 0.0f;
+            return PrimedTntActor::BASE_OFFSET;
+        return hasEyes(actor) ? height * EYE_HEIGHT_RATIO : 0.0f;
+    }
+
+    // the distance to a target counts from the eyes of what explodes, not from the point the push comes from
+    Vector3f measuredFrom(const ServerActor *actor, const Vector3f &source) {
+        if (actor == nullptr)
+            return source;
+        if (dynamic_cast<const PrimedTntActor *>(actor) != nullptr)
+            return Vector3f(source.x,
+                            source.y + (PrimedTntActor::BASE_OFFSET - (float) PrimedTntActor::EXPLOSION_Y_OFFSET),
+                            source.z);
+        if (!hasEyes(*actor))
+            return source;
+        const Vector3f position = actor->getPosition();
+        return Vector3f(position.x, position.y + actor->getSize().mHeight * EYE_HEIGHT_RATIO, position.z);
     }
 }
 
@@ -857,11 +879,12 @@ void Explosion::_markApart(BlastField &field) {
 
 void Explosion::_settleApart(const BlastField &field, const ExplosionBatch::Span &span) {
     const double reach = mSize * 2.0;
+    const Vector3f measured = measuredFrom(mSourceActor, mSource);
     for (size_t offset = 0; offset < span.mCount; ++offset) {
         const ExplosionBatch::Target &target = span.mFirst[offset];
-        if (target.mActor == mSourceActor || !maybeWithin(target.mPosition, mSource, reach))
+        if (target.mActor == mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, reach))
             continue;
-        const double distance = blastDistance(target.mPosition, target.mWidth, mSource) / reach;
+        const double distance = blastDistance(target.mPosition, target.mWidth, measured) / reach;
         if (distance > 1.0)
             continue;
         // gone at the end of the tick, and nothing hurts it: the push would move nothing
@@ -932,13 +955,14 @@ float Explosion::_calculateEntityDamage(double doubleRadius, double impact) {
 
 void Explosion::_damageEntities() {
     const double explosionSize = mSize * 2.0;
+    const Vector3f measured = measuredFrom(mSourceActor, mSource);
 
     for (auto &entry: mOwner.getPlayers()) {
         ServerPlayer &player = entry.second;
         if (!player.isSpawned() || player.isDead() || &mOwner.getLevelFor(player) != &mLevel)
             continue;
 
-        const double distance = distanceBetween(player.getPosition(), mSource) / explosionSize;
+        const double distance = distanceBetween(player.getPosition(), measured) / explosionSize;
         if (distance > 1.0)
             continue;
 
@@ -1002,10 +1026,10 @@ void Explosion::_damageEntities() {
         for (size_t offset = 0; offset < span.mCount; ++offset) {
             const Target &target = span.mFirst[offset];
             ServerActor *actor = target.mActor;
-            if (actor == mSourceActor || !maybeWithin(target.mPosition, mSource, explosionSize))
+            if (actor == mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, explosionSize))
                 continue;
 
-            const double distance = blastDistance(target.mPosition, target.mWidth, mSource) / explosionSize;
+            const double distance = blastDistance(target.mPosition, target.mWidth, measured) / explosionSize;
             if (distance > 1.0)
                 continue;
             // gone at the end of the tick, and nothing hurts it: the push would move nothing
@@ -1058,7 +1082,7 @@ void Explosion::_damageEntities() {
             return;
 
         const Vector3f position = item->getPosition();
-        const double distance = blastDistance(position, itemSize.mWidth, mSource) / explosionSize;
+        const double distance = blastDistance(position, itemSize.mWidth, measured) / explosionSize;
         if (distance > 1.0 || _isInsideWater(position))
             return;
 
@@ -1214,11 +1238,12 @@ size_t Explosion::_near() {
         mHullLow = Vector3i((int32_t) std::floor(mSource.x), (int32_t) std::floor(mSource.y),
                             (int32_t) std::floor(mSource.z));
         mHullHigh = mHullLow;
+        const Vector3f measured = measuredFrom(mSourceActor, mSource);
         for (const ExplosionBatch::Span &span: spans) {
             for (size_t offset = 0; offset < span.mCount; ++offset) {
                 const ExplosionBatch::Target &target = span.mFirst[offset];
-                if (target.mActor == mSourceActor || !maybeWithin(target.mPosition, mSource, explosionSize)
-                    || blastDistance(target.mPosition, target.mWidth, mSource) / explosionSize > 1.0)
+                if (target.mActor == mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, explosionSize)
+                    || blastDistance(target.mPosition, target.mWidth, measured) / explosionSize > 1.0)
                     continue;
                 ++nearby;
                 ActorSize size;
@@ -2108,6 +2133,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
         for (size_t index = 0; index < blasts.size(); ++index) {
             const QuietBlast &blast = blasts[index];
             const double reach = blast.mSize * 2.0;
+            const Vector3f measured = measuredFrom(blast.mSourceActor, blast.mSource);
             bool anyone = false;
             const int32_t minX = (int32_t) std::floor(blast.mSource.x - (float) reach) >> CELL_SHIFT;
             const int32_t maxX = (int32_t) std::floor(blast.mSource.x + (float) reach) >> CELL_SHIFT;
@@ -2120,7 +2146,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
                         continue;
                     for (const Target &target: found->second) {
                         anyone = target.mActor != blast.mSourceActor
-                                 && maybeWithin(target.mPosition, blast.mSource, reach);
+                                 && maybeReached(target.mPosition, target.mWidth, measured, reach);
                         if (anyone)
                             break;
                     }
@@ -2175,6 +2201,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
             for (size_t index = first; index < last; ++index) {
                 const QuietBlast &blast = blasts[index];
                 const Vector3f &source = blast.mSource;
+                const Vector3f measured = measuredFrom(blast.mSourceActor, source);
                 const double reach = blast.mSize * 2.0;
 
                 // who stands in reach, and the box that holds them and the source
@@ -2192,9 +2219,9 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
                         if (found == buckets.end())
                             continue;
                         for (const Target &target: found->second) {
-                            if (target.mActor == blast.mSourceActor || !maybeWithin(target.mPosition, source, reach))
+                            if (target.mActor == blast.mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, reach))
                                 continue;
-                            const double distance = blastDistance(target.mPosition, target.mWidth, source) / reach;
+                            const double distance = blastDistance(target.mPosition, target.mWidth, measured) / reach;
                             if (distance > 1.0)
                                 continue;
                             // gone at the end of the tick, and nothing hurts it: the push would move nothing

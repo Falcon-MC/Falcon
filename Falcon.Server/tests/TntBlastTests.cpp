@@ -20,6 +20,7 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -42,14 +43,21 @@ namespace {
         const float half = PrimedTntActor::SIZE * 0.5f;
         const AxisAlignedBB box(position.x - half, position.y, position.z - half, position.x + half,
                                 position.y + PrimedTntActor::SIZE, position.z + half);
-        const double x = (double) position.x - (double) source.x;
-        const double y = (double) position.y - (double) source.y;
-        const double z = (double) position.z - (double) source.z;
-        const double distance = std::sqrt(x * x + y * y + z * z) / (SIZE * 2.0);
+        // measured from the middle of the source to the bottom of the target, less half its width
+        const Vector3f measured(source.x,
+                                source.y + (PrimedTntActor::BASE_OFFSET - (float) PrimedTntActor::EXPLOSION_Y_OFFSET),
+                                source.z);
+        const double x = (double) position.x - (double) measured.x;
+        const double y = (double) position.y - (double) measured.y;
+        const double z = (double) position.z - (double) measured.z;
+        const double distance = std::max(0.0, std::sqrt(x * x + y * y + z * z) - (double) PrimedTntActor::SIZE * 0.5)
+                                / (SIZE * 2.0);
         if (distance > 1.0)
             return Vector3f();
 
-        const Vector3f offset(position.x - source.x, position.y - source.y, position.z - source.z);
+        // pushed from the point it goes off at, towards the middle of the target
+        const Vector3f offset(position.x - source.x, position.y + PrimedTntActor::BASE_OFFSET - source.y,
+                              position.z - source.z);
         const float length = std::sqrt(offset.x * offset.x + offset.y * offset.y + offset.z * offset.z);
         const double impact = (1.0 - distance) * Explosion::getBlockDensity(level, source, box);
         return Vector3f(offset.x / length * (float) impact, offset.y / length * (float) impact,
