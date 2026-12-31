@@ -47,10 +47,12 @@ const fireFrom = (attacker, victim, difficulty, weapon) => () => {
 };
 
 export const combatCases = {
+    // the bee takes no damage: a golem that kills it after one sting would hide a second one
     "combat.bee.stings_once": () => {
         arena();
         const bee = spawn("bee", 0.5, 5.5), golem = spawn("iron_golem", 0.5, 8.5);
         bee.applyDamage(1, { cause: "entityAttack", damagingEntity: golem });
+        bee.addEffect("resistance", 400, { amplifier: 4, showParticles: false });
         let last = health(golem), stings = 0;
         return () => over(200, () => {
             const now = health(golem);
