@@ -2,12 +2,16 @@
 #include "Core/Utility/BinaryDataException.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
+#include "Network/GamePacketLimiter.h"
 #include "Network/PacketRateLimiter.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/ItemCodec.h"
 #include "Protocol/PacketCodecContext.h"
 #include "Protocol/Packets/BlockActorDataPacket.h"
+#include "Protocol/Packets/MapInfoRequestPacket.h"
+#include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
+#include "Protocol/Packets/RequestAbilityPacket.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
@@ -89,6 +93,30 @@ namespace {
                 "a packet no longer costs one token");
     }
 
+    void playersSpendAPacketBudget() {
+        using Clock = GamePacketLimiter::Clock;
+        const Clock::time_point start = Clock::now();
+        GamePacketLimiter limiter(80, start);
+        const auto spend = [&limiter](int packets, Clock::time_point now) {
+            int accepted = 0;
+            for (int index = 0; index < packets; ++index)
+                accepted += limiter.tryAcquire(now) ? 1 : 0;
+            return accepted;
+        };
+        require(spend(1000, start) == 200, "a burst was not held to the reserve");
+        require(spend(1000, start + std::chrono::seconds(1)) == 80, "the budget did not refill at its rate");
+
+        Clock::time_point now = start + std::chrono::minutes(1);
+        for (int tick = 0; tick < 20 * 60; ++tick, now += std::chrono::milliseconds(50))
+            require(spend(3, now) == 3, "a busy player ran out of budget");
+
+        // what queued up while the server was stuck is read at once
+        now += std::chrono::seconds(20);
+        require(spend(20 * 60, now) == 20 * 60, "a stall of the server spent the budget of a normal player");
+        now += std::chrono::milliseconds(50);
+        require(spend(1000, now) <= 204, "the credit of a stall outlived it");
+    }
+
     // lists of empty compounds: a byte each on the wire, a whole Tag each in memory
     Tag crowdedTag(size_t lists, size_t entries) {
         const Tag list = Tag::ofList(Tag::Type::Compound, std::vector<Tag>(entries, Tag::ofCompound()));
@@ -155,6 +183,24 @@ namespace {
         require(refused, "each item of a packet got a budget of its own");
     }
 
+    void floodingPlayersLeave() {
+        ServerNetworkHandler owner("Packet budget", "", 4);
+        const NetworkIdentifier flooder("flooder", 1);
+        const NetworkIdentifier streaming("streaming", 2);
+        const NetworkIdentifier mapViewer("map viewer", 3);
+        join(owner, flooder, 9001);
+        join(owner, streaming, 9002);
+        join(owner, mapViewer, 9003);
+        for (int index = 0; index < 1000; ++index) {
+            receive(owner, flooder, RequestAbilityPacket());
+            receive(owner, streaming, NetworkStackLatencyPacket());
+            receive(owner, mapViewer, MapInfoRequestPacket());
+        }
+        require(ServerTickProbe::isLeaving(owner, flooder), "a flooding player was kept");
+        require(!ServerTickProbe::isLeaving(owner, streaming), "answers to the server spent the packet budget");
+        require(!ServerTickProbe::isLeaving(owner, mapViewer), "a wall of maps spent the packet budget");
+    }
+
     void skinsAreBounded() {
         require(ServerNetworkHandler::isSkinWithinLimits(plainSkin()), "a plain skin was refused");
 
@@ -194,8 +240,10 @@ int main() {
     try {
         inputFlagsAreBounded();
         rateLimitCountsWhatIsAsked();
+        playersSpendAPacketBudget();
         nbtIsBounded();
         itemsShareTheTagBudget();
+        floodingPlayersLeave();
         skinsAreBounded();
         std::cout << "session hardening checks passed\n";
         return 0;

@@ -1,3 +1,4 @@
+#include "Network/BatchedNetworkPeer.h"
 #include "Network/CompressedNetworkPeer.h"
 
 #include <zlib.h>
@@ -123,6 +124,32 @@ int main() {
                     "zlib did not compress a batch");
             wire->mIncoming.push_back(std::string(1, '\0') + compressed);
             require(receive(peer) == *batch, "switching between deflate levels changed a batch");
+        }
+
+        // one batch that does not decompress, or inflates past the limit, and nothing more is read
+        const std::string bomb = deflated(std::string(9 * 1024 * 1024, 'a'), 9);
+        for (const std::string &bad: {std::string("\0garbage", 8), std::string("\x05garbage"),
+                                      std::string(1, '\0') + bomb}) {
+            CompressedNetworkPeer strict(wire);
+            strict.enableCompression(CompressedNetworkPeer::CompressionAlgorithm::ZLib, 256);
+            wire->mIncoming = {bad, std::string(1, '\xff') + small};
+            std::string batch;
+            require(strict.receivePacket(batch) == NetworkPeer::DataStatus::NoData && strict.hasFailed(),
+                    "a batch that does not decompress was skipped");
+            require(strict.receivePacket(batch) == NetworkPeer::DataStatus::NoData && wire->mIncoming.size() == 1,
+                    "a failed peer went on reading");
+        }
+
+        for (const size_t packets: {4, 5}) {
+            BatchedNetworkPeer batched(wire, 4);
+            std::string batch;
+            for (size_t index = 0; index < packets; ++index)
+                batch += "\x01x";
+            wire->mIncoming = {batch};
+            std::string packet;
+            const bool read = batched.receivePacket(packet) == NetworkPeer::DataStatus::HasData;
+            require(read == (packets == 4) && batched.hasFailed() == (packets == 5),
+                    "the packets of a batch were not held to the limit");
         }
     } catch (const std::exception &error) {
         std::cout << "FAIL: " << error.what() << std::endl;

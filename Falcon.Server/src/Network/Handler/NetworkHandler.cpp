@@ -20,6 +20,8 @@ namespace {
     const unsigned MAX_IO_SHARDS = 8;
     // a single frame fits the transport's maximum decompressed batch
     constexpr size_t MAX_INBOUND_PACKET_BYTES = 8 * 1024 * 1024;
+    // a client batches a tick of its packets
+    constexpr size_t MAX_PACKETS_PER_BATCH = 1024;
     constexpr size_t SESSION_QUEUE_BYTES = 16 * 1024 * 1024;
     constexpr size_t SHARD_QUEUE_BYTES = 32 * 1024 * 1024;
     constexpr size_t SESSION_QUEUE_PACKETS = 1024;
@@ -51,7 +53,7 @@ NetworkHandler::Connection::Connection(const NetworkIdentifier &id, std::shared_
         : mId(id), mPeer(std::move(peer)) {
     mEncryptedPeer = std::make_shared<EncryptedNetworkPeer>(mPeer);
     mCompressedPeer = std::make_shared<CompressedNetworkPeer>(mEncryptedPeer);
-    mBatchedPeer = std::make_shared<BatchedNetworkPeer>(mCompressedPeer);
+    mBatchedPeer = std::make_shared<BatchedNetworkPeer>(mCompressedPeer, MAX_PACKETS_PER_BATCH);
 }
 
 bool NetworkHandler::Connection::enableEncryption(const EncryptionKey &key) {
@@ -59,7 +61,7 @@ bool NetworkHandler::Connection::enableEncryption(const EncryptionKey &key) {
     if (!mEncryptedPeer->enableEncryption(key))
         return false;
     // packets still buffered in the old batch belong before the handshake
-    mBatchedPeer = std::make_shared<BatchedNetworkPeer>(mCompressedPeer);
+    mBatchedPeer = std::make_shared<BatchedNetworkPeer>(mCompressedPeer, MAX_PACKETS_PER_BATCH);
     return true;
 }
 
@@ -827,7 +829,8 @@ void NetworkHandler::_pumpShard(Shard &shard, bool bounded) {
             failed = true;
         }
 
-        if (failed || entry.second->getBatchedPeer()->hasFailed() || entry.second->getEncryptedPeer()->hasFailed())
+        if (failed || entry.second->getBatchedPeer()->hasFailed() || entry.second->getCompressedPeer()->hasFailed()
+            || entry.second->getEncryptedPeer()->hasFailed())
             _reportFailure(*entry.second);
     }
     if (waiting == nullptr)

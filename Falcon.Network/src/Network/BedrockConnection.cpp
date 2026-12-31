@@ -190,6 +190,8 @@ bool BedrockConnection::receiveRaw(std::string &outPayload) {
         if (mBatchedPeer->receivePacket(outPayload) != NetworkPeer::DataStatus::HasData) {
             if (mBatchedPeer->hasFailed())
                 close("malformed packet batch received");
+            else if (mCompressedPeer->hasFailed())
+                close("invalid compressed batch received");
             else if (mEncryptedPeer->hasFailed())
                 close("invalid encrypted packet received");
             else if (mClientDriver != nullptr && !mClientDriver->isConnected())

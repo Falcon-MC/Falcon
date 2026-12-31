@@ -1716,9 +1716,9 @@ bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const 
 void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, uint16_t mtuSize) {
     LOG_INFO(LogAreaID::Network, "Player connected: %s", id.toString().c_str());
 
-    // a minute: the game logs in within seconds, a first fetch of the auth keys can hold a login longer
-    static const int64_t LOGIN_DEADLINE_TICKS = TICKS_PER_MINUTE;
-    mLoginDeadlines[id] = mCurrentTick + LOGIN_DEADLINE_TICKS;
+    // the game asks for the network settings as soon as it is connected
+    static const int64_t FIRST_PACKET_DEADLINE_TICKS = TICKS_PER_MINUTE / 6;
+    mLoginDeadlines[id] = mCurrentTick + FIRST_PACKET_DEADLINE_TICKS;
 
     EventSignal<ConnectionOpenBeforeEvent> &connectionOpen = mEventBus.before().mConnectionOpen;
     if (connectionOpen.hasSubscribers()) {
@@ -1729,6 +1729,13 @@ void ServerNetworkHandler::onNewIncomingConnection(const NetworkIdentifier &id, 
             mNetworkHandler->closeConnection(id);
         }
     }
+}
+
+void ServerNetworkHandler::extendLoginDeadline(const NetworkIdentifier &id) {
+    // a minute: the game logs in within seconds, a first fetch of the auth keys can hold a login longer
+    static const int64_t LOGIN_DEADLINE_TICKS = TICKS_PER_MINUTE;
+    if (const auto deadline = mLoginDeadlines.find(id); deadline != mLoginDeadlines.end())
+        deadline->second = mCurrentTick + LOGIN_DEADLINE_TICKS;
 }
 
 void ServerNetworkHandler::_noteLoginProgress(const NetworkIdentifier &id) {
@@ -1780,6 +1787,7 @@ void ServerNetworkHandler::onConnectionClosed(const NetworkIdentifier &id, Disco
 void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, DisconnectFailReason reason,
                                          const std::string &message) {
     mRateLimiters.erase(id);
+    mGamePacketLimiters.erase(id);
     mLoginDeadlines.erase(id);
     mLoginProgress.erase(id);
     mClientProbes.forget(id);
@@ -2019,6 +2027,9 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
             return;
         }
 
+        if (!_allowGamePacket(id, packetId))
+            return;
+
         if (packetId == MinecraftPacketIds::ScriptMessage
             || packetId == MinecraftPacketIds::ServerboundPackSettingChange) {
             const ServerPlayer *player = _getPlayer(id);
@@ -2117,6 +2128,30 @@ bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimited
         _disconnect(id, DisconnectReason::BadPacket, "disconnectionScreen.unexpectedPacket");
     }
 
+    return false;
+}
+
+bool ServerNetworkHandler::_allowGamePacket(const NetworkIdentifier &id, MinecraftPacketIds packetId) {
+    const int perSecond = mProperties.getMaxGamePacketsPerSecond();
+    if (perSecond <= 0)
+        return true;
+
+    switch (packetId) {
+        // as many as the server's own chunks, packs, latency requests and maps in sight call for
+        case MinecraftPacketIds::SubChunkRequest:
+        case MinecraftPacketIds::ResourcePackChunkRequest:
+        case MinecraftPacketIds::NetworkStackLatency:
+        case MinecraftPacketIds::MapInfoRequest:
+            return true;
+        default:
+            break;
+    }
+
+    if (mGamePacketLimiters.try_emplace(id, perSecond).first->second.tryAcquire())
+        return true;
+
+    LOG_WARN(LogAreaID::Network, "Disconnecting %s: more packets than a player sends", id.getAddress().c_str());
+    _disconnect(id, DisconnectReason::BadPacket, "disconnectionScreen.unexpectedPacket");
     return false;
 }
 

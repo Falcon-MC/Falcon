@@ -4,6 +4,7 @@
 #include "Core/Math/Vector3i.h"
 #include "Core/NBT/Tag.h"
 #include "Network/Handler/NetworkHandler.h"
+#include "Network/GamePacketLimiter.h"
 #include "Network/PacketRateLimiter.h"
 #include "Network/PacketSender.h"
 #include "Network/PingedCompatibleServer.h"
@@ -1204,6 +1205,12 @@ public:
     // cost: what the packet asks for when one packet can ask for many
     bool _allowPacket(const NetworkIdentifier &id, RateLimitedPacket category, uint32_t cost = 1);
 
+    // false once the client spent its budget: it is being disconnected
+    bool _allowGamePacket(const NetworkIdentifier &id, MinecraftPacketIds packetId);
+
+    // the client speaks the protocol: it gets the time a login can take
+    void extendLoginDeadline(const NetworkIdentifier &id);
+
     // a join step went through after the login: the connection is not stalled
     void _noteLoginProgress(const NetworkIdentifier &id);
 
@@ -1777,6 +1784,7 @@ private:
     std::unordered_set<int64_t> &mVehiclesWithPendingPassengers;
     NaturalSpawner &mNaturalSpawner;
     std::unordered_map<NetworkIdentifier, PacketRateLimiter, NetworkIdentifier::Hasher> &mRateLimiters;
+    std::unordered_map<NetworkIdentifier, GamePacketLimiter, NetworkIdentifier::Hasher> mGamePacketLimiters;
     std::unordered_map<NetworkIdentifier, std::string, NetworkIdentifier::Hasher> &mLeaveReasons;
     std::unordered_map<NetworkIdentifier, int64_t, NetworkIdentifier::Hasher> &mLoginDeadlines;
     ClientProbeTracker &mClientProbes;

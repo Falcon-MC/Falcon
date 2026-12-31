@@ -320,6 +320,7 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
     owner.getNetworkHandler().enableCompression(id, algorithm, settings.mCompressionThreshold);
 
     player.setLoginState(ServerPlayer::LoginState::NetworkSettingsSent);
+    owner.extendLoginDeadline(id);
 }
 
 namespace {

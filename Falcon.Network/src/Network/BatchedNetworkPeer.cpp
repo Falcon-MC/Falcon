@@ -9,9 +9,9 @@ namespace {
     constexpr size_t MAX_RETAINED_BATCH_FRAMES = 64;
 }
 
-BatchedNetworkPeer::BatchedNetworkPeer(std::shared_ptr<NetworkPeer> peer)
-        : mPeer(std::move(peer)), mBatchReliability(Reliability::ReliableOrdered),
-          mBatchCompressibility(Compressibility::Compressible) {}
+BatchedNetworkPeer::BatchedNetworkPeer(std::shared_ptr<NetworkPeer> peer, size_t maxPacketsPerBatch)
+        : mPeer(std::move(peer)), mMaxPacketsPerBatch(maxPacketsPerBatch),
+          mBatchReliability(Reliability::ReliableOrdered), mBatchCompressibility(Compressibility::Compressible) {}
 
 void BatchedNetworkPeer::sendPacket(const std::string &data, Reliability reliability,
                                     Compressibility compressibility) {
@@ -65,7 +65,7 @@ void BatchedNetworkPeer::_sendBatch() {
 bool BatchedNetworkPeer::_unbatch(std::string batch) {
     size_t cursor = 0;
     while (cursor < batch.size()) {
-        if (mIncomingPackets.size() >= 65536) return false;
+        if (mIncomingPackets.size() >= mMaxPacketsPerBatch) return false;
         uint32_t length = 0;
         bool complete = false;
         for (unsigned shift = 0; shift < 35; shift += 7) {

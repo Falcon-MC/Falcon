@@ -251,7 +251,7 @@ void CompressedNetworkPeer::sendPacket(const std::string &data, Reliability reli
 NetworkPeer::DataStatus CompressedNetworkPeer::receivePacket(std::string &outData) {
     std::string payload;
 
-    for (;;) {
+    while (!mFailed) {
         if (mPeer->receivePacket(payload) == DataStatus::NoData)
             return DataStatus::NoData;
 
@@ -280,22 +280,20 @@ NetworkPeer::DataStatus CompressedNetworkPeer::receivePacket(std::string &outDat
             return DataStatus::HasData;
         }
 
-        if (algorithm == CompressionAlgorithm::ZLib) {
-            if (!_decompressZlib(body, bodyLength, outData))
-                continue;
-            _observe(algorithm, body, bodyLength, outData);
-            return DataStatus::HasData;
+        const bool decompressed = algorithm == CompressionAlgorithm::ZLib
+                                  ? _decompressZlib(body, bodyLength, outData)
+                                  : algorithm == CompressionAlgorithm::Snappy
+                                            && _decompressSnappy(body, bodyLength, outData);
+        // skipping it would let a peer have any number of them inflated for nothing
+        if (!decompressed) {
+            mFailed = true;
+            break;
         }
-
-        if (algorithm == CompressionAlgorithm::Snappy) {
-            if (!_decompressSnappy(body, bodyLength, outData))
-                continue;
-            _observe(algorithm, body, bodyLength, outData);
-            return DataStatus::HasData;
-        }
-
-        continue;
+        _observe(algorithm, body, bodyLength, outData);
+        return DataStatus::HasData;
     }
+
+    return DataStatus::NoData;
 }
 
 void CompressedNetworkPeer::_observe(CompressionAlgorithm algorithm, const char *body, size_t length,
