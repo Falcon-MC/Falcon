@@ -55,12 +55,12 @@ namespace {
         Fixture fixture;
         fixture.mLevel.setBlockState(8, 64, 8, rail("minecraft:rail", BaseRailBlock::STRAIGHT_NORTH_SOUTH));
         const auto flat = MinecartActor::railPosition(fixture.mLevel, Vector3f(8.4f, 64.2f, 8.3f));
-        require(flat.has_value() && near(flat->x, 8.5f) && near(flat->y, 64.0f) && near(flat->z, 8.3f),
-                "a flat rail centres the minecart at the rail's height");
+        require(flat.has_value() && near(flat->x, 8.5f) && near(flat->y, 64.15f) && near(flat->z, 8.3f),
+                "a flat rail runs through the middle of the minecart, half a block up");
 
         fixture.mLevel.setBlockState(9, 64, 8, rail("minecraft:rail", BaseRailBlock::ASCENDING_NORTH));
         const auto slope = MinecartActor::railPosition(fixture.mLevel, Vector3f(9.5f, 64.0f, 8.5f));
-        require(slope.has_value() && near(slope->y, 64.5f), "the middle of a slope is half a block up");
+        require(slope.has_value() && near(slope->y, 64.65f), "the middle of a slope is half a block higher");
         require(!MinecartActor::railPosition(fixture.mLevel, Vector3f(2.5f, 64.0f, 2.5f)).has_value(),
                 "nothing off a rail");
     }

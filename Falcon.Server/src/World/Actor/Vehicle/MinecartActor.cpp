@@ -85,6 +85,8 @@ namespace {
     const float START_PUSH = 0.02f;
     // the snapped height sits just above the rail so the move does not start inside the block
     const float SNAP_LIFT = 0.00001f;
+    // on a rail the middle of a minecart runs through the middle of the block
+    const float RAIL_CLEARANCE = 0.5f - MinecartActor::HEIGHT * 0.5f;
     const float RIDDEN_SLOWDOWN = 0.997f;
     const float EMPTY_SLOWDOWN = 0.96f;
     const float CONTAINER_SLOWDOWN = 0.98f;
@@ -948,7 +950,7 @@ std::optional<Vector3f> MinecartActor::railPosition(Level &level, const Vector3f
     else
         t = ((position.x - fromX) * alongX + (position.z - fromZ) * alongZ) * 2.0f;
 
-    Vector3f result(fromX + alongX * t, fromY + alongY * t, fromZ + alongZ * t);
+    Vector3f result(fromX + alongX * t, fromY + alongY * t + RAIL_CLEARANCE, fromZ + alongZ * t);
     if (alongY < 0.0f)
         result.y += 1.0f;
     else if (alongY > 0.0f)
