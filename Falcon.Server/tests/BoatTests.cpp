@@ -1,6 +1,11 @@
+#include "Network/ServerNetworkHandler.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/PushableByEntity.h"
 #include "World/Actor/Vehicle/BoatActor.h"
+#include "World/Level/Block/BlockState.h"
+#include "World/Level/Level.h"
+#include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -67,6 +72,31 @@ namespace {
 
         require(boat.getLeashableComponent() != nullptr && boat.getActorLeash() != nullptr, "a boat takes a lead");
     }
+
+    void boatsFallOnceTheirGroundIsGone() {
+        ServerNetworkHandler owner("Boats", "", 1);
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        for (int x = 0; x < 16; ++x)
+            for (int z = 0; z < 16; ++z)
+                for (int y = 63; y <= 72; ++y)
+                    level.setBlockState(x, y, z, BlockState(y == 63 ? "minecraft:stone" : "minecraft:air"));
+        level.setBlockState(8, 67, 8, BlockState("minecraft:stone"));
+
+        ServerActor *boat = owner.spawnActor(level, BoatActor::BOAT, Vector3f(8.5f, 69.0f, 8.5f));
+        require(boat != nullptr, "no boat");
+        const auto tick = [&](int count) {
+            for (int index = 0; index < count; ++index)
+                boat->tickMovement(owner);
+        };
+        tick(40);
+        require(near(boat->getPosition().y, 68.0f) && boat->isOnGround(), "a boat did not land on a block");
+        tick(1);
+        require(!boat->needsMovementSync(), "a boat at rest is sent to the players every tick");
+
+        level.setBlockState(8, 67, 8, BlockState("minecraft:air"));
+        tick(40);
+        require(near(boat->getPosition().y, 64.0f) && boat->isOnGround(), "a boat stayed in the air without its block");
+    }
 }
 
 int main() {
@@ -75,6 +105,7 @@ int main() {
         variantsFollowTheItems();
         seatsFollowTheDefinition();
         boatsPushAlongTheirCentres();
+        boatsFallOnceTheirGroundIsGone();
     } catch (const std::exception &error) {
         std::clog << "Boat regression failed: " << error.what() << '\n';
         return 1;
