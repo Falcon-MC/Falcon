@@ -53,10 +53,11 @@ void StemBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, co
 
 void StemBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                              const BlockState &state) const {
-    if (RandomTickSystem::nextInt(2) != 0)
+    if (RandomTickSystem::getFullLight(level, position) < MINIMUM_LIGHT_LEVEL)
         return;
 
-    if (RandomTickSystem::getFullLight(level, position) < MINIMUM_LIGHT_LEVEL)
+    // as fast as wheat on the same soil
+    if (RandomTickSystem::nextInt(getGrowthChance(level, position, state)) != 0)
         return;
 
     const int32_t growth = state.mStates.getInt("growth");
@@ -68,11 +69,9 @@ void StemBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Ve
 
     const BlockState fruit = getFruitState();
 
-    for (const auto &side: STEM_SIDES) {
-        const BlockState neighbour = level.getBlockState(position.x + side[0], position.y, position.z + side[1]);
-        if (neighbour.mName == fruit.mName)
-            return;
-    }
+    // only its own fruit stops it, not one that lies beside it
+    if (state.mStates.getInt(STEM_FACING, STEM_FACING_DOWN) != STEM_FACING_DOWN)
+        return;
 
     const int chosen = RandomTickSystem::nextInt(4);
     const Vector3i target(position.x + STEM_SIDES[chosen][0], position.y, position.z + STEM_SIDES[chosen][1]);
