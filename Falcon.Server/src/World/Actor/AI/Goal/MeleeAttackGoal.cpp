@@ -1,10 +1,14 @@
 #include "World/Actor/AI/Goal/MeleeAttackGoal.h"
 
 #include "World/Actor/AI/Goal/MobAttack.h"
+#include "World/Actor/AI/Goal/MeleeBoxAttackGoal.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/ActorEventPacket.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -13,6 +17,15 @@ namespace {
     // the game's min_path_time and max_path_time defaults, 0.2 and 0.55 seconds
     const int32_t MIN_REPATH_TICKS = 4;
     const int32_t MAX_REPATH_TICKS = 11;
+    const float MIN_REACH_WIDTH = 0.5f;
+    // a rider reaches from its mount's sides, up to a horse's width
+    const float MAX_MOUNT_REACH_WIDTH = 1.39f;
+    const float MOUNT_REACH_MARGIN = 0.1f;
+
+    float widthOf(const Actor &actor) {
+        const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(actor);
+        return box.mMaxX - box.mMinX;
+    }
 }
 
 MeleeAttackGoal::MeleeAttackGoal(float speed, float maxRange, int32_t coolDown, float attackRangeSquared)
@@ -26,11 +39,34 @@ bool MeleeAttackGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     return target != nullptr && mob.distanceSquaredTo(*target) <= mMaxRangeSquared;
 }
 
+bool MeleeAttackGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
+    const bool gaveUp = mOptions.mRandomStopInterval > 0
+                        && MobActor::randomRange(0, mOptions.mRandomStopInterval - 1) == 0;
+    if ((mOptions.mAttackOnce && mHasHit) || gaveUp) {
+        mob.clearTarget();
+        return false;
+    }
+    return canUse(owner, mob);
+}
+
+float MeleeAttackGoal::reachSquared(ServerNetworkHandler &owner, const MobActor &mob, const Actor &target,
+                                    float multiplier) {
+    const float width = std::max(MIN_REACH_WIDTH, widthOf(mob));
+    float from = width;
+    const Actor *mount = mob.getVehicleId() == 0 ? nullptr : owner.getActor(mob.getVehicleId());
+    if (mount != nullptr)
+        from = std::max(std::min(widthOf(*mount), MAX_MOUNT_REACH_WIDTH), width) + MOUNT_REACH_MARGIN;
+    const float reach = multiplier * width - width + from;
+    // the game adds the target's width to a squared reach, unsquared
+    return reach * reach + widthOf(target);
+}
+
 void MeleeAttackGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     (void) mob;
     mTicksSinceAttack = 0;
     mTicksUntilRepath = 0;
+    mHasHit = false;
     mHasLastTarget = false;
 }
 
@@ -70,7 +106,9 @@ void MeleeAttackGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void MeleeAttackGoal::_tryAttack(ServerNetworkHandler &owner, MobActor &mob, Actor &target) {
-    if (mTicksSinceAttack > mCoolDown && mob.distanceSquaredTo(target) <= mAttackRangeSquared)
+    if (mTicksSinceAttack > mCoolDown
+        && mob.distanceSquaredTo(target) <= reachSquared(owner, mob, target, mOptions.mReachMultiplier)
+        && mob.canSee(owner, target) && MeleeBoxAttackGoal::angleTo(mob, target) < mOptions.mFieldOfView)
         _attack(owner, mob, target);
 }
 
@@ -82,5 +120,13 @@ void MeleeAttackGoal::_attack(ServerNetworkHandler &owner, MobActor &mob, Actor 
     // the swing and the wait come whether or not the hit lands
     mTicksSinceAttack = 0;
     owner.broadcastActorEvent(mob, EntityEventType::ArmSwing);
-    MobAttack::hit(owner, mob, target, damage);
+    if (!MobAttack::hit(owner, mob, target, damage))
+        return;
+
+    mHasHit = true;
+    // the events can end this goal, and its options with it
+    const std::shared_ptr<json::Value> onAttack = mOptions.mOnAttack;
+    const std::shared_ptr<json::Value> onKill = target.isAlive() ? nullptr : mOptions.mOnKill;
+    EntityEvents::fireTrigger(owner, mob, onAttack.get(), &target);
+    EntityEvents::fireTrigger(owner, mob, onKill.get(), &target);
 }

@@ -2,6 +2,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/ActorFlags.h"
 #include "World/Actor/AI/Goal/DelayedAttackGoal.h"
+#include "World/Actor/AI/Goal/MeleeBoxAttackGoal.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Block/BlockState.h"
@@ -11,6 +12,7 @@
 #include "World/Level/WorldManager.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -79,6 +81,39 @@ namespace {
         goal.tick(arena.mOwner, ravager);
         require(ravager.getFlags().get(ActorFlag::DelayedAttacking), "no second swing after the pause");
     }
+
+    // a wide mob reaches further, and only with the target in sight
+    void reachGrowsWithTheMob() {
+        Arena arena;
+        MobActor &ravager = arena.spawn("minecraft:ravager", Vector3f(0.5f, 100.0f, 0.5f));
+        MobActor &husk = arena.spawn("minecraft:husk", Vector3f(0.5f, 100.0f, 4.5f));
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(3.5f, 100.0f, 0.5f));
+        const float wide = MeleeAttackGoal::reachSquared(arena.mOwner, ravager, villager, 2.0f);
+        const float narrow = MeleeAttackGoal::reachSquared(arena.mOwner, husk, villager, 2.0f);
+        require(std::abs(narrow - 2.04f) < 0.01f, "a husk does not reach (2 * 0.6)^2 + 0.6");
+        require(std::abs(wide - 15.81f) < 0.05f, "a ravager does not reach (2 * 1.95)^2 + 0.6");
+    }
+
+    void attacksOnce() {
+        Arena arena;
+        MobActor &husk = arena.spawn("minecraft:husk", Vector3f(0.5f, 100.0f, 0.5f));
+        MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(0.5f, 100.0f, 1.3f));
+        require(husk.setTarget(arena.mOwner, villager.getRuntimeId()), "target refused");
+        husk.setRotation(Vector3f(0.0f, 0.0f, 0.0f));
+
+        MeleeBoxAttackGoal goal(0.3f, 32.0f, 1, 0.8f, 180.0f);
+        MeleeAttackGoal::Options options;
+        options.mAttackOnce = true;
+        goal.setOptions(options);
+        goal.start(arena.mOwner, husk);
+        require(goal.canContinueToUse(arena.mOwner, husk), "the attack ended before it hit");
+        const float health = villager.getHealth();
+        for (int32_t tick = 0; tick < 5 && villager.getHealth() == health; tick++)
+            goal.tick(arena.mOwner, husk);
+        require(villager.getHealth() < health, "the husk did not hit");
+        require(!goal.canContinueToUse(arena.mOwner, husk), "attack_once went on after a hit");
+        require(husk.getTarget(arena.mOwner) == nullptr, "attack_once kept its target");
+    }
 }
 
 int main() {
@@ -92,6 +127,8 @@ int main() {
         ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         swingsThenHits();
+        reachGrowsWithTheMob();
+        attacksOnce();
         std::cout << "delayed attack checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';

@@ -164,8 +164,7 @@ namespace {
     const int32_t RANDOM_BLOCK_DEFAULT_DISTANCE = 16;
 
     const int32_t TICKS_PER_SECOND = 20;
-    const float MELEE_ATTACK_RANGE_SQUARED = 2.5f;
-    const float MELEE_NO_ATTACK = -1.0f;
+    const float MELEE_DEFAULT_REACH_MULTIPLIER = 2.0f;
     // the melee box attack definition defaults
     const float MELEE_BOX_DEFAULT_HORIZONTAL_REACH = 0.8f;
     const float MELEE_BOX_DEFAULT_FOV = 90.0f;
@@ -574,12 +573,25 @@ namespace {
         return mob.getFollowRange();
     }
 
-    float attackReachSquared(const MobActor &mob) {
-        return mob.getComponent("minecraft:attack") != nullptr ? MELEE_ATTACK_RANGE_SQUARED : MELEE_NO_ATTACK;
-    }
-
     int32_t meleeCoolDown(const json::Value &component) {
         return (int32_t) std::lround(numberOf(component, "cooldown_time", 1.0f) * TICKS_PER_SECOND);
+    }
+
+    MeleeAttackGoal::Options meleeOptions(const json::Value &component) {
+        MeleeAttackGoal::Options options;
+        options.mReachMultiplier = numberOf(component, "reach_multiplier", MELEE_DEFAULT_REACH_MULTIPLIER);
+        options.mFieldOfView = numberOf(component, "melee_fov", MELEE_BOX_DEFAULT_FOV);
+        options.mAttackOnce = isFlagSet(component, "attack_once");
+        options.mRandomStopInterval = (int32_t) numberOf(component, "random_stop_interval", 0.0f);
+        options.mOnAttack = triggerOf(component, "on_attack");
+        options.mOnKill = triggerOf(component, "on_kill");
+        return options;
+    }
+
+    template <typename Attack>
+    std::unique_ptr<Goal> withMeleeOptions(std::unique_ptr<Attack> goal, const json::Value &component) {
+        goal->setOptions(meleeOptions(component));
+        return goal;
     }
 
     std::shared_ptr<json::Value> cloneOf(const json::Value *value) {
@@ -930,8 +942,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         return std::make_unique<OwnerTargetGoal>(OwnerTargetGoal::Mode::OwnerHurt);
 
     if (behavior == "melee_attack")
-        return std::make_unique<MeleeAttackGoal>(speed, followRange(mob), meleeCoolDown(component),
-                                                 attackReachSquared(mob));
+        return withMeleeOptions(
+                std::make_unique<MeleeAttackGoal>(speed, followRange(mob), meleeCoolDown(component), 0.0f), component);
 
     if (behavior == "eat_mob") {
         return std::make_unique<EatMobGoal>(
@@ -973,24 +985,27 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         // seconds truncated to ticks; the hit lands that share of the swing in, truncated
         const int32_t duration = (int32_t) (numberOf(component, "attack_duration", 0.75f) * TICKS_PER_SECOND);
         const int32_t hitDelay = (int32_t) ((float) duration * numberOf(component, "hit_delay_pct", 0.5f));
-        return std::make_unique<DelayedAttackGoal>(speed, followRange(mob),
-                                                   numberOf(component, "reach_multiplier", 2.0f), duration,
-                                                   hitDelay);
+        return withMeleeOptions(
+                std::make_unique<DelayedAttackGoal>(speed, followRange(mob),
+                                                    numberOf(component, "reach_multiplier", 2.0f), duration, hitDelay),
+                component);
     }
 
     if (behavior == "melee_box_attack")
-        return std::make_unique<MeleeBoxAttackGoal>(
-                speed, followRange(mob), meleeCoolDown(component),
-                numberOf(component, "horizontal_reach", MELEE_BOX_DEFAULT_HORIZONTAL_REACH),
-                numberOf(component, "melee_fov", MELEE_BOX_DEFAULT_FOV));
+        return withMeleeOptions(
+                std::make_unique<MeleeBoxAttackGoal>(
+                        speed, followRange(mob), meleeCoolDown(component),
+                        numberOf(component, "horizontal_reach", MELEE_BOX_DEFAULT_HORIZONTAL_REACH),
+                        numberOf(component, "melee_fov", MELEE_BOX_DEFAULT_FOV)),
+                component);
 
     if (behavior == "stomp_attack") {
         const float stompMultiplier = numberOf(component, "stomp_range_multiplier", STOMP_DEFAULT_RANGE_MULTIPLIER);
         const float noDamageMultiplier = numberOf(component, "no_damage_range_multiplier",
                                                   STOMP_DEFAULT_NO_DAMAGE_MULTIPLIER);
-        const float stompRangeSquared = attackReachSquared(mob) * stompMultiplier * stompMultiplier;
-        return std::make_unique<StompAttackGoal>(speed, followRange(mob), meleeCoolDown(component), stompRangeSquared,
-                                                 stompRangeSquared * noDamageMultiplier * noDamageMultiplier);
+        return withMeleeOptions(std::make_unique<StompAttackGoal>(speed, followRange(mob), meleeCoolDown(component),
+                                                                  stompMultiplier, noDamageMultiplier),
+                                component);
     }
 
     if (behavior == "guardian_attack")
