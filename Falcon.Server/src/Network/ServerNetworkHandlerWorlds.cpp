@@ -198,7 +198,6 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
     }
 
     for (Level *level: world->getLevels()) {
-        PistonSystem::finishMoves(*this, *level);
         std::unordered_set<int64_t> &loadedChunks = world->getActorLoadedChunks(level->getDimensionType());
         for (auto column = loadedChunks.begin(); column != loadedChunks.end();) {
             const int32_t chunkX = (int32_t) (*column >> 32);

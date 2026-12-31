@@ -2,8 +2,10 @@
 
 #include "World/Level/Block/Actor/BlockActor.h"
 
+#include <memory>
 #include <optional>
 
+// holds the block a piston moves, and the block actor of that block, until it lands
 class MovingBlockActor final : public BlockActor {
 public:
     static constexpr const char *BLOCK_ACTOR_ID = "MovingBlock";
@@ -18,15 +20,19 @@ public:
 
     Tag getSpawnCompound() const override;
 
-    // one read from a world saved in the middle of a move has no piston to finish it: it lands by itself
+    // its piston lands it; one whose piston is gone lands by itself
     bool tick(ServerNetworkHandler &owner) override;
 
-    void carry(const BlockState &block, const Vector3i &piston, bool expanding);
+    void carry(const BlockState &block, std::unique_ptr<BlockActor> actor, const Vector3i &piston, bool expanding);
+
+    // puts the carried block in the place of the moving block; false when something else stands there by now
+    static bool land(ServerNetworkHandler &owner, Level &level, const Vector3i &position);
 
 private:
     BlockState mCarried;
     Vector3i mPiston;
     bool mExpanding = false;
-    // the block actor of the block it carries
-    std::optional<Tag> mCarriedActor;
+    std::unique_ptr<BlockActor> mCarriedActor;
+    // read from a saved world: made into a block actor where it lands
+    std::optional<Tag> mSavedActor;
 };

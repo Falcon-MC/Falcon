@@ -23,6 +23,8 @@ public:
 
     Tag getSpawnCompound() const override;
 
+    bool tick(ServerNetworkHandler &owner) override;
+
     bool isMoving() const {
         return !mFinished;
     }

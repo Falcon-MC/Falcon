@@ -393,7 +393,6 @@ bool ServerNetworkHandler::saveAllActors(SaveTransaction *transaction) {
     for (Level *level: getLevels()) {
         if (!level->isStorageOpen())
             continue;
-        PistonSystem::finishMoves(*this, *level);
         const std::unordered_set<int64_t> &columns = getWorldOf(*level).getActorLoadedChunks(level->getDimensionType());
 
         // keep item NBT live for only one column, after the regular actors as in saveActorsForChunk
@@ -778,7 +777,7 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
         }
         // written by now: throws when they could not be
         getSaveJournal().finishWorlds();
-        PistonSystem::finishMoves(*this, level, &leaving);
+        PistonSystem::settleLeaving(*this, level, leaving);
         needing = _columnsNeedingCheckpoint(level, leaving);
         std::erase_if(unloaded, [&](int64_t column) { return needing.contains(column); });
     }

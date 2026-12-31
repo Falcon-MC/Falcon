@@ -180,6 +180,48 @@ namespace {
                         && arm->getSpawnCompound().getByte("Sticky") == 1,
                 "a piston that never moved has no arm to send");
     }
+
+    // a world saved in the middle of a move goes on with it once loaded, the chest it carries with its content
+    void savedMoveGoesOn(bool pistonGone) {
+        Fixture fixture;
+        Level &level = fixture.mLevel;
+        BlockActorStore &store = level.getBlockActors();
+        const Vector3i piston(8, 64, 9), pushed(8, 64, 10), landing(8, 64, 11);
+        const auto name = [&](const Vector3i &at) { return level.getBlockState(at.x, at.y, at.z).mName; };
+
+        fixture.chest(pushed).setLootTable("kept", 1);
+        BlockState state = VanillaBlocks::fromIdentifier("minecraft:piston")->toBlockState();
+        state.mStates.putInt("facing_direction", RedstoneFace::NORTH);
+        level.setBlock(piston, state, false);
+        level.onBlockPlaced(piston, state);
+        level.setBlock(Vector3i(8, 64, 8), VanillaBlocks::fromIdentifier("minecraft:redstone_block")->toBlockState(),
+                       false);
+        PistonSystem::onRedstoneUpdate(fixture.mOwner, level, piston, state);
+        for (int tick = 0; tick < 10 && name(landing) != BlockNames::MOVING_BLOCK; ++tick)
+            fixture.step();
+        require(name(landing) == BlockNames::MOVING_BLOCK, "the piston did not push the chest");
+
+        const std::vector<Tag> saved = store.saveChunk(0, 0);
+        PistonSystem::forgetLevel(level);
+        store.unloadChunk(0, 0);
+        if (pistonGone)
+            level.setBlockState(piston.x, piston.y, piston.z, BlockState(BlockNames::AIR));
+        store.loadChunk(0, 0, saved, fixture.mOwner.getCodecContext());
+        if (pistonGone)
+            store.take(piston);
+        require(store.find<MovingBlockActor>(landing) != nullptr, "the move was not saved");
+
+        for (int tick = 0; tick < 6 && name(landing) == BlockNames::MOVING_BLOCK; ++tick) {
+            store.tick(fixture.mOwner);
+            fixture.step();
+        }
+        require(name(landing) == "minecraft:chest", "the saved move did not end");
+        const auto *chest = store.find<ChestBlockActor>(landing);
+        require(chest != nullptr && chest->getLootTable() == "kept",
+                "the chest lost its data in a saved move");
+        if (!pistonGone)
+            require(!store.find<PistonArmBlockActor>(piston)->isMoving(), "the loaded piston moves for ever");
+    }
 }
 
 int main() {
@@ -194,6 +236,8 @@ int main() {
         run(false);
         run(true);
         movingBlocksHoldTheirPlace();
+        savedMoveGoesOn(false);
+        savedMoveGoesOn(true);
         restingPiston();
         std::cout << "chest piston checks passed\n";
     } catch (const std::exception &error) {

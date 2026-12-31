@@ -1,12 +1,13 @@
 #include "World/Level/Block/Actor/MovingBlockActor.h"
 
+#include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/PistonArmBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Level.h"
 
-#include <memory>
 #include <utility>
 
 namespace {
@@ -27,8 +28,10 @@ Tag MovingBlockActor::saveNbt() const {
     data.putInt(TAG_PISTON_Y, mPiston.y);
     data.putInt(TAG_PISTON_Z, mPiston.z);
     data.putByte(TAG_EXPANDING, mExpanding ? 1 : 0);
-    if (mCarriedActor.has_value())
-        data.put(TAG_ACTOR, *mCarriedActor);
+    if (mCarriedActor != nullptr)
+        data.put(TAG_ACTOR, mCarriedActor->saveWithPosition());
+    else if (mSavedActor.has_value())
+        data.put(TAG_ACTOR, *mSavedActor);
     return data;
 }
 
@@ -45,12 +48,15 @@ void MovingBlockActor::loadNbt(const Tag &data, const PacketCodecContext &contex
     mPiston = Vector3i(data.getInt(TAG_PISTON_X), data.getInt(TAG_PISTON_Y), data.getInt(TAG_PISTON_Z));
     mExpanding = data.getByte(TAG_EXPANDING) != 0;
     mCarriedActor.reset();
+    mSavedActor.reset();
     if (const Tag *actor = data.get(TAG_ACTOR); actor != nullptr && actor->getType() == Tag::Type::Compound)
-        mCarriedActor = *actor;
+        mSavedActor = *actor;
 }
 
 Tag MovingBlockActor::getSpawnCompound() const {
     Tag data = saveNbt();
+    // what a chest carries is no business of the clients
+    data.remove(TAG_ACTOR);
     data.putString("id", BLOCK_ACTOR_ID);
     data.putInt("x", mPosition.x);
     data.putInt("y", mPosition.y);
@@ -63,23 +69,47 @@ bool MovingBlockActor::tick(ServerNetworkHandler &owner) {
     const Vector3i position = mPosition;
     if (PistonSystem::isMovingInto(level, position))
         return true;
+    // a piston loaded in the middle of its move takes it up on its own tick
+    const auto *piston = level.getBlockActors().find<PistonArmBlockActor>(mPiston);
+    if (piston != nullptr && piston->isMoving())
+        return true;
 
-    const BlockState carried = mCarried;
-    std::optional<Tag> carriedActor = std::move(mCarriedActor);
-    // kept to the end of the tick: it takes its own place in the store
-    const std::unique_ptr<BlockActor> self = level.getBlockActors().take(position);
-    level.setBlock(position, carried, true);
-    if (carriedActor.has_value()) {
-        carriedActor->putInt("x", position.x);
-        carriedActor->putInt("y", position.y);
-        carriedActor->putInt("z", position.z);
-        level.getBlockActors().addLoaded({*carriedActor}, owner.getCodecContext());
-    }
+    // the actor is gone after this
+    if (land(owner, level, position))
+        level.updateAround(position);
     return true;
 }
 
-void MovingBlockActor::carry(const BlockState &block, const Vector3i &piston, bool expanding) {
+void MovingBlockActor::carry(const BlockState &block, std::unique_ptr<BlockActor> actor, const Vector3i &piston,
+                             bool expanding) {
     mCarried = block;
+    mCarriedActor = std::move(actor);
     mPiston = piston;
     mExpanding = expanding;
+}
+
+bool MovingBlockActor::land(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+    BlockActorStore &store = level.getBlockActors();
+    if (store.find<MovingBlockActor>(position) == nullptr)
+        return false;
+
+    // out of the store for good, and kept to the end: its own tick can be what lands it
+    const std::unique_ptr<BlockActor> taken = store.take(position);
+    MovingBlockActor &moving = static_cast<MovingBlockActor &>(*taken);
+    if (level.getBlockState(position.x, position.y, position.z).mName != BlockNames::MOVING_BLOCK)
+        return false;
+
+    level.setBlock(position, moving.mCarried, false);
+    if (moving.mCarriedActor != nullptr) {
+        moving.mCarriedActor->setPosition(position);
+        store.insert(std::move(moving.mCarriedActor));
+    } else if (moving.mSavedActor.has_value()) {
+        moving.mSavedActor->putInt("x", position.x);
+        moving.mSavedActor->putInt("y", position.y);
+        moving.mSavedActor->putInt("z", position.z);
+        store.addLoaded({*moving.mSavedActor}, owner.getCodecContext());
+    }
+    if (const BlockActor *landed = store.find(position))
+        BlockActionHandler::broadcastBlockActorData(owner, level, *landed);
+    return true;
 }

@@ -40,8 +40,6 @@ namespace {
     struct PendingMove {
         Vector3i mPiston;
         std::vector<Vector3i> mSources;
-        std::vector<BlockState> mMoved;
-        std::vector<std::unique_ptr<BlockActor>> mActors;
         int mDirection;
     };
 
@@ -456,11 +454,11 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     for (size_t index = 0; index < toMove.size(); ++index) {
         const Vector3i destination = relative(toMove[index], moveDirection);
         level.setBlock(destination, BlockState(BlockNames::MOVING_BLOCK), false);
-        level.getBlockActors().getOrCreate<MovingBlockActor>(destination).carry(moved[index], position, extending);
+        level.getBlockActors().getOrCreate<MovingBlockActor>(destination)
+                .carry(moved[index], std::move(movedActors[index]), position, extending);
         changed.push_back(destination);
     }
-    gPendingMoves[&level].push_back(
-            PendingMove{position, toMove, std::move(moved), std::move(movedActors), moveDirection});
+    gPendingMoves[&level].push_back(PendingMove{position, toMove, moveDirection});
 
     if (extending) {
         BlockState arm(sticky ? STICKY_PISTON_ARM_COLLISION : PISTON_ARM_COLLISION);
@@ -485,25 +483,14 @@ namespace {
     void completeMove(ServerNetworkHandler &owner, Level &level, PendingMove &move) {
         std::vector<Vector3i> landed;
         landed.reserve(move.mSources.size());
-        for (size_t index = 0; index < move.mSources.size() && index < move.mMoved.size(); ++index) {
-            const Vector3i destination = relative(move.mSources[index], move.mDirection);
+        for (const Vector3i &source: move.mSources) {
+            const Vector3i destination = relative(source, move.mDirection);
             // something took the place of the moving block: what it carried is gone, as in the game
-            if (stateAt(level, destination).mName != BlockNames::MOVING_BLOCK)
+            if (!MovingBlockActor::land(owner, level, destination))
                 continue;
             landed.push_back(destination);
-            level.setBlock(destination, move.mMoved[index], false);
             RedstoneSystem::onObserverMoved(owner, level, destination);
-
-            std::unique_ptr<BlockActor> &blockActor = move.mActors[index];
-            if (blockActor == nullptr)
-                continue;
-
-            blockActor->setPosition(destination);
-            const BlockActor &inserted = *blockActor;
-            level.getBlockActors().insert(std::move(blockActor));
-            BlockActionHandler::broadcastBlockActorData(owner, level, inserted);
         }
-
         tellNeighbours(level, landed);
 
         for (const Vector3i &source: move.mSources) {
@@ -565,7 +552,39 @@ void PistonSystem::tick(ServerNetworkHandler &owner, Level &level) {
     }
 }
 
-// the moved blocks live only in memory until the arm stops: placed now, before anything is saved or unloaded
+void PistonSystem::resumeMove(Level &level, const Vector3i &position, const PistonArmBlockActor &arm) {
+    std::vector<PendingMove> &moves = gPendingMoves[&level];
+    for (const PendingMove &move: moves) {
+        if (move.mPiston == position)
+            return;
+    }
+    const BlockState state = stateAt(level, position);
+    if (!isPiston(state.mName))
+        return;
+    const int face = getPistonFace(state);
+    moves.push_back(PendingMove{position, arm.getAttachedBlocks(),
+                                arm.isExtending() ? face : RedstoneFace::opposite(face)});
+}
+
+// a move that stays inside the leaving columns is saved as it stands and goes on when they come back; one that
+// reaches out of them ends now, its two sides would not meet again
+void PistonSystem::settleLeaving(ServerNetworkHandler &owner, Level &level,
+                                 const std::unordered_set<int64_t> &columns) {
+    const auto found = gPendingMoves.find(&level);
+    if (found == gPendingMoves.end())
+        return;
+
+    const auto leaves = [&columns](const Vector3i &position) {
+        return columns.count(((int64_t) (position.x >> 4) << 32) | (uint32_t) (position.z >> 4)) != 0;
+    };
+    std::erase_if(found->second, [&](const PendingMove &move) {
+        return leaves(move.mPiston) && std::all_of(move.mSources.begin(), move.mSources.end(), [&](const Vector3i &at) {
+                   return leaves(at) && leaves(relative(at, move.mDirection));
+               });
+    });
+    finishMoves(owner, level, &columns);
+}
+
 void PistonSystem::finishMoves(ServerNetworkHandler &owner, Level &level, const std::unordered_set<int64_t> *columns) {
     const auto found = gPendingMoves.find(&level);
     if (found == gPendingMoves.end())
