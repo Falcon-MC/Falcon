@@ -36,20 +36,18 @@ bool MultifaceBlock::canPlaceAt(Level &level, const Vector3i &position, int bloc
     return holdsToward(level, position, blockFace ^ 1).value_or(false);
 }
 
-// the game strips each face whose support is gone, and the block once no face is left
+// the game strips one face whose support is gone at each change, from east to down, and the block with its last one
 void MultifaceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                         const BlockState &state) const {
     (void) owner;
 
     const int bits = state.mStates.getInt(STATE_FACES, 0);
-    int kept = 0;
-    for (int face = 0; face < 6; ++face) {
+    int kept = bits;
+    for (int face = 5; face >= 0 && kept == bits; --face) {
         const int bit = PlacementOrientation::multiFaceBit(face);
-        if ((bits & bit) == 0)
-            continue;
         // an unloaded neighbour is unknown: keep the face
-        if (holdsToward(level, position, face).value_or(true))
-            kept |= bit;
+        if ((bits & bit) != 0 && !holdsToward(level, position, face).value_or(true))
+            kept &= ~bit;
     }
 
     if (kept == bits)

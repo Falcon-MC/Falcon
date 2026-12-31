@@ -83,6 +83,17 @@ namespace {
         block->onNeighbourChanged(owner, level, position, floorOnly);
         require(level.getBlockState(position.x, position.y, position.z).mName == BlockNames::AIR,
                 "a vein with no support left stayed");
+
+        // one face goes at each change, from east to down
+        vein.mStates.putInt("multi_face_direction_bits", 63);
+        level.setBlockState(position.x, position.y, position.z, vein);
+        for (const int left: {31, 23, 19, 3, 1}) {
+            block->onNeighbourChanged(owner, level, position,
+                                      level.getBlockState(position.x, position.y, position.z));
+            require(level.getBlockState(position.x, position.y, position.z)
+                                    .mStates.getInt("multi_face_direction_bits", 0) == left,
+                    "the vein did not lose its faces one by one down to " + std::to_string(left));
+        }
     }
 
     void vineSupport() {
