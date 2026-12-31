@@ -167,6 +167,10 @@ void NamedTickQueue::load(int32_t chunkX, int32_t chunkZ, int32_t minY, const st
     Tag root;
     try {
         ReadOnlyBinaryStream stream(record);
+        // from the world's own save: as many ticks as the record holds, where a packet's list is kept short
+        EncodingSettings settings = stream.getEncodingSettings();
+        settings.mMaxListSize = std::max(settings.mMaxListSize, record.size());
+        stream.setEncodingSettings(settings);
         root = NbtIo::readTag(stream, NbtVariant::LittleEndian);
     } catch (const std::exception &) {
         return;
