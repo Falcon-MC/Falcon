@@ -725,6 +725,19 @@ void BlockActionHandler::broadcastToViewers(ServerNetworkHandler &owner, Level &
         owner.getNetworkHandler().sendToMany(viewers, packet, owner.getCodecContext());
 }
 
+void BlockActionHandler::keepReplacedWater(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                           const BlockState &replaced) {
+    const LiquidView water(replaced);
+    if (!water.isWater() || !water.isSource())
+        return;
+    const BlockState placed = level.getBlockState(position.x, position.y, position.z);
+    if (LiquidView(placed).isWater() || LiquidPhysicsSystem::getWaterloggingLevel(placed) == 0)
+        return;
+
+    level.setBlockStateAtLayer(position.x, position.y, position.z, 1, replaced);
+    broadcastBlockUpdate(owner, level, position, replaced, 1);
+}
+
 void BlockActionHandler::broadcastBlockUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                               const BlockState &state, uint32_t layer) {
     UpdateBlockPacket update;

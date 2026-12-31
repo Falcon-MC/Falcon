@@ -56,6 +56,10 @@ public:
     static void broadcastBlockUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                      const BlockState &state, uint32_t layer = 0);
 
+    // a block a command or a script writes over a source of water keeps the water around it when it can hold some
+    static void keepReplacedWater(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                  const BlockState &replaced);
+
     static void broadcastBlockActorData(ServerNetworkHandler &owner, Level &level, const BlockActor &blockActor);
 
     // shows a block to this player alone, whose movement collides with it from now on; false outside the world, in a

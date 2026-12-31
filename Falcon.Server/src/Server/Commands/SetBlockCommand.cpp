@@ -111,6 +111,7 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
         chest->forceClose();
 
     level.setBlock(position, state, false);
+    BlockActionHandler::keepReplacedWater(handler, level, position, existing);
     level.onBlockPlaced(position, state);
     if (updateNeighbours)
         level.updateAround(position);
