@@ -422,10 +422,8 @@ bool RailTransporterComponent::allowConnection(CircuitSceneGraph &graph, const C
     if (next->getDirection() != axis)
         return false;
     const uint8_t face = info.mCurrent.mDirection;
-    if (face != axis && face != CircuitFace::opposite(axis))
-        return false;
-    const int rise = (mUphill == face ? 1 : 0) - (nextRail->mUphill == CircuitFace::opposite(face) ? 1 : 0);
-    return info.mCurrent.mPos.y - info.mNearest.mPos.y == rise;
+    // whatever their levels: the game does not look at the slopes
+    return face == axis || face == CircuitFace::opposite(axis);
 }
 
 bool RailTransporterComponent::evaluate(CircuitSystem &system, const Vector3i &position) {
