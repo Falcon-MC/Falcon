@@ -56,6 +56,7 @@ func main() {
 	saved := false
 	dialer := minecraft.Dialer{
 		IdentityData: login.IdentityData{DisplayName: "BiomeProbe"},
+		ClientData:   login.ClientData{CompatibleWithClientSideChunkGen: true},
 		PacketFunc: func(header packet.Header, payload []byte, src, dst net.Addr) {
 			if header.PacketID == packet.IDBiomeDefinitionList && !saved {
 				saved = true

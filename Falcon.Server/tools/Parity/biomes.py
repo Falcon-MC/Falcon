@@ -17,7 +17,7 @@ probe = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     archive = download(root)
-    for name in ("a", "b"):
+    for name in ("a",):
         folder = root / name
         with zipfile.ZipFile(archive) as source:
             source.extractall(folder)
