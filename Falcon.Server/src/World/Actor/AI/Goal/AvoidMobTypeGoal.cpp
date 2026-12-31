@@ -77,12 +77,12 @@ bool AvoidMobTypeGoal::_isOutnumbered(ServerNetworkHandler &owner, MobActor &mob
     return threats > allies;
 }
 
-const Actor *AvoidMobTypeGoal::_findThreat(ServerNetworkHandler &owner, MobActor &mob, const Entry *&entry) const {
+const Actor *AvoidMobTypeGoal::_findThreat(ServerNetworkHandler &owner, MobActor &mob, float reach,
+                                           const Entry *&entry) const {
     const Actor *nearest = nullptr;
     float nearestDistance = 0.0f;
 
-    // the game looks in a box around the mob, as wide as the max_dist of the goal: the one of each entry is not read
-    const float reach = mOptions.mMaxDistance;
+    // the game looks in a box around the mob, as wide as the goal says: the max_dist of each entry is not read
     const AxisAlignedBB area = ActorPushSystem::boundingBoxOf(mob).expand(reach, reach, reach);
     const auto consider = [&](const Actor &candidate) {
         if (&candidate == &mob || !candidate.isAlive() || !candidate.sharesLevelWith(mob)
@@ -152,13 +152,13 @@ bool AvoidMobTypeGoal::_fleeStraight(const MobActor &mob, const Vector3f &away) 
 
 bool AvoidMobTypeGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     const Entry *entry = nullptr;
-    const Actor *threat = _findThreat(owner, mob, entry);
+    const Actor *threat = _findThreat(owner, mob, mOptions.mMaxDistance, entry);
     return threat != nullptr && _plan(owner, mob, *threat, *entry);
 }
 
 bool AvoidMobTypeGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
     const Entry *entry = nullptr;
-    const Actor *threat = _findThreat(owner, mob, entry);
+    const Actor *threat = _findThreat(owner, mob, mOptions.mMaxFlee, entry);
     if (threat == nullptr)
         return false;
     if (!mob.getNavigation().isDone())
@@ -179,7 +179,7 @@ void AvoidMobTypeGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
 
 void AvoidMobTypeGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
     const Entry *entry = nullptr;
-    const bool escaped = mEntry != nullptr && _findThreat(owner, mob, entry) == nullptr;
+    const bool escaped = mEntry != nullptr && _findThreat(owner, mob, mOptions.mMaxDistance, entry) == nullptr;
     // out of reach, the mob walks the rest of its path
     if (mEntry != nullptr)
         mob.getNavigation().setSpeed(mEntry->mWalkSpeed);

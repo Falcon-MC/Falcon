@@ -1351,6 +1351,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
         options.mRemoveTarget = isFlagSet(component, "remove_target");
         options.mIgnoreVisibility = isFlagSet(component, "ignore_visibility");
         options.mMaxDistance = numberOf(component, "max_dist", AVOID_DEFAULT_DISTANCE);
+        options.mMaxFlee = numberOf(component, "max_flee", options.mMaxFlee);
         options.mHorizontalRange = std::max(1, (int32_t) numberOf(component, "avoid_target_xz", 16.0f));
         options.mVerticalRange = std::max(1, (int32_t) numberOf(component, "avoid_target_y", 7.0f));
         options.mOnEscape = cloneOf(component.get("on_escape_event"));

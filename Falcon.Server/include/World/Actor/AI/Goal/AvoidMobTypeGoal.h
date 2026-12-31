@@ -27,7 +27,9 @@ public:
     struct Options {
         bool mRemoveTarget = false;
         bool mIgnoreVisibility = false;
+        // how close a threat makes it run, and how close one keeps it from anything else once it did
         float mMaxDistance = 3.0f;
+        float mMaxFlee = 10.0f;
         // how far the spot it runs to may be
         int32_t mHorizontalRange = 16;
         int32_t mVerticalRange = 7;
@@ -50,7 +52,7 @@ public:
     void tick(ServerNetworkHandler &owner, MobActor &mob) override;
 
 private:
-    const Actor *_findThreat(ServerNetworkHandler &owner, MobActor &mob, const Entry *&entry) const;
+    const Actor *_findThreat(ServerNetworkHandler &owner, MobActor &mob, float reach, const Entry *&entry) const;
 
     bool _isOutnumbered(ServerNetworkHandler &owner, MobActor &mob, const Entry &entry) const;
 

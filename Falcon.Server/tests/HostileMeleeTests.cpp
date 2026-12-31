@@ -1,6 +1,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/AI/Goal/AvoidMobTypeGoal.h"
 #include "World/Actor/AI/Goal/MeleeBoxAttackGoal.h"
 #include "World/Actor/AI/Goal/MobAttack.h"
 #include "World/Actor/AI/Goal/NearestAttackableTargetGoal.h"
@@ -224,6 +225,29 @@ namespace {
         require(zombie.getTarget(arena.mOwner) == &hidden, "reselect_targets kept the farther target");
     }
 
+    // a threat three blocks off sets a mob running, and one ten blocks off still holds it where it ended
+    void fleeDistances(const std::filesystem::path &directory) {
+        Arena arena(directory, "hard");
+        for (int32_t x = -16; x < 32; x++) {
+            for (int32_t z = -16; z < 32; z++)
+                arena.mLevel->setBlockState(x, 99, z, BlockState("minecraft:stone"));
+        }
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        ServerPlayer &threat = arena.player(9301, Vector3f(0.5f, 100.0f, 6.5f));
+        AvoidMobTypeGoal::Options options;
+        options.mIgnoreVisibility = true;
+        AvoidMobTypeGoal goal({AvoidMobTypeGoal::Entry{}}, options);
+        require(!goal.canUse(arena.mOwner, cow), "a mob ran from a threat six blocks off");
+        threat.setPosition(Vector3f(0.5f, 100.0f, 3.5f));
+        require(goal.canUse(arena.mOwner, cow), "a mob stayed with a threat three blocks off");
+        goal.start(arena.mOwner, cow);
+        threat.setPosition(Vector3f(0.5f, 100.0f, 10.0f));
+        require(goal.canContinueToUse(arena.mOwner, cow), "a mob calmed down with its threat nine blocks off");
+        threat.setPosition(Vector3f(0.5f, 100.0f, 14.5f));
+        require(!goal.canContinueToUse(arena.mOwner, cow), "a mob still ran from a threat fourteen blocks off");
+        cow.getNavigation().stop(cow);
+    }
+
     void meleeBoxReach(const std::filesystem::path &directory) {
         Arena arena(directory, "hard");
         MobActor &golem = arena.spawn("minecraft:iron_golem", Vector3f(0.5f, 100.0f, 0.5f));
@@ -286,6 +310,7 @@ int main() {
         caveSpiderDifficulty(directory);
         villagerConversion(directory);
         targetSight(directory);
+        fleeDistances(directory);
         meleeBoxReach(directory);
         std::cout << "hostile melee mob checks passed\n";
     } catch (const std::exception &error) {
