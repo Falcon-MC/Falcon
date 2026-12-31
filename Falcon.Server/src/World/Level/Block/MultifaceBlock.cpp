@@ -15,6 +15,10 @@ FALCON_REGISTER_BLOCK(MultifaceBlock, 329);
 namespace {
     const char *const STATE_FACES = "multi_face_direction_bits";
 
+    const int LOSING_ORDER[] = {PlacementOrientation::FACE_EAST, PlacementOrientation::FACE_WEST,
+                                PlacementOrientation::FACE_SOUTH, PlacementOrientation::FACE_NORTH,
+                                PlacementOrientation::FACE_DOWN, PlacementOrientation::FACE_UP};
+
     // the block toward direction offers a full face; nullopt when its chunk is not loaded
     std::optional<bool> holdsToward(Level &level, const Vector3i &position, int direction) {
         const Vector3i support = PlacementOrientation::relativePosition(position, direction);
@@ -43,18 +47,20 @@ bool MultifaceBlock::watchesNeighbour(const Vector3i &position, const BlockState
     return changed != nullptr;
 }
 
-// the game strips one face whose support is gone at each change, from east to down, and the block with its last one
+// the game strips one face whose support is gone at each change, and the block with its last one
 void MultifaceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                         const BlockState &state) const {
     (void) owner;
 
     const int bits = state.mStates.getInt(STATE_FACES, 0);
     int kept = bits;
-    for (int face = 5; face >= 0 && kept == bits; --face) {
+    for (const int face: LOSING_ORDER) {
         const int bit = PlacementOrientation::multiFaceBit(face);
         // an unloaded neighbour is unknown: keep the face
-        if ((bits & bit) != 0 && !holdsToward(level, position, face).value_or(true))
+        if ((bits & bit) != 0 && !holdsToward(level, position, face).value_or(true)) {
             kept &= ~bit;
+            break;
+        }
     }
 
     if (kept == bits)

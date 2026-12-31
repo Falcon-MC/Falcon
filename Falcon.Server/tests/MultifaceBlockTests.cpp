@@ -84,11 +84,11 @@ namespace {
         require(level.getBlockState(position.x, position.y, position.z).mName == BlockNames::AIR,
                 "a vein with no support left stayed");
 
-        // one face goes at each change, from east to down
+        // one face goes at each change, the one on the ceiling last
         vein.mStates.putInt("multi_face_direction_bits", 63);
         level.setBlock(position, vein, true);
         require(level.getBlockState(position.x, position.y, position.z) == vein, "a vein lost a face as it was set");
-        for (const int left: {31, 23, 19, 3, 1}) {
+        for (const int left: {31, 23, 19, 3, 2}) {
             block->onNeighbourChanged(owner, level, position,
                                       level.getBlockState(position.x, position.y, position.z));
             require(level.getBlockState(position.x, position.y, position.z)
