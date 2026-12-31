@@ -160,6 +160,40 @@ namespace {
                 "placement did not restore both remaining liquid delays");
     }
 
+    // the game's answer: a block that can hold water keeps the water of the plant it replaces, the others do not
+    void checkStructureOverPlants(ServerNetworkHandler &server, Level &level) {
+        const Vector3i origin(4, 260, 8);
+        const BlockState stone = VanillaBlocks::STONE().toBlockState();
+        const BlockState water = VanillaBlocks::WATER().toBlockState();
+        const BlockState kelp = VanillaBlocks::KELP().toBlockState();
+        const BlockState air;
+        const BlockState stairs = VanillaBlocks::STONE_BRICK_STAIRS().toBlockState();
+        for (int x = 0; x < 4; ++x) {
+            const Vector3i at(origin.x + x, origin.y, origin.z);
+            level.setBlock(at, x == 3 ? water : kelp, false);
+            if (x != 3)
+                level.setBlockStateAtLayer(at.x, at.y, at.z, 1, water);
+        }
+
+        McStructure structure(Vector3i(4, 1, 1));
+        structure.setBlock(Vector3i(0, 0, 0), &air);
+        structure.setBlock(Vector3i(1, 0, 0), &stone);
+        structure.setBlock(Vector3i(2, 0, 0), &stairs);
+        structure.setBlock(Vector3i(3, 0, 0), &stairs);
+        McStructure::PlaceOptions options;
+        options.mEntities = false;
+        structure.place(server, level, origin, options);
+
+        const auto layer = [&](int x, int index) {
+            return level.getBlockStateAtLayer(origin.x + x, origin.y, origin.z, index).mName;
+        };
+        require(layer(0, 0) == BlockNames::AIR && layer(0, 1) == BlockNames::AIR,
+                "the water of a plant stayed where a structure has air");
+        require(layer(1, 0) == stone.mName && layer(1, 1) == BlockNames::AIR, "a full block kept the water of a plant");
+        require(layer(2, 0) == stairs.mName && layer(2, 1) == water.mName, "stairs lost the water of the plant");
+        require(layer(3, 0) == stairs.mName && layer(3, 1) == BlockNames::AIR, "stairs took the water they replaced");
+    }
+
     void checkStructureEditor() {
         struct Fixture : ServerNetworkHandler {
             Fixture() : ServerNetworkHandler("Structure Editor", "", 1) {}
@@ -483,6 +517,7 @@ namespace {
                 && run("structure delete persist") && !level.hasSavedData(diskKey),
                 "a persisted command save could not be loaded and deleted");
         checkStructureTicks(server, level);
+        checkStructureOverPlants(server, level);
     }
 
     std::vector<const StructureProcessors::Rule *> rules(const std::string &name) {

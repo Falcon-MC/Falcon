@@ -243,7 +243,36 @@ function facesLeft(type) {
     return step;
 }
 
+// what a structure leaves of the water it lands in: over kelp, then over plain water
+function structureInWater() {
+    const name = "parity:blocks_in_water";
+    const manager = world.structureManager;
+    const kinds = ["air", "stone", "glass", "stone_brick_stairs", "smooth_stone_slab", "oak_fence", "white_carpet"];
+    const at = (index, y, z) => dimension().getBlock({ x: -3 + index, y, z });
+    const area = (y, z) => [{ x: -3, y, z }, { x: 3, y, z }];
+    const fill = (y, z, type) => dimension().runCommand(`fill -3 ${y} ${z} 3 ${y} ${z} ${type}`);
+    try {
+        fill(213, 30, "stone");
+        kinds.forEach((kind, index) => at(index, 214, 30).setType(id(kind)));
+        const structure = manager.createFromWorld(name, dimension(), ...area(214, 30), { includeEntities: false });
+        return ["kelp", "water"].map(plant => {
+            fill(213, 34, "stone");
+            fill(214, 34, "water");
+            if (plant === "kelp") fill(214, 34, "kelp");
+            manager.place(structure, dimension(), { x: -3, y: 214, z: 34 });
+            const seen = kinds.map((_, index) => [at(index, 214, 34).typeId, at(index, 214, 34).isWaterlogged]);
+            // the second time takes the water the first one leaves
+            for (let pass = 0; pass < 2; pass++) fill(214, 34, "air");
+            return seen;
+        });
+    } finally {
+        if (manager.get(name)) manager.delete(name);
+        for (const z of [30, 34]) for (const y of [214, 213]) fill(y, z, "air");
+    }
+}
+
 export const blockCases = {
+    "blocks.structure.in_water": structureInWater,
     "blocks.multiface.glow_lichen": () => facesLeft("glow_lichen"),
     "blocks.multiface.sculk_vein": () => facesLeft("sculk_vein"),
     "blocks.permutation.default_air": () => defaultStates("air"),

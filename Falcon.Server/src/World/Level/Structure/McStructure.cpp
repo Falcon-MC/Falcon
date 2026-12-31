@@ -14,6 +14,7 @@
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/ChestBlock.h"
+#include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
@@ -571,29 +572,38 @@ void McStructure::place(ServerNetworkHandler &owner, Level &level, const Vector3
                 continue;
             const bool sameBlockType = chosen.mName == state->mName && state->mName != BlockNames::STRUCTURE_VOID;
             state = &chosen;
-            const bool inWater = options.mKeepWorldWater
-                                 && level.getBlockState(target.x, target.y, target.z).mName == BlockNames::WATER
-                                 && LiquidPhysicsSystem::getWaterloggingLevel(*state) > 0;
-            level.getBlockActors().remove(target);
-            level.setBlock(target, *state, false);
-            if (level.getOwner() != nullptr)
-                updates.push_back(target);
-            else
-                BlockActionHandler::broadcastBlockUpdate(owner, level, target, *state);
-
+            const BlockState replaced = level.getBlockState(target.x, target.y, target.z);
+            const BlockState replacedLayer1 = level.getBlockStateAtLayer(target.x, target.y, target.z, 1);
+            const bool holdsWater = LiquidPhysicsSystem::getWaterloggingLevel(*state) > 0;
+            const bool inWater = options.mKeepWorldWater && replaced.mName == BlockNames::WATER && holdsWater;
             const BlockState *overlay = getBlock(local, 1);
             BlockState water("minecraft:water");
             water.mStates.putInt("liquid_depth", 0);
             const BlockState air;
             const BlockState *layer1 = overlay;
             if (layer1 == nullptr) {
-                const bool fill = inWater || (options.mWaterlogged && LiquidPhysicsSystem::getWaterloggingLevel(*state) > 0);
-                layer1 = fill ? &water : &air;
+                // the water of a plant or of a waterlogged block stays around a block that can hold it
+                if (holdsWater && LiquidView(replacedLayer1).isWater())
+                    layer1 = &replacedLayer1;
+                else
+                    layer1 = inWater || (options.mWaterlogged && holdsWater) ? &water : &air;
             }
-            if (level.getBlockStateAtLayer(target.x, target.y, target.z, 1) != *layer1) {
+            level.getBlockActors().remove(target);
+            // cleared first: under air, the water of layer 1 would become the block
+            if (*layer1 == air && replacedLayer1 != air)
+                level.setBlockStateAtLayer(target.x, target.y, target.z, 1, air);
+            level.setBlock(target, *state, false);
+            if (level.getOwner() != nullptr)
+                updates.push_back(target);
+            else
+                BlockActionHandler::broadcastBlockUpdate(owner, level, target, *state);
+
+            const bool layer1Changed = replacedLayer1 != *layer1;
+            if (level.getBlockStateAtLayer(target.x, target.y, target.z, 1) != *layer1)
                 level.setBlockStateAtLayer(target.x, target.y, target.z, 1, *layer1);
+            // told even when it stays empty: a client may keep the water it had there around the new block
+            if (layer1Changed || (holdsWater && LiquidView(replaced).isWater()))
                 BlockActionHandler::broadcastBlockUpdate(owner, level, target, *layer1, 1);
-            }
 
             const auto ticks = mTickDelays.find((int32_t) _index(local));
             if (sameBlockType && ticks != mTickDelays.end()) {
