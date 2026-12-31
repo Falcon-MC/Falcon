@@ -19,6 +19,7 @@
 #include "Scripting/ScriptEngine.h"
 #include "Server/PropertiesSettings.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Core/Event/EventBus.h"
 
@@ -573,7 +574,12 @@ namespace {
     }
 
     std::string blockIdentifier(JSContext *ctx, const ScriptBlockRef &block) {
-        return blockLevel(ctx, block).getBlockState(block.mX, block.mY, block.mZ).mName;
+        Level &level = blockLevel(ctx, block);
+        const std::string name = level.getBlockState(block.mX, block.mY, block.mZ).mName;
+        // the place a piston pushes a block into holds a moving block until it lands
+        if (name == BlockNames::AIR && PistonSystem::isMovingInto(level, Vector3i(block.mX, block.mY, block.mZ)))
+            return BlockNames::MOVING_BLOCK;
+        return name;
     }
 
     JSValue blockGetCoord(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {

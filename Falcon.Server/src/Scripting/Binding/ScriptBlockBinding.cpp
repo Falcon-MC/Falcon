@@ -249,7 +249,11 @@ namespace {
         Vector3i mPosition;
 
         BlockState state() const {
-            return mLevel->getBlockState(mPosition.x, mPosition.y, mPosition.z);
+            const BlockState state = mLevel->getBlockState(mPosition.x, mPosition.y, mPosition.z);
+            // the place a piston pushes a block into holds a moving block until it lands
+            if (state.mName == "minecraft:air" && PistonSystem::isMovingInto(*mLevel, mPosition))
+                return VanillaBlocks::MOVING_BLOCK().toBlockState();
+            return state;
         }
     };
 

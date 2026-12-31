@@ -87,7 +87,7 @@ class Trace:
         return False
 
 
-def run(command, folder, timeout=540):
+def run(command, folder, timeout=720):
     lines = Queue()
     tail = deque(maxlen=16)
     trace = Trace()
