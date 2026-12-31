@@ -126,7 +126,13 @@ namespace {
         rider.setLoginState(ServerPlayer::LoginState::Spawned);
         rider.getInventoryManager().attach(&rider, &arena.mOwner);
 
-        MobActor &horse = arena.spawn("minecraft:horse", Vector3f(0.5f, FLOOR_Y + 1.0f, -24.5f));
+        // an adult: a foal can't be tamed
+        auto *spawned = dynamic_cast<MobActor *>(arena.mOwner.spawnActor(
+                arena.mLevel, "minecraft:horse", Vector3f(0.5f, FLOOR_Y + 1.0f, -24.5f), [](ServerActor &actor) {
+                    static_cast<MobActor &>(actor).setSpawnEvent("minecraft:spawn_adult");
+                }));
+        require(spawned != nullptr, "the horse did not spawn");
+        MobActor &horse = *spawned;
         horse.startDefinition(arena.mOwner);
         require(horse.tameTo(arena.mOwner, rider, "minecraft:tamemount", false), "the horse was not tamed");
         horse.fireEvent(arena.mOwner, "minecraft:horse_saddled");
@@ -137,6 +143,11 @@ namespace {
         const ActorAttributes &attributes = horse.getAttributes();
         require(attributes.get("minecraft:movement") == horse.getMovementSpeed(),
                 "the client was not told the speed the horse has on the server");
+        require(attributes.get("minecraft:horse.jump_strength") == horse.getJumpStrength()
+                        && horse.getJumpStrength() >= 0.4f,
+                "the client was not told how high the horse jumps");
+        require(horse.getFlags().get(ActorFlag::HasGravity) && horse.getFlags().get(ActorFlag::HasCollision),
+                "the client was not told the horse falls and stands on blocks");
 
         PlayerAuthInputPacket packet;
         packet.mMotionY = 1.0f;
@@ -145,6 +156,8 @@ namespace {
             ServerTickProbe::advance(arena.mOwner);
             arena.mOwner.tickActors();
         }
+        // it may stroll off by itself, which is not what is measured
+        horse.removeBehaviors(arena.mOwner);
         const float left = horse.getPosition().z;
         require(left > -20.0f, "the ridden horse did not move");
         RideSystem::dismount(arena.mOwner, rider, true);
