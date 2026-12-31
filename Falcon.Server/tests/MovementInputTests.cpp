@@ -1762,6 +1762,12 @@ namespace {
                 require(!player.hasSimulatedPosition() && !player.hasSimulatedVelocity(),
                         "movement-simulation=false did not clear replay state");
                 require(feet.x == 66.6f, "Disabled simulation changed the reported coordinates");
+                feet = Vector3f(81.0f, 250.0f, 2.5f);
+                PlayerMovementSimulator::apply(owner, id, player, packet, feet, false);
+                require(feet.x == 81.0f, "Disabled simulation refused a place within reach");
+                feet = Vector3f(166.5f, 250.0f, 2.5f);
+                PlayerMovementSimulator::apply(owner, id, player, packet, feet, false);
+                require(feet.x == 66.5f, "Disabled simulation let an input move the player out of reach");
                 continue;
             }
             require(player.hasSimulatedPosition() && player.hasSimulatedVelocity(),
