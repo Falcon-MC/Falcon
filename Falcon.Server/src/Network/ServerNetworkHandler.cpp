@@ -559,6 +559,7 @@ void ServerNetworkHandler::erasePlayer(const NetworkIdentifier &id) {
         mPlayerMovementRegistry->remove(runtimeId);
         // out of the index now: a walk in progress would visit a freed player
         mPlayersByRuntimeId.erase(runtimeId);
+        mState->mMiddlewares.forget(runtimeId);
         for (auto &bucket: mPlayerIndex) {
             std::vector<ServerPlayer *> &players = bucket.second;
             players.erase(std::remove(players.begin(), players.end(), &player->second), players.end());
@@ -1041,6 +1042,7 @@ void ServerNetworkHandler::tick(bool paused) {
     }
     _retryLoginsAwaitingKeys();
     _expireStalledLogins();
+    mState->mMiddlewares.expire();
     ++mChunkStreamTick;
     if (mChunkStreamTick % CHUNK_PACKET_EXPIRY_INTERVAL == 0)
         mChunkPacketCache.expire(mChunkStreamTick);
@@ -1716,7 +1718,8 @@ bool ServerNetworkHandler::isServerFull(const NetworkIdentifier &joining) const 
         if (entry.first == joining)
             continue;
 
-        if (entry.second.getLoginState() >= ServerPlayer::LoginState::LoggedIn)
+        // one still waiting has its place: many held at once would all get in
+        if (entry.second.getLoginState() >= ServerPlayer::LoginState::Authenticated)
             loggedIn++;
     }
 
@@ -2062,6 +2065,7 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
 
         packet->mSenderSubId = senderSubId;
         packet->mClientSubId = clientSubId;
+        const size_t payloadStart = source->size() - stream.getRemainingLength();
 
         const size_t nbtTagsAllowed = (size_t) std::min(
                 (double) MAX_NBT_TAGS_PER_PACKET, mRateLimiters.at(id).getAvailable(RateLimitedPacket::NbtTag));
@@ -2083,10 +2087,77 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
         if (!read)
             return;
 
-        {
-            ProfilerScopedSection handleSection(mProfiler, ProfilerSection::NetworkHandlePacket, true);
-            packet->handle(id, *this);
+        if (mState->mMiddlewares.watches(packetId)) {
+            _holdPacket(id, packetId, packet, source->substr(payloadStart));
+            return;
         }
+
+        ProfilerScopedSection handleSection(mProfiler, ProfilerSection::NetworkHandlePacket, true);
+        packet->handle(id, *this);
+    } catch (...) {
+        closeAfterException(id);
+    }
+}
+
+void ServerNetworkHandler::_holdPacket(const NetworkIdentifier &id, MinecraftPacketIds packetId,
+                                       const std::shared_ptr<Packet> &packet, std::string payload) {
+    const ServerPlayer *player = _getPlayer(id);
+    if (player == nullptr)
+        return;
+
+    mState->mMiddlewares.holdPacket(
+            player->getRuntimeId(), player->isSpawned(), packetId, std::move(payload),
+            [this, id, packetId, packet](PacketMiddlewares::Answer answer, const std::string &reason) {
+                if (isLeaving(id))
+                    return;
+                if (answer == PacketMiddlewares::Answer::Disconnect)
+                    _disconnect(id, DisconnectReason::Kicked,
+                                reason.empty() ? std::string("disconnectionScreen.noReason") : reason);
+                // the player may have moved to another step since
+                if (answer != PacketMiddlewares::Answer::Next || _checkLoginState(id, packetId) != LoginGate::Accept)
+                    return;
+                try {
+                    ProfilerScopedSection handleSection(mProfiler, ProfilerSection::NetworkHandlePacket, true);
+                    packet->handle(id, *this);
+                } catch (...) {
+                    closeAfterException(id);
+                }
+            });
+}
+
+bool ServerNetworkHandler::canHoldPacket(MinecraftPacketIds packetId) {
+    switch (packetId) {
+        // the login and the terrain: holding one stalls the join, PacketMiddlewares::Step holds it whole
+        case MinecraftPacketIds::RequestNetworkSettings:
+        case MinecraftPacketIds::Login:
+        case MinecraftPacketIds::ClientToServerHandshake:
+        case MinecraftPacketIds::ClientCacheStatus:
+        case MinecraftPacketIds::ResourcePackClientResponse:
+        case MinecraftPacketIds::ResourcePackChunkRequest:
+        case MinecraftPacketIds::SetLocalPlayerAsInitialized:
+        case MinecraftPacketIds::RequestChunkRadius:
+        case MinecraftPacketIds::SubChunkRequest:
+        // the client predicts its movement, and the latency measures the time to answer
+        case MinecraftPacketIds::PlayerAuthInput:
+        case MinecraftPacketIds::NetworkStackLatency:
+        case MinecraftPacketIds::PacketViolationWarning:
+            return false;
+        default:
+            return _isServerboundPacket(packetId);
+    }
+}
+
+PacketMiddlewares &ServerNetworkHandler::getMiddlewares() {
+    return mState->mMiddlewares;
+}
+
+bool ServerNetworkHandler::isLeaving(const NetworkIdentifier &id) const {
+    return mLeaveReasons.contains(id);
+}
+
+void ServerNetworkHandler::closeAfterException(const NetworkIdentifier &id) {
+    try {
+        throw;
     } catch (const BinaryDataException &exception) {
         // a decode or handler failure ends only this connection, never the server
         LOG_WARN(LogAreaID::Network, "Malformed packet from %s: %s", id.getAddress().c_str(), exception.what());
@@ -2274,6 +2345,10 @@ ServerNetworkHandler::LoginGate ServerNetworkHandler::_checkLoginState(const Net
             break;
         case MinecraftPacketIds::SetLocalPlayerAsInitialized:
             if (player != nullptr && player->getLoginState() == LoginState::Spawned)
+                return LoginGate::Ignore;
+            // the game sends it after the spawn status: before, a modified client skips its middlewares
+            if (player != nullptr && !player->mayEnterWorld()
+                && mState->mMiddlewares.watches(PacketMiddlewares::Step::Spawn, player->getRuntimeId()))
                 return LoginGate::Ignore;
             expected = player != nullptr && player->getLoginState() == LoginState::StartGameSent;
             break;

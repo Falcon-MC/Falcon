@@ -4,6 +4,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Event/EventBus.h"
+#include "Network/PacketMiddlewares.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Server/Localization.h"
 #include "Server/PropertiesSettings.h"
@@ -463,6 +464,8 @@ void PluginManager::_disable(LoadedPlugin &plugin) {
     // before onDisable: it may release what the close callbacks and the completions use
     _closeWindows(plugin);
     const bool jobsSettled = mScheduler.stopPlugin(plugin, wasEnabled);
+    // after the completions: they may still answer
+    mOwner.getMiddlewares().removeOwner(&plugin);
     const bool generatorsSettled = PluginGenerators::getInstance().close(plugin);
     plugin.mEnabled = false;
     if (!generatorsSettled || (!jobsSettled && !_awaitStuckJobs(plugin))) {
@@ -503,6 +506,7 @@ void PluginManager::_closeWindows(LoadedPlugin &plugin) {
 void PluginManager::_release(LoadedPlugin &plugin) {
     // tasks onDisable scheduled, or everything of a load that failed
     const bool jobsSettled = mScheduler.stopPlugin(plugin, false);
+    mOwner.getMiddlewares().removeOwner(&plugin);
     const bool generatorsSettled = PluginGenerators::getInstance().close(plugin);
     if (!generatorsSettled || (!jobsSettled && !_awaitStuckJobs(plugin))) {
         _detain(plugin);

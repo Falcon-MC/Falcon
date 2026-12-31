@@ -291,6 +291,57 @@ namespace {
         close->mPlugin.call(Export::ContainerClose, values, 3);
     }
 
+    void runMiddleware(const FalconMiddlewareCall *waiting, void *userData) {
+        const WasmPlugin::GuestMiddleware &middleware = *static_cast<WasmPlugin::GuestMiddleware *>(userData);
+        WasmPlugin &plugin = middleware.mPlugin;
+        // a guest that trapped never answers
+        if (!plugin.runMiddleware(middleware.mHandler, idOf(waiting->player), *waiting))
+            api().middlewareSettle(plugin.getHandle(), waiting->token, FALCON_MIDDLEWARE_DROP, nullptr);
+    }
+
+    void releaseMiddleware(void *userData) {
+        WasmPlugin::releaseMiddleware(static_cast<WasmPlugin::GuestMiddleware *>(userData));
+    }
+
+    // the record middleware, flattened from first on
+    void registerMiddleware(Call &call, size_t first, bool forPlayer, FalconPlayer *target) {
+        constexpr uint32_t MAX_PACKETS = 1024;
+        const uint32_t count = call.u32(first + 4);
+        std::string name;
+        uint32_t priority = 0;
+        if (count > MAX_PACKETS) {
+            call.fail("a middleware has too many packets");
+            return;
+        }
+        std::vector<uint32_t> packets(count);
+        if (!call.string(first, name) || !call.choice(first + 5, 6, priority)
+            || (count > 0 && !call.read(call.u32(first + 3), packets.data(), count * (uint32_t) sizeof(uint32_t))))
+            return;
+        WasmPlugin &plugin = call.plugin();
+        if (!plugin.hasExport(Export::Middleware)) {
+            call.fail("on-middleware is not exported");
+            return;
+        }
+        if (forPlayer && target == nullptr) {
+            call.resultS64(0);
+            return;
+        }
+        WasmPlugin::GuestMiddleware *middleware = plugin.addMiddleware(call.u32(first + 8));
+        if (middleware == nullptr) {
+            call.fail("the plugin has too many middlewares");
+            return;
+        }
+
+        const FalconMiddlewareDescriptor descriptor{name.c_str(), call.u32(first + 2), packets.data(), count, priority,
+                                                    call.flag(first + 6) ? 1 : 0, call.u32(first + 7), &runMiddleware,
+                                                    &releaseMiddleware, middleware};
+        const uint64_t id = forPlayer ? api().playerRegisterMiddleware(self(call), target, &descriptor)
+                                      : api().registerMiddleware(self(call), &descriptor);
+        if (id == 0)
+            WasmPlugin::releaseMiddleware(middleware);
+        call.resultS64((int64_t) id);
+    }
+
     // block-filter: two string lists, then the exclude flag; filter points into the lists, so it is never copied
     struct GuestBlockFilter {
         std::vector<std::string> mTypes;
@@ -3029,6 +3080,23 @@ namespace {
                 }},
 
                 {"content", "register-generator", "iiiiiii:i", &registerGenerator},
+
+                {"middlewares", "register-middleware", "iiiiiiiii:I", [](Call &call) {
+                    registerMiddleware(call, 0, false, nullptr);
+                }},
+                {"middlewares", "player-register-middleware", "Iiiiiiiiii:I", [](Call &call) {
+                    registerMiddleware(call, 1, true, player(call.u64(0)));
+                }},
+                {"middlewares", "remove-middleware", "I:i", [](Call &call) {
+                    call.resultS32(api().removeMiddleware(self(call), call.u64(0)) != 0);
+                }},
+                {"middlewares", "middleware-settle", "Iiiii:i", [](Call &call) {
+                    bool hasReason = false;
+                    std::string reason;
+                    if (optionalString(call, 2, hasReason, reason))
+                        call.resultS32(api().middlewareSettle(self(call), call.u64(0), call.u32(1),
+                                                              hasReason ? reason.c_str() : nullptr) != 0);
+                }},
 
                 {"services", "register-service", "ii:i", [](Call &call) {
                     std::string name;
