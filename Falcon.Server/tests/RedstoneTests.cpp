@@ -1,10 +1,16 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
+#include "Protocol/Types/ItemDefinition.h"
+#include "Protocol/Types/ItemStack.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/Actor/CommandBlockActor.h"
+#include "World/Level/Block/Actor/ContainerBlockActor.h"
+#include "World/Level/Block/Actor/CopperGolemStatueBlockActor.h"
 #include "World/Level/Block/Actor/HopperBlockActor.h"
+#include "World/Level/Block/Actor/ItemFrameBlockActor.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/DetectorRailBlock.h"
@@ -566,6 +572,202 @@ namespace {
         require(heard(LevelSoundEvent::POWER_OFF) == 2, "the hooks did not click off");
         fixture.mOwner.getNetworkHandler().setOutboundFilter(nullptr);
     }
+
+    BlockState block(const char *name) {
+        const Block *found = VanillaBlocks::fromIdentifier(name);
+        require(found != nullptr, std::string(name) + " has no block class");
+        return found->toBlockState();
+    }
+
+    ItemStack oneOf(const char *name) {
+        ItemStack item;
+        item.mDefinition = std::make_shared<ItemDefinition>(name, 1, false, Tag());
+        item.mCount = 1;
+        return item;
+    }
+
+    Vector3i shifted(int x, int y, int z) {
+        return Vector3i(ORIGIN.x + x, ORIGIN.y + y, ORIGIN.z + z);
+    }
+
+    int dust(RedstoneFixture &fixture, const Vector3i &position) {
+        return fixture.at(position).mStates.getInt("redstone_signal", 0);
+    }
+
+    void blockEntitySignals() {
+        RedstoneFixture fixture;
+
+        for (int honey = 0; honey <= 5; ++honey) {
+            BlockState hive = block("minecraft:beehive");
+            hive.mStates.putInt("honey_level", honey);
+            fixture.set(ORIGIN, hive);
+            require(fixture.signal(ORIGIN) == honey, "a beehive did not give its honey level");
+        }
+
+        fixture.set(ORIGIN, block("minecraft:copper_golem_statue"));
+        fixture.mLevel.getBlockActors().getOrCreate<CopperGolemStatueBlockActor>(ORIGIN).setPose(2);
+        require(fixture.signal(ORIGIN) == 3, "a copper golem statue did not give its pose plus one");
+
+        fixture.set(ORIGIN, block("minecraft:command_block"));
+        fixture.mLevel.getBlockActors().getOrCreate<CommandBlockActor>(ORIGIN).mSuccessCount = 1;
+        require(fixture.signal(ORIGIN) == 1, "a command block did not give its success count");
+
+        fixture.set(ORIGIN, block("minecraft:oak_shelf"));
+        ShelfBlockActor &shelf = fixture.mLevel.getBlockActors().getOrCreate<ShelfBlockActor>(ORIGIN);
+        const ItemStack stone = oneOf("minecraft:stone");
+        shelf.getInventory().setContainerItem(0, stone);
+        shelf.getInventory().setContainerItem(2, stone);
+        require(fixture.signal(ORIGIN) == 5, "a shelf did not give one bit per filled slot");
+
+        BlockState frame = block("minecraft:frame");
+        frame.mStates.putInt("facing_direction", RedstoneFace::EAST);
+        fixture.set(ORIGIN, frame);
+        ItemFrameBlockActor &framed = fixture.mLevel.getBlockActors().getOrCreate<ItemFrameBlockActor>(ORIGIN);
+        require(fixture.signal(ORIGIN) == 0, "an empty item frame gave a signal");
+        framed.setItem(stone);
+        framed.setRotation(3);
+        require(fixture.signal(ORIGIN) == 4, "an item frame did not give its rotation plus one");
+        const Block &reader = *VanillaBlocks::fromIdentifier("minecraft:frame");
+        require(reader.isReadByComparatorFrom(frame, RedstoneFace::EAST), "a frame is not read from behind");
+        require(!reader.isReadByComparatorFrom(frame, RedstoneFace::WEST), "a frame is read from its front");
+    }
+
+    void platesFeelBoxes() {
+        RedstoneFixture fixture;
+        const auto signal = [&] { return dust(fixture, ORIGIN); };
+        const Vector3f middle((float) ORIGIN.x + 0.5f, (float) ORIGIN.y, (float) ORIGIN.z + 0.5f);
+        const ItemStack stone = oneOf("minecraft:stone");
+
+        fixture.set(ORIGIN, block("minecraft:stone_pressure_plate"));
+        fixture.mOwner.dropItem(fixture.mLevel, middle, stone, Vector3f(0.0f, 0.0f, 0.0f), 1000);
+        fixture.run(4);
+        require(signal() == 0, "a dropped item pressed a stone plate");
+
+        fixture.set(ORIGIN, block("minecraft:wooden_pressure_plate"));
+        fixture.run(4);
+        require(signal() > 0, "a dropped item did not press a wooden plate");
+
+        fixture.set(ORIGIN, block("minecraft:light_weighted_pressure_plate"));
+        fixture.mOwner.dropItem(fixture.mLevel, middle, stone, Vector3f(0.0f, 0.0f, 0.0f), 1000);
+        fixture.run(4);
+        require(signal() == 2, "two items did not give a gold plate a signal of 2");
+
+        // feet in the next block, the box over the plate
+        const Vector3i edge = shifted(-4, 0, 0);
+        fixture.set(edge, block("minecraft:stone_pressure_plate"));
+        ServerActor *cow = fixture.mOwner.spawnActor(fixture.mLevel, "minecraft:cow",
+                                                     Vector3f((float) edge.x + 1.2f, 64.0f, (float) edge.z + 0.5f));
+        require(cow != nullptr, "no cow to press the plate");
+        fixture.run(4);
+        require(dust(fixture, edge) > 0, "a cow overlapping a plate did not press it");
+    }
+
+    // dust below a hopper or a piston steps up past it; dust on a hopper does not run down
+    void dustPastHoppersAndPistons() {
+        for (const char *name: {"minecraft:hopper", "minecraft:piston"}) {
+            RedstoneFixture fixture;
+            fixture.set(shifted(-1, 0, 0), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.set(ORIGIN, block("minecraft:redstone_wire"));
+            // facing up: it has nothing but air to push
+            BlockState above = block(name);
+            if (above.mName == "minecraft:piston")
+                above.mStates.putInt("facing_direction", RedstoneFace::UP);
+            fixture.set(shifted(0, 1, 0), above);
+            fixture.set(shifted(1, 0, 0), VanillaBlocks::STONE().toBlockState());
+            fixture.set(shifted(1, 1, 0), block("minecraft:redstone_wire"));
+            fixture.run(6);
+            require(dust(fixture, ORIGIN) == 15, "dust beside a redstone block was not at 15");
+            require(dust(fixture, shifted(1, 1, 0)) == 14, std::string("dust did not step up past a ") + name);
+        }
+
+        const auto below = [](const BlockState &support) {
+            RedstoneFixture fixture;
+            fixture.set(ORIGIN, support);
+            fixture.set(shifted(0, 1, 0), block("minecraft:redstone_wire"));
+            fixture.set(shifted(0, 1, 1), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+            fixture.set(shifted(1, 0, 0), block("minecraft:redstone_wire"));
+            fixture.run(6);
+            return dust(fixture, shifted(1, 0, 0));
+        };
+        require(below(VanillaBlocks::STONE().toBlockState()) == 14, "dust did not run down from stone");
+        require(below(VanillaBlocks::HOPPER().toBlockState()) == 0, "dust ran down from a hopper");
+    }
+
+    // dust into an idle target charges it, and it powers what is behind like any solid block
+    void idleTargetConducts() {
+        RedstoneFixture fixture;
+        fixture.set(shifted(-2, 0, 0), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.set(shifted(-1, 0, 0), block("minecraft:redstone_wire"));
+        fixture.set(ORIGIN, block("minecraft:target"));
+        fixture.set(shifted(1, 0, 0), block("minecraft:redstone_lamp"));
+        fixture.run(6);
+        require(fixture.at(shifted(1, 0, 0)).mName == "minecraft:lit_redstone_lamp",
+                "power did not go through an idle target");
+    }
+
+    // a torch on a crafter gives it no power, a redstone block does
+    void crafterIgnoresItsTorch() {
+        RedstoneFixture fixture;
+        fixture.set(ORIGIN, block("minecraft:crafter"));
+        BlockState torch = block("minecraft:redstone_torch");
+        torch.mStates.putString("torch_facing_direction", "west");
+        fixture.set(shifted(1, 0, 0), torch);
+        fixture.run(6);
+        require(fixture.at(ORIGIN).mStates.getByte("triggered_bit", 0) == 0, "a torch powered the crafter it hangs on");
+
+        fixture.set(shifted(-1, 0, 0), VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.run(6);
+        require(fixture.at(ORIGIN).mStates.getByte("triggered_bit", 0) == 1, "a redstone block did not power a crafter");
+    }
+
+    // three rails meeting: the curve turns with the power and comes back
+    void railJunctionSwitches() {
+        RedstoneFixture fixture;
+        const auto rail = [](int direction) { return withInt(*VanillaBlocks::fromIdentifier("minecraft:rail"),
+                                                             "rail_direction", direction); };
+        const auto direction = [&](const Vector3i &at) { return fixture.at(at).mStates.getInt("rail_direction", -1); };
+        fixture.set(shifted(0, 0, -1), rail(0));
+        fixture.set(shifted(0, 0, 1), rail(0));
+        fixture.set(shifted(1, 0, 0), rail(1));
+        fixture.set(ORIGIN, rail(6));
+        fixture.run(6);
+        require(direction(ORIGIN) == 6, "an unpowered junction did not keep to the south and east");
+
+        const Vector3i power = shifted(-1, 0, 0);
+        fixture.set(power, VanillaBlocks::REDSTONE_BLOCK().toBlockState());
+        fixture.run(6);
+        require(direction(ORIGIN) == 9, "a powered junction did not turn to the north and east");
+        require(direction(shifted(1, 0, 0)) == 1 && direction(shifted(0, 0, 1)) == 0,
+                "switching a junction turned the rails around it");
+
+        fixture.set(power, BlockState(BlockNames::AIR));
+        fixture.run(6);
+        require(direction(ORIGIN) == 6, "the junction did not come back without power");
+    }
+
+    // a torch lit off by its own loop stays out until a neighbour changes
+    void burntOutTorchTriesAgain() {
+        RedstoneFixture fixture;
+        fixture.set(ORIGIN, VanillaBlocks::STONE().toBlockState());
+        fixture.set(shifted(1, 1, 0), VanillaBlocks::STONE().toBlockState());
+        fixture.set(shifted(0, 1, 0), block("minecraft:redstone_wire"));
+        BlockState torch = block("minecraft:redstone_torch");
+        torch.mStates.putString("torch_facing_direction", "west");
+        const Vector3i at = shifted(1, 0, 0);
+        fixture.set(at, torch);
+        fixture.run(120);
+
+        const auto burnedOut = [&] {
+            const BaseCircuitComponent *component = RedstoneSystem::circuitOf(fixture.mLevel).getComponent(at);
+            require(component != nullptr && component->getInstanceType() == CircuitComponentType::Torch,
+                    "the torch lost its circuit part");
+            return static_cast<const RedstoneTorchCapacitor *>(component)->isBurnedOut();
+        };
+        require(burnedOut(), "a torch powering itself did not burn out");
+        const BlockState state = fixture.at(at);
+        VanillaBlocks::fromState(state)->onNeighbourChanged(fixture.mOwner, fixture.mLevel, at, state);
+        require(!burnedOut(), "a burnt out torch did not try again when a neighbour changed");
+    }
 }
 
 int main() {
@@ -587,6 +789,13 @@ int main() {
         copperBulb();
         detectorRail();
         tripwireHookSounds();
+        blockEntitySignals();
+        platesFeelBoxes();
+        dustPastHoppersAndPistons();
+        idleTargetConducts();
+        crafterIgnoresItsTorch();
+        railJunctionSwitches();
+        burntOutTorchTriesAgain();
         std::cout << "redstone checks passed\n";
         return 0;
     } catch (const std::exception &error) {

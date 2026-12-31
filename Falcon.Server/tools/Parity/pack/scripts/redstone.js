@@ -1,4 +1,4 @@
-import { BlockPermutation, system, world } from "@minecraft/server";
+import { BlockPermutation, ItemStack, system, world } from "@minecraft/server";
 
 // Circuits, block by block and tick by tick. The game evaluates its circuits every second tick, on a beat of its own:
 // the times count from the first thing that moved.
@@ -244,5 +244,54 @@ export const redstoneCases = {
         run(`replaceitem block 0 ${Y} 5 slot.container 0 stone 3`);
     }, () => [0, 4].forEach(x => { put(x, 4, "redstone_block"); system.runTimeout(off(x, 4), 8); system.runTimeout(on(x, 4), 16); }),
         () => [[0, 5], [4, 5]], 40,
-        () => { try { return [String(at(0, 6).getComponent("minecraft:inventory").container.getItem(0)?.amount ?? 0)]; } catch { return ["?"]; } })
+        () => { try { return [String(at(0, 6).getComponent("minecraft:inventory").container.getItem(0)?.amount ?? 0)]; } catch { return ["?"]; } }),
+    "redstone.comparator.hives_and_statues": circuit(() => {
+        put(0, 3, "unpowered_comparator", { "minecraft:cardinal_direction": "north" }); wires(4, 9);
+        put(4, 3, "unpowered_comparator", { "minecraft:cardinal_direction": "north" }); wires(4, 9, 4);
+    }, () => { put(0, 2, "beehive", { honey_level: 4 }); put(4, 2, "copper_golem_statue"); },
+        () => [...line(3, 8), ...line(3, 6, 4)]),
+    "redstone.plate.items": circuit(() => {
+        ["stone", "wooden", "light_weighted", "heavy_weighted"].forEach((kind, i) => put(i * 3 - 5, 5, kind + "_pressure_plate"));
+    }, () => {
+        for (let i = 0; i < 4; i++)
+            for (const type of ["minecraft:stone", "minecraft:dirt"])
+                dim().spawnItem(new ItemStack(type, 1), { x: i * 3 - 4.5, y: Y + 0.3, z: 5.5 }).clearVelocity();
+    }, () => [[-5, 5], [-2, 5], [1, 5], [4, 5]]),
+    "redstone.plate.edge": circuit(() => {
+        put(0, 5, "stone_pressure_plate"); put(4, 5, "stone_pressure_plate");
+    }, () => { run("summon armor_stand 1.1 210 5.5"); run("summon armor_stand 5.4 210 5.5"); }, () => [[0, 5], [4, 5]]),
+    "redstone.wire.past_hopper_and_piston": circuit(() => {
+        ["hopper", "piston", "structure_block", "dropper"].forEach((type, i) => {
+            const x = i * 3 - 5;
+            put(x, 3, "redstone_wire"); put(x, 3, type, type === "piston" ? { facing_direction: 1 } : undefined, Y + 1);
+            put(x, 4, "stone"); put(x, 4, "redstone_wire", undefined, Y + 1);
+        });
+    }, () => [-5, -2, 1, 4].forEach(x => put(x, 2, "redstone_block")),
+        () => [-5, -2, 1, 4].flatMap(x => [[x, 3], [x, 4, Y + 1]])),
+    "redstone.wire.on_hopper": circuit(() => {
+        put(0, 3, "hopper"); put(0, 3, "redstone_wire", undefined, Y + 1); put(0, 4, "redstone_wire");
+        put(4, 3, "stone"); put(4, 3, "redstone_wire", undefined, Y + 1); put(4, 4, "redstone_wire");
+    }, () => [0, 4].forEach(x => put(x, 2, "redstone_block", undefined, Y + 1)),
+        () => [0, 4].flatMap(x => [[x, 3, Y + 1], [x, 4]])),
+    "redstone.target.conducts": circuit(() => {
+        put(0, 3, "redstone_wire"); put(0, 4, "target"); put(0, 5, "redstone_lamp"); put(1, 4, "redstone_wire");
+    }, on(0, 2), () => [[0, 3], [0, 5], [1, 4]]),
+    "redstone.crafter.own_torch": circuit(() => put(0, 3, "crafter"), () => {
+        put(0, 4, "redstone_torch", { torch_facing_direction: "north" });
+        system.runTimeout(on(0, 2), 12);
+    }, () => [[0, 3], [0, 4]]),
+    "redstone.rail.junction": circuit(() => {
+        put(0, 4, "rail", { rail_direction: 0 }); put(0, 6, "rail", { rail_direction: 0 });
+        put(1, 5, "rail", { rail_direction: 1 }); put(0, 5, "rail", { rail_direction: 6 });
+    }, () => { put(-1, 5, "redstone_block"); system.runTimeout(off(-1, 5), 12); }, () => [],
+        40, () => [[0, 4], [0, 6], [1, 5], [0, 5]].map(([x, z]) => at(x, z).permutation.getState("rail_direction") ?? -1)),
+    "redstone.torch.tries_again": circuit(() => {
+        put(0, 4, "stone"); put(0, 5, "stone", undefined, Y + 1);
+        put(0, 5, "redstone_torch", { torch_facing_direction: "north" }); put(0, 4, "redstone_wire", undefined, Y + 1);
+    }, () => system.runTimeout(on(0, 6), 100), () => [[0, 5], [0, 4, Y + 1]], 160),
+    "redstone.daylight.foot_of_block": circuit(() => {
+        run("time set noon"); run("weather clear");
+        put(0, 3, "stone"); put(0, 3, "redstone_wire", undefined, Y + 1); put(0, 4, "redstone_wire");
+        put(4, 3, "stone"); put(4, 4, "redstone_wire"); put(4, 2, "redstone_lamp");
+    }, () => put(4, 3, "daylight_detector", undefined, Y + 1), () => [[4, 3, Y + 1], [4, 4], [4, 2]], 60)
 };
