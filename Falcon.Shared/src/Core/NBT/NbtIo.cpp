@@ -167,6 +167,13 @@ Tag NbtIo::readValue(ReadOnlyBinaryStream &stream, Tag::Type type, NbtVariant va
     if (maxDepth < 0)
         throw BinaryDataException("NBT compound is too deeply nested");
 
+    // an empty compound is one byte on the wire and a whole Tag in memory: the depth and list limits do not bound it
+    if (size_t *tagsLeft = stream.getNbtTagsLeft(); tagsLeft != nullptr) {
+        if (*tagsLeft == 0)
+            throw NbtTagLimitException();
+        --*tagsLeft;
+    }
+
     const EncodingSettings &settings = stream.getEncodingSettings();
 
     switch (type) {

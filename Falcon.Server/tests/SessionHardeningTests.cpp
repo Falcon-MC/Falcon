@@ -1,19 +1,30 @@
+#include "Core/NBT/NbtIo.h"
 #include "Core/Utility/BinaryDataException.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "Network/PacketRateLimiter.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/ItemCodec.h"
 #include "Protocol/PacketCodecContext.h"
+#include "Protocol/Packets/BlockActorDataPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Packets/SubChunkRequestPacket.h"
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Protocol/Types/SerializedSkin.h"
+#include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/SubChunk.h"
 
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+class ServerTickProbe {
+public:
+    static bool isLeaving(const ServerNetworkHandler &server, const NetworkIdentifier &id) {
+        return server.mLeaveReasons.contains(id);
+    }
+};
 
 namespace {
     void require(bool condition, const char *message) {
@@ -78,6 +89,72 @@ namespace {
                 "a packet no longer costs one token");
     }
 
+    // lists of empty compounds: a byte each on the wire, a whole Tag each in memory
+    Tag crowdedTag(size_t lists, size_t entries) {
+        const Tag list = Tag::ofList(Tag::Type::Compound, std::vector<Tag>(entries, Tag::ofCompound()));
+        Tag root = Tag::ofCompound();
+        root.put("a", Tag::ofList(Tag::Type::List, std::vector<Tag>(lists, list)));
+        return root;
+    }
+
+    ServerPlayer &join(ServerNetworkHandler &owner, const NetworkIdentifier &id, uint64_t runtimeId) {
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+        player.setLoginState(ServerPlayer::LoginState::StartGameSent);
+        return player;
+    }
+
+    void receive(ServerNetworkHandler &owner, const NetworkIdentifier &id, const Packet &packet) {
+        BinaryStream stream;
+        packet.writeWithHeader(stream, owner.getCodecContext());
+        static_cast<NetworkHandler::Listener &>(owner).onDataReceived(id, stream.getBuffer());
+    }
+
+    void nbtIsBounded() {
+        ServerNetworkHandler owner("NBT limits", "", 4);
+        const NetworkIdentifier bomber("bomber", 1);
+        const NetworkIdentifier busy("busy", 2);
+        join(owner, bomber, 9001);
+        join(owner, busy, 9002);
+
+        BlockActorDataPacket packet;
+        packet.mData = crowdedTag(65, 1500);
+        for (int index = 0; index < 8; ++index)
+            receive(owner, busy, packet);
+        require(!ServerTickProbe::isLeaving(owner, busy), "a player over the NBT rate was disconnected");
+
+        packet.mData = crowdedTag(100, 1500);
+        receive(owner, bomber, packet);
+        require(ServerTickProbe::isLeaving(owner, bomber), "a packet with too many tags was accepted");
+    }
+
+    void itemsShareTheTagBudget() {
+        BlockDefinitionRegistry blocks;
+        ItemDefinitionRegistry items;
+        const auto definition = std::make_shared<ItemDefinition>("test:item", 1, false, Tag::ofCompound());
+        items.registerDefinition(definition);
+        PacketCodecContext context(blocks, items);
+        ItemStack item;
+        item.mDefinition = definition;
+        item.mCount = 1;
+        item.mTag = crowdedTag(1, 100);
+        BinaryStream written;
+        ItemCodec::writeNetworkItemStackDescriptor(written, context, item);
+        ItemCodec::writeNetworkItemStackDescriptor(written, context, item);
+
+        size_t tagsLeft = 150;
+        ReadOnlyBinaryStream stream(written.getBuffer());
+        stream.limitNbtTags(&tagsLeft);
+        ItemCodec::readNetworkItemStackDescriptor(stream, context);
+        require(tagsLeft < 50, "an item did not spend the budget of its packet");
+        bool refused = false;
+        try {
+            ItemCodec::readNetworkItemStackDescriptor(stream, context);
+        } catch (const NbtTagLimitException &) {
+            refused = true;
+        }
+        require(refused, "each item of a packet got a budget of its own");
+    }
+
     void skinsAreBounded() {
         require(ServerNetworkHandler::isSkinWithinLimits(plainSkin()), "a plain skin was refused");
 
@@ -117,6 +194,8 @@ int main() {
     try {
         inputFlagsAreBounded();
         rateLimitCountsWhatIsAsked();
+        nbtIsBounded();
+        itemsShareTheTagBudget();
         skinsAreBounded();
         std::cout << "session hardening checks passed\n";
         return 0;
