@@ -213,6 +213,42 @@ namespace {
         require(piglin.getEquipment().getSlot(MobEquipment::OFFHAND).isAir(), "the ingot was not spent");
     }
 
+    void hitDropsTheAdmiredIngot() {
+        Arena arena(DimensionType::Nether);
+        ServerPlayer &player = arena.player(1, Vector3f(0.5f, 64.0f, 4.5f));
+        MobActor &piglin = arena.spawn("minecraft:piglin", Vector3f(0.5f, 64.0f, 6.5f), "spawn_adult_melee");
+        const ItemStack gold = arena.mOwner.createItemStack("minecraft:gold_ingot", 1);
+        require(MobShareables::take(arena.mOwner, piglin, gold), "the piglin refused the ingot");
+        arena.ticks(TICKS_PER_SECOND);
+
+        ServerNetworkHandler::DropCapture capture;
+        arena.mOwner.setDropCapture(&capture);
+        arena.mOwner.damageActor(piglin, 1.0f, &player);
+        arena.mOwner.setDropCapture(nullptr);
+        require(!piglin.getFlags().get(ActorFlag::Admiring)
+                        && piglin.getEquipment().getSlot(MobEquipment::OFFHAND).isAir(),
+                "a hit piglin kept admiring its ingot");
+        require(capture.mItems.size() == 1, "a hit piglin did not drop its ingot");
+    }
+
+    // celebrate_hunt: the hunter and the piglins around it, 10 s
+    void huntersCelebrate() {
+        Arena arena(DimensionType::Nether);
+        MobActor &hunter = arena.spawn("minecraft:piglin", Vector3f(0.5f, 64.0f, 0.5f), "spawn_adult_melee");
+        MobActor &friendly = arena.spawn("minecraft:piglin", Vector3f(4.5f, 64.0f, 0.5f), "spawn_adult_melee");
+        MobActor &hoglin = arena.spawn("minecraft:hoglin", Vector3f(0.5f, 64.0f, 2.5f), "spawn_adult");
+        arena.mOwner.damageActor(hoglin, 1000.0f, &hunter);
+        require(hoglin.isDead(), "the hoglin survived");
+        require(hunter.isCelebrating() && friendly.isCelebrating()
+                        && hunter.getFlags().get(ActorFlag::Celebrating),
+                "the piglins do not celebrate their hunt");
+        arena.ticks(9 * TICKS_PER_SECOND);
+        require(hunter.isCelebrating(), "the hunter stopped celebrating early");
+        arena.ticks(TICKS_PER_SECOND + 1);
+        require(!hunter.isCelebrating() && !friendly.isCelebrating() && !hunter.getFlags().get(ActorFlag::Celebrating),
+                "the piglins celebrate forever");
+    }
+
     // the countdown is not saved: a piglin reloaded mid-admire admires its off hand ingot again, then barters
     void barterAfterReload() {
         Arena arena(DimensionType::Nether);
@@ -286,6 +322,8 @@ int main() {
         goldOnTheGround();
         barter();
         barterAfterReload();
+        hitDropsTheAdmiredIngot();
+        huntersCelebrate();
         zombification();
         babiesAndBrutes();
     } catch (const std::exception &error) {
