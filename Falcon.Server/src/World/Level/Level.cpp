@@ -945,8 +945,8 @@ void Level::_loadPendingTicks(LevelChunk &chunk) {
 void Level::_dropPendingTicks(int32_t chunkX, int32_t chunkZ) {
     mLiquidPhysics.dropPendingTicks(chunkX, chunkZ);
     mNamedTicks.drop(chunkX, chunkZ);
-    std::erase_if(mDeferredNeighbourUpdates, [=](const Vector3i &pos) {
-        return (pos.x >> 4) == chunkX && (pos.z >> 4) == chunkZ;
+    std::erase_if(mDeferredNeighbourUpdates, [=](const DeferredNeighbourUpdate &update) {
+        return (update.mChanged.x >> 4) == chunkX && (update.mChanged.z >> 4) == chunkZ;
     });
 }
 

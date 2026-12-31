@@ -864,7 +864,13 @@ private:
     NeighborChangeQueue mNeighborChanges;
     void _joinAround(const Vector3i &position);
 
-    std::vector<Vector3i> mDeferredNeighbourUpdates;
+    // a change a script made, and which of its neighbours were air then: a block put there since does not hear of it
+    struct DeferredNeighbourUpdate {
+        Vector3i mChanged;
+        uint8_t mAirFaces = 0;
+    };
+
+    std::vector<DeferredNeighbourUpdate> mDeferredNeighbourUpdates;
     std::vector<std::string> mExperiments;
     BaseGameVersion mBaseGameVersion;
     int64_t mLiquidTick = 0;

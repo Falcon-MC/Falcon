@@ -29,6 +29,11 @@ namespace {
 
         return level.isChunkResident(position.x >> 4, position.z >> 4);
     }
+
+    bool isAirAt(Level &level, const Vector3i &position) {
+        const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
+        return state != nullptr && state->mName == BlockNames::AIR;
+    }
 }
 
 void Level::setBlock(const Vector3i &position, const BlockState &state, bool update) {
@@ -217,13 +222,18 @@ void Level::cancelUpdate(const Vector3i &position) {
 void Level::tickBlockUpdates() {
     // A script can read its neighbours before support checks run. Writes from
     // callbacks during this pass belong to the next pass.
-    std::vector<Vector3i> deferred;
+    std::vector<DeferredNeighbourUpdate> deferred;
     deferred.swap(mDeferredNeighbourUpdates);
     mBlockUpdates.tick([this](const Vector3i &position) { updateAt(position, BlockUpdateType::Scheduled); },
                        [this](int32_t chunkX, int32_t chunkZ) { return isColumnActive(chunkX, chunkZ); });
-    for (const Vector3i &changed: deferred) {
-        if (isChunkReady(*this, changed))
-            updateAround(changed);
+    for (const DeferredNeighbourUpdate &update: deferred) {
+        if (!isChunkReady(*this, update.mChanged))
+            continue;
+        for (int face = 0; face < RedstoneFace::COUNT; ++face) {
+            const Vector3i neighbour = RedstoneFace::relative(update.mChanged, face);
+            if ((update.mAirFaces >> face & 1) == 0 || isAirAt(*this, neighbour))
+                updateAt(neighbour, BlockUpdateType::Normal, &update.mChanged);
+        }
     }
     _tickNamedTicks();
     _tickNeighborChanges();
@@ -291,10 +301,16 @@ void Level::onBlockPlaced(const Vector3i &position, const BlockState &state, boo
         placed->onPlacedInLevel(owner, *this, position, state);
 
     _joinAround(position);
-    if (deferNeighbours)
-        mDeferredNeighbourUpdates.push_back(position);
-    else
+    if (deferNeighbours) {
+        DeferredNeighbourUpdate update{position};
+        for (int face = 0; face < RedstoneFace::COUNT; ++face) {
+            if (isAirAt(*this, RedstoneFace::relative(position, face)))
+                update.mAirFaces |= (uint8_t) (1u << face);
+        }
+        mDeferredNeighbourUpdates.push_back(update);
+    } else {
         updateAround(position);
+    }
     if (FallingBlockSystem::matches(state.mName))
         FallingBlockSystem::onBlockPlaced(owner, *this, position, state);
 }
