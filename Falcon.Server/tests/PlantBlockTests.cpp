@@ -575,6 +575,41 @@ namespace {
         require(soilUnder("test:cube") == "minecraft:dirt", "a full pack block left the farmland under it");
         require(soilUnder("minecraft:air") == "minecraft:dirt", "bare dry farmland stayed");
     }
+
+    // spreads over stone in the dark and over mycelium in the light, up to five in an area; not over lit grass
+    void mushroomsSpread(Arena &arena) {
+        const auto spread = [&](const char *floor, bool dark) {
+            for (int32_t x = 17; x <= 31; ++x) {
+                for (int32_t z = 1; z <= 14; ++z) {
+                    arena.mLevel->setBlock(Vector3i(x, 129, z), BlockState(floor), false);
+                    arena.mLevel->setBlock(Vector3i(x, 130, z), BlockState("minecraft:air"), false);
+                    arena.mLevel->setBlock(Vector3i(x, 131, z), BlockState(dark ? "minecraft:stone" : "minecraft:air"),
+                                           false);
+                }
+            }
+            LevelChunk *chunk = arena.mLevel->peekChunkPtr(1, 0);
+            for (int32_t x = 0; x < 16; ++x) {
+                for (int32_t z = 0; z < 16; ++z) {
+                    chunk->setSkyLight(x, 130, z, dark ? 0 : 15);
+                    chunk->setBlockLight(x, 130, z, 0);
+                }
+            }
+            const Vector3i first(24, 130, 7);
+            arena.mLevel->setBlock(first, VanillaBlocks::BROWN_MUSHROOM().toBlockState(), false);
+            const Block *block = VanillaBlocks::fromIdentifier("minecraft:brown_mushroom");
+            for (int tick = 0; tick < 20000; ++tick)
+                block->onRandomTick(arena.mOwner, *arena.mLevel, first, arena.at(first));
+            int32_t count = 0;
+            for (int32_t x = 20; x <= 28; ++x) {
+                for (int32_t z = 3; z <= 11; ++z)
+                    count += arena.at(Vector3i(x, 130, z)).mName == "minecraft:brown_mushroom";
+            }
+            return count;
+        };
+        require(spread("minecraft:stone", true) == 5, "a mushroom did not spread to five on dark stone");
+        require(spread("minecraft:mycelium", false) == 5, "a mushroom did not spread to five on lit mycelium");
+        require(spread("minecraft:grass_block", false) == 1, "a mushroom spread over lit grass");
+    }
 }
 
 int main() {
@@ -601,6 +636,7 @@ int main() {
         smallDripleaf(arena);
         packCropOnFarmland(arena);
         melonByHand(arena);
+        mushroomsSpread(arena);
     } catch (const std::exception &error) {
         std::cout << "Plant block regression failed: " << error.what() << '\n';
         result = 1;

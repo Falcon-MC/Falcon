@@ -99,6 +99,10 @@ namespace {
         return state.mName == "minecraft:crimson_nylium" || state.mName == "minecraft:warped_nylium";
     }
 
+    bool isFullGlass(const BlockState &state) {
+        return state.mName == "minecraft:glass" || BlockIdentifier::endsWith(state.mName, "_glass");
+    }
+
     bool isInLiquid(Level &level, const Vector3i &position) {
         const BlockState current = level.getBlockState(position.x, position.y, position.z);
         const BlockState overlay = level.getBlockStateAtLayer(position.x, position.y, position.z, 1);
@@ -149,7 +153,7 @@ bool PlantBlock::isSupported(Level &level, const Vector3i &position, PlantSuppor
             return below.mName == "minecraft:soul_sand";
         case PlantSupport::Mushroom:
             return below.mName == "minecraft:mycelium" || below.mName == "minecraft:podzol" || isNylium(below)
-                   || !DecorationSupport::isTransparent(below);
+                   || !DecorationSupport::isTransparent(below) || isFullGlass(below);
         case PlantSupport::Reeds:
             return DecorationSupport::reedsSupportValid(level, below, position.x, position.y - 1, position.z);
         case PlantSupport::Cactus:

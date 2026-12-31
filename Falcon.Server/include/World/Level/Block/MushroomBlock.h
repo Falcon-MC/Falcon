@@ -2,7 +2,7 @@
 
 #include "World/Level/Block/PlantBlock.h"
 
-// grows into a huge mushroom
+// spreads to the places around it, and grows into a huge mushroom
 class MushroomBlock : public PlantBlock {
 public:
     using PlantBlock::PlantBlock;
@@ -11,4 +11,14 @@ public:
 
     bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                         ServerPlayer *player, bool rapid) const override;
+
+    void onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                      const BlockState &state) const override;
+
+    bool hasRandomTick() const override {
+        return true;
+    }
+
+private:
+    bool _canSpreadTo(Level &level, const Vector3i &position) const;
 };
