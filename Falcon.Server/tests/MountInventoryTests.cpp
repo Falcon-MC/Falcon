@@ -11,6 +11,8 @@
 #include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Packets/ItemStackRequestPacket.h"
 #include "Protocol/Packets/ItemStackResponsePacket.h"
+#include "Protocol/Packets/UpdateEquipPacket.h"
+#include "Protocol/Types/ContainerType.h"
 #include "Scripting/BehaviorPackManager.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Component/OnEquipmentChangedComponent.h"
@@ -66,6 +68,7 @@ namespace {
         ServerNetworkHandler mOwner{"Mount inventories", "", 1};
         Level &mLevel = mOwner.getWorlds().getDefault().getOverworld();
         ContainerOpenPacket mOpened;
+        Tag mSlots = Tag::ofCompound();
         int mOpenCount = 0;
         int mCloseCount = 0;
         std::vector<InventoryContentPacket> mContents;
@@ -91,6 +94,15 @@ namespace {
                     ++mOpenCount;
                     mOpened.readHeader(body);
                     mOpened.read(body, mOwner.getCodecContext());
+                } else if (type == MinecraftPacketIds::UpdateEquip) {
+                    UpdateEquipPacket packet;
+                    packet.readHeader(body);
+                    packet.read(body, mOwner.getCodecContext());
+                    ++mOpenCount;
+                    mOpened.mWindowId = (int8_t) packet.mWindowId;
+                    mOpened.mType = containerTypeFromId(packet.mWindowType);
+                    mOpened.mUniqueActorId = packet.mUniqueActorId;
+                    mSlots = packet.mTag;
                 } else if (type == MinecraftPacketIds::ContainerClose) {
                     ++mCloseCount;
                 } else if (type == MinecraftPacketIds::InventoryContent) {
@@ -246,7 +258,21 @@ namespace {
         auto &horse = arena.spawn("minecraft:horse", player);
         auto &container = *horse.getEntityContainer();
         require(container.getContainerSize() == 2 && container.getEquipmentSlotCount() == 2, "horse slot count");
+        arena.mSlots = Tag::ofCompound();
+        const int opened = arena.mOpenCount;
         arena.open(player, horse);
+        require(arena.mOpenCount == opened + 1, "the mount window was opened twice");
+        const Tag *slots = arena.mSlots.get("slots");
+        require(slots != nullptr && slots->isList() && slots->getList().size() == 2,
+                "the client was not told the saddle and armor slots");
+        const Tag &saddle = slots->getList()[0];
+        const Tag &armor = slots->getList()[1];
+        require(saddle.getInt("slotNumber", -1) == 0 && armor.getInt("slotNumber", -1) == 1
+                && saddle.get("item")->getString("Name") == "minecraft:saddle"
+                && saddle.get("acceptedItems")->getList().size() == 1
+                && saddle.get("acceptedItems")->getList()[0].get("slotItem")->getString("Name") == "minecraft:saddle"
+                && armor.get("acceptedItems")->getList().size() == 6,
+                "the slots of the horse do not match its definition");
         player.getInventory().setItem(0, arena.mOwner.createItemStack("minecraft:saddle", 1));
         player.getInventory().setItem(1, arena.mOwner.createItemStack("minecraft:diamond_horse_armor", 1));
         arena.send(player, {arena.move(player, container, 0, ContainerSlotType::HorseEquip, 0, 1),
@@ -259,6 +285,16 @@ namespace {
         arena.send(player, {arena.move(player, container, 2, ContainerSlotType::HorseEquip, 1, 1)}, false);
         arena.send(player, {arena.move(player, container, 3, ContainerSlotType::HorseEquip, 0, 1, true)}, true);
         require(horse.getComponent("minecraft:is_saddled") == nullptr, "removed saddle left riding control enabled");
+        player.setPosition(Vector3f(0.5f, 100.0f, 8.0f));
+        arena.send(player, {arena.move(player, container, 3, ContainerSlotType::HorseEquip, 0, 1)}, true);
+        player.setPosition(Vector3f(0.5f, 100.0f, 9.5f));
+        arena.send(player, {arena.move(player, container, 4, ContainerSlotType::HorseEquip, 0, 1, true)}, false);
+        require(player.getInventoryManager().getContainer() == nullptr && !container.getContainerItem(0).isAir(),
+                "a player used the window of a horse out of reach");
+        player.getInventoryManager().onClientRemoveWindow(arena.mOpened.mWindowId);
+        player.setPosition(Vector3f(1.5f, 100.0f, 0.5f));
+        arena.open(player, horse);
+        arena.send(player, {arena.move(player, container, 3, ContainerSlotType::HorseEquip, 0, 1, true)}, true);
         arena.close(player);
         require(RideSystem::mount(arena.mOwner, player, horse, true), "player could not mount horse");
         InteractPacket packet;
