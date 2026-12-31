@@ -231,6 +231,23 @@ namespace {
                 "the fuel filter rejected a top insertion into the input slot");
     }
 
+    // measured in the game: one item every eight ticks, and an item from above goes through in the tick it is taken
+    void pace() {
+        Fixture fixture(0);
+        const Vector3i top(SOURCE.x, SOURCE.y + 1, SOURCE.z);
+        fixture.mLevel.setBlock(top, VanillaBlocks::HOPPER().toBlockState(), false);
+        auto &above = fixture.mLevel.getBlockActors().getOrCreate<HopperBlockActor>(top);
+        above.getInventory().setContainerItem(0, fixture.mOwner.createItemStack("minecraft:dirt", 5));
+        fixture.mLevel.setBlock(fixture.mTarget, VanillaBlocks::HOPPER().toBlockState(), false);
+        auto &below = fixture.mLevel.getBlockActors().getOrCreate<HopperBlockActor>(fixture.mTarget);
+        for (int tick = 0; tick <= 32; ++tick) {
+            fixture.mSource->tick(fixture.mOwner);
+            const ItemStack &moved = below.getInventory().getContainerItem(0);
+            require((moved.isAir() ? 0 : moved.mCount) == tick / 8 + 1,
+                    "wrong number of items through the hopper at tick " + std::to_string(tick));
+        }
+    }
+
     int composterLevel(Level &level, const Vector3i &position) {
         return level.getBlockState(position.x, position.y, position.z).mStates.getInt("composter_fill_level", -1);
     }
@@ -275,7 +292,7 @@ int main(int argc, char **argv) {
     try {
         std::filesystem::create_directories(directory);
         ServerPaths::setRoot(directory);
-        require(argc == 2, "expected horizontal, fuel, composter or pickup");
+        require(argc == 2, "expected horizontal, fuel, composter, pickup or pace");
         if (std::string(argv[1]) == "horizontal")
             horizontal();
         else if (std::string(argv[1]) == "fuel")
@@ -284,6 +301,8 @@ int main(int argc, char **argv) {
             composter();
         else if (std::string(argv[1]) == "pickup")
             pickup();
+        else if (std::string(argv[1]) == "pace")
+            pace();
         else
             throw std::runtime_error("unknown test case");
     } catch (const std::exception &error) {

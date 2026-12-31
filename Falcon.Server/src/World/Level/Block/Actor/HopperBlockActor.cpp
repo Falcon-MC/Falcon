@@ -269,10 +269,9 @@ void HopperBlockActor::loadNbt(const Tag &data, const PacketCodecContext &contex
 }
 
 bool HopperBlockActor::tick(ServerNetworkHandler &owner) {
-    if (mTransferCooldown > 0) {
-        --mTransferCooldown;
+    // the tick that brings it to zero transfers: one item every eight ticks
+    if (mTransferCooldown > 0 && --mTransferCooldown > 0)
         return true;
-    }
 
     if (mLevel == nullptr)
         return true;
@@ -290,8 +289,9 @@ bool HopperBlockActor::tick(ServerNetworkHandler &owner) {
     if (owner.isRedstoneEnabled() && isDisabled(state))
         return true;
 
-    bool changed = _pushItems(level, state);
-    if (_pullItems(owner))
+    // pulled first: an item crosses an empty hopper in one tick
+    bool changed = _pullItems(owner);
+    if (_pushItems(level, state))
         changed = true;
 
     if (changed) {
