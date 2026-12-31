@@ -17,7 +17,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
     constexpr int32_t SOUND_FIZZ = 1004;
@@ -767,6 +769,10 @@ void LiquidPhysicsSystem::_loadRecord(BlockTickingQueue &queue, int32_t chunkX, 
     if (list == nullptr || list->getType() != Tag::Type::List)
         return;
 
+    // the game's guard against a chunk that filled up: past this many, a tick waiting twice is read once
+    constexpr size_t MAX_UNCHECKED_TICKS = 2000;
+    const bool checked = list->getList().size() > MAX_UNCHECKED_TICKS;
+    std::set<std::tuple<int64_t, int32_t, int32_t, int32_t, const Block *>> known;
     std::vector<BlockTickingQueue::Entry> entries;
     for (const Tag &tick: list->getList()) {
         const Tag *state = tick.get("blockState");
@@ -775,8 +781,11 @@ void LiquidPhysicsSystem::_loadRecord(BlockTickingQueue &queue, int32_t chunkX, 
         const Block *block = VanillaBlocks::fromIdentifier(state->getString("name"));
         if (block == nullptr)
             continue;
-        entries.push_back(BlockTickingQueue::Entry{tick.getInt("x"), tick.getInt("y"), tick.getInt("z"), 0,
-                                                   tick.getLong("time"), block});
+        const BlockTickingQueue::Entry entry{tick.getInt("x"), tick.getInt("y"), tick.getInt("z"), 0,
+                                             tick.getLong("time"), block};
+        if (checked && !known.emplace(entry.due, entry.x, entry.y, entry.z, block).second)
+            continue;
+        entries.push_back(entry);
     }
     queue.loadColumn(chunkX, chunkZ, root.getInt("currentTick"), entries);
 }

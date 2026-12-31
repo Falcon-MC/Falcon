@@ -142,6 +142,25 @@ namespace {
                 "a reloaded queue saves the same record");
     }
 
+    // past 2000 ticks a chunk's record gives each only once, as the game reads it
+    void crowdedRecord() {
+        const auto reloaded = [](size_t copies) {
+            Level level("tick-queue-crowd", 2, 1);
+            LevelChunk &chunk = level.getChunk(0, 0);
+            LiquidPhysicsSystem &liquids = level.getLiquidPhysics();
+            liquids.dropPendingTicks(0, 0);
+            const Block *water = VanillaBlocks::fromIdentifier("minecraft:water");
+            for (size_t i = 0; i < copies; ++i)
+                liquids.queueTick(Vector3i((int32_t) (i % 10), 200, 1), water, 5);
+            liquids.savePendingTicks(chunk);
+            liquids.dropPendingTicks(0, 0);
+            liquids.loadPendingTicks(chunk);
+            return level.getScheduledFluidCount();
+        };
+        require(reloaded(2000) == 2000, "a chunk with 2000 ticks lost some");
+        require(reloaded(2001) == 10, "a crowded chunk kept the ticks waiting twice");
+    }
+
     // old Falcon saved falling water as flowing_water at depth 0
     void migration() {
         Level level("tick-queue-migration", 2, 1);
@@ -182,6 +201,7 @@ int main() {
         laggingColumn();
         randomClock();
         persistence();
+        crowdedRecord();
         migration();
         std::cout << "block ticking queue checks passed\n";
         return 0;
