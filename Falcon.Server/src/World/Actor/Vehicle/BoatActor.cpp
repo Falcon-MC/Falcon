@@ -790,7 +790,8 @@ void BoatActor::_step(ServerNetworkHandler &owner, bool steered, bool pushActors
             motion.y = BuoyancySystem::pullDown(motion.y);
         motion.y = BuoyancySystem::floatVelocity(motion.y, floating.y, getBuoyancyTimer(), buoyancy, contact,
                                                  getFlags().get(ActorFlag::Leashed));
-    } else if (!result.mOnGround) {
+    } else {
+        // at rest too: a move without fall stays grounded, whatever became of the ground
         motion.y = BuoyancySystem::pullDown(motion.y);
     }
     setMotion(motion);
