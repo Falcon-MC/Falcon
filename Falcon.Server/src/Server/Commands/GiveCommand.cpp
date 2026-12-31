@@ -11,7 +11,7 @@ GiveCommand::GiveCommand(ServerNetworkHandler &handler)
 bool GiveCommand::give(CommandOrigin &sender, const std::vector<ServerPlayer *> &targets, const Item &item,
                        std::optional<Ranged<1, 32767>> amount, std::optional<Ranged<0, 32767>> data) {
     std::shared_ptr<ItemDefinition> definition = mHandler.getItemDefinitions().getDefinition(item.getIdentifier());
-    if (definition == nullptr) {
+    if (definition == nullptr || definition->isAir()) {
         sender.sendTranslation("commands.give.item.notFound", {item.getIdentifier()});
         return false;
     }

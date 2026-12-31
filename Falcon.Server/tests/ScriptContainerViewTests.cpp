@@ -81,6 +81,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     double.setItem(5, new ItemStack("minecraft:apple", 2));
     double.transferItem(5, fresh);
     r.order = describe(fresh, [0, 1, 4]) + "/" + describe(double, [5]);
+    fresh.setItem(1, new ItemStack("minecraft:air"));
+    r.air = fresh.getItem(1) === undefined && !fresh.getSlot(1).hasItem() && fresh.firstEmptySlot() === 1;
     d.setBlockType({ x: 11, y: 100, z: 0 }, "minecraft:chest");
     r.paired = placed.getComponent("minecraft:inventory").container.size;
     d.getBlock({ x: 10, y: 104, z: 0 }).setType("minecraft:sand");
@@ -152,7 +154,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         require(it != owner.getWorldDynamicProperties().end(), "the views pack wrote no result");
         const std::string wanted = "{\"size\":54,\"transfer\":\"ok\",\"double\":\"dirt3,-,-,diamond1,stone5\","
                                    "\"broken\":\"InvalidContainerError\",\"valid\":false,\"sign\":\"ok\","
-                                   "\"placed\":27,\"order\":\"apple6,-,apple3/-\",\"paired\":54,"
+                                   "\"placed\":27,\"order\":\"apple6,-,apple3/-\",\"air\":true,\"paired\":54,"
                                    "\"immediate\":\"minecraft:white_carpet\"}";
         require(it->second.mString == wanted, "container views: expected " + wanted + ", got " + it->second.mString);
         require(level.getBlockActors().find<ChestBlockActor>(Vector3i(4, 100, 0)) == nullptr,

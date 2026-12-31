@@ -51,6 +51,26 @@ int main()
         decoded.read(normal, context);
         require(decoded.mContents[0].mCount == 7 && normal.getRemainingLength() == 0, "normal payload regression");
 
+        items.registerDefinition(std::make_shared<ItemDefinition>("minecraft:air", -158, false, Tag {}));
+        ItemStack air;
+        air.mDefinition = items.getDefinition("minecraft:air");
+        air.mCount = 1;
+        BinaryStream written;
+        BinaryStream empty;
+        ItemCodec::writeNetworkItemStackDescriptor(written, context, air);
+        ItemCodec::writeNetworkItemStackDescriptor(empty, context, ItemStack::air());
+        require(written.getBuffer() == empty.getBuffer(), "a stack of air was sent as an item");
+
+        BinaryStream named;
+        named.putLShort((uint16_t) -158);
+        named.putLShort(1);
+        named.putUnsignedVarInt(0);
+        named.putBool(false);
+        named.putUnsignedVarInt(0);
+        named.putUnsignedVarInt(0);
+        ReadOnlyBinaryStream namedInput(named.getBuffer());
+        require(ItemCodec::readNetworkItemStackDescriptor(namedInput, context).isAir(), "air was read as an item");
+
         // A declared but truncated extra-data payload is still an error.
         BinaryStream truncated;
         truncated.putLShort(1);

@@ -48,11 +48,19 @@ namespace {
             require(inventory.getItem(1).mCount == 1, limit.identifier);
         }
     }
+
+    void airIsEmpty() {
+        require(stack("minecraft:air", 1).isAir(), "a stack of air is an item");
+        PlayerInventory inventory;
+        inventory.setItem(0, stack("minecraft:air", 1));
+        require(inventory.getFirstEmptySlot() == 0, "a stack of air fills a slot");
+    }
 }
 
 int main() {
     try {
         inventoryUsesVanillaStackLimits();
+        airIsEmpty();
         std::cout << "item stack size regressions passed\n";
         return 0;
     } catch (const std::exception &error) {
