@@ -69,6 +69,7 @@
 #include "Server/Commands/DebugHudCommand.h"
 #include "Server/Commands/StatusCommand.h"
 #include "Server/Commands/StopCommand.h"
+#include "Server/Commands/UpdateCommand.h"
 #include "Server/Commands/StopSoundCommand.h"
 #include "Server/Commands/SummonCommand.h"
 #include "Server/Commands/RecipeCommand.h"
@@ -447,6 +448,7 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<DefaultGameModeCommand>(*this));
     mCommands.registerCommand(std::make_shared<SetMaxPlayersCommand>(*this));
     mCommands.registerCommand(std::make_shared<StopCommand>(*this));
+    mCommands.registerCommand(std::make_shared<UpdateCommand>(*this));
     mCommands.registerCommand(std::make_shared<SaveCommand>(*this, SaveCommand::Mode::Save));
     mCommands.registerCommand(std::make_shared<SaveCommand>(*this, SaveCommand::Mode::On));
     mCommands.registerCommand(std::make_shared<SaveCommand>(*this, SaveCommand::Mode::Off));

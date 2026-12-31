@@ -5,8 +5,10 @@
 #include "Core/Threading/ThreadName.h"
 #include "Core/Net/HttpsClient.h"
 #include "Network/ConnectionRequest.h"
+#include "Server/AutoUpdater.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
@@ -83,43 +85,102 @@ namespace {
         return !tag.empty() && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
     }
 
-    void runCheck(AvailableUpdate &update) {
+    constexpr std::chrono::hours CHECK_INTERVAL(6);
+
+    // one look at a time: two would write the same files
+    std::atomic<bool> gLooking{false};
+
+    struct LookingScope {
+        const bool mTaken = !gLooking.exchange(true);
+
+        ~LookingScope() {
+            if (mTaken)
+                gLooking.store(false);
+        }
+    };
+
+    // asked: someone waits for the answer in the console, even when there is nothing new
+    void runCheck(AvailableUpdate &update, VersionChecker::Channel channel, bool install, bool asked) {
         // a nightly is ahead of the latest release: it is compared with the nightly out now
-        const bool nightly = std::string(FalconBuildInfo::kVersion).find("-nightly") != std::string::npos;
+        const bool nightly = channel == VersionChecker::Channel::Nightly
+                             || (channel == VersionChecker::Channel::Current
+                                 && std::string(FalconBuildInfo::kVersion).find("-nightly") != std::string::npos);
         std::string body;
         if (!HttpsClient::get(nightly ? NIGHTLY_RELEASE_URL : LATEST_RELEASE_URL, body))
             return;
 
+        // what was installed since the start counts as current
+        static std::string installed;
         const std::string latest = nightly ? nightlyVersionOf(body) : releaseVersionOf(body);
         const std::vector<long long> latestParts = parseVersion(latest);
-        const std::vector<long long> currentParts = parseVersion(FalconBuildInfo::kVersion);
+        const std::vector<long long> currentParts = parseVersion(installed.empty() ? FalconBuildInfo::kVersion
+                                                                                   : installed.c_str());
 
         if (latestParts.empty())
             return;
 
-        if (compareVersions(latestParts, currentParts) > 0) {
-            if (nightly)
-                LOG_WARN(LogAreaID::Server, "A newer nightly is available: %s (you run %s): "
-                                            "https://github.com/Falcon-MC/Falcon/releases/tag/nightly",
-                         latest.c_str(), FalconBuildInfo::kVersion);
-            else
-                LOG_INFO(LogAreaID::Server, "A newer version of Falcon is available: %s (current version is %s)",
-                         latest.c_str(), FalconBuildInfo::kVersion);
+        if (compareVersions(latestParts, currentParts) <= 0) {
+            if (asked)
+                LOG_INFO(LogAreaID::Server, "Falcon %s is the newest %s", latest.c_str(),
+                         nightly ? "nightly" : "release");
+            return;
+        }
+
+        if (nightly)
+            LOG_WARN(LogAreaID::Server, "A newer nightly is available: %s (you run %s): "
+                                        "https://github.com/Falcon-MC/Falcon/releases/tag/nightly",
+                     latest.c_str(), FalconBuildInfo::kVersion);
+        else
+            LOG_INFO(LogAreaID::Server, "A newer version of Falcon is available: %s (current version is %s)",
+                     latest.c_str(), FalconBuildInfo::kVersion);
+        const std::string tag = ConnectionRequest::findJsonString(body, "tag_name");
+        {
             std::lock_guard lock(update.mMutex);
             update.mData = std::move(body);
             update.mReady.store(true, std::memory_order_release);
         }
+        if (install && !tag.empty() && AutoUpdater::update(tag, latest))
+            installed = latest;
     }
 
 }
 
-void VersionChecker::checkForUpdatesAsync() {
-    std::thread worker([update = availableUpdate()]() {
+VersionChecker::Channel VersionChecker::channelOf(const std::string &setting) {
+    if (setting == "release")
+        return Channel::Release;
+    return setting == "nightly" ? Channel::Nightly : Channel::Current;
+}
+
+void VersionChecker::checkForUpdatesAsync(Channel channel, bool install) {
+    std::thread worker([update = availableUpdate(), channel, install]() {
         falcon::setCurrentThreadName("Falcon-Version");
-        runCheck(*update);
+        for (;;) {
+            {
+                const LookingScope looking;
+                if (looking.mTaken)
+                    runCheck(*update, channel, install, false);
+            }
+            if (!install)
+                return;
+            std::this_thread::sleep_for(CHECK_INTERVAL);
+        }
     });
 
     worker.detach();
+}
+
+bool VersionChecker::updateNow(Channel channel) {
+    if (gLooking.load())
+        return false;
+
+    std::thread worker([update = availableUpdate(), channel]() {
+        falcon::setCurrentThreadName("Falcon-Version");
+        const LookingScope looking;
+        if (looking.mTaken)
+            runCheck(*update, channel, true, true);
+    });
+    worker.detach();
+    return true;
 }
 
 std::string VersionChecker::takeAvailableUpdate() {

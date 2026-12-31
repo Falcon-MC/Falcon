@@ -310,6 +310,11 @@ public:
         return getBool("check-version-updates");
     }
 
+    // off, release or nightly
+    std::string getAutoUpdate() const {
+        return getString("auto-update");
+    }
+
     // off, a client that does not behave as the game does is refused or removed
     bool getAllowUnofficialClients() const {
         return getBool("allow-unofficial-clients");

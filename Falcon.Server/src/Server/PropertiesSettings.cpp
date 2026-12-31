@@ -191,6 +191,10 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "on, the server reports its version, system, player count and check counts to the Falcon service"},
             {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,
              "off, the server does not ask GitHub which Falcon release, or nightly for a nightly, is the latest"},
+            {"auto-update", "off", PropertyKind::Enum, 0, 0, "off,release,nightly",
+             "which builds the server installs by itself: the releases, or the nightlies too. It downloads a new one while "
+             "it runs, which starts with the next restart. The build before is kept beside it and comes back by itself "
+             "when the new one crashes as it starts"},
             {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr,
              "on, clients are told not to use vibrant visuals"},
             {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
