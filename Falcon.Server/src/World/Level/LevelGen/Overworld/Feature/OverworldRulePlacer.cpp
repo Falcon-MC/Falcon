@@ -343,15 +343,13 @@ namespace {
             }
         }
 
-        // the rule's variable.origin*: where the previous rule's scatter left them, then back at the chunk origin
-        // for the rules after it
+        // the rule's variable.origin*, left where the last scatter feature of the pass set them: only the pass
+        // itself starts them at the chunk
         static ScatterVariables forRule(BlockManager &blocks, const int32_t origin[3]) {
             ScatterVariables variables(blocks, origin);
             if (placementContext.mSharesOrigin) {
-                for (size_t axis = 0; axis < 3; axis++) {
+                for (size_t axis = 0; axis < 3; axis++)
                     variables.mOriginVariable[axis] = placementContext.mOrigin[axis];
-                    placementContext.mOrigin[axis] = static_cast<float>(origin[axis]);
-                }
             }
             return variables;
         }
@@ -2764,6 +2762,11 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
                                                       {{6, "-7", "7"}, {6, "-3", "3"}, {6, "-7", "7"}},
                                                       5,
                                                       mushroom(&VanillaBlocks::BROWN_MUSHROOM)};
+    static const ScatterDefinition RED_MUSHROOMS = {"minecraft:scatter_red_mushroom_feature",
+                                                    "96",
+                                                    {{6, "-7", "7"}, {6, "-3", "3"}, {6, "-7", "7"}},
+                                                    5,
+                                                    mushroom(&VanillaBlocks::RED_MUSHROOM)};
 
     struct NetherPlaced {
         const char *mIdentifier;
@@ -2892,6 +2895,8 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
         feature.mPlaced.mScatter = &FIXUP_VINES;
     if (entry.mPass == AFTER_SURFACE_PASS && entry.mFeature == BROWN_MUSHROOMS.mIdentifier)
         feature.mPlaced.mScatter = &BROWN_MUSHROOMS;
+    if (entry.mPass == AFTER_SURFACE_PASS && entry.mFeature == RED_MUSHROOMS.mIdentifier)
+        feature.mPlaced.mScatter = &RED_MUSHROOMS;
     if (entry.mPass == AFTER_SURFACE_PASS && entry.mFeature == "minecraft:bamboo_feature")
         feature.mPlaced.mFunction = &placeBamboo;
     if (entry.mPass == AFTER_SURFACE_PASS && entry.mFeature == "minecraft:melon_feature")
