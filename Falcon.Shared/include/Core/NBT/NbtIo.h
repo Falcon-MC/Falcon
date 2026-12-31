@@ -11,6 +11,12 @@ enum class NbtVariant : int {
     Network = 2
 };
 
+class NbtTagLimitException : public BinaryDataException {
+public:
+    NbtTagLimitException() : BinaryDataException("NBT holds too many tags") {
+    }
+};
+
 class NbtIo {
 public:
     // the game reads and writes this deep: a bundle in a bundle in a shulker box is already past 16

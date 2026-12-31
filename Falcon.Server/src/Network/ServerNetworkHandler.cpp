@@ -146,6 +146,11 @@ int64_t ServerNetworkHandler::randomSeed() {
 }
 
 namespace {
+    // a Tag is far larger than the byte it can take on the wire. A shulker box of full bundles stays well under it
+    constexpr size_t MAX_NBT_TAGS_PER_PACKET = 128 * 1024;
+    // some 40 ms of decoding. A client sends the held item on every use: such a shulker box, 20 times a second, fits
+    constexpr size_t MAX_NBT_TAGS_PER_SECOND = 512 * 1024;
+
     // a Falcon choice, not a game value: the key fetch usually ends well under it
     const std::chrono::seconds LOGIN_KEY_WAIT(5);
 
@@ -2037,10 +2042,25 @@ void ServerNetworkHandler::onDataReceived(const NetworkIdentifier &id, const std
         packet->mSenderSubId = senderSubId;
         packet->mClientSubId = clientSubId;
 
+        const size_t nbtTagsAllowed = (size_t) std::min(
+                (double) MAX_NBT_TAGS_PER_PACKET, mRateLimiters.at(id).getAvailable(RateLimitedPacket::NbtTag));
+        size_t nbtTagsLeft = nbtTagsAllowed;
+        stream.limitNbtTags(&nbtTagsLeft);
+        bool read = true;
         {
             ProfilerScopedSection decodeSection(mProfiler, ProfilerSection::NetworkDecode, true);
-            codec.read(*packet, stream, context);
+            try {
+                codec.read(*packet, stream, context);
+            } catch (const NbtTagLimitException &) {
+                // too much for any packet ends the connection; too much for this second only drops the packet
+                if (nbtTagsAllowed == MAX_NBT_TAGS_PER_PACKET)
+                    throw;
+                read = false;
+            }
         }
+        _allowPacket(id, RateLimitedPacket::NbtTag, (uint32_t) (nbtTagsAllowed - nbtTagsLeft));
+        if (!read)
+            return;
 
         {
             ProfilerScopedSection handleSection(mProfiler, ProfilerSection::NetworkHandlePacket, true);
@@ -2081,6 +2101,7 @@ bool ServerNetworkHandler::_allowPacket(const NetworkIdentifier &id, RateLimited
         rates[(size_t) RateLimitedPacket::Toggle] = 20;
         // each message can run callbacks in every script pack
         rates[(size_t) RateLimitedPacket::ScriptMessage] = 20;
+        rates[(size_t) RateLimitedPacket::NbtTag] = (int) MAX_NBT_TAGS_PER_SECOND;
         // counted in sub-chunks: one full request a second
         rates[(size_t) RateLimitedPacket::SubChunk] = (int) SubChunkRequestPacket::MAX_SUB_CHUNKS;
         limiter = mRateLimiters.emplace(id, PacketRateLimiter(rates)).first;
