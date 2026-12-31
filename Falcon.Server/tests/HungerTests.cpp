@@ -1,6 +1,7 @@
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -121,6 +122,23 @@ namespace {
         require(tired->getFood() == 18.0f && tired->getExhaustion() == 1.0f, "a unit was spent under four of exhaustion");
     }
 
+    // 0.005 of exhaustion a tick for each level: the 30 seconds of a husk's hit cost less than a unit
+    void hungerEffect() {
+        for (const int amplifier: {0, 2}) {
+            auto starving = player(20.0f, 20.0f);
+            MobEffectInstance effect;
+            effect.mId = MobEffectId::Hunger;
+            effect.mDuration = 600;
+            effect.mAmplifier = amplifier;
+            require(starving->addEffect(effect), "the hunger effect was refused");
+            for (int ticks = 0; ticks < 100; ++ticks)
+                starving->getEffects().tick(1);
+            require(std::abs(starving->getExhaustion() - 0.5f * (float) (amplifier + 1)) < 0.001f,
+                    "100 ticks of hunger " + std::to_string(amplifier + 1) + " cost "
+                            + std::to_string(starving->getExhaustion()) + " of exhaustion");
+        }
+    }
+
     // an effort of a unit a tick takes nothing while the effect lasts, and it lasts its whole duration
     void saturationEffect() {
         auto fed = player(5.0f, 20.0f);
@@ -156,6 +174,7 @@ int main() {
         starvation();
         peaceful();
         exhaustion();
+        hungerEffect();
         saturationEffect();
         respawn();
         std::cout << "hunger checks passed\n";
