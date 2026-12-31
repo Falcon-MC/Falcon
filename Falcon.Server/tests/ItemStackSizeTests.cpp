@@ -49,6 +49,24 @@ namespace {
         }
     }
 
+    void adventureListsKeepStacksApart() {
+        const ItemStack plain = stack("minecraft:stone", 1);
+        ItemStack placeable = plain;
+        placeable.mCanPlace = {"minecraft:dirt"};
+        ItemStack breaking = plain;
+        breaking.mCanBreak = {"minecraft:dirt"};
+
+        PlayerInventory inventory;
+        for (const ItemStack &item: {plain, placeable, breaking, placeable})
+            require(inventory.addItem(item), "an item was not added");
+        require(inventory.getItem(0).mCount == 1 && inventory.getItem(0).mCanPlace.empty(),
+                "a restricted item joined a plain one");
+        require(inventory.getItem(1).mCount == 2 && inventory.getItem(1).mCanPlace == placeable.mCanPlace,
+                "items placed on the same blocks did not stack");
+        require(inventory.getItem(2).mCount == 1 && inventory.getItem(2).mCanBreak == breaking.mCanBreak,
+                "items that break other blocks stacked");
+    }
+
     void airIsEmpty() {
         require(stack("minecraft:air", 1).isAir(), "a stack of air is an item");
         PlayerInventory inventory;
@@ -60,6 +78,7 @@ namespace {
 int main() {
     try {
         inventoryUsesVanillaStackLimits();
+        adventureListsKeepStacksApart();
         airIsEmpty();
         std::cout << "item stack size regressions passed\n";
         return 0;
