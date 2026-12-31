@@ -498,7 +498,7 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
 
         const json::Value *admire = interaction->get("admire");
         const bool admires = admire != nullptr && admire->boolean(false);
-        if (admires && !mAdmiration.canAdmire(owner, *this))
+        if (admires && !getAdmiration().canAdmire(owner, *this))
             continue;
 
         const bool takesItem = flagIn(*interaction, "take_item");
@@ -539,7 +539,7 @@ bool MobActor::_tryInteract(ServerNetworkHandler &owner, ServerPlayer &player) {
 
         if (admires) {
             const json::Value *barter = interaction->get("barter");
-            mAdmiration.start(owner, *this, player.getInventory().getItemInHand(),
+            getAdmiration().start(owner, *this, player.getInventory().getItemInHand(),
                               barter != nullptr && barter->boolean(false));
         }
 

@@ -42,20 +42,22 @@ namespace {
 }
 
 bool MobExplode::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    if (mExploded)
+    if (mob.getExplode().mExploded)
         return false;
 
-    _sync(owner, mob);
-    const json::Value *component = mComponent;
-    if (component == nullptr || !mLit)
+    mob.getExplode()._sync(owner, mob);
+    // looked up again: what hears the fuse can move the mob, and its state, to another registry
+    MobExplode &state = mob.getExplode();
+    const json::Value *component = state.mComponent;
+    if (component == nullptr || !state.mLit)
         return true;
 
-    if (mFuseTicks > 0) {
-        --mFuseTicks;
+    if (state.mFuseTicks > 0) {
+        --state.mFuseTicks;
         return true;
     }
 
-    _explode(owner, mob, *component);
+    state._explode(owner, mob, *component);
     return false;
 }
 
@@ -74,8 +76,9 @@ void MobExplode::_sync(ServerNetworkHandler &owner, MobActor &mob) {
 
 void MobExplode::setFuseLength(ServerNetworkHandler &owner, MobActor &mob, int32_t ticks) {
     _sync(owner, mob);
-    if (mComponent != nullptr)
-        mFuseTicks = ticks;
+    MobExplode &state = mob.getExplode();
+    if (state.mComponent != nullptr)
+        state.mFuseTicks = ticks;
 }
 
 void MobExplode::_setIgnited(ServerNetworkHandler &owner, MobActor &mob, bool ignited) {

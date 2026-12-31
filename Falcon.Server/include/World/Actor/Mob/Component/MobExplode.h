@@ -11,7 +11,7 @@ class ServerNetworkHandler;
 class MobExplode {
 public:
     // false once the actor exploded
-    bool tick(ServerNetworkHandler &owner, MobActor &mob);
+    static bool tick(ServerNetworkHandler &owner, MobActor &mob);
 
     // ExplodeComponent's fuse length: the fuse burns from it once lit
     void setFuseLength(ServerNetworkHandler &owner, MobActor &mob, int32_t ticks);

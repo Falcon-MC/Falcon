@@ -10,10 +10,14 @@
 #include "World/Actor/AI/Goal/BehaviorGoals.h"
 #include "World/Actor/AI/Navigation/DoorAnnotations.h"
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
+#include "World/Actor/Component/AdmireItemComponent.h"
 #include "World/Actor/Component/AngerLevelComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/CanSeeInvisibleFlagComponent.h"
+#include "World/Actor/Component/CelebrateHuntComponent.h"
 #include "World/Actor/Component/DryingOutTimerComponent.h"
+#include "World/Actor/Component/DwellerComponent.h"
+#include "World/Actor/Component/ExplodeComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/InsideBlockNotifierComponent.h"
 #include "World/Actor/Component/IsChasingDuringPlayFlagComponent.h"
@@ -37,6 +41,7 @@
 #include "World/Actor/Definition/Molang.h"
 #include "World/Actor/Definition/SpellEffects.h"
 #include "World/Actor/Mob/Component/MobAmbientSounds.h"
+#include "World/Actor/Mob/Component/MobAreaAttack.h"
 #include "World/Actor/Mob/Hostile/WitherActor.h"
 #include "World/Actor/Mob/MobEntitySpawner.h"
 #include "World/Actor/Mob/MobOffspring.h"
@@ -145,6 +150,9 @@ namespace {
     const char *const TIMER_COMPONENT = "minecraft:timer";
     // the box the game breaks blocks in: the mob's, a tenth wider on x and z
     const float BREAK_BLOCKS_MARGIN = 0.1f;
+    const char *const EXPLODE_COMPONENT = "minecraft:explode";
+    const char *const ADMIRE_ITEM_COMPONENT = "minecraft:admire_item";
+    const char *const DWELLER_COMPONENT = "minecraft:dweller";
     const char *const CELEBRATE_HUNT_COMPONENT = "minecraft:celebrate_hunt";
     const char *const TAG_COLOR = "Color";
     const char *const EXPERIENCE_REWARD_COMPONENT = "minecraft:experience_reward";
@@ -401,8 +409,8 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         _refreshTickSystemsMask();
     MobEquipmentChanged::tick(owner, *this);
     if (aiEnabled && !hasOwnAreaAttack())
-        mAreaAttack.tick(owner, *this);
-    if (!mExplode.tick(owner, *this))
+        MobAreaAttack::tick(owner, *this);
+    if (!_tickExplode(owner))
         return;
     SpellEffects::tick(owner, *this, *mDefinitionState, getComponent(ComponentId::SpellEffects));
     DefinitionTimer::tick(owner, *this, _entity(), _component(ComponentId::Timer));
@@ -424,8 +432,9 @@ void MobActor::tick(ServerNetworkHandler &owner) {
         MobTeleport{}.tick(owner, *this);
         DoorAnnotations::tick(owner, *this);
     }
-    mAdmiration.tick(owner, *this);
-    mDweller.tick(owner, *this);
+    _tickAdmiration(owner);
+    if (_entity().all_of<DwellerComponent>() || getComponent(DWELLER_COMPONENT) != nullptr)
+        MobDweller::tick(owner, *this);
     mEconomy.tick(owner, *this);
 
     _dropSeatlessRiders(owner);
@@ -1412,34 +1421,57 @@ void MobActor::onKilledActor(ServerNetworkHandler &owner, Actor &victim) {
     }
 }
 
+bool MobActor::isCelebrating() const {
+    const auto *celebration = _entity().try_get<CelebrateHuntComponent>();
+    return celebration != nullptr && celebration->mTicks > 0;
+}
+
 void MobActor::_startCelebration(ServerNetworkHandler &owner, const json::Value &component) {
-    mCelebrationComponent = &component;
-    mCelebrationTicks = secondsToTicks(numberIn(&component, "duration", 0.0f));
-    mCelebrationSoundTicks = 0;
+    _entity().emplace_or_replace<CelebrateHuntComponent>(
+            CelebrateHuntComponent{&component, secondsToTicks(numberIn(&component, "duration", 0.0f))});
     _setFlag(owner, ActorFlag::Celebrating, true);
 }
 
 void MobActor::_tickCelebration(ServerNetworkHandler &owner) {
-    if (mCelebrationTicks <= 0)
+    auto *celebration = _entity().try_get<CelebrateHuntComponent>();
+    if (celebration == nullptr || celebration->mTicks <= 0)
         return;
 
-    if (getComponent(CELEBRATE_HUNT_COMPONENT) != mCelebrationComponent || --mCelebrationTicks <= 0) {
-        mCelebrationTicks = 0;
-        mCelebrationComponent = nullptr;
+    if (getComponent(CELEBRATE_HUNT_COMPONENT) != celebration->mSource || --celebration->mTicks <= 0) {
+        _entity().remove<CelebrateHuntComponent>();
         _setFlag(owner, ActorFlag::Celebrating, false);
         return;
     }
 
-    const json::Value *sound = mCelebrationComponent->get("celebrate_sound");
-    if (sound == nullptr || --mCelebrationSoundTicks > 0)
+    const json::Value *sound = celebration->mSource->get("celebrate_sound");
+    if (sound == nullptr || --celebration->mSoundTicks > 0)
         return;
 
     playDefinitionSound(owner, sound->string());
-    const json::Value *interval = mCelebrationComponent->get("sound_interval");
+    const json::Value *interval = celebration->mSource->get("sound_interval");
     const float minimum = numberIn(interval, "range_min", 0.0f);
     const float maximum = numberIn(interval, "range_max", minimum);
-    mCelebrationSoundTicks = secondsToTicks(
+    celebration->mSoundTicks = secondsToTicks(
             maximum > minimum ? std::uniform_real_distribution<float>(minimum, maximum)(lifecycleRandom()) : minimum);
+}
+
+bool MobActor::_tickExplode(ServerNetworkHandler &owner) {
+    const bool active = getComponent(EXPLODE_COMPONENT) != nullptr;
+    if (!active && !_entity().all_of<ExplodeComponent>())
+        return true;
+    if (!MobExplode::tick(owner, *this))
+        return false;
+    if (!active)
+        _entity().remove<ExplodeComponent>();
+    return true;
+}
+
+void MobActor::_tickAdmiration(ServerNetworkHandler &owner) {
+    if (!_entity().all_of<AdmireItemComponent>())
+        return;
+    getAdmiration().tick(owner, *this);
+    if (getAdmiration().isIdle() && getComponent(ADMIRE_ITEM_COMPONENT) == nullptr)
+        _entity().remove<AdmireItemComponent>();
 }
 
 ServerPlayer *MobActor::getOwner(ServerNetworkHandler &owner) const {
@@ -2488,6 +2520,30 @@ void MobActor::setChasingDuringPlay(bool chasing) {
         _entity().remove<IsChasingDuringPlayFlagComponent>();
 }
 
+MobExplode &MobActor::getExplode() {
+    return _entity().get_or_emplace<ExplodeComponent>().mExplode;
+}
+
+MobAdmiration &MobActor::getAdmiration() {
+    return _entity().get_or_emplace<AdmireItemComponent>().mAdmiration;
+}
+
+const MobAdmiration &MobActor::getAdmiration() const {
+    static const MobAdmiration NONE{};
+    const auto *component = _entity().try_get<AdmireItemComponent>();
+    return component == nullptr ? NONE : component->mAdmiration;
+}
+
+MobDweller &MobActor::getDweller() {
+    return _entity().get_or_emplace<DwellerComponent>().mDweller;
+}
+
+const MobDweller &MobActor::getDweller() const {
+    static const MobDweller NONE{};
+    const auto *component = _entity().try_get<DwellerComponent>();
+    return component == nullptr ? NONE : component->mDweller;
+}
+
 MobAngerLevel &MobActor::getAngerLevel() {
     return _entity().get_or_emplace<AngerLevelComponent>().mAngerLevel;
 }
@@ -2808,7 +2864,7 @@ Tag MobActor::saveNbt() const {
     if (const auto spawner = _findEntitySpawner())
         spawner->saveNbt(data);
     mLeash.saveNbt(data);
-    mDweller.saveNbt(*this, data);
+    getDweller().saveNbt(*this, data);
 
     return data;
 }
@@ -2865,8 +2921,9 @@ void MobActor::loadNbt(const Tag &data) {
         _entity().remove<StrengthComponent>();
     mTargetCaptainId = data.getLong(TAG_TARGET_CAPTAIN, 0);
     mEconomy.loadNbt(data);
-    mDweller.loadNbt(data);
-    mAdmiration.resumeAfterLoad();
+    if (MobDweller::isSavedIn(data))
+        getDweller().loadNbt(data);
+    getAdmiration().resumeAfterLoad();
     if (data.contains(TAG_AIR))
         setAirSupply(data.getShort(TAG_AIR, 0));
     mRolledMovementSpeed = data.getFloat(TAG_MOVEMENT_SPEED, attributeIn(data, MOVEMENT_ATTRIBUTE, -1.0f));
@@ -2932,8 +2989,10 @@ void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
     mNoActionTime->mTicks = 0;
     mLastHurtBy = attacker != nullptr && attacker != this ? attacker->getRuntimeId() : 0;
     mHurtCount++;
-    mAdmiration.abort(owner, *this);
-    mDweller.onHurt(owner, *this, attacker != this ? attacker : nullptr);
+    if (_entity().all_of<AdmireItemComponent>())
+        getAdmiration().abort(owner, *this);
+    if (_entity().all_of<DwellerComponent>())
+        getDweller().onHurt(owner, *this, attacker != this ? attacker : nullptr);
 
     Actor *other = attacker != this ? attacker : nullptr;
     EntityEvents::fireTrigger(owner, *this, getComponent(ON_HURT_COMPONENT), other);
@@ -3122,7 +3181,8 @@ void MobActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_t l
     mConvertsOnDeath = !transformation.empty() && transformation == mHitTransformation;
     mHitTransformation.clear();
 
-    mDweller.onDeath(*this, source);
+    if (_entity().all_of<DwellerComponent>())
+        getDweller().onDeath(*this, source);
 
     MobActor *killer = mLastHurtBy == 0 ? nullptr : dynamic_cast<MobActor *>(findActor(owner, mLastHurtBy));
     if (killer != nullptr)

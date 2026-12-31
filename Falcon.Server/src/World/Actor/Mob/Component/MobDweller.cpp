@@ -64,28 +64,35 @@ namespace {
 }
 
 void MobDweller::tick(ServerNetworkHandler &owner, MobActor &mob) {
-    const json::Value *component = mob.getComponent(DWELLER_COMPONENT);
-    if (component != mComponent) {
-        mComponent = component;
-        if (component != nullptr)
-            _read(*component);
-    }
+    // the state is looked up again after every event: one can move the mob, and its state, to another registry
+    mob.getDweller()._sync(mob);
 
-    if (mComponent != nullptr && !mob.isExpired() && mob.isAlive()) {
+    if (mob.getDweller().mComponent != nullptr && !mob.isExpired() && mob.isAlive()) {
         // the raid recruitment runs for a hostile dweller on the tick its update comes due
-        if (mUpdateCountdown == 0 && mRole == DwellerRole::Hostile)
+        if (mob.getDweller().mUpdateCountdown == 0 && mob.getDweller().mRole == DwellerRole::Hostile)
             _recruitForRaid(owner, mob);
 
-        if (mUpdateCountdown == 0)
+        if (mob.getDweller().mUpdateCountdown == 0)
             _updateVillage(owner, mob);
 
         // the countdown set by an update is already decremented on the same tick
-        if (mUpdateCountdown != 0)
-            --mUpdateCountdown;
+        MobDweller &updated = mob.getDweller();
+        if (updated.mUpdateCountdown != 0)
+            --updated.mUpdateCountdown;
     }
 
-    if (mRaidJoinQueued)
-        _tryJoinRaid(owner, mob);
+    MobDweller &dweller = mob.getDweller();
+    if (dweller.mRaidJoinQueued)
+        dweller._tryJoinRaid(owner, mob);
+}
+
+void MobDweller::_sync(const MobActor &mob) {
+    const json::Value *component = mob.getComponent(DWELLER_COMPONENT);
+    if (component == mComponent)
+        return;
+    mComponent = component;
+    if (component != nullptr)
+        _read(*component);
 }
 
 void MobDweller::onHurt(ServerNetworkHandler &owner, const MobActor &mob, const Actor *attacker) {
@@ -115,28 +122,29 @@ void MobDweller::onDeath(const MobActor &mob, const ServerPlayer *killer) {
     mVillage.reset();
 }
 
-void MobDweller::joinVillage(ServerNetworkHandler &owner, const MobActor &mob, Village &village) {
+void MobDweller::joinVillage(ServerNetworkHandler &owner, MobActor &mob, Village &village) {
     // the raid_configuration group adding the component may have come after the last tick read it
-    const json::Value *component = mob.getComponent(DWELLER_COMPONENT);
-    if (component != mComponent) {
-        mComponent = component;
-        if (component != nullptr)
-            _read(*component);
-    }
+    _sync(mob);
     if (mComponent == nullptr || mRole == DwellerRole::None)
         return;
 
-    const std::shared_ptr<Village> current = mVillage.lock();
-    if (current.get() == &village)
+    if (mVillage.lock().get() == &village)
         return;
 
+    _join(owner, mob, village);
+}
+
+void MobDweller::_join(ServerNetworkHandler &owner, MobActor &mob, Village &village) {
     const int64_t id = mob.getUniqueId();
-    if (current != nullptr)
-        current->removeDweller(mRole, id);
-    village.addDweller(owner, mRole, id);
-    mVillage = village.shared_from_this();
-    mHasJoinedVillage = true;
-    _onJoined(village);
+    const DwellerRole role = mob.getDweller().mRole;
+    if (const std::shared_ptr<Village> current = mob.getDweller().mVillage.lock())
+        current->removeDweller(role, id);
+    village.addDweller(owner, role, id);
+
+    MobDweller &dweller = mob.getDweller();
+    dweller.mVillage = village.shared_from_this();
+    dweller.mHasJoinedVillage = true;
+    dweller._onJoined(village);
 }
 
 void MobDweller::saveNbt(const MobActor &mob, Tag &data) const {
@@ -145,6 +153,10 @@ void MobDweller::saveNbt(const MobActor &mob, Tag &data) const {
     data.putByte(TAG_REWARD_FIRST_FOUNDING, mRewardsFirstFounding ? 1 : 0);
     if (!mPreferredProfession.empty())
         data.putString(TAG_PREFERRED_PROFESSION, mPreferredProfession);
+}
+
+bool MobDweller::isSavedIn(const Tag &data) {
+    return data.contains(TAG_REWARD_FIRST_FOUNDING) || data.contains(TAG_PREFERRED_PROFESSION);
 }
 
 void MobDweller::loadNbt(const Tag &data) {
@@ -180,48 +192,43 @@ void MobDweller::_read(const json::Value &component) {
 }
 
 void MobDweller::_updateVillage(ServerNetworkHandler &owner, MobActor &mob) {
+    MobDweller &dweller = mob.getDweller();
     VillageManager &villages = owner.getLevelFor(mob).getVillageManager();
     const int64_t id = mob.getUniqueId();
-    if (mCanFindPoi)
+    if (dweller.mCanFindPoi)
         villages.requestScan(id);
 
-    const int32_t roll = mUpdateIntervalVariant > 0 ? std::uniform_int_distribution<int32_t>(
-                                                              0, mUpdateIntervalVariant - 1)(dwellerRandom())
-                                                    : 0;
-    mUpdateCountdown = mUpdateIntervalBase + roll;
+    const int32_t variant = dweller.mUpdateIntervalVariant;
+    const int32_t roll = variant > 0 ? std::uniform_int_distribution<int32_t>(0, variant - 1)(dwellerRandom()) : 0;
+    dweller.mUpdateCountdown = dweller.mUpdateIntervalBase + roll;
 
     // the game saves the dweller's village with the actor; a reloaded dweller finds it again here: joining anew
     // would drop its claims without releasing them
-    if (!mHasJoinedVillage) {
-        mVillage = villages.getDwellerVillage(mRole, id);
-        mHasJoinedVillage = !mVillage.expired();
+    if (!dweller.mHasJoinedVillage) {
+        dweller.mVillage = villages.getDwellerVillage(dweller.mRole, id);
+        dweller.mHasJoinedVillage = !dweller.mVillage.expired();
     }
 
-    const std::shared_ptr<Village> current = mVillage.lock();
+    const std::shared_ptr<Village> current = dweller.mVillage.lock();
     const Vector3f &position = mob.getPosition();
-    const bool mayMove = mCanMigrate || !mHasJoinedVillage;
-    if (mayMove && (current == nullptr || !current->contains(mBoundsTolerance, position))) {
+    const bool mayMove = dweller.mCanMigrate || !dweller.mHasJoinedVillage;
+    if (mayMove && (current == nullptr || !current->contains(dweller.mBoundsTolerance, position))) {
         const Vector3i origin((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                               (int32_t) std::floor(position.z));
         const std::shared_ptr<Village> next = villages.getClosestVillageForDweller(origin, MIGRATION_RADIUS);
-        if (next != nullptr && next != current) {
-            if (current != nullptr)
-                current->removeDweller(mRole, id);
-            next->addDweller(owner, mRole, id);
-            mVillage = next;
-            mHasJoinedVillage = true;
-            _onJoined(*next);
-        }
+        if (next != nullptr && next != current)
+            _join(owner, mob, *next);
     } else if (current != nullptr) {
-        current->markDwellerSeen(mRole, id);
+        current->markDwellerSeen(dweller.mRole, id);
     }
 
-    const std::shared_ptr<Village> joined = mVillage.lock();
-    if (joined == nullptr || !joined->hasDweller(mRole, id))
-        mVillage.reset();
+    MobDweller &updated = mob.getDweller();
+    const std::shared_ptr<Village> joined = updated.mVillage.lock();
+    if (joined == nullptr || !joined->hasDweller(updated.mRole, id))
+        updated.mVillage.reset();
 }
 
-void MobDweller::_recruitForRaid(ServerNetworkHandler &owner, const MobActor &mob) const {
+void MobDweller::_recruitForRaid(ServerNetworkHandler &owner, const MobActor &mob) {
     // a raider of a village under raid, standing in that village, calls the mobs around it that can
     // join a raid and are not queued or raiding already; a won or lost raid still recruits while it celebrates
     const std::shared_ptr<Village> village = raidedVillageAt(owner, mob);
