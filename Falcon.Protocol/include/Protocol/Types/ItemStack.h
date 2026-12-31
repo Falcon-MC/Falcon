@@ -21,7 +21,7 @@ public:
     }
 
     bool isAir() const {
-        return mDefinition == nullptr;
+        return mDefinition == nullptr || mDefinition->isAir();
     }
 
     std::shared_ptr<ItemDefinition> mDefinition;

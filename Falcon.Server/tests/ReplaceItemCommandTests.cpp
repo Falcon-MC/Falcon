@@ -305,6 +305,10 @@ namespace {
         const Tag *given = player.getInventory().getItem(0).mTag.get("Fireworks");
         require(given != nullptr && given->getByte("Flight") == 2, "a given rocket does not fly for 2");
 
+        RecordingOrigin refused(&arena.mOwner);
+        require(!give.execute(refused, {"@a", "air"}) && refused.mKeys.back() == "commands.give.item.notFound",
+                "give claimed to have given air");
+
         // a filled map is made for the entity that receives it
         arena.answers("entity @a slot.hotbar 3 filled_map", true, SUCCESS_ENTITY);
         require(MapItem::getMapId(player.getInventory().getItem(3)) != MapItemSavedData::INVALID_ID,

@@ -584,7 +584,7 @@ bool PlayerInventory::canStack(const ItemStack &left, const ItemStack &right) {
         return false;
     }
 
-    return left.mTag == right.mTag;
+    return left.mTag == right.mTag && left.mCanPlace == right.mCanPlace && left.mCanBreak == right.mCanBreak;
 }
 
 int PlayerInventory::getMaxStackSize(const ItemStack &item) {

@@ -12,6 +12,11 @@ public:
         return mIdentifier;
     }
 
+    // air is a registered item of the game, but a stack of it is an empty one
+    bool isAir() const {
+        return mAir;
+    }
+
     int getRuntimeId() const {
         return mRuntimeId;
     }
@@ -39,4 +44,5 @@ private:
     bool mComponentBased;
     Tag mComponentData;
     bool mDurabilityInTag = false;
+    bool mAir;
 };
