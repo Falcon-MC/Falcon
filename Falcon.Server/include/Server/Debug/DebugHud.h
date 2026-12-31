@@ -8,7 +8,11 @@ class ServerPlayer;
 // nothing measured while the page is off: no cost for players who never open it
 class DebugHud {
 public:
-    enum class Page { Off, Performance, Generation, Network, Memory };
+    enum class Page { Off, Performance, Generation, Network, Memory, Pregen };
+
+    Page getPage() const {
+        return mPage;
+    }
 
     void setPage(ServerPlayer &player, Page page);
 

@@ -1106,7 +1106,7 @@ int main() {
                 Level level("PregenResume", 4, 1);
                 require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not open pregen fixture");
                 level.startWorkers(1);
-                require(!level.isPregenActive() && level.startPregen(100, -100, 3), "The pre-generation did not start");
+                require(!level.isPregenActive() && level.startPregen(100, -100, 3, 40), "The pre-generation did not start");
                 total = level.getPregenTotal();
                 require(total == 49, "A radius of 3 is no square of 7 by 7 chunks");
                 level.closeStorage();
@@ -1117,6 +1117,8 @@ int main() {
                 level.startWorkers(1);
                 require(level.isPregenActive() && level.getPregenTotal() == total,
                         "The pre-generation did not go on after a restart");
+                require(level.getPregenLimit() == 40, "The pre-generation lost its limit in the restart");
+                const auto begin = std::chrono::steady_clock::now();
                 for (int wait = 0; wait < 20000 && level.isPregenActive(); ++wait) {
                     level.tick();
                     level.drainCompletedChunks();
@@ -1124,6 +1126,9 @@ int main() {
                 }
                 require(!level.isPregenActive() && level.getPregenRequested() == total,
                         "The pre-generation did not finish");
+                // 49 chunks at 40 a second, four of them at once at most
+                require(std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(1000),
+                        "The pre-generation went over its limit");
                 require(level.isChunkPopulated(97, -103) && level.isChunkPopulated(103, -97),
                         "The corners of the square were left out");
                 level.closeStorage();
