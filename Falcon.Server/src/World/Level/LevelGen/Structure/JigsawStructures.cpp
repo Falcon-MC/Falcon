@@ -1037,6 +1037,14 @@ void JigsawStructures::addBeard(const ChunkGenerator &generator, int32_t chunkX,
     }
 }
 
+bool JigsawStructures::contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z) const {
+    for (const std::shared_ptr<const Plan> &planned: _plansNear(generator, x >> 4, z >> 4)) {
+        if (JigsawPlacer::boundsContain(planned->mPieces, x, y, z))
+            return true;
+    }
+    return false;
+}
+
 void JigsawStructures::place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk,
                              std::vector<GeneratedBlockChange> *overflow) const {
     const std::vector<std::shared_ptr<const Plan>> planned = _plansNear(generator, chunk.getX(), chunk.getZ());

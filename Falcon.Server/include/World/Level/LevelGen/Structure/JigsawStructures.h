@@ -135,6 +135,9 @@ public:
 
     void addBeard(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ, TerrainBeard &beard) const;
 
+    // the box around all the pieces of one of the structures holds the block
+    bool contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z) const;
+
     void place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk,
                std::vector<GeneratedBlockChange> *overflow) const;
 

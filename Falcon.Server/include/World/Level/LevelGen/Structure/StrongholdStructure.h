@@ -68,6 +68,9 @@ public:
     // the game fills the caves near every piece: the stronghold stays buried
     static void addBeard(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ, TerrainBeard &beard);
 
+    // the box around all the pieces of a stronghold holds the block
+    static bool contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z);
+
     // every stronghold piece reaching the chunk, built with the chunk's post process random
     static void place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk);
 

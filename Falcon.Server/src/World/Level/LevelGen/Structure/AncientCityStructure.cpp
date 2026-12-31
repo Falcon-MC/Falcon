@@ -413,6 +413,14 @@ void AncientCityStructure::addBeard(const ChunkGenerator &generator, int32_t chu
     }
 }
 
+bool AncientCityStructure::contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z) {
+    for (const auto &pieces: plansNear(generator, x >> 4, z >> 4)) {
+        if (JigsawPlacer::boundsContain(*pieces, x, y, z))
+            return true;
+    }
+    return false;
+}
+
 void AncientCityStructure::place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk) {
     const auto planned = plansNear(generator, chunk.getX(), chunk.getZ());
     if (planned.empty())

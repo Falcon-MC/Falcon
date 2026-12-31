@@ -140,6 +140,9 @@ public:
     // no size and one jigsaw at its origin, facing down, that nothing attaches to
     static std::shared_ptr<const Template> featureTemplate();
 
+    // the box around all the pieces holds the block
+    static bool boundsContain(const std::vector<Piece> &pieces, int32_t x, int32_t y, int32_t z);
+
     static Facing turn(Facing facing, int32_t quarterTurns);
 
     static bool canAttach(const Jigsaw &parent, int32_t parentTurns, const Jigsaw &child, int32_t childTurns);

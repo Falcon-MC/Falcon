@@ -798,6 +798,14 @@ namespace {
     }
 }
 
+bool StrongholdStructure::contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z) {
+    for (const StructureChunkPos &start: startsNear(generator, x >> 4, z >> 4, REACH)) {
+        if (cachedPlan(generator.getSeed(), start.x, start.z)->mBox.contains(x, y, z))
+            return true;
+    }
+    return false;
+}
+
 void StrongholdStructure::addBeard(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ,
                                    TerrainBeard &beard) {
     // the buried boxes reach 12 blocks past a piece: one chunk more than the pieces themselves

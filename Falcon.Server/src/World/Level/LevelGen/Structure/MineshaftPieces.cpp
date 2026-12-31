@@ -349,6 +349,17 @@ namespace {
 
 }
 
+bool MineshaftStructure::contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z) {
+    for (int32_t chunkX = (x >> 4) - REACH; chunkX <= (x >> 4) + REACH; ++chunkX) {
+        for (int32_t chunkZ = (z >> 4) - REACH; chunkZ <= (z >> 4) + REACH; ++chunkZ) {
+            const auto layout = indexedPlan(generator, chunkX, chunkZ);
+            if (layout && layout->mPlan.mBounds.contains(x, y, z))
+                return true;
+        }
+    }
+    return false;
+}
+
 void MineshaftStructure::place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk) {
     const int32_t chunkX = chunk.getX();
     const int32_t chunkZ = chunk.getZ();

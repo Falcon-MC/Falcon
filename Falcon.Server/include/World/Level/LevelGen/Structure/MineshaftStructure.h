@@ -47,5 +47,7 @@ namespace MineshaftStructure {
     std::shared_ptr<const IndexedPlan> indexedPlan(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ);
 
     std::optional<Plan> plan(const ChunkGenerator &generator, int32_t chunkX, int32_t chunkZ);
+    // the box around all the pieces of a mineshaft holds the block
+    bool contains(const ChunkGenerator &generator, int32_t x, int32_t y, int32_t z);
     void place(const ChunkGenerator &generator, Level &level, LevelChunk &chunk);
 }

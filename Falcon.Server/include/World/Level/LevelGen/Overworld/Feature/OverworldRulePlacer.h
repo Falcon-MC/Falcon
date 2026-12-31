@@ -263,6 +263,8 @@ private:
 
     static bool _placeDripleaf(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
+    static bool _placeAzaleaRoots(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
+
     static bool _placeSulfurPool(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
 
     static bool _placePotentSulfurSearch(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
