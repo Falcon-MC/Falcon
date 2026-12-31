@@ -1315,6 +1315,12 @@ public:
 
     void tickItemCooldowns(int64_t currentTick);
 
+    void saveItemCooldowns(Tag &data, int64_t currentTick) const;
+
+    void loadItemCooldowns(const Tag &data, int64_t currentTick);
+
+    void syncItemCooldowns(int64_t currentTick);
+
     // a catalyst takes what this death drops, unless the inventory is kept or nothing would drop
     int32_t takeDeathExperience(ServerNetworkHandler &owner) override;
 

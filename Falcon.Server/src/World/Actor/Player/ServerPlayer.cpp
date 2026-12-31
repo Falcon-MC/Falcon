@@ -117,6 +117,7 @@ namespace {
     const char *TAG_XP_PROGRESS = "XpP";
     const char *TAG_LIFETIME_XP_TOTAL = "XpTotal";
     const char *TAG_ACTIVE_EFFECTS = "ActiveEffects";
+    const char *TAG_ITEM_COOLDOWNS = "FalconItemCooldowns";
     const char *TAG_SPAWN_X = "SpawnX";
     const char *TAG_SPAWN_Y = "SpawnY";
     const char *TAG_SPAWN_Z = "SpawnZ";
@@ -1091,6 +1092,44 @@ void ServerPlayer::startCooldown(const std::string &category, int64_t currentTic
 
 void ServerPlayer::tickItemCooldowns(int64_t currentTick) {
     std::erase_if(mCooldowns->mEndTicks, [currentTick](const auto &entry) { return entry.second <= currentTick; });
+}
+
+// ticks left, not the end tick: the server's count restarts from zero
+void ServerPlayer::saveItemCooldowns(Tag &data, int64_t currentTick) const {
+    Tag cooldowns = Tag::ofCompound();
+    for (const auto &entry: mCooldowns->mEndTicks) {
+        const int remaining = getCooldownRemaining(entry.first, currentTick);
+        if (remaining > 0)
+            cooldowns.putInt(entry.first, remaining);
+    }
+    if (!cooldowns.isEmpty())
+        data.put(TAG_ITEM_COOLDOWNS, std::move(cooldowns));
+}
+
+void ServerPlayer::loadItemCooldowns(const Tag &data, int64_t currentTick) {
+    mCooldowns->mEndTicks.clear();
+    const Tag *cooldowns = data.get(TAG_ITEM_COOLDOWNS);
+    if (cooldowns == nullptr || !cooldowns->isCompound())
+        return;
+    for (const std::string &category: cooldowns->getKeys()) {
+        const int32_t remaining = cooldowns->getInt(category, 0);
+        if (remaining > 0)
+            mCooldowns->mEndTicks[category] = currentTick + remaining;
+    }
+}
+
+void ServerPlayer::syncItemCooldowns(int64_t currentTick) {
+    if (mSender == nullptr)
+        return;
+    for (const auto &entry: mCooldowns->mEndTicks) {
+        const int remaining = getCooldownRemaining(entry.first, currentTick);
+        if (remaining <= 0)
+            continue;
+        PlayerStartItemCooldownPacket packet;
+        packet.mItemCategory = entry.first;
+        packet.mCooldownDuration = remaining;
+        mSender->sendPacketTo(mId, packet);
+    }
 }
 
 Vector3i ServerPlayer::getSpawnStandPositionHere() const {

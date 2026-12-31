@@ -53,6 +53,8 @@ Tag ServerNetworkHandler::_writePlayerData(const ServerPlayer &player) {
     const World &world = getWorldFor(player);
     Tag data = player.saveNbt(world.getName());
     data.putLong(PlayerDataProvider::TAG_LEVEL_SEED, world.getSeed());
+    if (mProperties.getKeepItemCooldowns())
+        player.saveItemCooldowns(data, mCurrentTick);
     // after a crash the open screen won't exist, but its inputs still belong to the player
     PlayerInventory inventory = player.getInventory();
     auto returned = TemporaryContainer::takeAll(inventory, TemporaryContainer::Scope::PlayerLeft);
@@ -112,6 +114,8 @@ std::vector<ItemStack> ServerNetworkHandler::_loadPlayerData(ServerPlayer &playe
         }
     }
     player.loadNbt(data, mCodecContext);
+    if (mProperties.getKeepItemCooldowns())
+        player.loadItemCooldowns(data, mCurrentTick);
     player.resetFallDistance();
 
     World *savedWorld = mWorlds.find(data.getString(ServerPlayer::TAG_LEVEL, std::string()));

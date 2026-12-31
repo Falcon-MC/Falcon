@@ -1891,6 +1891,7 @@ void LoginHandler::handleSetLocalPlayerAsInitialized(ServerNetworkHandler &owner
     player.syncEffects();
 
     owner._sendInventory(player);
+    player.syncItemCooldowns(owner.getCurrentTick());
     owner._sendAttributes(player);
     ItemActorHandler::sendItemActorsTo(owner, player);
     owner.sendActorsTo(player);
