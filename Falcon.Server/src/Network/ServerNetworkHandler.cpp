@@ -148,8 +148,8 @@ int64_t ServerNetworkHandler::randomSeed() {
 namespace {
     // a Tag is far larger than the byte it can take on the wire. A shulker box of full bundles stays well under it
     constexpr size_t MAX_NBT_TAGS_PER_PACKET = 128 * 1024;
-    // some 20 ms of decoding
-    constexpr size_t MAX_NBT_TAGS_PER_SECOND = 256 * 1024;
+    // some 40 ms of decoding. A client sends the held item on every use: such a shulker box, 20 times a second, fits
+    constexpr size_t MAX_NBT_TAGS_PER_SECOND = 512 * 1024;
 
     // a Falcon choice, not a game value: the key fetch usually ends well under it
     const std::chrono::seconds LOGIN_KEY_WAIT(5);

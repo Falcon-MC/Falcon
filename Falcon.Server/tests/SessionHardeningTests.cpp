@@ -118,7 +118,7 @@ namespace {
 
         BlockActorDataPacket packet;
         packet.mData = crowdedTag(65, 1500);
-        for (int index = 0; index < 5; ++index)
+        for (int index = 0; index < 8; ++index)
             receive(owner, busy, packet);
         require(!ServerTickProbe::isLeaving(owner, busy), "a player over the NBT rate was disconnected");
 
