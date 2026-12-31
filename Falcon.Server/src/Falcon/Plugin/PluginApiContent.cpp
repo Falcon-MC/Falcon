@@ -11,6 +11,7 @@
 #include "Resources/ResourcePackManager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -253,6 +254,10 @@ namespace {
         return registerCustomBlockDefinition(source, &descriptor->block, components.get());
     }
 
+    bool isEntitySize(float value) {
+        return std::isfinite(value) && value >= 0.0f;
+    }
+
     int registerCustomEntity(FalconPlugin *source, const FalconCustomEntityDescriptor *descriptor) {
         LoadedPlugin *owner = plugin(source);
         if (owner == nullptr || descriptor == nullptr)
@@ -262,9 +267,10 @@ namespace {
 
         PluginContentRegistry::EntityEntry entry;
         entry.mPlugin = owner;
-        if (descriptor->width > 0.0f)
+        // 0 is a size too, a point nobody can aim at: only one that is no size keeps the default
+        if (isEntitySize(descriptor->width))
             entry.mWidth = descriptor->width;
-        if (descriptor->height > 0.0f)
+        if (isEntitySize(descriptor->height))
             entry.mHeight = descriptor->height;
         if (descriptor->maxHealth > 0.0f)
             entry.mMaxHealth = descriptor->maxHealth;

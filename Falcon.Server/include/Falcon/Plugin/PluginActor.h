@@ -28,7 +28,7 @@ public:
         mPluginDrawn = pluginDrawn;
     }
 
-    // the box hits aim at, in place of the type's; 0 or less keeps the type's
+    // the box hits aim at, in place of the type's; a negative one keeps the type's
     void setSize(float width, float height);
 
     Tag saveNbt() const override;
@@ -36,7 +36,11 @@ public:
     void loadNbt(const Tag &data) override;
 
 private:
+    bool _hasOwnSize() const {
+        return mWidth >= 0.0f && mHeight >= 0.0f;
+    }
+
     bool mPluginDrawn = false;
-    float mWidth = 0.0f;
-    float mHeight = 0.0f;
+    float mWidth = -1.0f;
+    float mHeight = -1.0f;
 };

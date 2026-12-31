@@ -2613,7 +2613,7 @@ namespace {
         require(api.entitySetSize(ghost, 3.0f, 2.0f) == 1, "the size was refused");
         require(api.entityWidth(ghost) == 3.0f && api.entityHeight(ghost) == 2.0f,
                 "geometry did not reflect the custom entity's new collision size");
-        require(api.entitySetSize(ghost, 0.0f, 2.0f) == 0 && api.entitySetSize(ghost, std::nanf(""), 1.0f) == 0,
+        require(api.entitySetSize(ghost, -1.0f, 2.0f) == 0 && api.entitySetSize(ghost, std::nanf(""), 1.0f) == 0,
                 "a broken size was accepted");
         require(actor->getSize().mWidth == 3.0f && actor->getSize().mHeight == 2.0f, "the size did not apply");
         // only a box three wide reaches across to x 10
@@ -2631,6 +2631,21 @@ namespace {
                 "a saved entity forgot it is drawn by its plugin");
         require(api.entitySetPluginDrawn(ghost, 0) == 1 && api.entityIsPluginDrawn(ghost) == 0,
                 "Falcon did not take the drawing back");
+
+        // a box of no size is one too: the text over a shop is not to be hit
+        require(api.entitySetSize(ghost, 0.0f, 0.0f) == 1 && api.entityWidth(ghost) == 0.0f
+                        && api.entityHeight(ghost) == 0.0f,
+                "a size of zero gave the entity the size of its type");
+        PluginActor point(9002, "painter:ghost");
+        point.loadNbt(actor->saveNbt());
+        require(point.getSize().mWidth == 0.0f && point.getSize().mHeight == 0.0f, "a saved size of zero was lost");
+        descriptor.identifier = "painter:text";
+        descriptor.width = 0.0f;
+        descriptor.height = 0.0f;
+        require(api.registerCustomEntity(handle, &descriptor) == 1, "a custom entity without a box was refused");
+        const PluginActor text(9003, "painter:text");
+        require(text.getSize().mWidth == 0.0f && text.getSize().mHeight == 0.0f,
+                "a custom entity registered without a box has the default one");
 
         require(api.levelSetBlock(fixture.levelHandle(), FalconBlockPos{6, 101, 6}, "minecraft:stone", "{}") == 1,
                 "the stone was not placed");
