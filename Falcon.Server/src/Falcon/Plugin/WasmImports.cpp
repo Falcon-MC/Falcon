@@ -1,4 +1,5 @@
 #include "Falcon/Plugin/WasmPlugin.h"
+#include "Falcon/Plugin/WasmGenerators.h"
 
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Map/ImageMap.h"
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // canonical abi lowering of falcon.wit: guest arguments checked before the c api: it trusts its pointers
@@ -404,6 +406,64 @@ namespace {
     const char *runService(const char *request, void *userData) {
         auto &binding = *static_cast<Binding *>(userData);
         return binding.mPlugin->runService(binding, request);
+    }
+
+    int generateChunk(const FalconChunkRequest *request, uint16_t *blocks, uint8_t *biomes, void *userData) {
+        const auto &binding = *static_cast<const Binding *>(userData);
+        return binding.mPlugin->getGenerators()->run(binding.mFirst, *request, blocks, biomes) ? 1 : 0;
+    }
+
+    // list<generator-block>: 20 bytes each, name, states tag at 8, states at 12
+    bool readGeneratorBlocks(Call &call, uint32_t address, uint32_t count,
+                             std::vector<std::pair<std::string, std::string>> &out) {
+        constexpr uint32_t ENTRY = 20;
+        if (count > FALCON_GENERATOR_MAX_BLOCKS) {
+            call.fail("a generator has too many blocks");
+            return false;
+        }
+        for (uint32_t index = 0; index < count; index++) {
+            uint32_t entry[ENTRY / 4];
+            std::string name;
+            std::string states;
+            bool hasStates = false;
+            if (!call.read(address + index * ENTRY, entry, ENTRY) || !call.readString(entry[0], entry[1], name)
+                || !call.option(entry[2] & 0xff, hasStates)
+                || (hasStates && !call.readString(entry[3], entry[4], states)))
+                return false;
+            out.emplace_back(std::move(name), std::move(states));
+        }
+        return true;
+    }
+
+    void registerGenerator(Call &call) {
+        std::string name;
+        std::vector<std::pair<std::string, std::string>> blocks;
+        std::vector<std::string> biomes;
+        if (!call.string(0, name) || !readGeneratorBlocks(call, call.u32(2), call.u32(3), blocks)
+            || !call.stringList(call.u32(4), call.u32(5), biomes))
+            return;
+        if (call.plugin().getGenerators() == nullptr) {
+            call.fail("on-generate-chunk is not exported");
+            return;
+        }
+        if (!call.plugin().hasBindingRoom()) {
+            call.fail("the plugin has too many subscriptions, commands or services");
+            return;
+        }
+
+        std::vector<FalconGeneratorBlock> entries;
+        for (const auto &[block, states]: blocks)
+            entries.push_back({block.c_str(), states.empty() ? nullptr : states.c_str()});
+        std::vector<const char *> biomeNames;
+        for (const std::string &biome: biomes)
+            biomeNames.push_back(biome.c_str());
+
+        Binding &binding = call.plugin().addBinding();
+        binding.mFirst = call.u32(6);
+        const FalconGeneratorDescriptor descriptor{name.c_str(), entries.data(), (uint32_t) entries.size(),
+                                                   biomeNames.data(), (uint32_t) biomeNames.size(), &generateChunk,
+                                                   &binding};
+        call.resultS32(api().registerGenerator(self(call), &descriptor) != 0);
     }
 
     bool callBoolean(WasmPlugin &plugin, Export which, wasmtime_val_raw_t *values, size_t count) {
@@ -1802,6 +1862,16 @@ namespace {
                     call.resultS32(read && api().serverLoadWorld(name.c_str(), create,
                                                                  hasSeed ? seed.c_str() : nullptr) != 0);
                 }},
+                {"levels", "server-create-world", "iiiiiii:i", [](Call &call) {
+                    std::string name;
+                    std::string seed;
+                    std::string generator;
+                    bool hasSeed = false;
+                    const bool read = call.string(0, name) && optionalString(call, 2, hasSeed, seed)
+                                      && call.string(5, generator);
+                    call.resultS32(read && api().serverCreateWorld(name.c_str(), hasSeed ? seed.c_str() : nullptr,
+                                                                   generator.c_str()) != 0);
+                }},
                 {"levels", "server-unload-world", "ii:i", [](Call &call) {
                     std::string name;
                     const bool read = call.string(0, name);
@@ -2957,6 +3027,8 @@ namespace {
                     if (call.string(1, node) && target != nullptr)
                         api().playerUnsetPermission(self(call), target, node.c_str());
                 }},
+
+                {"content", "register-generator", "iiiiiii:i", &registerGenerator},
 
                 {"services", "register-service", "ii:i", [](Call &call) {
                     std::string name;

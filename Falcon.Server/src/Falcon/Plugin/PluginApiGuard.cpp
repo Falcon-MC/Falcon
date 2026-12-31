@@ -18,12 +18,14 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace {
     std::atomic<std::thread::id> gMainThread{};
+    thread_local bool gOffMain = false;
     thread_local LoadedPlugin *gCurrent = nullptr;
     thread_local const PluginApiGuard::EventScope *gEventScope = nullptr;
 
@@ -81,7 +83,15 @@ namespace PluginApiGuard {
         gMainThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
     }
 
+    OffMainScope::OffMainScope() : mPrevious(std::exchange(gOffMain, true)) {}
+
+    OffMainScope::~OffMainScope() {
+        gOffMain = mPrevious;
+    }
+
     bool onMainThread() {
+        if (gOffMain)
+            return false;
         const std::thread::id main = gMainThread.load(std::memory_order_relaxed);
         return main == std::thread::id() || main == std::this_thread::get_id();
     }

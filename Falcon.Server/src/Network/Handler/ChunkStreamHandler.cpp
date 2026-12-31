@@ -134,9 +134,10 @@ namespace {
         return hash;
     }
 
-    // Client side generation from server.properties; every player of a level follows it.
-    bool isClientSideGeneration(const ServerNetworkHandler &owner) {
-        return owner.getProperties().getClientSideChunkGenerationEnabled();
+    // Client side generation from server.properties; every player of a level follows it. The client only knows the
+    // game's own terrain.
+    bool isClientSideGeneration(const ServerNetworkHandler &owner, const Level &level) {
+        return owner.getProperties().getClientSideChunkGenerationEnabled() && level.getGeneratorName().empty();
     }
 
     // A chunk the server holds with all eight neighbours decorated, without loading anything. It is what the
@@ -315,7 +316,7 @@ namespace {
         state.mLoadTick = owner.getChunkStreamTick();
 
         Level &level = owner.getLevelFor(player);
-        const bool clientSideGeneration = isClientSideGeneration(owner);
+        const bool clientSideGeneration = isClientSideGeneration(owner, level);
         const uint32_t worldId = level.getWorldId();
         const bool foreignTerrain = state.mTerrainOriginWorld.value_or(worldId) != worldId;
         BuildDecision decision(owner, player, level, ChunkStreamHandler::streamRadius(state, level));
@@ -440,7 +441,7 @@ namespace {
             return;
 
         Level &level = owner.getLevelFor(player);
-        const bool clientSideGeneration = isClientSideGeneration(owner);
+        const bool clientSideGeneration = isClientSideGeneration(owner, level);
 
         // The client discards chunks outside the last publisher radius it received, so the
         // publisher update has to go out before the chunks themselves. Under client side generation the
@@ -604,7 +605,7 @@ void ChunkStreamHandler::peekNextSends(ServerNetworkHandler &owner, ServerPlayer
     // most chunks reach the ready queue in loadQueuedChunks just before their send: the ones it would move now
     // join, from the front of the load queue
     Level &level = owner.getLevelFor(player);
-    if (!isClientSideGeneration(owner) && state.mLoadTick != owner.getChunkStreamTick()) {
+    if (!isClientSideGeneration(owner, level) && state.mLoadTick != owner.getChunkStreamTick()) {
         std::vector<int64_t> loading = state.mSendQueue;
         for (size_t looked = 0; looked < SEND_QUEUE_PEEK && !loading.empty(); ++looked) {
             const int64_t hash = popQueue(state, loading);
@@ -763,7 +764,7 @@ void ChunkStreamHandler::tick(ServerNetworkHandler &owner, ServerPlayer &player)
 
     refreshComparatorContext(state, player);
 
-    const bool clientSideGeneration = isClientSideGeneration(owner);
+    const bool clientSideGeneration = isClientSideGeneration(owner, owner.getLevelFor(player));
     if (clientSideGeneration) {
         // ServerPlayer::tick moves the publisher before sending its queue.
         publishClientSideGeneration(state, owner, player);
@@ -804,7 +805,7 @@ void ChunkStreamHandler::handleTeleport(ServerNetworkHandler &owner, ServerPlaye
     player.setLastChunkPosition(state.mComparatorChunkX, state.mComparatorChunkZ);
 
     // The view moves with the next publisher update, which a teleport no longer makes wait for distance.
-    if (isClientSideGeneration(owner)) {
+    if (isClientSideGeneration(owner, owner.getLevelFor(player))) {
         // the old view would keep sending and rearm the publisher delay; its chunks are never registered as loaded
         dropPendingChunks(state);
         state.mDestinationPriorityUntil = owner.getChunkStreamTick() + DESTINATION_PRIORITY_TICKS;
@@ -853,7 +854,7 @@ void ChunkStreamHandler::handleViewDistanceChange(ServerNetworkHandler &owner, S
     refreshComparatorContext(state, player);
 
     // The new radius reaches the view with the publisher update it makes due.
-    if (isClientSideGeneration(owner))
+    if (isClientSideGeneration(owner, owner.getLevelFor(player)))
         return;
     updateInRadiusChunks(state, streamRadius(state, owner.getLevelFor(player)), state.mComparatorChunkX,
                          state.mComparatorChunkZ);

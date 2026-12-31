@@ -2,6 +2,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Network/ServerNetworkHandlerState.h"
 #include "Server/CameraPresetRegistry.h"
+#include "World/Level/LevelGen/GeneratorRegistry.h"
 #include "World/Level/LevelGen/Structure/JigsawStructures.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
@@ -785,6 +786,7 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     for (World *world: mWorlds.getWorlds())
         mWorlds.remove(world->getId());
     mStartingWorlds.clear();
+    mDeferredWorlds.clear();
     mPacksRegistered = false;
     mBehaviorPacks.discover(ServerPaths::file("behavior_packs"));
     _validatePackDependencies();
@@ -798,8 +800,13 @@ void ServerNetworkHandler::setProperties(const PropertiesSettings &properties) {
     loadScoreboard();
 
     for (const std::string &name: properties.getAutoloadWorlds()) {
-        if (mWorlds.find(name) == nullptr && WorldManager::isValidName(name))
+        if (mWorlds.find(name) != nullptr || !WorldManager::isValidName(name))
+            continue;
+        const std::string generator = WorldManager::getStoredGenerator(name);
+        if (generator.empty() || GeneratorRegistry::contains(generator))
             _openWorld(name, randomSeed(), true);
+        else
+            mDeferredWorlds.push_back(name);
     }
 
     _logPackStack();
@@ -852,6 +859,7 @@ bool ServerNetworkHandler::startServerListening(const ConnectionDefinition &defi
     CustomContentRegistry::getInstance().freeze();
     mPluginManager->enableAll();
     CustomContentRegistry::getInstance().freezeItems();
+    _openDeferredWorlds();
 
     if (!mNetworkHandler->host(definition)) {
         LOG_ERROR(LogAreaID::Network, "Failed to bind UDP port %u", definition.mPort);

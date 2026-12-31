@@ -306,6 +306,9 @@ public:
 
     World *loadWorld(const std::string &name, bool create, int64_t seed);
 
+    // a new world whose overworld comes from a registered generator; null when one of that name exists
+    World *createWorld(const std::string &name, int64_t seed, const std::string &generator);
+
     // refuses the default world and worlds still holding players; the world goes with the next main thread tasks
     bool unloadWorld(const std::string &name, std::string &error);
 
@@ -1603,9 +1606,14 @@ private:
 
     void _sendDimensionChange(ServerPlayer &player, DimensionType dimension, const Vector3f &position);
 
-    World &_openWorld(const std::string &name, int64_t seed, bool starting = false);
+    World &_openWorld(const std::string &name, int64_t seed, bool starting = false,
+                      const std::string &generator = std::string());
+
+    // the startup worlds whose generator only a plugin can bring
+    void _openDeferredWorlds();
     void _dispatchWorldOpen(World &world, bool created);
     std::vector<std::pair<uint32_t, bool>> mStartingWorlds;
+    std::vector<std::string> mDeferredWorlds;
     // a world opened earlier, by a plugin too, keeps its ticking areas waiting
     bool mPacksRegistered = false;
 

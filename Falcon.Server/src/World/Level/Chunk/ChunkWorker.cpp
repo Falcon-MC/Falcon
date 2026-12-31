@@ -432,6 +432,13 @@ void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceI
     result.mReplacesResident = replacesResident;
     result.mGenerated = generated;
 
+    if (!mGenerator.hasDecoration() && (generated || (mGenerator.canFail() && !chunk->isPopulated()))
+        && !mGenerator.tryGenerate(*chunk)) {
+        result.mSpilledChanges = std::move(parked);
+        mCompleted.push(std::move(result));
+        return;
+    }
+
     // blocks spilled by neighbour features while absent; in-memory ones are newer than the stored ones: last
     std::vector<GeneratedBlockChange> spilled;
     if (mStorage.isOpen())
@@ -449,8 +456,6 @@ void ChunkWorker::_finishChunk(std::unique_ptr<LevelChunk> chunk, size_t sourceI
     };
 
     if (!mGenerator.hasDecoration()) {
-        if (generated)
-            mGenerator.generate(*chunk);
         const bool wasUnpopulated = !chunk->isPopulated();
         chunk->setPopulated(true);
         applySpilled();

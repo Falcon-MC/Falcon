@@ -855,7 +855,8 @@ void LoginHandler::sendStartGame(ServerNetworkHandler &owner, ServerPlayer &play
     startGame.mDisablingPlayerInteractions = owner.getProperties().getDisablePlayerInteraction();
     // only a client able to generate chunks is told the server leaves some to it.
     startGame.mClientSideGenerationEnabled = owner.getProperties().getClientSideChunkGenerationEnabled()
-                                             && player.isClientSideGenerationCompatible();
+                                             && player.isClientSideGenerationCompatible()
+                                             && world.getGeneratorName().empty();
     startGame.mDisablingCustomSkins = owner.getProperties().getDisableCustomSkins();
     startGame.mServerAuthoritativeBlockBreaking = owner.getProperties().getServerAuthoritativeBlockBreaking();
     startGame.mServerChunkTickRange = owner.getProperties().getTickDistance();

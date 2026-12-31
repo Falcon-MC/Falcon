@@ -40,6 +40,9 @@ public:
 
     void fillBlockLayer(int y, const BlockState &state);
 
+    // a whole section of interned states in storage order, x then z then y, over an untouched one
+    void setGeneratedBlocks(const std::array<const BlockState *, BLOCK_COUNT> &states);
+
     void setBlock(int x, int y, int z, int layer, const BlockState &state);
 
     bool isEmpty() const;

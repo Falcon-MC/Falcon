@@ -20,6 +20,7 @@ namespace {
     const char *const EXPORT_PREFIX = "falcon:plugin/plugin@";
     const char *const POST_RETURN_PREFIX = "cabi_post_falcon:plugin/plugin@";
     const char *const SERVICE_EXPORT = "on-service";
+    const char *const CHUNK_EXPORT = "on-generate-chunk";
 
     // bounds the host memory a plugin can pin by never dropping its handles
     constexpr size_t MAX_HANDLES = 65536;
@@ -45,6 +46,7 @@ namespace {
             {"on-entity-interact", "iII:i"},
             {"on-window-close", "iIi:"},
             {"on-container-close", "iIi:"},
+            {"on-generate-chunk", "iIiiii:i"},
     };
 
     char typeLetter(const wasm_valtype_t *type) {
@@ -91,8 +93,9 @@ namespace {
     }
 }
 
-WasmPlugin::WasmPlugin(LoadedPlugin &plugin, wasmtime_store_t *store, uint64_t fuel, uint64_t diskLimit)
-        : mPlugin(plugin), mStore(store), mContext(wasmtime_store_context(store)), mFuel(fuel), mDiskLimit(diskLimit) {
+WasmPlugin::WasmPlugin(LoadedPlugin &plugin, wasmtime_store_t *store, uint64_t fuel, uint64_t diskLimit, Role role)
+        : mPlugin(plugin), mRole(role), mStore(store), mContext(wasmtime_store_context(store)), mFuel(fuel),
+          mDiskLimit(diskLimit) {
     wasmtime_context_set_data(mContext, this);
 }
 
@@ -129,7 +132,7 @@ ptrdiff_t WasmPlugin::_output(void *data, const unsigned char *bytes, size_t len
 bool WasmPlugin::_configureFiles(bool writable, std::string &error) {
     wasi_config_t *config = wasi_config_new();
     // no arguments, environment, network or standard input: only the data folder, at the root of the guest
-    if (!wasi_config_preopen_dir(config, mPlugin.mDataFolder.c_str(), "/", writable)) {
+    if (!isGenerator() && !wasi_config_preopen_dir(config, mPlugin.mDataFolder.c_str(), "/", writable)) {
         wasi_config_delete(config);
         error = "its data folder " + mPlugin.mDataFolder + " cannot be opened";
         return false;
@@ -271,7 +274,8 @@ bool WasmPlugin::instantiate(const wasmtime_linker_t &linker, const wasmtime_mod
     }
 
     if (!_checkedExport(instance, REALLOC_EXPORT, "iiii:i", mRealloc, mHasRealloc, error)
-        || !versioned(POST_RETURN_PREFIX, SERVICE_EXPORT, "i:", mServicePostReturn, mHasServicePostReturn))
+        || !versioned(POST_RETURN_PREFIX, SERVICE_EXPORT, "i:", mServicePostReturn, mHasServicePostReturn)
+        || !versioned(POST_RETURN_PREFIX, CHUNK_EXPORT, "i:", mChunkPostReturn, mHasChunkPostReturn))
         return false;
 
     wasmtime_func_t initialize;
@@ -291,6 +295,11 @@ bool WasmPlugin::instantiate(const wasmtime_linker_t &linker, const wasmtime_mod
 
 void WasmPlugin::_fault(const std::string &reason) {
     mFaulted = true;
+    if (isGenerator()) {
+        LOG_ERROR(LogAreaID::Server, "[%s] A world generator trapped: %s", mPlugin.mDescription.mName.c_str(),
+                  reason.c_str());
+        return;
+    }
     LOG_ERROR(LogAreaID::Server, "[%s] The Wasm plugin trapped and will not be called again: %s",
               mPlugin.mDescription.mName.c_str(), reason.c_str());
     _releaseRegistrations();
@@ -317,7 +326,7 @@ WasmPlugin::FuelScope::FuelScope(WasmPlugin &plugin) : mPlugin(plugin), mCaller(
 
     // a service called from another plugin spends the caller's budget instead of a fresh one
     mBudget = mPlugin.mFuel;
-    if (mCaller != nullptr && mCaller != &mPlugin) {
+    if (mCaller != nullptr && mCaller != &mPlugin && !mPlugin.isGenerator()) {
         uint64_t left = 0;
         wasmtime_context_get_fuel(mCaller->mContext, &left);
         mBudget = std::min(mBudget, left);
@@ -331,7 +340,7 @@ WasmPlugin::FuelScope::~FuelScope() {
         return;
 
     sRunning = mCaller;
-    if (mCaller == nullptr || mCaller == &mPlugin)
+    if (mCaller == nullptr || mCaller == &mPlugin || mPlugin.isGenerator())
         return;
 
     uint64_t left = 0;
@@ -524,6 +533,54 @@ const char *WasmPlugin::runService(Binding &binding, const char *request) {
         }
     }
     return binding.mResponse.c_str();
+}
+
+// option<record { list<u16>, list<u8> }> at the returned address: a byte, then each list's address and length
+bool WasmPlugin::generateChunk(uint32_t handler, const FalconChunkRequest &request, uint16_t *blocks,
+                               uint8_t *biomes) {
+    constexpr uint32_t COLUMNS = 256;
+    wasmtime_val_raw_t values[6];
+    values[0].i32 = (int32_t) handler;
+    values[1].i64 = request.seed;
+    values[2].i32 = request.chunkX;
+    values[3].i32 = request.chunkZ;
+    values[4].i32 = request.minY;
+    values[5].i32 = (int32_t) request.height;
+    if (!call(Export::GenerateChunk, values, 6))
+        return false;
+
+    const auto result = (uint32_t) values[0].i32;
+    size_t size = 0;
+    const uint8_t *memory = memoryData(size);
+    if ((uint64_t) result + 20 > size) {
+        _fault("on-generate-chunk returned an address out of bounds");
+        return false;
+    }
+
+    const bool made = memory[result] != 0;
+    if (made) {
+        uint32_t lists[4];
+        std::memcpy(lists, memory + result + 4, sizeof(lists));
+        const uint32_t blockCount = COLUMNS * request.height;
+        if (lists[1] != blockCount || (lists[3] != 0 && lists[3] != COLUMNS)
+            || (uint64_t) lists[0] + (uint64_t) blockCount * 2 > size || (uint64_t) lists[2] + lists[3] > size) {
+            _fault("on-generate-chunk returned lists of the wrong size or out of bounds");
+            return false;
+        }
+        std::memcpy(blocks, memory + lists[0], (size_t) blockCount * 2);
+        std::memcpy(biomes, memory + lists[2], lists[3]);
+    }
+
+    if (mHasChunkPostReturn) {
+        FuelScope scope(*this);
+        wasmtime_val_raw_t postValues[1];
+        postValues[0].i32 = (int32_t) result;
+        wasm_trap_t *trap = nullptr;
+        wasmtime_error_t *error = wasmtime_func_call_unchecked(mContext, &mChunkPostReturn, postValues, 1, &trap);
+        if (error != nullptr || trap != nullptr)
+            _fault(messageOf(error, trap));
+    }
+    return made;
 }
 
 std::shared_ptr<WasmPlugin::WindowClose> WasmPlugin::addWindowClose(uint32_t handler) {

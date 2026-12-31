@@ -60,6 +60,21 @@ namespace PluginApiGuard {
         LoadedPlugin *mPrevious;
     };
 
+    // a world generator runs here: the api takes this thread for a worker, even the main one
+    class OffMainScope {
+    public:
+        OffMainScope();
+
+        ~OffMainScope();
+
+        OffMainScope(const OffMainScope &) = delete;
+
+        OffMainScope &operator=(const OffMainScope &) = delete;
+
+    private:
+        bool mPrevious;
+    };
+
     class EventScope {
     public:
         EventScope(PluginEvent &event, bool monitor);

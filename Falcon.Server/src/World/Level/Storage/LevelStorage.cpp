@@ -56,6 +56,8 @@ namespace {
 namespace {
     const char *WEATHER_KEY = "weather";
     const size_t LEVEL_DAT_HEADER_SIZE = 8;
+    // not a key of the game
+    const char *const GENERATOR_NAME = "FalconGenerator";
     const char *GAME_RULES_KEY = "gameRules";
     const int32_t FINALIZED_STATE_NEEDS_POPULATION = 1;
     const int32_t FINALIZED_STATE_DONE = 2;
@@ -1305,7 +1307,7 @@ bool LevelStorage::_recordWrite(bool success) const {
 void LevelStorage::writeLevelDat(const std::string &levelName, int32_t spawnX, int32_t spawnY, int32_t spawnZ,
                                  int32_t gameType, int32_t difficulty, int64_t seed, int64_t time, int64_t worldTick,
                                  bool bonusChestEnabled, bool bonusChestSpawned, int64_t worldStartCount,
-                                 bool loadedInCreative) const {
+                                 bool loadedInCreative, const std::string &generatorName) const {
     if (mPath.empty())
         return;
 
@@ -1325,6 +1327,8 @@ void LevelStorage::writeLevelDat(const std::string &levelName, int32_t spawnX, i
     // missing, the game reads 0: an old limited world, only air outside y 0 to 127
     if (!data.contains("Generator"))
         data.putInt("Generator", (int32_t) DimensionFactory::GeneratorType::Overworld);
+    if (!generatorName.empty())
+        data.putString(GENERATOR_NAME, generatorName);
     data.putInt("SpawnX", spawnX);
     data.putInt("SpawnY", spawnY);
     data.putInt("SpawnZ", spawnZ);
@@ -1378,11 +1382,16 @@ void LevelStorage::writeLevelDat(const std::string &levelName, int32_t spawnX, i
 }
 
 bool LevelStorage::readLevelDat(Tag &out) const {
-    if (mPath.empty())
-        return false;
+    return !mPath.empty() && _readLevelDat(std::filesystem::path(mPath).parent_path().string(), out);
+}
 
-    const std::filesystem::path root = std::filesystem::path(mPath).parent_path();
-    std::ifstream in((root / "level.dat").string(), std::ios::binary);
+std::string LevelStorage::readGeneratorName(const std::string &worldDirectory) {
+    Tag data;
+    return _readLevelDat(worldDirectory, data) ? data.getString(GENERATOR_NAME) : std::string();
+}
+
+bool LevelStorage::_readLevelDat(const std::string &worldDirectory, Tag &out) {
+    std::ifstream in((std::filesystem::path(worldDirectory) / "level.dat").string(), std::ios::binary);
     if (!in.is_open())
         return false;
 
