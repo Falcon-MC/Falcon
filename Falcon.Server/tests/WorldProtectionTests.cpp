@@ -8,6 +8,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/PlayerAccess.h"
 #include "Server/PropertiesSettings.h"
+#include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/MovementConstants.h"
@@ -34,6 +35,7 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -61,10 +63,9 @@ namespace {
         // properties close the world and open another: they come before anything is built in it
         static Level &openWorld(ServerNetworkHandler &owner, const std::string &properties) {
             if (!properties.empty()) {
-                const std::filesystem::path path = std::filesystem::temp_directory_path() / "falcon-visitor.properties";
-                std::ofstream(path) << properties;
+                const std::filesystem::path path = ServerPaths::getRoot() / "case.properties";
+                std::ofstream(path) << "level-seed=1\n" << properties;
                 owner.setProperties(PropertiesSettings(path.string()));
-                std::filesystem::remove(path);
             }
             return owner.getWorlds().getDefault().getOverworld();
         }
@@ -603,7 +604,16 @@ namespace {
 }
 
 int main() {
+    // a folder of its own: only one process at a time can open a world
+    const std::filesystem::path originalRoot = ServerPaths::getRoot();
+    const std::filesystem::path directory =
+            std::filesystem::temp_directory_path()
+            / ("falcon-world-protection-"
+               + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
     try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         bucketsFollowTheProtections();
         toolsFollowAdventureMode();
@@ -625,9 +635,12 @@ int main() {
         lightningFire();
         easyLightning();
         std::cout << "world protection checks passed\n";
-        return 0;
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
-        return 1;
+        result = 1;
     }
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
 }

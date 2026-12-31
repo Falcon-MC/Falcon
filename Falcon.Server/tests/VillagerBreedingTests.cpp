@@ -73,7 +73,8 @@ namespace {
 
         explicit Arena(const std::filesystem::path &directory) {
             const std::filesystem::path path = directory / "normal.properties";
-            std::ofstream(path) << "difficulty=normal\n";
+            // the seed is random: farmers leave the crops alone when the spawn falls beside them
+            std::ofstream(path) << "difficulty=normal\nspawn-protection=0\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = -4; x <= 4; x++) {
