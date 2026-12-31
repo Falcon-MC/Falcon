@@ -4,12 +4,14 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -208,12 +210,39 @@ namespace {
         require(zombified->getEquipment().getSlot(MobEquipment::MAINHAND).isAir(),
                 "the unarmed piglin became an armed zombified piglin");
     }
+
+    // a portal's ticks let them out in the overworld only, one block in front of it and on the ground
+    void portalsLetThemOut() {
+        for (const DimensionType dimension: {DimensionType::Overworld, DimensionType::Nether}) {
+            Arena arena(dimension);
+            const Vector3i at(4, 65, 0);
+            BlockState portal("minecraft:portal");
+            portal.mStates = Tag::ofCompound();
+            portal.mStates.putString("portal_axis", "x");
+            arena.mLevel.setBlockState(at.x, 64, at.z, portal);
+            arena.mLevel.setBlockState(at.x, at.y, at.z, portal);
+            const Block *block = VanillaBlocks::fromIdentifier("minecraft:portal");
+            for (int tick = 0; tick < 20000; ++tick)
+                block->onRandomTick(arena.mOwner, arena.mLevel, at, portal);
+            const size_t found = arena.countOf("minecraft:zombie_pigman");
+            if (dimension == DimensionType::Nether) {
+                require(found == 0, "a portal of the Nether let a zombified piglin out");
+                continue;
+            }
+            require(found > 0, "20000 ticks of a portal let no zombified piglin out");
+            const Vector3f place = arena.first("minecraft:zombie_pigman")->getPosition();
+            require(std::abs(place.x - 4.5f) < 0.01f && std::abs(place.y - 64.1f) < 0.01f
+                            && std::abs(place.z - 1.5f) < 0.01f,
+                    "a zombified piglin did not appear in front of its portal");
+        }
+    }
 }
 
 int main() {
     try {
         EntityDefinitions::initialize();
         groupAnger();
+        portalsLetThemOut();
         wolvesShareTheirPrey();
         pigStruckByLightning();
         babyPigStruckByLightning();

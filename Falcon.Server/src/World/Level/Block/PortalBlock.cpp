@@ -1,11 +1,15 @@
 #include "World/Level/Block/PortalBlock.h"
 
+#include "Server/PropertiesSettings.h"
 #include "World/Actor/Player/ServerPlayer.h"
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/LavaBlock.h"
 #include "World/Level/Block/PortalHelpers.h"
+#include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
+#include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/WaterBlock.h"
 #include "World/Level/Dimension/Dimension.h"
@@ -40,6 +44,7 @@ struct NetherPortalSearch {
 
 namespace {
     const char *BEDROCK_IDENTIFIER = "minecraft:bedrock";
+    const int PIGLIN_ODDS = 2000;
 
     Vector3i portalOrigin(const Vector3f &position, DimensionType target) {
         const int32_t scale = (int32_t) Dimension::NETHER_COORDINATE_SCALE;
@@ -225,6 +230,40 @@ void PortalBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const
     search.reset();
     actor.restartPortalCooldown();
     owner.changeActorLevel(actor, destination, arrival, DimensionChangeCause::Portal);
+}
+
+std::optional<Vector3f> PortalBlock::findPiglinPlace(Level &level, const Vector3i &position, const BlockState &state) {
+    int32_t y = position.y;
+    const BlockState *floor = level.peekBlockPtr(position.x, y, position.z);
+    while (y > 0 && floor != nullptr && !BlockSupport::isSolid(*floor))
+        floor = level.peekBlockPtr(position.x, --y, position.z);
+    const BlockState *above = level.peekBlockPtr(position.x, y + 1, position.z);
+    if (y <= 0 || floor == nullptr || above == nullptr || BlockSupport::isSolid(*above))
+        return std::nullopt;
+
+    const std::string axis = stateText(state, "portal_axis");
+    return Vector3f((float) position.x + (axis == "z" ? 1.5f : 0.5f), (float) y + 1.1f,
+                    (float) position.z + (axis == "x" ? 1.5f : 0.5f));
+}
+
+// overworld portals let zombified piglins out: one tick in 2000 on easy, two on normal, three on hard
+void PortalBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                               const BlockState &state) const {
+    const Difficulty difficulty = owner.getProperties().getDifficulty();
+    if (level.getDimensionType() != DimensionType::Overworld || !level.getGameRules().getBool("domobspawning")
+        || RandomTickSystem::nextInt(PIGLIN_ODDS) >= (int) difficulty)
+        return;
+
+    // it does not walk straight back in
+    if (const std::optional<Vector3f> place = findPiglinPlace(level, position, state))
+        owner.spawnActor(level, "minecraft:zombie_pigman", *place,
+                         [](ServerActor &actor) { actor.restartPortalCooldown(); });
+}
+
+// the game does the same on a tick waiting in the chunk: farms are built on it
+void PortalBlock::onQueuedTick(LiquidPhysicsSystem &ticks, const Vector3i &position, const BlockState &state) const {
+    if (ServerNetworkHandler *owner = ticks.getLevel().getOwner())
+        onRandomTick(*owner, ticks.getLevel(), position, state);
 }
 
 bool PortalBlock::spawnPortal(Level &level, const Vector3i &position, ServerNetworkHandler *owner) {
