@@ -259,3 +259,13 @@ bool ItemFrameBlock::setFramed(ServerNetworkHandler &owner, Level &level, const 
 const char *ItemFrameBlock::getBlockActorId() const {
     return isGlow(getIdentifier()) ? GlowItemFrameBlockActor::BLOCK_ACTOR_ID : ItemFrameBlockActor::BLOCK_ACTOR_ID;
 }
+
+int ItemFrameBlock::getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) state;
+    const ItemFrameBlockActor *frame = level.getBlockActors().find<ItemFrameBlockActor>(position);
+    return frame == nullptr ? 0 : frame->getAnalogOutput();
+}
+
+bool ItemFrameBlock::isReadByComparatorFrom(const BlockState &state, int direction) const {
+    return state.mStates.getInt("facing_direction", -1) == direction;
+}

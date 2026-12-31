@@ -971,9 +971,26 @@ int ContainerBlock::getComparatorSignal(Level &level, const Vector3i &position, 
                     level.getBlockActors().find<ChiseledBookshelfBlockActor>(position);
             return bookshelf == nullptr ? 0 : bookshelf->getLastInteractedSlot();
         }
+        case ContainerBlockKind::Shelf: {
+            // 1, 2 and 4 for an item in the first, second and third slot
+            ShelfBlockActor *shelf = shelfActor(level, position);
+            if (shelf == nullptr)
+                return 0;
+            int signal = 0;
+            for (int slot = 0; slot < ShelfBlockActor::SIZE; ++slot) {
+                if (!shelf->getInventory().getContainerItem(slot).isAir())
+                    signal |= 1 << slot;
+            }
+            return signal;
+        }
         default:
             return -1;
     }
+}
+
+bool ContainerBlock::isReadByComparatorFrom(const BlockState &state, int direction) const {
+    const ContainerBlockDefinition *definition = findDefinition(state.mName);
+    return definition == nullptr || definition->mKind != ContainerBlockKind::Shelf || shelfFront(state) == direction;
 }
 
 // toggle_bit follows the power and locks the hopper

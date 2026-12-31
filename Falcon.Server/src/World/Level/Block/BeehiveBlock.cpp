@@ -168,3 +168,9 @@ void BeehiveBlock::writeDropContents(Level &level, const Vector3i &position, Ite
 const char *BeehiveBlock::getBlockActorId() const {
     return BeehiveBlockActor::BLOCK_ACTOR_ID;
 }
+
+int BeehiveBlock::getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const {
+    (void) level;
+    (void) position;
+    return getHoneyLevel(state);
+}

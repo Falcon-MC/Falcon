@@ -39,4 +39,6 @@ public:
                       const std::string &event, MobActor &source) const override;
 
     void writeDropContents(Level &level, const Vector3i &position, ItemStack &drop) const override;
+
+    int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
 };

@@ -35,6 +35,8 @@ public:
 
     bool bindsHomeActors() const override;
 
+    int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
+
 private:
     static std::vector<MobActor *> findBoundActors(ServerNetworkHandler &owner, Level &level, const Vector3i &position);
 

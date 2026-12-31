@@ -570,6 +570,13 @@ public:
     static std::vector<BlockDrop> grassDrops(const std::string &shearedItem, int32_t shearedCount,
                                              const ItemStack &tool);
 
+    // `direction`: the RedstoneFace the comparator reads along. An item frame or a shelf is read from behind only
+    virtual bool isReadByComparatorFrom(const BlockState &state, int direction) const {
+        (void) state;
+        (void) direction;
+        return true;
+    }
+
     // what a comparator reads from this block, -1 when it gives none and the comparator reads redstone
     virtual int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const {
         (void) level;
