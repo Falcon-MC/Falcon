@@ -86,7 +86,8 @@ namespace {
 
         // one face goes at each change, from east to down
         vein.mStates.putInt("multi_face_direction_bits", 63);
-        level.setBlockState(position.x, position.y, position.z, vein);
+        level.setBlock(position, vein, true);
+        require(level.getBlockState(position.x, position.y, position.z) == vein, "a vein lost a face as it was set");
         for (const int left: {31, 23, 19, 3, 1}) {
             block->onNeighbourChanged(owner, level, position,
                                       level.getBlockState(position.x, position.y, position.z));
