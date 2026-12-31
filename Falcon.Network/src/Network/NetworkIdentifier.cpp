@@ -31,10 +31,14 @@ NetworkIdentifier::NetworkIdentifier(const std::string &networkID, unsigned long
           mHash(identityHash(Type::NetherNet, mGuid, mSystemAddress, mNetworkID, mConnectionID)) {}
 
 std::string NetworkIdentifier::getAddress() const {
-    if (mType == Type::NetherNet)
-        return mRemoteAddress.empty() ? mNetworkID : mRemoteAddress;
+    if (mType == Type::NetherNet && mRemoteAddress.empty())
+        return mNetworkID;
 
-    return mSystemAddress.ToString(false);
+    return getObservedAddress();
+}
+
+std::string NetworkIdentifier::getObservedAddress() const {
+    return mType == Type::NetherNet ? mRemoteAddress : mSystemAddress.ToString(false);
 }
 
 void NetworkIdentifier::setRemoteAddress(const std::string &address) {

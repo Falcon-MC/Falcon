@@ -438,6 +438,12 @@ bool ServerHost::start(const ServerHostOptions &options) {
     else if (properties.getAnyVersion())
         logAnyVersionWarning();
 
+    if (properties.getProxyMode() && properties.getTrustedProxies().empty())
+        LOG_ERROR(LogAreaID::Server, "proxy-mode is on but trusted-proxies is empty: nobody can join");
+    if (properties.getProxyMode() && !properties.getAllowUnofficialClients())
+        LOG_ERROR(LogAreaID::Server, "proxy-mode is on but allow-unofficial-clients is off: a proxy does not behave as "
+                                     "the game does and is refused");
+
     unsigned short port = properties.isLoaded() ? properties.getServerPort() : options.port;
     const unsigned short portV6 = properties.isLoaded() ? properties.getServerPortV6() : options.portV6;
     if (options.portOverride)

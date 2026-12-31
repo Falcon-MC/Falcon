@@ -49,7 +49,7 @@ bool BanIpCommand::execute(CommandOrigin &sender, const std::vector<std::string>
             sender.sendTranslation("commands.banip.invalid", {});
             return false;
         }
-        address = player->getNetworkIdentifier().getAddress();
+        address = player->getAddress();
     }
 
     const std::string reason = joinArguments(arguments, 1);
@@ -57,10 +57,10 @@ bool BanIpCommand::execute(CommandOrigin &sender, const std::vector<std::string>
 
     std::vector<std::string> kicked;
     for (auto &entry: mHandler.getPlayers()) {
-        if (entry.first.getAddress() != address)
+        ServerPlayer &player = entry.second;
+        if (player.getAddress() != address)
             continue;
 
-        ServerPlayer &player = entry.second;
         kicked.push_back(player.getName());
         mHandler._disconnect(entry.first, DisconnectReason::Kicked,
                              reason.empty() ? ServerNetworkHandler::BANNED_MESSAGE

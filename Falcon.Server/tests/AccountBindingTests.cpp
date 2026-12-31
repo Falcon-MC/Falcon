@@ -1,8 +1,11 @@
 #include "Core/NBT/Tag.h"
+#include "Falcon/Plugin/LoadedPlugin.h"
+#include "Falcon/Plugin/PluginServices.h"
 #include "Network/Handler/LoginHandler.h"
 #include "Network/ConnectionRequest.h"
 #include "Network/LoginChainVerifier.h"
 #include "Network/NetworkIdentifier.h"
+#include "Network/ProxyLogin.h"
 #include "Network/NetherNet/NetherNetDescription.h"
 #include "Network/NetherNet/NetherNetIdentity.h"
 #include "Server/BanList.h"
@@ -62,6 +65,80 @@ namespace {
         require(!LoginChainVerifier::verifiesTransportOffer(media + fingerprints + otherFingerprint + identity,
                                                               publicKey(client)),
                 "a signature for one certificate vouched for another");
+    }
+
+    void onlyListedProxiesAreTrusted() {
+        const auto seenAt = [](const std::string &address) {
+            NetworkIdentifier id("1234567890", 7);
+            id.setRemoteAddress(address);
+            return id;
+        };
+        const std::vector<std::string> proxies{"192.0.2.10", "FD00:0::5"};
+        for (const std::string address: {"192.0.2.10", "::ffff:192.0.2.10", "fd00::5"})
+            require(ProxyLogin::isTrusted(proxies, seenAt(address)), "a configured proxy is a stranger");
+        for (const std::string address: {"192.0.2.1", "192.0.2.100", "192.0.2.10.example", "example.test", ""})
+            require(!ProxyLogin::isTrusted(proxies, seenAt(address)), "a stranger passed as the proxy");
+        require(!ProxyLogin::isTrusted({}, seenAt("127.0.0.1"))
+                        && !ProxyLogin::isTrusted({"", "example.test"}, seenAt(""))
+                        && !ProxyLogin::isTrusted({"example.test"}, seenAt("example.test")),
+                "a server without proxies trusts one");
+
+        const RakNet::RakNetGUID guid(42);
+        require(ProxyLogin::isTrusted(proxies, NetworkIdentifier(guid, RakNet::SystemAddress("192.0.2.10", 19132))),
+                "a configured proxy is a stranger over RakNet");
+
+        // the peer picks its network id
+        NetworkIdentifier named("192.0.2.10", 7);
+        require(!ProxyLogin::isTrusted(proxies, named), "a network id written as the proxy's address passed as it");
+        named.setRemoteAddress("192.0.2.1");
+        require(!ProxyLogin::isTrusted(proxies, named), "a network id hid the address of the connection");
+    }
+
+    void aPluginReadsTheLoginsOfTheProxy() {
+        const std::string clientData = R"({"Proxy":{"Ip":"203.0.113.7"}})";
+        const std::string account = "2535400000000001";
+        PluginServices services;
+        require(ProxyLogin::read(clientData, account, services).mAddress.empty(), "nobody read the login");
+
+        struct Reader {
+            std::string mRequest;
+            std::string mAnswer;
+        } reader;
+        LoadedPlugin plugin;
+        plugin.mEnabled = true;
+        require(services.registerService(plugin, ProxyLogin::READER_SERVICE,
+                                         [](const char *request, void *userData) {
+                                             Reader &self = *static_cast<Reader *>(userData);
+                                             self.mRequest = request;
+                                             return self.mAnswer.c_str();
+                                         }, &reader),
+                "a plugin could not read the logins");
+        const auto answered = [&](const std::string &answer, const std::string &token = std::string()) {
+            reader.mAnswer = answer;
+            return ProxyLogin::read(clientData, token, services);
+        };
+
+        const ProxyLogin login = answered("203.0.113.7\n" + account, account);
+        require(reader.mRequest == account + "\n" + clientData, "the plugin did not get the login");
+        require(login.mAddress == "203.0.113.7" && login.mXuid == account, "the answer was lost");
+        for (const std::string token: {"", "0", "1\n{}"}) {
+            answered("", token);
+            require(reader.mRequest == "\n" + clientData, "the token wrote into the client data");
+        }
+
+        require(answered("::ffff:203.0.113.7").mAddress == "203.0.113.7"
+                        && answered("2001:DB8:0:0:0:0:0:1").mAddress == "2001:db8::1"
+                        && answered("fe80:0:0:0:0:0:0:1%eth0").mAddress == "fe80::1",
+                "an address escapes the ban of its other form");
+        for (const std::string text:
+             {"", "\n2535400000000001", "localhost", "203.0.113", "203.0.113.7:19132", "203.0.113.7 "})
+            require(answered(text).mAddress.empty(), "a text that is no address passed as one");
+        require(answered("203.0.113.7").mXuid.empty(), "no account became one");
+        for (const std::string xuid: {"", "0", "abc", "../1", "-5", "253540000000000100000", "2535400000000001\n"})
+            require(answered("203.0.113.7\n" + xuid).mXuid.empty(), "a text that is no account passed as one");
+
+        services.removePlugin(plugin);
+        require(answered("203.0.113.7\n" + account).mAddress.empty(), "a removed plugin still reads");
     }
 
     void rakNetEndpointIsPartOfSessionIdentity() {
@@ -270,6 +347,8 @@ int main() {
     try {
         const std::filesystem::path directory = scratch();
         transportIdentityMatchesLoginKey();
+        onlyListedProxiesAreTrusted();
+        aPluginReadsTheLoginsOfTheProxy();
         rakNetEndpointIsPartOfSessionIdentity();
         operatorsFollowTheAccount(directory);
         operatorNamesWaitForTheirAccount(directory);
