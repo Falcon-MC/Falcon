@@ -136,6 +136,15 @@ public:
         return mId;
     }
 
+    // behind a proxy the connection only has the proxy's
+    std::string getAddress() const {
+        return mForwardedAddress.empty() ? mId.getAddress() : mForwardedAddress;
+    }
+
+    void setForwardedAddress(const std::string &address) {
+        mForwardedAddress = address;
+    }
+
     // a gametest simulated player: no client behind it, the server writes its inputs
     bool isSimulated() const {
         return mSimulated != nullptr;
@@ -1722,6 +1731,7 @@ private:
     static const int MAX_PACK_CHUNK_REQUESTS = 3;
 
     NetworkIdentifier mId;
+    std::string mForwardedAddress;
     friend class LoginHandler;
     std::shared_ptr<PendingPlayerLogin> mPendingLogin;
     LoginState mLoginState;

@@ -196,10 +196,10 @@ namespace {
         NearestAttackableTargetGoal::Sight sight;
         sight.mMustSee = true;
         sight.mForgetTicks = 5;
-        NearestAttackableTargetGoal seeing(16.0f, {}, 0, sight);
+        NearestAttackableTargetGoal seeing(16.0f, {}, {0}, sight);
         require(!seeing.canUse(arena.mOwner, zombie), "must_see acquired a hidden player");
 
-        NearestAttackableTargetGoal blind(16.0f, {}, 0, NearestAttackableTargetGoal::Sight());
+        NearestAttackableTargetGoal blind(16.0f, {}, {0}, NearestAttackableTargetGoal::Sight());
         require(blind.canUse(arena.mOwner, zombie), "without must_see the hidden player was ignored");
 
         ServerPlayer &visible = arena.player(9102, Vector3f(6.5f, 100.0f, 0.5f));
@@ -217,7 +217,7 @@ namespace {
         // reselect_targets switches to a nearer match at the next scan
         NearestAttackableTargetGoal::Sight reselect;
         reselect.mReselect = true;
-        NearestAttackableTargetGoal switching(16.0f, {}, 1, reselect);
+        NearestAttackableTargetGoal switching(16.0f, {}, {1}, reselect);
         require(zombie.setTarget(arena.mOwner, visible.getRuntimeId()), "could not aim at the far player");
         switching.start(arena.mOwner, zombie);
         require(switching.canContinueToUse(arena.mOwner, zombie), "reselect dropped its target");

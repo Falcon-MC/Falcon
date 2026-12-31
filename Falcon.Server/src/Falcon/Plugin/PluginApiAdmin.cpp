@@ -97,7 +97,7 @@ namespace {
         const std::string why = textOf(reason);
         owner().getIpBanList().add(address, why, textOf(source));
         for (auto &entry: owner().getPlayers()) {
-            if (entry.first.getAddress() == address)
+            if (entry.second.getAddress() == address)
                 kickBanned(entry.first, entry.second, why);
         }
         return 1;

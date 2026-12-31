@@ -519,6 +519,13 @@ public:
 
     static void loadPacks(const std::vector<BehaviorPack> &packs);
 
+    // the components of an entity a plugin registers, as the entity file of a pack would give them: kept through
+    // loadPacks, whose definition of the same identifier comes first
+    static void addPluginDefinition(const std::string &identifier, std::unique_ptr<json::Value> components);
+
+    // to be followed by loadPacks, which drops what was compiled from them
+    static void clearPluginDefinitions();
+
     static const json::Value *find(const std::string &identifier);
 
     // major, minor and patch of an entity file's format_version

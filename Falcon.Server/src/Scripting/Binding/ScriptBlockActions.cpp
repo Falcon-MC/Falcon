@@ -56,6 +56,9 @@ static bool writeBlock(ServerNetworkHandler &host, Level &level, int32_t x, int3
     update.mDataLayer = 0;
     BlockActionHandler::broadcastToViewers(host, level, Vector3f((float) x + 0.5f, (float) y + 0.5f, (float) z + 0.5f),
                                            update);
+    // a clone writes the blocks as it copied them
+    if (!restoringActor)
+        BlockActionHandler::keepReplacedWater(host, level, position, previous);
 
     ScriptEngine &engine = host.getScriptEngine();
     if (previous.mName != placed.mName) {

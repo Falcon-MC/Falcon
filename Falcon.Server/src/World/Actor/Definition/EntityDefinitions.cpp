@@ -87,6 +87,8 @@ namespace {
     using CompiledDefinitions = std::unordered_map<const json::Value *, EntityDefinitions::CompiledDefinition>;
     CompiledDefinitions vanillaComponents;
     CompiledDefinitions packComponents;
+    std::map<std::string, std::unique_ptr<json::Value>, std::less<>> pluginDefinitions;
+    CompiledDefinitions pluginComponents;
 
     std::optional<float> number(const json::Value *value) {
         return value != nullptr && value->isNumber() ? std::optional<float>((float) value->number()) : std::nullopt;
@@ -1081,6 +1083,29 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
         packComponents.emplace(definition.get(), compileDefinition(*definition));
         EntityFilter::compilePackDefinition(*definition);
     }
+    // cleared with those of the packs above
+    for (const auto &[identifier, definition]: pluginDefinitions)
+        EntityFilter::compilePackDefinition(*definition);
+}
+
+void EntityDefinitions::addPluginDefinition(const std::string &identifier, std::unique_ptr<json::Value> components) {
+    std::unique_ptr<json::Value> description = json::Value::ofObject();
+    description->set("identifier", json::Value::ofString(identifier));
+    std::unique_ptr<json::Value> definition = json::Value::ofObject();
+    definition->set("description", std::move(description));
+    definition->set("components", std::move(components));
+
+    const auto [stored, added] = pluginDefinitions.try_emplace(identifier, std::move(definition));
+    // an actor alive may still point into the first one
+    if (!added)
+        return;
+    pluginComponents.emplace(stored->second.get(), compileDefinition(*stored->second));
+    EntityFilter::compilePackDefinition(*stored->second);
+}
+
+void EntityDefinitions::clearPluginDefinitions() {
+    pluginComponents.clear();
+    pluginDefinitions.clear();
 }
 
 const EntityDefinitions::OwnComponent *EntityDefinitions::internOwn(const std::string &name, const std::string &text,
@@ -1169,6 +1194,8 @@ const EntityDefinitions::Rideable::Seat *EntityDefinitions::Rideable::seatFor(si
 const EntityDefinitions::CompiledDefinition *EntityDefinitions::findCompiled(const json::Value *definition) {
     if (const auto pack = packComponents.find(definition); pack != packComponents.end())
         return &pack->second;
+    if (const auto plugin = pluginComponents.find(definition); plugin != pluginComponents.end())
+        return &plugin->second;
     const auto vanilla = vanillaComponents.find(definition);
     return vanilla == vanillaComponents.end() ? nullptr : &vanilla->second;
 }
@@ -1176,6 +1203,8 @@ const EntityDefinitions::CompiledDefinition *EntityDefinitions::findCompiled(con
 const json::Value *EntityDefinitions::find(const std::string &identifier) {
     if (const auto pack = packDefinitions.find(identifier); pack != packDefinitions.end())
         return pack->second.get();
+    if (const auto plugin = pluginDefinitions.find(identifier); plugin != pluginDefinitions.end())
+        return plugin->second.get();
     return _root() == nullptr ? nullptr : _root()->get(identifier);
 }
 

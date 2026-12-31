@@ -207,6 +207,17 @@ namespace {
                         && run(R"(testforblock 4 70 4 glow_lichen ["multi_face_direction_bits"=4])")
                         && !run(R"(testforblock 4 70 4 glow_lichen ["multi_face_direction_bits"=8])"),
                 "/testforblock does not tell the states of a block apart");
+        // over water, a block that can hold some keeps it; the water is what stays once that block is gone
+        BlockState water("minecraft:water");
+        water.mStates = Tag::ofCompound();
+        water.mStates.putInt("liquid_depth", 0);
+        const auto held = [&] { return level.getBlockStateAtLayer(8, 70, 8, 1).mName == "minecraft:water"; };
+        level.setBlockState(8, 70, 8, water);
+        require(run("setblock 8 70 8 oak_stairs") && held(), "/setblock dried the stairs it put in water");
+        require(run("setblock 8 70 8 air") && level.getBlockState(8, 70, 8).mName == "minecraft:water",
+                "the water of the stairs went with them");
+        require(run("fill 8 70 8 8 70 8 oak_fence") && held(), "/fill dried the fence it put in water");
+        require(run("setblock 8 70 8 stone") && !held(), "a stone holds water");
         require(run("setworldspawn 4 71 4") && level.getSpawnPosition() == Vector3i(4, 71, 4) && !run("setworldspawn"),
                 "the console cannot name the world spawn");
     }

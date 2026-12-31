@@ -47,6 +47,9 @@ public:
     // come from instead
     std::string getAddress() const;
 
+    // only what the transport saw, never a name the peer picked: empty while a NetherNet host is unknown
+    std::string getObservedAddress() const;
+
     // never part of the identity: two identifiers of one connection stay equal before and after
     void setRemoteAddress(const std::string &address);
 

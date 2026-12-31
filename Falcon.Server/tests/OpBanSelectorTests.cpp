@@ -3,6 +3,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Server/BanList.h"
 #include "Server/Commands/BanCommand.h"
+#include "Server/Commands/BanIpCommand.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/Commands/DeopCommand.h"
@@ -245,6 +246,28 @@ namespace {
         require(names, "deop no longer suggests the operators' names");
     }
 
+    // behind a proxy every connection comes from the same address
+    void ipBanTakesThePlayersOwnAddress(ServerNetworkHandler &owner) {
+        const auto join = [&owner](const std::string &name, uint64_t runtimeId, const std::string &address) {
+            NetworkIdentifier id("proxied-" + name, runtimeId);
+            id.setRemoteAddress("192.0.2.10");
+            ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
+            player.setName(name);
+            player.setForwardedAddress(address);
+            player.setLoginState(ServerPlayer::LoginState::Spawned);
+            return player.getAddress();
+        };
+        join("Griefer", 9001, "203.0.113.7");
+        require(join("Builder", 9002, "") == "192.0.2.10", "a direct player lost their address");
+
+        BanIpCommand ban(owner);
+        const std::string answer = run(ban, {"Griefer", "griefing"});
+        require(owner.getIpBanList().find("203.0.113.7") != nullptr, "ban-ip did not ban the player's own address");
+        require(owner.getIpBanList().find("192.0.2.10") == nullptr, "ban-ip banned the proxy");
+        require(answer.find("Griefer") != std::string::npos && answer.find("Builder") == std::string::npos,
+                "ban-ip kicked the wrong players: " + answer);
+    }
+
     // ban @a bans every player it picks, each under their own name and account, with the reason
     void banSelectorBansEveryone(ServerNetworkHandler &owner) {
         const NetworkIdentifier second("selector", 2);
@@ -285,6 +308,7 @@ int main() {
             namesGoToTheirAccount(owner);
             deopAdvertisesASelector(owner);
             banSelectorBansEveryone(owner);
+            ipBanTakesThePlayersOwnAddress(owner);
         }
         {
             ServerNetworkHandler owner("Player mutes", "", 4);

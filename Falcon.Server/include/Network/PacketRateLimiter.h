@@ -21,6 +21,7 @@ enum class RateLimitedPacket : uint8_t {
     Npc,
     Toggle,
     ScriptMessage,
+    NbtTag,
     Count
 };
 
@@ -32,6 +33,9 @@ public:
 
     bool tryAcquire(RateLimitedPacket category, double cost = 1.0);
 
+    // tokens a category can spend now, for a cost only known afterwards
+    double getAvailable(RateLimitedPacket category);
+
     bool markFlooded();
 
 private:
@@ -40,6 +44,8 @@ private:
         double mTokens = 0.0;
         std::chrono::steady_clock::time_point mLastRefill;
     };
+
+    static void _refill(Bucket &bucket);
 
     std::array<Bucket, (size_t) RateLimitedPacket::Count> mBuckets;
     bool mFlooded = false;

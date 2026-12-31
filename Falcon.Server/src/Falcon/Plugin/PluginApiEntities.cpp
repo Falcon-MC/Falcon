@@ -442,7 +442,7 @@ namespace {
 
     int entitySetSize(FalconEntity *target, float width, float height) {
         PluginActor *actor = asPluginActor(target);
-        if (actor == nullptr || !(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height))
+        if (actor == nullptr || !(width >= 0.0f) || !(height >= 0.0f) || !std::isfinite(width) || !std::isfinite(height))
             return 0;
         actor->setSize(width, height);
         return 1;

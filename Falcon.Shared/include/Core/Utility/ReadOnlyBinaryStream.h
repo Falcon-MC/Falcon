@@ -26,6 +26,16 @@ public:
         return mEncodingSettings;
     }
 
+    // tags NbtIo may still build from this stream, null for no limit; a stream cut out of another shares its count,
+    // so the items of one packet spend one budget
+    void limitNbtTags(size_t *tagsLeft) {
+        mNbtTagsLeft = tagsLeft;
+    }
+
+    size_t *getNbtTagsLeft() const {
+        return mNbtTagsLeft;
+    }
+
     const std::string &getBuffer() const {
         return mBuffer;
     }
@@ -124,4 +134,5 @@ protected:
     std::string mBuffer;
     size_t mOffset;
     EncodingSettings mEncodingSettings;
+    size_t *mNbtTagsLeft = nullptr;
 };

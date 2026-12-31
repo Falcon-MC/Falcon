@@ -215,7 +215,37 @@ function transform(type, states, rotation, mirror = StructureMirrorAxis.None, me
 const R = StructureRotation;
 const M = StructureMirrorAxis;
 
+// down, up, north, south, west, east
+const sides = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+
+// a block holding on to its six sides with something to hold on one of them only, for each side: the faces it is left
+// with as the block next to it changes, down to the one that names the side
+function facesLeft(type) {
+    const beside = (index, [x, y, z]) =>
+        dimension().getBlock({ x: -5 + (index % 3) * 5 + x, y: 214 + y, z: 29 + Math.floor(index / 3) * 6 + z });
+    const here = [0, 0, 0];
+    sides.forEach((side, index) => {
+        beside(index, side).setType(stone);
+        beside(index, here).setPermutation(resolve(type, { multi_face_direction_bits: 63 }));
+    });
+    const seen = sides.map(() => []);
+    let changes = 0;
+    const step = () => {
+        sides.forEach((side, index) => {
+            const { typeId, permutation } = beside(index, here);
+            seen[index].push(permutation.getState("multi_face_direction_bits") ?? typeId);
+            if (changes < 6) beside(index, sides[index === 1 ? 0 : 1]).setType(changes % 2 ? air : "minecraft:web");
+        });
+        if (changes++ < 6) return step;
+        sides.forEach((side, index) => [side, here].forEach(at => beside(index, at).setType(air)));
+        return seen;
+    };
+    return step;
+}
+
 export const blockCases = {
+    "blocks.multiface.glow_lichen": () => facesLeft("glow_lichen"),
+    "blocks.multiface.sculk_vein": () => facesLeft("sculk_vein"),
     "blocks.permutation.default_air": () => defaultStates("air"),
     "blocks.permutation.default_stairs": () => defaultStates("oak_stairs"),
     "blocks.permutation.default_wall": () => defaultStates("cobblestone_wall"),
