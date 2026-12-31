@@ -137,7 +137,7 @@ namespace {
     void disguise(Arena &arena) {
         MobActor &zombie = arena.mob("minecraft:zombie", Vector3f(40.5f, 100.0f, 0.5f));
         ServerPlayer &player = arena.player(9001, Vector3f(52.5f, 100.0f, 0.5f));
-        NearestAttackableTargetGoal goal(16.0f, {}, 0, NearestAttackableTargetGoal::Sight());
+        NearestAttackableTargetGoal goal(16.0f, {}, {0}, NearestAttackableTargetGoal::Sight());
         require(goal.canUse(arena.mOwner, zombie), "a zombie did not find a player 12 blocks off");
 
         player.getInventory().setArmor(PlayerInventory::ARMOR_HEAD, stack("minecraft:zombie_head"));
@@ -157,13 +157,32 @@ namespace {
         require(!goal.canUse(arena.mOwner, skeleton), "a skeleton found a player wearing its skull 12 blocks off");
     }
 
+    // an attack interval makes the mob look on one tick in that many, drawn, whatever its scan interval
+    void attackInterval(Arena &arena) {
+        const Vector3f spot(70.5f, 100.0f, 0.5f);
+        MobActor &zombie = arena.mob("minecraft:zombie", spot);
+        arena.player(9010, Vector3f(74.5f, 100.0f, 0.5f));
+        const auto found = [&](NearestAttackableTargetGoal::Search search) {
+            NearestAttackableTargetGoal goal(16.0f, {}, search, NearestAttackableTargetGoal::Sight());
+            int count = 0;
+            for (int tick = 0; tick < 20000; ++tick)
+                count += goal.canUse(arena.mOwner, zombie) ? 1 : 0;
+            return count;
+        };
+        require(found({10}) == 2000, "a mob does not look at each scan interval");
+        const int drawn = found({10, 100});
+        require(drawn > 100 && drawn < 320, "an attack interval of 100 ticks is not one tick in a hundred");
+        const int halved = found({1, 0, 0.5f});
+        require(halved > 9000 && halved < 11000, "half of the searches were not skipped");
+    }
+
     // a sneaking or invisible player is found from closer; a guardian sees the invisible one
     void visibility(Arena &arena) {
         const Vector3f spot(20.5f, 100.0f, 0.5f);
         MobActor &zombie = arena.mob("minecraft:zombie", spot);
         MobActor &guardian = arena.mob("minecraft:guardian", spot);
         ServerPlayer &player = arena.player(9002, Vector3f(34.5f, 100.0f, 0.5f));
-        NearestAttackableTargetGoal goal(16.0f, {}, 0, NearestAttackableTargetGoal::Sight());
+        NearestAttackableTargetGoal goal(16.0f, {}, {0}, NearestAttackableTargetGoal::Sight());
         require(goal.canUse(arena.mOwner, zombie), "a zombie did not find a player 14 blocks off");
         player.getFlags().set(ActorFlag::Sneaking, true);
         require(!goal.canUse(arena.mOwner, zombie), "a zombie found a sneaking player 14 blocks off");
@@ -199,6 +218,7 @@ int main() {
         otherHeads(arena);
         disguise(arena);
         visibility(arena);
+        attackInterval(arena);
     } catch (const std::exception &error) {
         std::cout << "Head regression failed: " << error.what() << '\n';
         result = 1;

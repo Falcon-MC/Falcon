@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -43,6 +44,11 @@ namespace {
         return 0.5f;
     }
 
+    std::mt19937 &searchRandom() {
+        static std::mt19937 generator(std::random_device{}());
+        return generator;
+    }
+
     // what is left to see of an invisible target
     float armorCover(const Actor &candidate) {
         int pieces = 0;
@@ -58,9 +64,9 @@ namespace {
 
 }
 
-NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vector<Entry> entries, int32_t scanInterval,
+NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vector<Entry> entries, Search search,
                                                          Sight sight)
-        : Goal(Category::Target), mRangeSquared(range * range), mScanInterval(scanInterval),
+        : Goal(Category::Target), mRangeSquared(range * range), mSearch(search),
           mMaxRangeSquared(range * range), mEntries(std::move(entries)), mSight(sight) {
     mUsesSight = mSight.mMustSee;
     for (const Entry &entry: mEntries)
@@ -77,19 +83,26 @@ NearestAttackableTargetGoal::NearestAttackableTargetGoal(float range, std::vecto
 }
 
 bool NearestAttackableTargetGoal::_scanDue(const MobActor &mob) {
-    if (mScanInterval <= 1)
+    if (mSearch.mAttackInterval > 0)
+        return std::uniform_int_distribution<int32_t>(0, mSearch.mAttackInterval - 1)(searchRandom()) == 0;
+    if (mSearch.mScanInterval <= 1)
         return true;
     // one scan an interval, each mob on its own tick of it
     if (mTicksUntilScan < 0)
-        mTicksUntilScan = (int32_t) (mob.getRuntimeId() % (uint64_t) mScanInterval);
+        mTicksUntilScan = (int32_t) (mob.getRuntimeId() % (uint64_t) mSearch.mScanInterval);
     if (mTicksUntilScan-- > 0)
         return false;
-    mTicksUntilScan = mScanInterval - 1;
+    mTicksUntilScan = mSearch.mScanInterval - 1;
     return true;
 }
 
+bool NearestAttackableTargetGoal::_drawsSearch() const {
+    return mSearch.mProbability >= 1.0f
+           || std::uniform_real_distribution<float>(0.0f, 1.0f)(searchRandom()) < mSearch.mProbability;
+}
+
 bool NearestAttackableTargetGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
-    if (!_scanDue(mob))
+    if (!_scanDue(mob) || !_drawsSearch())
         return false;
 
     const Actor *nearest = _findNearest(owner, mob);
@@ -122,9 +135,9 @@ bool NearestAttackableTargetGoal::_keepsTarget(ServerNetworkHandler &owner, MobA
     }
 
     // the game looks for a nearer one every tick: at the scan interval here, a crowd would search all the time
-    if (mSight.mReselect && ++mReselectTicks >= std::max(1, mScanInterval)) {
+    if (mSight.mReselect && ++mReselectTicks >= std::max(1, mSearch.mScanInterval)) {
         mReselectTicks = 0;
-        const Actor *nearest = _findNearest(owner, mob);
+        const Actor *nearest = _drawsSearch() ? _findNearest(owner, mob) : nullptr;
         if (nearest != nullptr && nearest != target && mob.setTarget(owner, nearest->getRuntimeId()))
             _resolveSight(owner, mob, *nearest);
     }

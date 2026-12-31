@@ -28,7 +28,16 @@ public:
         float mInvisibleMultiplier = 0.7f;
     };
 
-    NearestAttackableTargetGoal(float range, std::vector<Entry> entries, int32_t scanInterval, Sight sight);
+    // how often a mob without a target looks for one
+    struct Search {
+        int32_t mScanInterval = 10;
+        // set, the mob looks on one tick in that many, drawn each tick, and not at the scan interval
+        int32_t mAttackInterval = 0;
+        // that a search is made at all when it is due
+        float mProbability = 1.0f;
+    };
+
+    NearestAttackableTargetGoal(float range, std::vector<Entry> entries, Search search, Sight sight);
 
     bool canUse(ServerNetworkHandler &owner, MobActor &mob) override;
 
@@ -50,12 +59,14 @@ private:
 
     bool _scanDue(const MobActor &mob);
 
+    bool _drawsSearch() const;
+
     bool _keepsTarget(ServerNetworkHandler &owner, MobActor &mob);
 
     void _resolveSight(ServerNetworkHandler &owner, MobActor &mob, const Actor &target);
 
     float mRangeSquared;
-    int32_t mScanInterval;
+    Search mSearch;
     // negative until the first tick asks
     int32_t mTicksUntilScan = -1;
     // set by canUse, consumed by start in the same selection: the scan runs once

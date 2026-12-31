@@ -414,6 +414,15 @@ namespace {
         return (float) range->number(fallback);
     }
 
+    NearestAttackableTargetGoal::Search targetSearch(const json::Value &component) {
+        NearestAttackableTargetGoal::Search search;
+        search.mScanInterval = (int32_t) numberOf(component, "scan_interval", (float) TARGET_SCAN_INTERVAL);
+        // in seconds; the game only reads the upper bound
+        search.mAttackInterval = (int32_t) (rangeValue(component, "attack_interval", "max", 0.0f) * TICKS_PER_SECOND);
+        search.mProbability = numberOf(component, "target_acquisition_probability", search.mProbability);
+        return search;
+    }
+
     int32_t secondsToTicks(float seconds) {
         return std::max(1, (int32_t) std::lround(seconds * TICKS_PER_SECOND));
     }
@@ -903,8 +912,7 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
 
     if (behavior == "nearest_attackable_target" || behavior == "nearest_prioritized_attackable_target")
         return std::make_unique<NearestAttackableTargetGoal>(
-                targetRange(mob, component), targetEntries(component),
-                (int32_t) numberOf(component, "scan_interval", (float) TARGET_SCAN_INTERVAL), targetSight(component));
+                targetRange(mob, component), targetEntries(component), targetSearch(component), targetSight(component));
 
     if (behavior == "defend_village_target")
         return std::make_unique<DefendVillageTargetGoal>(
