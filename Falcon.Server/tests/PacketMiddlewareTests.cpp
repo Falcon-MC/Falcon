@@ -213,6 +213,43 @@ namespace {
         require(outcome.mCount == 1 && outcome.mAnswer == Answer::Drop, "the wait of a removed middleware goes on");
     }
 
+    // a ban list that goes while the profile before it still loads
+    void removedBeforeItsTurn() {
+        PacketMiddlewares middlewares;
+        Recorder recorder;
+        middlewares.add(recorder.middleware("p", Step::Login));
+        PacketMiddlewares::Middleware bans = recorder.middleware("b", Step::Login);
+        bans.mOwner = &OTHER_OWNER;
+        middlewares.add(std::move(bans));
+        Outcome login;
+        middlewares.hold(Step::Login, 1, login.done());
+        middlewares.removeOwner(&OTHER_OWNER);
+        require(login.mCount == 0, "a wait ended before the middleware it was on answered");
+        middlewares.settle(recorder.mTokens.at(0), &OWNER, Answer::Next, "");
+        require(login.mCount == 1 && login.mAnswer == Answer::Drop, "a player went in without a check that is gone");
+        Outcome later;
+        middlewares.hold(Step::Login, 2, later.done());
+        middlewares.settle(recorder.mTokens.at(1), &OWNER, Answer::Next, "");
+        require(later.mCount == 1 && later.mAnswer == Answer::Next, "a removed middleware still counts");
+
+        // one that ran for the session already has nothing left to check
+        PacketMiddlewares::Middleware once = recorder.middleware("o");
+        once.mOnce = true;
+        const uint64_t onceId = middlewares.add(std::move(once));
+        Outcome first;
+        Outcome second;
+        middlewares.holdPacket(1, true, CHAT, "", first.done());
+        PacketMiddlewares::Middleware before = recorder.middleware("m");
+        before.mPriority = PacketMiddlewares::Priority::Lowest;
+        middlewares.add(std::move(before));
+        middlewares.holdPacket(1, true, CHAT, "", second.done());
+        middlewares.settle(recorder.mTokens.at(2), &OWNER, Answer::Next, "");
+        middlewares.remove(onceId, &OWNER);
+        middlewares.settle(recorder.mTokens.at(3), &OWNER, Answer::Next, "");
+        require(first.mAnswer == Answer::Next && second.mCount == 1 && second.mAnswer == Answer::Next,
+                "a middleware that already ran dropped the next packet");
+    }
+
     ServerPlayer &connect(ServerNetworkHandler &owner, const NetworkIdentifier &id, uint64_t runtimeId,
                           LoginState state) {
         ServerPlayer &player = owner.getPlayers().try_emplace(id, id, runtimeId).first->second;
@@ -357,6 +394,7 @@ int main() {
         packetsQueueInOrder();
         nothingBecomesAYes();
         removedInItsOwnHandler();
+        removedBeforeItsTurn();
         loginWaitsInItsOwnState();
         theWorldWaitsForTheSpawnStep();
         aHeldPacketIsHandledOnce();

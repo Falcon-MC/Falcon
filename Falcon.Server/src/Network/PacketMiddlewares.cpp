@@ -183,15 +183,17 @@ void PacketMiddlewares::_run(const WaitPtr &wait) {
         }
 
         const uint64_t id = wait->mMiddlewares[wait->mNext++];
-        const auto found = mMiddlewares.find(id);
-        if (found == mMiddlewares.end())
+        const auto ran = mRanOnce.find(wait->mSession);
+        if (ran != mRanOnce.end() && std::find(ran->second.begin(), ran->second.end(), id) != ran->second.end())
             continue;
-        if (found->second.mOnce) {
-            std::vector<uint64_t> &ran = mRanOnce[wait->mSession];
-            if (std::find(ran.begin(), ran.end(), id) != ran.end())
-                continue;
-            ran.push_back(id);
+        const auto found = mMiddlewares.find(id);
+        // gone before its turn: the check it had to make is not made
+        if (found == mMiddlewares.end()) {
+            _finish(wait, Answer::Drop, {});
+            return;
         }
+        if (found->second.mOnce)
+            mRanOnce[wait->mSession].push_back(id);
 
         wait->mCurrent = id;
         wait->mToken = mNextToken++;
