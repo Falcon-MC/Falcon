@@ -203,7 +203,7 @@ void HealthBoostMobEffect::onRefresh(Actor &actor, const MobEffectInstance &prev
 }
 
 void HungerMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *) const {
-    actor.exhaust(0.1f * (float) instance.level());
+    actor.exhaust(0.005f * (float) instance.level());
 }
 
 void InstantHealthMobEffect::tick(Actor &actor, const MobEffectInstance &instance, ServerNetworkHandler *) const {
