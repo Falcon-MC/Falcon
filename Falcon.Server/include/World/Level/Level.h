@@ -831,6 +831,9 @@ private:
     // a chunk loaded for its block actors or actors before its decoration came back gets that decoration's
     void _storeGeneratedContent(ChunkLoadResult &result);
 
+    // the ones that came during a save: without wait, once its worlds are written
+    void _storeWaitingEntities(bool wait);
+
     void _finishPendingChangeWrite(bool wait);
 
     size_t _generationBacklog() const {
@@ -955,6 +958,8 @@ private:
     std::deque<int64_t> mIdleSaves;
     // on a worker: a LevelDB write can block for seconds while compacting; actors being deleted are hidden
     // from loads, they cannot come back
+    // generated entities not stored yet, by column
+    std::unordered_map<int64_t, std::vector<Tag>> mWaitingEntities;
     std::vector<int64_t> mQueuedEntityErasures;
     std::vector<int64_t> mErasingEntityBatch;
     std::unordered_set<int64_t> mErasingEntities;

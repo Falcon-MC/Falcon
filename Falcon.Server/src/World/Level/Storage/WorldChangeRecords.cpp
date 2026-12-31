@@ -41,10 +41,31 @@ namespace {
         leveldb::WriteBatch &mRecords;
         leveldb::WriteBatch &mCleanup;
     };
+
+    class ChangeIndexer : public leveldb::WriteBatch::Handler {
+    public:
+        explicit ChangeIndexer(WorldChangeIndex &index) : mIndex(index) {}
+
+        void Put(const leveldb::Slice &key, const leveldb::Slice &value) override {
+            mIndex[std::string_view(key.data(), key.size())] = std::string_view(value.data(), value.size());
+        }
+
+        void Delete(const leveldb::Slice &key) override {
+            mIndex[std::string_view(key.data(), key.size())] = std::nullopt;
+        }
+
+    private:
+        WorldChangeIndex &mIndex;
+    };
 }
 
 leveldb::Status recordWorldChanges(const std::string &world, const leveldb::WriteBatch &changes,
                                    leveldb::WriteBatch &records, leveldb::WriteBatch &cleanup) {
     RecordWriter writer(world, records, cleanup);
     return changes.Iterate(&writer);
+}
+
+leveldb::Status indexWorldChanges(const leveldb::WriteBatch &changes, WorldChangeIndex &index) {
+    ChangeIndexer indexer(index);
+    return changes.Iterate(&indexer);
 }

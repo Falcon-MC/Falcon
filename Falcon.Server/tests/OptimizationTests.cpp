@@ -3,6 +3,7 @@
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
 #include "World/Level/Storage/SaveJournal.h"
+#include "SaveJournalProbe.h"
 #include "World/Actor/ActorAttributes.h"
 #include "Server/ServerPaths.h"
 #include "Network/ServerNetworkHandler.h"
@@ -1445,6 +1446,61 @@ int main() {
             leaves.unsubscribe(subscription);
             require(savedWhileLeaving && savedX("LeaverOne") == 31.5f,
                     "A save asked for while a player leaves failed or missed it");
+        });
+        check("a player back during a save holds its login, not the tick", [&]() {
+            const NetworkIdentifier leaving("held-leaver", 5007);
+            ServerPlayer &gone = handler.getPlayers().try_emplace(leaving, leaving, 5007).first->second;
+            gone.getAttributes() = ActorAttributes::createPlayerDefaults();
+            gone.setName("HeldLeaver");
+            gone.moveToLevel(level);
+            gone.setPosition(Vector3f(41.5f, 100.0f, 0.5f));
+            gone.setLoginState(ServerPlayer::LoginState::Spawned);
+            const NetworkIdentifier returning("held-back", 5008);
+            ServerPlayer back(returning, 5008);
+            back.setName("HeldLeaver");
+            {
+                const SaveJournalProbe slow;
+                handler.saveCheckpoint({}, false);
+                ServerTickProbe::leave(handler, leaving);
+                require(handler.holdLogin(returning, back), "The login read a save older than the leave");
+                require(!slow.expired(), "The login waited for the disk");
+            }
+            host.tick(true);
+            Tag saved;
+            require(!handler.holdLogin(returning, back)
+                            && handler.getPlayerDataProvider().loadPlayerData("HeldLeaver", "", saved)
+                            && saved.get("Pos")->getList()[0].asFloat() == 41.5f,
+                    "The held login did not get the save of the leave");
+        });
+        check("a column with items on the ground unloads without waiting for the disk", [&]() {
+            auto &loaded = handler.getWorldOf(level).getActorLoadedChunks(level.getDimensionType());
+            const int64_t column = ChunkStreamHandler::packChunk(50, 50);
+            const std::unordered_set<int64_t> others = std::exchange(loaded, {column});
+            handler.getSaveJournal().finish();
+            ItemActor *item = handler.dropItem(level, Vector3f(808.5f, 100.0f, 808.5f),
+                                               handler.createItemStack("minecraft:stone", 3), Vector3f(), 0);
+            require(item != nullptr, "Could not drop the item");
+            const int64_t itemId = item->getUniqueId();
+            const auto stored = [&] {
+                const std::vector<Tag> entities = level.loadEntities(50, 50);
+                return entities.size() == 1 && entities.front().getLong("UniqueID", 0) == itemId;
+            };
+            {
+                const SaveJournalProbe slow;
+                require(handler.syncActorPersistence(level, {}) && handler.syncActorPersistence(level, {})
+                                && loaded.contains(column),
+                        "The column went before its checkpoint was written");
+                require(stored(), "The item of the checkpoint could not be read back during the save");
+                require(!slow.expired(), "The unload waited for the disk");
+            }
+            handler.getSaveJournal().finish();
+            require(!handler.syncActorPersistence(level, {}) && loaded.empty(),
+                    "The column asked for a second checkpoint for the same items");
+            require(stored(), "The item was not stored once in its column");
+            require(std::none_of(handler.getItemEntities().begin(), handler.getItemEntities().end(),
+                                 [&](const auto &other) { return other->getUniqueId() == itemId; }),
+                    "The item stayed after its column");
+            loaded = others;
         });
         check("plugin transaction isolation and conflicts", [&]() {
             const std::string read = R"({"op":"get","key":"a"})";

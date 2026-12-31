@@ -1,4 +1,5 @@
 #include "World/Level/Level.h"
+#include "World/Level/Storage/SaveJournal.h"
 
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorRegistryLifetime.h"
@@ -284,6 +285,7 @@ Level &Level::operator=(Level &&other) noexcept {
     mCompletedChunks = std::move(other.mCompletedChunks);
     mDeferredSaves = std::move(other.mDeferredSaves);
     mIdleSaves = std::move(other.mIdleSaves);
+    mWaitingEntities = std::move(other.mWaitingEntities);
     mQueuedEntityErasures = std::move(other.mQueuedEntityErasures);
     mErasingEntityBatch = std::move(other.mErasingEntityBatch);
     mErasingEntities = std::move(other.mErasingEntities);
@@ -423,6 +425,7 @@ void Level::saveAll(bool wait) {
         }
     }
 
+    _storeWaitingEntities(wait);
     mVillageManager.save(*this);
     _savePregen();
     if (mDimension == DimensionType::Overworld) {
@@ -521,6 +524,11 @@ std::vector<Tag> Level::loadEntities(int32_t chunkX, int32_t chunkZ) {
         return std::vector<Tag>();
 
     std::vector<Tag> entities = mStorage.loadEntities(chunkX, chunkZ);
+    // the caller spawns them or stores them with the others
+    if (auto waiting = mWaitingEntities.extract(_packChunk(chunkX, chunkZ))) {
+        entities.insert(entities.end(), std::make_move_iterator(waiting.mapped().begin()),
+                        std::make_move_iterator(waiting.mapped().end()));
+    }
     if (mErasingEntities.empty())
         return entities;
 
@@ -2096,14 +2104,31 @@ void Level::_storeGeneratedContent(ChunkLoadResult &result) {
 
     for (Tag &entity: result.mEntities)
         entity.putLong("UniqueID", mOwner->allocateActorUniqueId());
-    mStorage.appendEntities(result.mX, result.mZ, result.mEntities);
 
-    const int64_t column = ((int64_t) result.mX << 32) | (uint32_t) result.mZ;
-    if (mOwner->getWorldOf(*this).getActorLoadedChunks(getDimensionType()).count(column) != 0)
+    const int64_t column = _packChunk(result.mX, result.mZ);
+    const bool loaded = mOwner->getWorldOf(*this).getActorLoadedChunks(getDimensionType()).count(column) != 0;
+    if (!SaveJournal::isWritingWorlds()) {
+        mStorage.appendEntities(result.mX, result.mZ, result.mEntities);
+    } else if (!loaded) {
+        std::vector<Tag> &waiting = mWaitingEntities[column];
+        waiting.insert(waiting.end(), result.mEntities.begin(), result.mEntities.end());
+    }
+    // in a loaded column they are saved with it from here
+    if (loaded)
         mOwner->spawnStoredActors(*this, result.mEntities);
 }
 
+void Level::_storeWaitingEntities(bool wait) {
+    if (mWaitingEntities.empty() || !mStorage.isOpen() || (!wait && SaveJournal::isWritingWorlds()))
+        return;
+
+    for (const auto &[column, entities]: mWaitingEntities)
+        mStorage.appendEntities((int32_t) (column >> 32), (int32_t) (column & 0xffffffff), entities);
+    mWaitingEntities.clear();
+}
+
 size_t Level::drainCompletedChunks() {
+    _storeWaitingEntities(false);
     if (mChunkWorker == nullptr)
         return 0;
 

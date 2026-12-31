@@ -182,7 +182,7 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
 
     const std::vector<Level *> levels = world->getLevels();
     const bool checkpoint = std::any_of(levels.begin(), levels.end(), [&](const Level *level) {
-        return _unloadNeedsCheckpoint(*level, world->getActorLoadedChunks(level->getDimensionType()));
+        return !_columnsNeedingCheckpoint(*level, world->getActorLoadedChunks(level->getDimensionType())).empty();
     });
     if (checkpoint) {
         saveCheckpoint({}, false);
@@ -240,6 +240,10 @@ void ServerNetworkHandler::_unloadWorldNow(uint32_t id, const std::string &name)
     for (Level *level: world->getLevels()) {
         PistonSystem::forgetLevel(*level);
         mScriptEngine.forgetLevel(*level);
+    }
+    for (const Level *level: world->getLevels()) {
+        mState->mDeferredUnloads.erase(level);
+        mState->mHeldUnloads.erase(level);
     }
     world->saveAll();
     AutoCompaction::untrack(world->getOverworld());

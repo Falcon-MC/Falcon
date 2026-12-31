@@ -754,6 +754,9 @@ public:
     // before reading a save: this player may have left without a checkpoint since
     void flushDepartedPlayer(const ServerPlayer &player);
 
+    // true when the login goes on once the save being written is done: its player left without a checkpoint since
+    bool holdLogin(const NetworkIdentifier &id, const ServerPlayer &player);
+
     // actors of `level` outside `loadedColumns`, added to their chunk's stored actors
     bool saveStrayActors(Level &level, const std::unordered_set<int64_t> &loadedColumns);
 
@@ -1509,10 +1512,13 @@ private:
 
     void _saveCheckpoint(SaveTransaction transaction, bool wait);
 
-    // a player or an item on the ground links these columns to what a checkpoint saves with them
-    bool _unloadNeedsCheckpoint(const Level &level, const std::unordered_set<int64_t> &columns) const;
+    // those a player or an item on the ground links to what a checkpoint saves with them
+    std::unordered_set<int64_t> _columnsNeedingCheckpoint(const Level &level,
+                                                          const std::unordered_set<int64_t> &columns) const;
 
-    void _checkpointBeforeUnload(Level &level, const std::unordered_set<int64_t> &columns);
+    void _rememberSavedItems();
+
+    void _resumeHeldLogins();
 
     void _handleVoidDamage(ServerPlayer &player);
 
@@ -1757,6 +1763,8 @@ private:
     struct ChunkAdmission;
     struct LoginAwaitingKeys;
     struct DepartedPlayer;
+    struct HeldUnload;
+    struct HeldLogin;
     struct State;
     std::unique_ptr<State> mState;
     BlockDefinitionRegistry &mBlockDefinitions;

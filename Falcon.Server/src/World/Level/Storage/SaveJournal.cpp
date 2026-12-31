@@ -36,7 +36,20 @@ namespace {
     std::mutex writerMutex;
     std::shared_future<void> pending;
     std::shared_future<void> pendingWorlds;
-    std::set<std::string> pendingPlayers;
+    std::shared_ptr<const SaveTransaction::PlayerFiles> pendingPlayers;
+
+    // indexed by the first read that needs it
+    struct PendingWorld {
+        const leveldb::DB *mDb = nullptr;
+        std::shared_ptr<const leveldb::WriteBatch> mBatch;
+        std::once_flag mIndexed;
+        WorldChangeIndex mIndex;
+    };
+    std::vector<std::shared_ptr<PendingWorld>> pendingChanges;
+
+    bool isRunning(const std::shared_future<void> &write) {
+        return write.valid() && write.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    }
 
     std::string playerKey(const std::string &path) {
         return fs::path(path).lexically_relative(ServerPaths::resolve("players")).generic_string();
@@ -177,7 +190,9 @@ bool SaveTransaction::addWorld(const LevelStorage &storage, std::shared_ptr<leve
     return true;
 }
 
-void SaveTransaction::write(leveldb::DB &journal, std::promise<void> &worldsWritten) {
+std::function<void()> SaveJournal::sBeforeWrite;
+
+void SaveTransaction::write(leveldb::DB &journal, const PlayerFiles &players, std::promise<void> &worldsWritten) {
     leveldb::WriteBatch worldCleanup;
     leveldb::WriteBatch cleanup;
     {
@@ -186,7 +201,7 @@ void SaveTransaction::write(leveldb::DB &journal, std::promise<void> &worldsWrit
         cleanup.Delete("version");
         for (const auto &[name, world]: mWorlds)
             check(recordWorldChanges(name, *world.mBatch, records, worldCleanup));
-        for (const auto &[key, data]: mPlayers) {
+        for (const auto &[key, data]: players) {
             records.Put("p" + key, data);
             cleanup.Delete("p" + key);
         }
@@ -203,14 +218,14 @@ void SaveTransaction::write(leveldb::DB &journal, std::promise<void> &worldsWrit
     if (!mWorlds.empty())
         syncBatch(journal, worldCleanup);
     worldsWritten.set_value();
-    installPlayers(mPlayers);
+    installPlayers(players);
     syncBatch(journal, cleanup);
 }
 
-void SaveTransaction::writeDirectly(std::promise<void> &worldsWritten) {
+void SaveTransaction::writeDirectly(const PlayerFiles &players, std::promise<void> &worldsWritten) {
     applyWorlds();
     worldsWritten.set_value();
-    installPlayers(mPlayers);
+    installPlayers(players);
 }
 
 void SaveTransaction::applyWorlds() {
@@ -322,16 +337,55 @@ void SaveJournal::waitForWorlds() {
 
 bool SaveJournal::isWritingWorlds() {
     std::lock_guard lock(writerMutex);
-    return pendingWorlds.valid() && pendingWorlds.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    return isRunning(pendingWorlds);
 }
 
 void SaveJournal::waitForPlayer(const std::string &path) {
     {
         std::lock_guard lock(writerMutex);
-        if (!pendingPlayers.contains(playerKey(path)))
+        if (!pendingPlayers || !pendingPlayers->contains(playerKey(path)))
             return;
     }
     waitForWrites();
+}
+
+bool SaveJournal::readPendingWorld(const leveldb::DB &world, const std::string &key,
+                                   std::optional<std::string> &value) {
+    std::shared_ptr<PendingWorld> changes;
+    {
+        std::lock_guard lock(writerMutex);
+        if (!isRunning(pendingWorlds))
+            return false;
+        for (const std::shared_ptr<PendingWorld> &candidate: pendingChanges) {
+            if (candidate->mDb == &world)
+                changes = candidate;
+        }
+    }
+    if (!changes)
+        return false;
+
+    std::call_once(changes->mIndexed, [&] { check(indexWorldChanges(*changes->mBatch, changes->mIndex)); });
+    const auto found = changes->mIndex.find(key);
+    if (found == changes->mIndex.end())
+        return false;
+    value.reset();
+    if (found->second)
+        value.emplace(*found->second);
+    return true;
+}
+
+std::optional<std::string> SaveJournal::readPendingPlayer(const std::string &path) {
+    std::shared_ptr<const SaveTransaction::PlayerFiles> players;
+    {
+        std::lock_guard lock(writerMutex);
+        if (!isRunning(pending))
+            return std::nullopt;
+        players = pendingPlayers;
+    }
+    if (!players)
+        return std::nullopt;
+    const auto found = players->find(playerKey(path));
+    return found == players->end() ? std::nullopt : std::optional<std::string>(found->second);
 }
 
 void SaveJournal::finish(bool wait) {
@@ -348,7 +402,8 @@ void SaveJournal::finish(bool wait) {
         std::lock_guard lock(writerMutex);
         pending = {};
         pendingWorlds = {};
-        pendingPlayers.clear();
+        pendingPlayers.reset();
+        pendingChanges.clear();
         mWriter = {};
     }
     if (mFailure)
@@ -379,19 +434,28 @@ void SaveJournal::commit(SaveTransaction transaction, bool wait, bool journaled)
     _database();
     {
         std::lock_guard lock(writerMutex);
-        for (const auto &[key, data]: transaction.mPlayers)
-            pendingPlayers.insert(key);
+        const auto players = std::make_shared<const SaveTransaction::PlayerFiles>(std::move(transaction.mPlayers));
+        pendingPlayers = players;
+        pendingChanges.clear();
+        for (const auto &[name, world]: transaction.mWorlds) {
+            auto changes = std::make_shared<PendingWorld>();
+            changes->mDb = world.mDb.get();
+            changes->mBatch = world.mBatch;
+            pendingChanges.push_back(std::move(changes));
+        }
         std::promise<void> worldsWritten;
         pendingWorlds = worldsWritten.get_future().share();
         // a write that fails early breaks the promise: the ones waiting for the worlds go on
-        mWriter = std::async(std::launch::async, [db = mDatabase, journaled, save = std::move(transaction),
+        mWriter = std::async(std::launch::async, [db = mDatabase, journaled, players, save = std::move(transaction),
                                                   worlds = std::move(worldsWritten)]() mutable {
                       std::promise<void> written = std::move(worlds);
                       SaveTransaction snapshot = std::move(save);
+                      if (sBeforeWrite)
+                          sBeforeWrite();
                       if (journaled)
-                          snapshot.write(*db, written);
+                          snapshot.write(*db, *players, written);
                       else
-                          snapshot.writeDirectly(written);
+                          snapshot.writeDirectly(*players, written);
                   }).share();
         pending = mWriter;
     }

@@ -120,6 +120,22 @@ struct ServerNetworkHandler::DepartedPlayer {
     std::vector<std::pair<const Level *, int64_t>> mTouchedColumns;
 };
 
+struct ServerNetworkHandler::HeldUnload {
+    struct SavedItem {
+        int64_t mColumn = 0;
+        int32_t mCount = 0;
+    };
+
+    std::unordered_set<int64_t> mColumns;
+    // the items on the ground of these columns in the last checkpoint: nothing ticks there, they need no other one
+    std::unordered_map<int64_t, SavedItem> mSavedItems;
+};
+
+struct ServerNetworkHandler::HeldLogin {
+    NetworkIdentifier mId;
+    uint64_t mRuntimeId = 0;
+};
+
 // built and destroyed in the order of the members, which name each other: the worlds before the players in them, the actors
 // before the scripts that hold them
 struct ServerNetworkHandler::State {
@@ -149,6 +165,10 @@ struct ServerNetworkHandler::State {
     bool mDepartedSaveDue = false;
     // levels with columns waiting for the end of a save to unload
     std::unordered_set<const Level *> mDeferredUnloads;
+    // the columns among them that need a checkpoint first
+    std::unordered_map<const Level *, HeldUnload> mHeldUnloads;
+    // players back before the save of their last leave could start
+    std::vector<HeldLogin> mHeldLogins;
     OpList mOps;
     AllowList mAllowList;
     BanList mBanList;

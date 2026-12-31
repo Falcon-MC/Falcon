@@ -197,6 +197,9 @@ private:
 
     leveldb::ReadOptions _readOptions() const;
 
+    // the save being written counts as stored: a read does not wait for the disk
+    bool _get(const std::string &key, std::string &value) const;
+
     std::shared_ptr<const leveldb::FilterPolicy> mFilterPolicy;
     std::shared_ptr<leveldb::Cache> mBlockCache;
     std::shared_ptr<leveldb::DB> mDb;

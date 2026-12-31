@@ -35,6 +35,9 @@ public:
     static void startEncryption(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player,
                                 const std::string &clientPublicKey);
 
+    // reads nothing of a player before the save of its last leave: goes on over the next ticks when it has to wait
+    static void claimSave(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player);
+
     // scripts may hold it first: asyncPlayerJoin
     static void completeLogin(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player);
 

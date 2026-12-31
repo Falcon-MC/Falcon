@@ -587,6 +587,14 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
                 prior, DisconnectFailReason::Disconnected, duplicateMessage);
     }
 
+    claimSave(owner, id, player);
+}
+
+void LoginHandler::claimSave(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player) {
+    // the save of its last leave waits for the one being written: so does the login, not the tick
+    if (owner.holdLogin(id, player))
+        return;
+
     owner.flushDepartedPlayer(player);
     // a gamertag can change hands: the save under it must be this account's before it is read or written
     if (!owner.getPlayerDataProvider().claimData(player.getName(), player.getXuid())) {

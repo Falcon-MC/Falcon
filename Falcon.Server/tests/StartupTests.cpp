@@ -14,6 +14,7 @@
 #include "Server/ServerPaths.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
+#include "SaveJournalProbe.h"
 #include "World/Level/Storage/SaveJournal.h"
 #include "World/Level/World.h"
 
@@ -214,6 +215,60 @@ namespace {
         Tag loaded;
         require(!journal.read("balance") && players.loadPlayerData("Alex", "123", loaded) && loaded == player,
                 "A second recovery replayed an old checkpoint");
+        ServerPaths::setRoot(previous);
+    }
+
+    // a save the disk is slow to take: what it holds is read from memory, before and after it is written
+    void checkReadsDuringSave(const std::filesystem::path &directory, bool journaled) {
+        const auto previous = ServerPaths::getRoot();
+        ServerPaths::setRoot(directory);
+        {
+            LevelStorage world;
+            require(world.open(ServerPaths::file("worlds"), "Slow"), "Could not open the world");
+            const Tag chest = unknownBlockActor("Chest", Vector3i(1, 100, 1));
+            Tag item = Tag::ofCompound();
+            item.putString("identifier", "minecraft:item");
+            item.putLong("UniqueID", 501);
+            Tag gone = item;
+            gone.putLong("UniqueID", 502);
+            require(world.saveBlockEntities(0, 0, {}) && world.saveBlockEntities(1, 0, {chest})
+                            && world.saveBlockEntities(2, 0, {chest}) && world.saveEntities(0, 0, {})
+                            && world.saveEntities(1, 0, {gone}),
+                    "Could not seed the world");
+            PlayerDataProvider players(ServerPaths::file("players"));
+            require(players.claimData("Slow", "789"), "Could not claim a player");
+            Tag player = Tag::ofCompound();
+            player.putString(PlayerDataProvider::TAG_OWNER_XUID, "789");
+            player.putInt("count", 1);
+
+            SaveTransaction transaction;
+            require(world.beginBatch() && world.saveBlockEntities(0, 0, {chest}) && world.saveBlockEntities(1, 0, {})
+                            && world.saveEntities(0, 0, {item}) && world.saveEntities(1, 0, {})
+                            && world.commitBatch(&transaction)
+                            && players.savePlayerData("Slow", "789", player, &transaction),
+                    "Could not stage a save");
+            SaveJournal journal;
+            const auto read = [&](const std::string &when) {
+                Tag loaded;
+                require(world.loadBlockEntities(0, 0).size() == 1 && world.loadBlockEntities(1, 0).empty()
+                                && world.loadBlockEntities(2, 0).size() == 1,
+                        ("Wrong containers " + when).c_str());
+                require(world.loadEntities(0, 0) == std::vector<Tag>{item} && world.loadEntities(1, 0).empty()
+                                && world.hasEntity(501),
+                        ("Wrong entities " + when).c_str());
+                require(players.claimData("Slow", "789")
+                                && players.loadPlayerData("Slow", "789", loaded) && loaded == player,
+                        ("Wrong player " + when).c_str());
+            };
+            {
+                const SaveJournalProbe slow;
+                journal.commit(std::move(transaction), false, journaled);
+                read("during the save");
+                require(SaveJournal::isWritingWorlds() && !slow.expired(), "A read waited for the disk");
+            }
+            journal.finish();
+            read("after the save");
+        }
         ServerPaths::setRoot(previous);
     }
 
@@ -511,6 +566,8 @@ int main() {
         checkUnknownBlockActors(directory);
         checkEntitySaveBatch(directory);
         checkInterruptedSave(directory);
+        checkReadsDuringSave(directory, true);
+        checkReadsDuringSave(directory, false);
         checkSaveWithoutJournal(directory);
         checkBlockActorChunks();
         {

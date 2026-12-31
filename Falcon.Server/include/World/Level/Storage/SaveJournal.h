@@ -1,6 +1,7 @@
 #pragma once
 
 #include <exception>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -17,6 +18,9 @@ namespace leveldb {
 
 class SaveTransaction {
 public:
+    // the content of each player file, by its path under players/
+    using PlayerFiles = std::map<std::string, std::string>;
+
     bool addPlayer(const std::string &path, std::string data);
     bool addWorld(const LevelStorage &storage, std::shared_ptr<leveldb::WriteBatch> batch);
 
@@ -33,11 +37,11 @@ private:
     };
 
     std::map<std::string, WorldWrite> mWorlds;
-    std::map<std::string, std::string> mPlayers;
+    PlayerFiles mPlayers;
 
     void applyWorlds();
-    void write(leveldb::DB &journal, std::promise<void> &worldsWritten);
-    void writeDirectly(std::promise<void> &worldsWritten);
+    void write(leveldb::DB &journal, const PlayerFiles &players, std::promise<void> &worldsWritten);
+    void writeDirectly(const PlayerFiles &players, std::promise<void> &worldsWritten);
 };
 
 class SaveJournal {
@@ -53,6 +57,11 @@ public:
     // only when the save being written holds this file
     static void waitForPlayer(const std::string &path);
 
+    // what the save being written puts in this world at a key, read from memory instead of waiting for the disk:
+    // false when it holds nothing for it, an empty value when it deletes it
+    static bool readPendingWorld(const leveldb::DB &world, const std::string &key, std::optional<std::string> &value);
+    static std::optional<std::string> readPendingPlayer(const std::string &path);
+
     void finish(bool wait = true);
     // the worlds, and the journal when the save uses it, are on the disk; throws when they are not
     void finishWorlds();
@@ -65,7 +74,12 @@ public:
     std::optional<std::string> read(const std::string &key);
 
 private:
+    friend class SaveJournalProbe;
+
     leveldb::DB &_database();
+
+    // run by the writer before it touches the disk: tests hold a save there, as a slow disk does
+    static std::function<void()> sBeforeWrite;
 
     std::shared_ptr<leveldb::DB> mDatabase;
     std::shared_future<void> mWriter;

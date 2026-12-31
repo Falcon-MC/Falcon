@@ -19,6 +19,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_map>
@@ -365,6 +366,16 @@ leveldb::ReadOptions LevelStorage::_readOptions() const {
     leveldb::ReadOptions options;
     options.decompress_allocator = mDecompressAllocator.get();
     return options;
+}
+
+bool LevelStorage::_get(const std::string &key, std::string &value) const {
+    std::optional<std::string> pending;
+    if (SaveJournal::readPendingWorld(*mDb, key, pending)) {
+        if (pending)
+            value = std::move(*pending);
+        return pending.has_value();
+    }
+    return mDb->Get(_readOptions(), key, &value).ok();
 }
 
 std::function<void()> LevelStorage::compactionTask() const {
@@ -904,26 +915,24 @@ bool LevelStorage::eraseEntities(const std::vector<int64_t> &uniqueIds) {
 }
 
 bool LevelStorage::hasEntity(int64_t uniqueId) const {
-    SaveJournal::waitForWorlds();
     if (mDb == nullptr)
         return false;
 
     std::string data;
-    return mDb->Get(_readOptions(), ACTOR_PREFIX + _makeActorStorageId(uniqueId), &data).ok();
+    return _get(ACTOR_PREFIX + _makeActorStorageId(uniqueId), data);
 }
 
 std::vector<Tag> LevelStorage::loadEntities(int32_t chunkX, int32_t chunkZ) {
-    SaveJournal::waitForWorlds();
     std::vector<Tag> entities;
 
     if (mDb == nullptr)
         return entities;
 
     std::string digest;
-    if (mDb->Get(_readOptions(), _makeActorDigestKey(chunkX, chunkZ), &digest).ok()) {
+    if (_get(_makeActorDigestKey(chunkX, chunkZ), digest)) {
         for (size_t offset = 0; offset + ACTOR_STORAGE_ID_SIZE <= digest.size(); offset += ACTOR_STORAGE_ID_SIZE) {
             std::string data;
-            if (!mDb->Get(_readOptions(), ACTOR_PREFIX + digest.substr(offset, ACTOR_STORAGE_ID_SIZE), &data).ok())
+            if (!_get(ACTOR_PREFIX + digest.substr(offset, ACTOR_STORAGE_ID_SIZE), data))
                 continue;
 
             ReadOnlyBinaryStream stream(data);
@@ -938,7 +947,7 @@ std::vector<Tag> LevelStorage::loadEntities(int32_t chunkX, int32_t chunkZ) {
     }
 
     std::string legacy;
-    if (!mDb->Get(_readOptions(), _makeKey(chunkX, chunkZ, LevelDbTag::LegacyEntities), &legacy).ok())
+    if (!_get(_makeKey(chunkX, chunkZ, LevelDbTag::LegacyEntities), legacy))
         return entities;
 
     ReadOnlyBinaryStream stream(legacy);
@@ -1003,16 +1012,13 @@ bool LevelStorage::saveBlockEntities(int32_t chunkX, int32_t chunkZ, const std::
 }
 
 std::vector<Tag> LevelStorage::loadBlockEntities(int32_t chunkX, int32_t chunkZ) {
-    SaveJournal::waitForWorlds();
     std::vector<Tag> blockEntities;
 
     if (mDb == nullptr)
         return blockEntities;
 
     std::string data;
-    const leveldb::Status status = mDb->Get(_readOptions(), _makeKey(chunkX, chunkZ, LevelDbTag::BlockEntities), &data);
-
-    if (!status.ok())
+    if (!_get(_makeKey(chunkX, chunkZ, LevelDbTag::BlockEntities), data))
         return blockEntities;
 
     ReadOnlyBinaryStream stream(data);

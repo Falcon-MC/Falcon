@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <sys/stat.h>
@@ -168,7 +169,8 @@ bool PlayerDataProvider::hasData(const std::string &name) const {
         return false;
 
     const std::string path = _getPlayerDataPath(name);
-    SaveJournal::waitForPlayer(path);
+    if (SaveJournal::readPendingPlayer(path))
+        return true;
     struct stat info;
     return stat(path.c_str(), &info) == 0;
 }
@@ -191,17 +193,21 @@ bool PlayerDataProvider::loadData(const std::string &name, Tag &outData) const {
 }
 
 bool PlayerDataProvider::_loadDataAt(const std::string &path, Tag &outData) {
-    SaveJournal::waitForPlayer(path);
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open())
-        return false;
+    std::string compressed;
+    if (std::optional<std::string> pending = SaveJournal::readPendingPlayer(path)) {
+        compressed = std::move(*pending);
+    } else {
+        std::ifstream file(path, std::ios::binary);
+        if (!file.is_open())
+            return false;
 
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    file.close();
+        std::ostringstream contents;
+        contents << file.rdbuf();
+        compressed = contents.str();
+    }
 
     std::string decompressed;
-    if (!_gzipDecompress(contents.str(), decompressed))
+    if (!_gzipDecompress(compressed, decompressed))
         return false;
 
     try {
@@ -251,10 +257,9 @@ bool PlayerDataProvider::claimData(const std::string &name, const std::string &x
         return false;
 
     if (xuid.empty()) {
-        SaveJournal::waitForPlayer(_getPlayerDataPath(name));
         Tag data;
         std::error_code error;
-        if (!std::filesystem::exists(_getPlayerDataPath(name), error))
+        if (!hasData(name) && !std::filesystem::exists(_getPlayerDataPath(name), error))
             return !error;
         return !error && loadData(name, data) && data.getString(TAG_OWNER_XUID, std::string()).empty();
     }
@@ -263,12 +268,11 @@ bool PlayerDataProvider::claimData(const std::string &name, const std::string &x
         return false;
 
     const std::string account = _getAccountDataPath(xuid);
-    SaveJournal::waitForPlayer(account);
     std::error_code error;
     std::filesystem::create_directories(std::filesystem::path(account).parent_path(), error);
     if (error)
         return false;
-    if (std::filesystem::exists(account, error)) {
+    if (SaveJournal::readPendingPlayer(account) || std::filesystem::exists(account, error)) {
         Tag data;
         return !error && loadPlayerData(name, xuid, data);
     }
@@ -288,6 +292,7 @@ bool PlayerDataProvider::claimData(const std::string &name, const std::string &x
     Tag data;
     if (!_loadDataAt(source, data) || data.getString(TAG_OWNER_XUID, std::string()) != xuid)
         return false;
+    SaveJournal::waitForPlayer(source);
     std::filesystem::rename(source, account, error);
     if (error)
         return false;
@@ -320,7 +325,8 @@ bool PlayerDataProvider::saveData(const std::string &name, const Tag &data) cons
 }
 
 bool PlayerDataProvider::_saveDataAt(const std::string &path, const Tag &data, SaveTransaction *transaction) {
-    SaveJournal::waitForPlayer(path);
+    if (transaction == nullptr)
+        SaveJournal::waitForPlayer(path);
     BinaryStream stream;
 
     try {

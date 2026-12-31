@@ -17,6 +17,7 @@
 #include "World/Level/Level.h"
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
+#include "Network/Handler/LoginHandler.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 
@@ -574,6 +575,7 @@ void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wai
         throw std::runtime_error("Could not save world entities");
 
     getSaveJournal().commit(std::move(transaction), wait, mProperties.getSaveJournal());
+    _rememberSavedItems();
     mState->mDepartedPlayers.clear();
     for (auto &entry: mPlayers)
         entry.second.getInventoryManager().clearTouchedColumns();
@@ -615,35 +617,77 @@ void ServerNetworkHandler::flushDepartedPlayer(const ServerPlayer &player) {
         saveCheckpoint({}, false);
 }
 
-bool ServerNetworkHandler::_unloadNeedsCheckpoint(const Level &level,
-                                                  const std::unordered_set<int64_t> &columns) const {
+std::unordered_set<int64_t> ServerNetworkHandler::_columnsNeedingCheckpoint(
+        const Level &level, const std::unordered_set<int64_t> &columns) const {
+    std::unordered_set<int64_t> needing;
     if ((mPlayers.empty() && mState->mDepartedPlayers.empty()) || columns.empty())
-        return false;
+        return needing;
 
     // one inventory can link several columns, including a double chest across a border
-    const auto unloads = [&](const std::vector<std::pair<const Level *, int64_t>> &touched) {
-        return std::any_of(touched.begin(), touched.end(), [&](const auto &place) {
-            return place.first == &level && columns.contains(place.second);
-        });
+    const auto addTouched = [&](const std::vector<std::pair<const Level *, int64_t>> &touched) {
+        for (const auto &[source, column]: touched) {
+            if (source == &level && columns.contains(column))
+                needing.insert(column);
+        }
     };
-    if (std::any_of(mPlayers.begin(), mPlayers.end(), [&](const auto &entry) {
-            return unloads(entry.second.getInventoryManager().getTouchedColumns());
-        })
-        || std::any_of(mState->mDepartedPlayers.begin(), mState->mDepartedPlayers.end(),
-                       [&](const DepartedPlayer &departed) { return unloads(departed.mTouchedColumns); }))
-        return true;
-    return std::any_of(mItemEntities.begin(), mItemEntities.end(), [&](const auto &item) {
-        return !item->isRemoved() && item->isIn(level) && columns.contains(actorColumn(*item));
-    });
+    for (const auto &entry: mPlayers)
+        addTouched(entry.second.getInventoryManager().getTouchedColumns());
+    for (const DepartedPlayer &departed: mState->mDepartedPlayers)
+        addTouched(departed.mTouchedColumns);
+
+    const auto held = mState->mHeldUnloads.find(&level);
+    for (const auto &item: mItemEntities) {
+        if (item->isRemoved() || !item->isIn(level))
+            continue;
+        const int64_t column = actorColumn(*item);
+        if (!columns.contains(column))
+            continue;
+        if (held != mState->mHeldUnloads.end()) {
+            const auto saved = held->second.mSavedItems.find(item->getUniqueId());
+            if (saved != held->second.mSavedItems.end() && saved->second.mColumn == column
+                && saved->second.mCount == item->getItem().mCount)
+                continue;
+        }
+        needing.insert(column);
+    }
+    return needing;
 }
 
-void ServerNetworkHandler::_checkpointBeforeUnload(Level &level, const std::unordered_set<int64_t> &columns) {
-    if (!_unloadNeedsCheckpoint(level, columns))
-        return;
+void ServerNetworkHandler::_rememberSavedItems() {
+    for (auto &[level, held]: mState->mHeldUnloads) {
+        held.mSavedItems.clear();
+        for (const auto &item: mItemEntities) {
+            if (item->isRemoved() || !item->isIn(*level))
+                continue;
+            const int64_t column = actorColumn(*item);
+            if (held.mColumns.contains(column))
+                held.mSavedItems[item->getUniqueId()] = {column, item->getItem().mCount};
+        }
+    }
+}
 
-    saveCheckpoint({}, false);
-    // from there the journal, when it is on, holds the players: their files need not be written for the columns to go
-    getSaveJournal().finishWorlds();
+bool ServerNetworkHandler::holdLogin(const NetworkIdentifier &id, const ServerPlayer &player) {
+    if (!getSaveJournal().isWriting() || !_hasDepartedSave(player))
+        return false;
+    mState->mHeldLogins.push_back({id, player.getRuntimeId()});
+    return true;
+}
+
+void ServerNetworkHandler::_resumeHeldLogins() {
+    for (const HeldLogin &held: std::exchange(mState->mHeldLogins, {})) {
+        const auto found = mPlayers.find(held.mId);
+        // the same session, not a reconnection from the same address and port
+        if (found == mPlayers.end() || found->second.getRuntimeId() != held.mRuntimeId
+            || found->second.getLoginState() >= ServerPlayer::LoginState::LoggedIn)
+            continue;
+        try {
+            LoginHandler::claimSave(*this, held.mId, found->second);
+        } catch (const std::exception &exception) {
+            LOG_ERROR(LogAreaID::Server, "Could not read the save of a player who came back: %s", exception.what());
+            _disconnect(held.mId, DisconnectReason::NotAllowed, "disconnectionScreen.internalError.cantConnect");
+            erasePlayer(held.mId);
+        }
+    }
 }
 
 void ServerNetworkHandler::autoSave(bool wait) {
@@ -658,12 +702,19 @@ void ServerNetworkHandler::autoSave(bool wait) {
             failures.emplace_back(level, level->getSaveFailureCount());
     }
 
+    const auto saveWorlds = [&] {
+        saveScoreboard(wait);
+        mScriptEngine.saveWorldClocks();
+        for (World *world: mWorlds.getWorlds())
+            world->saveAll(wait);
+    };
+    // the database takes one write at a time: behind the checkpoint, these small ones would hold the tick until it is
+    // on the disk
+    if (!wait)
+        saveWorlds();
     _saveCheckpoint({}, wait);
-    saveScoreboard(wait);
-    mScriptEngine.saveWorldClocks();
-
-    for (World *world: mWorlds.getWorlds())
-        world->saveAll(wait);
+    if (wait)
+        saveWorlds();
     for (const auto &entry: failures) {
         if (entry.first->getSaveFailureCount() != entry.second)
             throw std::runtime_error("Could not save level: " + entry.first->getName());
@@ -709,17 +760,26 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
             unloaded.push_back(column);
     }
     mState->mDeferredUnloads.erase(&level);
-    if (!unloaded.empty()) {
+    std::unordered_set<int64_t> needing;
+    if (unloaded.empty()) {
+        mState->mHeldUnloads.erase(&level);
+    } else {
         const std::unordered_set<int64_t> leaving(unloaded.begin(), unloaded.end());
-        // saving them would hold the tick until the worlds are written, and a second checkpoint until all of the
-        // first is: the columns go on a later tick
-        if (getSaveJournal().isWritingWorlds()
-            || (getSaveJournal().isWriting() && _unloadNeedsCheckpoint(level, leaving))) {
+        // players back near a column move its items again
+        if (const auto held = mState->mHeldUnloads.find(&level); held != mState->mHeldUnloads.end()) {
+            std::erase_if(held->second.mSavedItems,
+                          [&](const auto &item) { return !leaving.contains(item.second.mColumn); });
+        }
+        // saving them would hold the tick until the worlds are written: the columns go on a later tick
+        if (getSaveJournal().isWritingWorlds()) {
             mState->mDeferredUnloads.insert(&level);
             return true;
         }
+        // written by now: throws when they could not be
+        getSaveJournal().finishWorlds();
         PistonSystem::finishMoves(*this, level, &leaving);
-        _checkpointBeforeUnload(level, leaving);
+        needing = _columnsNeedingCheckpoint(level, leaving);
+        std::erase_if(unloaded, [&](int64_t column) { return needing.contains(column); });
     }
 
     if (!unloaded.empty() && unloadActorColumns(level, unloaded)) {
@@ -737,5 +797,14 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
     if (!unloaded.empty())
         saveStrayActors(level, loadedChunks);
 
-    return deferred;
+    if (needing.empty()) {
+        mState->mHeldUnloads.erase(&level);
+        return deferred;
+    }
+    // these stay until a checkpoint holds them with the players: started here, waited for over the next ticks
+    mState->mDeferredUnloads.insert(&level);
+    mState->mHeldUnloads[&level].mColumns = std::move(needing);
+    if (!getSaveJournal().isWriting())
+        saveCheckpoint({}, false);
+    return true;
 }
