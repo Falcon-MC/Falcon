@@ -100,6 +100,9 @@ namespace {
         Arena arena;
         const int32_t coolDown = 20;
         MobActor &bear = arena.spawn("minecraft:polar_bear", Vector3f(0.5f, 100.0f, 0.5f));
+        // only an angry adult has an attack
+        bear.fireEvent(arena.mOwner, "minecraft:ageable_grow_up");
+        bear.fireEvent(arena.mOwner, "minecraft:on_anger");
         MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(2.0f, 100.0f, 0.5f));
         require(bear.setTarget(arena.mOwner, villager.getRuntimeId()), "target refused");
         StompAttackGoal goal(0.3f, 32.0f, coolDown, 2.0f, 2.0f, true);
