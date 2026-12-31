@@ -41,6 +41,7 @@ struct BlockPlacementContext {
     int mOppositeFacing;
     int mOrdinal;
     int mPistonFacing;
+    int mDispenserFacing;
 };
 
 struct BlockPlacementEntry {

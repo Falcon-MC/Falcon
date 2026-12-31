@@ -195,20 +195,28 @@ namespace PlacementOrientation {
         }
     }
 
-    inline int pistonFacingDirection(int playerFacing, const Vector3f &playerPosition, const Vector3i &blockPosition) {
+    // up or down for a block above the head or under the feet of a player next to it, else -1
+    inline int verticalFacing(const Vector3f &playerPosition, float playerHeight, const Vector3i &blockPosition) {
         const int32_t playerBlockX = (int32_t) std::floor(playerPosition.x);
         const int32_t playerBlockZ = (int32_t) std::floor(playerPosition.z);
 
         if (std::abs(playerBlockX - blockPosition.x) > 1 || std::abs(playerBlockZ - blockPosition.z) > 1)
-            return playerFacing;
-
-        const float eyeY = playerPosition.y + PLAYER_EYE_HEIGHT;
-        if (eyeY - (float) blockPosition.y > 2.0f)
+            return -1;
+        if (playerPosition.y > (float) blockPosition.y)
             return FACE_UP;
-        if ((float) blockPosition.y - eyeY > 0.0f)
+        if ((float) blockPosition.y > playerPosition.y + playerHeight)
             return FACE_DOWN;
+        return -1;
+    }
 
-        return playerFacing;
+    // a piston stores its sideways facing reversed: the player's own direction turns its head to the player
+    inline int pistonFacingDirection(int playerFacing, int verticalFacing) {
+        return verticalFacing >= 0 ? verticalFacing : playerFacing;
+    }
+
+    // a dispenser or a dropper turns its mouth to the player
+    inline int dispenserFacingDirection(int playerFacing, int verticalFacing) {
+        return verticalFacing >= 0 ? verticalFacing : playerFacing ^ 1;
     }
 
     inline std::string crafterOrientation(float pitch, int oppositeFacing) {

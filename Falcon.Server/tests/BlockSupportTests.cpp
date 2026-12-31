@@ -460,6 +460,46 @@ namespace {
         }
     }
 
+    // a piston holds what stands on it, whichever way it faces and with its arm out too
+    void railsStandOnPistons(Arena &arena) {
+        const Vector3i piston(37, 70, 9), above(37, 71, 9);
+        const Block *rail = VanillaBlocks::fromIdentifier("minecraft:rail");
+        for (const char *name: {"minecraft:piston", "minecraft:sticky_piston"}) {
+            for (int facing = 0; facing < 6; ++facing) {
+                BlockState state = arena.block(name);
+                state.mStates.putInt("facing_direction", facing);
+                arena.set(piston, state);
+                require(rail->canPlaceAt(*arena.mLevel, above, FACE_UP), std::string("no rail stands on a ") + name);
+            }
+        }
+        arena.take(piston);
+        require(!rail->canPlaceAt(*arena.mLevel, above, FACE_UP), "a rail stands on nothing");
+    }
+
+    int facingOf(Arena &arena, const char *name, float yaw, const Vector3f &player, const Vector3i &at) {
+        return BlockPlacementComponent::apply(arena.block(name), arena.mLevel, yaw, 0.0f, FACE_UP, Vector3f(), player, at)
+                .mStates.getInt("facing_direction", -1);
+    }
+
+    // a dispenser turns its mouth to the player who places it, up or down when it is above or below them
+    void dispensersFaceThePlayer(Arena &arena) {
+        const Vector3i at(37, 70, 9);
+        const Vector3f south(37.5f, 70.0f, 13.5f);
+        for (const char *name: {"minecraft:dispenser", "minecraft:dropper"}) {
+            require(facingOf(arena, name, 180.0f, south, at) == FACE_SOUTH, "looking north, it does not face south");
+            require(facingOf(arena, name, 0.0f, Vector3f(37.5f, 70.0f, 5.5f), at) == FACE_NORTH,
+                    "looking south, it does not face north");
+            require(facingOf(arena, name, 90.0f, Vector3f(41.5f, 70.0f, 9.5f), at) == FACE_EAST,
+                    "looking west, it does not face east");
+            require(facingOf(arena, name, -90.0f, Vector3f(33.5f, 70.0f, 9.5f), at) == FACE_WEST,
+                    "looking east, it does not face west");
+            require(facingOf(arena, name, 180.0f, Vector3f(37.5f, 71.0f, 9.5f), at) == FACE_UP,
+                    "under the feet, it does not face up");
+            require(facingOf(arena, name, 180.0f, Vector3f(37.5f, 68.0f, 9.5f), at) == FACE_DOWN,
+                    "above the head, it does not face down");
+        }
+    }
+
     void leavesHoldToTheirLog(Arena &arena) {
         const Vector3i log(36, 66, 5);
         const Vector3i leaf(39, 66, 2);
@@ -496,6 +536,8 @@ int main() {
         attached(arena);
         heldByNothing(arena);
         plants(arena);
+        railsStandOnPistons(arena);
+        dispensersFaceThePlayer(arena);
         leavesHoldToTheirLog(arena);
         floweringLeaves(arena);
         columns(arena);

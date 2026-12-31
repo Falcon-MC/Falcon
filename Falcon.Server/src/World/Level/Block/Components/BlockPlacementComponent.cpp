@@ -10,7 +10,7 @@ int BlockPlacementComponent::getHorizontalFacing(float yaw) {
 
 BlockState BlockPlacementComponent::apply(const BlockState &state, Level *level, float yaw, float pitch, int face,
                                           const Vector3f &clickPosition, const Vector3f &playerPosition,
-                                          const Vector3i &blockPosition) {
+                                          const Vector3i &blockPosition, float playerHeight) {
     using namespace PlacementOrientation;
 
     BlockPlacementContext context;
@@ -24,7 +24,9 @@ BlockState BlockPlacementComponent::apply(const BlockState &state, Level *level,
     context.mPlayerFacing = horizontalFacing(yaw);
     context.mOppositeFacing = context.mPlayerFacing ^ 1;
     context.mOrdinal = horizontalOrdinal(context.mPlayerFacing);
-    context.mPistonFacing = pistonFacingDirection(context.mPlayerFacing, playerPosition, blockPosition);
+    const int vertical = verticalFacing(playerPosition, playerHeight, blockPosition);
+    context.mPistonFacing = pistonFacingDirection(context.mPlayerFacing, vertical);
+    context.mDispenserFacing = dispenserFacingDirection(context.mPlayerFacing, vertical);
 
     const Block *block = VanillaBlocks::fromIdentifier(state.mName);
     if (block != nullptr)

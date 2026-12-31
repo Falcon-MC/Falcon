@@ -906,9 +906,9 @@ BlockState ContainerBlock::applyPlacementOrientation(const BlockState &state,
         case ContainerBlockKind::Dispenser:
         case ContainerBlockKind::Dropper: {
             if (hasIntFacing)
-                states.putInt("facing_direction", context.mPistonFacing);
+                states.putInt("facing_direction", context.mDispenserFacing);
             if (hasStringFacing)
-                states.putString("minecraft:facing_direction", faceName(context.mPistonFacing));
+                states.putString("minecraft:facing_direction", faceName(context.mDispenserFacing));
             break;
         }
         case ContainerBlockKind::ShulkerBox: {

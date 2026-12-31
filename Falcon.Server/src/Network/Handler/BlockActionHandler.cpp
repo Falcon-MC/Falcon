@@ -1816,7 +1816,8 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                     : BlockPlacementComponent::apply(
                                               BlockState(definition.getIdentifier(), definition.getState()), &level,
                                               player.getRotation().y, player.getRotation().x, placementFace,
-                                              transaction.mClickPosition, player.getPosition(), target);
+                                              transaction.mClickPosition, player.getPosition(), target,
+                                              player.getBodyHeight());
 
     if (!merged && scripts.beforeCustomBlockPlace(player, level, target, face, placedState))
         return false;
