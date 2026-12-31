@@ -16,6 +16,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/SunlightBurn.h"
+#include "World/Inventory/InventoryManager.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/SpawnEggItem.h"
@@ -463,6 +464,11 @@ void ServerActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     alwaysShow.mFormat = EntityDataFormat::Byte;
     alwaysShow.mByteValue = shown != nullptr && shown->boolean(false) ? 1 : 0;
     metadata.mEntries.push_back(alwaysShow);
+}
+
+bool ServerActor::openToRider(ServerNetworkHandler &, ServerPlayer &player) {
+    return getEntityContainer() != nullptr
+           && player.getInventoryManager().openEntityContainer(*this, ContainerType::Horse);
 }
 
 std::string ServerActor::getPickItem() const {

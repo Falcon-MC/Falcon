@@ -253,6 +253,27 @@ namespace {
         manager.onClientRemoveWindow(arena.mOpened.mWindowId);
     }
 
+    // the client shows nothing else to who sits in one, and then no screen at all until this one closes
+    void chestBoat(Arena &arena) {
+        auto &player = arena.player(7101);
+        ServerActor *boat = arena.mOwner.spawnActor(arena.mLevel, "minecraft:chest_boat", Vector3f(0.5f, 100.0f, 0.5f));
+        require(boat != nullptr && RideSystem::mount(arena.mOwner, player, *boat, true), "no seat in the chest boat");
+        InteractPacket request;
+        request.mAction = InteractPacket::Action::OpenInventory;
+        request.mRuntimeActorId = player.getRuntimeId();
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        require(arena.mOpened.mType == ContainerType::ChestBoat && arena.mOpened.mUniqueActorId == boat->getUniqueId(),
+                "the inventory key in a chest boat did not open its chest");
+        ContainerClosePacket close;
+        close.mWindowId = arena.mOpened.mWindowId;
+        close.mType = ContainerType::ChestBoat;
+        InventoryHandler::handleContainerClose(player, close);
+        RideSystem::dismount(arena.mOwner, player, true);
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        require(arena.mOpened.mType == ContainerType::Inventory, "out of the boat, the player's inventory did not open");
+        player.getInventoryManager().onClientRemoveWindow(arena.mOpened.mWindowId);
+    }
+
     void horse(Arena &arena) {
         auto &player = arena.player(5001);
         auto &horse = arena.spawn("minecraft:horse", player);
@@ -715,6 +736,7 @@ int main() {
         Arena arena;
         horse(arena);
         retryMainInventory(arena);
+        chestBoat(arena);
         for (int strength = 1; strength <= 5; ++strength)
             llama(arena, strength);
         bredLlama(arena);

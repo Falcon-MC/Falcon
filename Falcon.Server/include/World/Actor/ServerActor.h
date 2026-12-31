@@ -231,6 +231,9 @@ public:
         return nullptr;
     }
 
+    // the inventory key of a player riding it: false when it has nothing to show, the player's own opens then
+    virtual bool openToRider(ServerNetworkHandler &owner, ServerPlayer &player);
+
     // minecraft:leashable of the active definition; nullptr: no lead holds this actor
     virtual const json::Value *getLeashableComponent() const {
         return nullptr;

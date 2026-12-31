@@ -233,6 +233,10 @@ bool BoatActor::_canSeat(float riderWidth) const {
     return maxWidth <= 0.0f || riderWidth <= maxWidth;
 }
 
+bool BoatActor::openToRider(ServerNetworkHandler &owner, ServerPlayer &player) {
+    return mChest != nullptr && mChest->open(owner, player, *this);
+}
+
 Container *BoatActor::getEntityContainer() {
     return mChest == nullptr ? nullptr : &mChest->getContainer();
 }
