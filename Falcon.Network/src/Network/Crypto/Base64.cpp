@@ -59,15 +59,21 @@ namespace {
 
     bool decodeWith(const std::string &text, bool url, std::string &out) {
         out.clear();
+
+        size_t padding = 0;
+        while (padding < text.size() && text[text.size() - 1 - padding] == '=')
+            ++padding;
+
+        const size_t core = text.size() - padding;
+        if (padding > 2 || core % 4 == 1 || (padding > 0 && text.size() % 4 != 0))
+            return false;
+
         out.reserve(text.size() * 3 / 4);
 
         uint32_t buffer = 0;
         int bits = 0;
-        for (const char character: text) {
-            if (character == '=')
-                break;
-
-            const int value = decodeCharacter(character, url);
+        for (size_t index = 0; index < core; ++index) {
+            const int value = decodeCharacter(text[index], url);
             if (value < 0)
                 return false;
 
