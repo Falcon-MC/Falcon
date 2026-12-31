@@ -36,6 +36,13 @@ bool MultifaceBlock::canPlaceAt(Level &level, const Vector3i &position, int bloc
     return holdsToward(level, position, blockFace ^ 1).value_or(false);
 }
 
+bool MultifaceBlock::watchesNeighbour(const Vector3i &position, const BlockState &state,
+                                      const Vector3i *changed) const {
+    (void) position;
+    (void) state;
+    return changed != nullptr;
+}
+
 // the game strips one face whose support is gone at each change, from east to down, and the block with its last one
 void MultifaceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                         const BlockState &state) const {

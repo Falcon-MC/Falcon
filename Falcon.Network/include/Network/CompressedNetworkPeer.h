@@ -36,6 +36,11 @@ public:
         return mCompressionEnabled;
     }
 
+    // a batch could not be decompressed: nothing after it is read
+    bool hasFailed() const {
+        return mFailed;
+    }
+
     const BatchTraits &getBatchTraits() const {
         return mBatchTraits;
     }
@@ -70,4 +75,5 @@ private:
     unsigned short mCompressionThreshold;
     bool mCompressionEnabled;
     BatchTraits mBatchTraits;
+    bool mFailed = false;
 };
