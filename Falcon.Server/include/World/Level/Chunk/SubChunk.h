@@ -88,6 +88,8 @@ public:
     // a palette may keep unused biomes: true only means worth scanning
     bool mayHoldBiome(uint32_t biomeId) const;
 
+    bool hasOneBiome() const { return mBiomes.empty(); }
+
     void setBiome(int x, int y, int z, uint32_t biomeId);
 
     void setGeneratedBiomes(const std::array<uint32_t, BLOCK_COUNT> &biomes);
