@@ -2116,10 +2116,11 @@ bool ServerNetworkHandler::_allowGamePacket(const NetworkIdentifier &id, Minecra
         return true;
 
     switch (packetId) {
-        // as many as the server's own chunks, packs and latency requests call for
+        // as many as the server's own chunks, packs, latency requests and maps in sight call for
         case MinecraftPacketIds::SubChunkRequest:
         case MinecraftPacketIds::ResourcePackChunkRequest:
         case MinecraftPacketIds::NetworkStackLatency:
+        case MinecraftPacketIds::MapInfoRequest:
             return true;
         default:
             break;

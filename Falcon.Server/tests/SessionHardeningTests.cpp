@@ -5,6 +5,7 @@
 #include "Network/PacketRateLimiter.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/PacketCodecContext.h"
+#include "Protocol/Packets/MapInfoRequestPacket.h"
 #include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Packets/RequestAbilityPacket.h"
@@ -129,14 +130,18 @@ namespace {
         ServerNetworkHandler owner("Packet budget", "", 4);
         const NetworkIdentifier flooder("flooder", 1);
         const NetworkIdentifier streaming("streaming", 2);
+        const NetworkIdentifier mapViewer("map viewer", 3);
         join(owner, flooder, 9001);
         join(owner, streaming, 9002);
+        join(owner, mapViewer, 9003);
         for (int index = 0; index < 1000; ++index) {
             receive(owner, flooder, RequestAbilityPacket());
             receive(owner, streaming, NetworkStackLatencyPacket());
+            receive(owner, mapViewer, MapInfoRequestPacket());
         }
         require(ServerTickProbe::isLeaving(owner, flooder), "a flooding player was kept");
         require(!ServerTickProbe::isLeaving(owner, streaming), "answers to the server spent the packet budget");
+        require(!ServerTickProbe::isLeaving(owner, mapViewer), "a wall of maps spent the packet budget");
     }
 
     void skinsAreBounded() {
