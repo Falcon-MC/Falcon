@@ -12,6 +12,11 @@ public:
         return mTicks > 0;
     }
 
+    // nothing left to count down, to barter or to take up again
+    bool isIdle() const {
+        return mTicks <= 0 && !mReadyToBarter && !mResume;
+    }
+
     bool canAdmire(ServerNetworkHandler &owner, const MobActor &mob) const;
 
     void start(ServerNetworkHandler &owner, MobActor &mob, const ItemStack &item, bool barter);

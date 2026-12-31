@@ -29,7 +29,6 @@
 #include "World/Actor/ActorSize.h"
 #include "World/Actor/Mob/Component/MobAddRider.h"
 #include "World/Actor/Mob/Component/MobAdmiration.h"
-#include "World/Actor/Mob/Component/MobAreaAttack.h"
 #include "World/Actor/Mob/Component/MobDefinitionComponent.h"
 #include "World/Actor/Component/EntitySensorComponent.h"
 #include "World/Actor/Component/LookedAtComponent.h"
@@ -295,9 +294,7 @@ public:
             mGoalSelector->stopAll(owner, *this);
     }
 
-    MobExplode &getExplode() {
-        return mExplode;
-    }
+    MobExplode &getExplode();
 
     PathNavigation &getNavigation();
 
@@ -732,21 +729,13 @@ public:
 
     const json::Value *getLeashableToComponent() const override;
 
-    MobAdmiration &getAdmiration() {
-        return mAdmiration;
-    }
+    MobAdmiration &getAdmiration();
 
-    const MobAdmiration &getAdmiration() const {
-        return mAdmiration;
-    }
+    const MobAdmiration &getAdmiration() const;
 
-    MobDweller &getDweller() {
-        return mDweller;
-    }
+    MobDweller &getDweller();
 
-    const MobDweller &getDweller() const {
-        return mDweller;
-    }
+    const MobDweller &getDweller() const;
 
     MobEconomy &getEconomy() {
         return mEconomy;
@@ -794,9 +783,7 @@ public:
 
     void onKilledActor(ServerNetworkHandler &owner, Actor &victim);
 
-    bool isCelebrating() const {
-        return mCelebrationTicks > 0;
-    }
+    bool isCelebrating() const;
 
     size_t getSeatCount() const override;
 
@@ -887,6 +874,7 @@ private:
     friend class DoorAnnotations;
     friend class MobAmbientSounds;
     friend class MobAnger;
+    friend class MobAreaAttack;
     friend class MobOffspring;
     friend class ServerNetworkHandler;
     friend class MobEffectAura;
@@ -1046,6 +1034,11 @@ private:
 
     // of the class, for a mob whose definition rewards no death; a baby gives none
     int _classExperience() const;
+
+    // false once the mob exploded
+    bool _tickExplode(ServerNetworkHandler &owner);
+
+    void _tickAdmiration(ServerNetworkHandler &owner);
 
     void _tickCelebration(ServerNetworkHandler &owner);
 
@@ -1282,19 +1275,12 @@ private:
     float mMovementModifier = 0.0f;
     float mSoulSpeedBonus = 0.0f;
     mutable float mRolledJumpStrength = -1.0f;
-    MobDweller mDweller;
     MobTrail mTrail;
     MobAddRider mAddRider;
-    MobAdmiration mAdmiration;
     ActorLeash mLeash;
-    MobAreaAttack mAreaAttack;
-    MobExplode mExplode;
-    int32_t mCelebrationTicks = 0;
-    int32_t mCelebrationSoundTicks = 0;
     BreathableComponent *mBreathing = nullptr;
     bool mAvoidingMobs = false;
     NoActionTimeComponent *mNoActionTime = nullptr;
-    const json::Value *mCelebrationComponent = nullptr;
     mutable DefinitionPhysics mDefinitionPhysics;
     mutable bool mDefinitionPhysicsStale = true;
     bool mDeathExperienceTaken = false;

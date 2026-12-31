@@ -30,6 +30,8 @@
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "World/Actor/AI/Navigation/PathFinder.h"
 #include "World/Actor/AI/Navigation/PathFollower.h"
+#include "World/Actor/Component/AreaAttackComponent.h"
+#include "World/Actor/Component/ExplodeComponent.h"
 #include "World/Actor/Component/GoalSelectorComponent.h"
 #include "World/Actor/Component/SpawnActorComponent.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
@@ -2128,6 +2130,62 @@ namespace {
         EntityDefinitions::loadPacks({});
     }
 
+    void areaAttackOutlivesAWorldChange(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        auto &owner = arena.mOwner;
+        const Vector3f at(0.5f, 100.0f, 0.5f);
+        MobActor &attacker = arena.spawn("minecraft:cow", at);
+        MobActor &left = arena.spawn("minecraft:pig", at);
+        MobActor &right = arena.spawn("minecraft:pig", at);
+        attacker.startDefinition(owner);
+        require(attacker.giveComponent("minecraft:area_attack",
+                                       R"({"damage_range": 1.0, "damage_per_tick": 2, "damage_cooldown": 1.0})"),
+                "the cow refused the area attack");
+        const float health = left.getHealth();
+
+        Level destination("area-attack-callback", 1);
+        destination.setWorldId(arena.mLevel->getWorldId());
+        auto &damage = owner.getEventBus().before().mActorDamage;
+        const uint32_t subscription =
+                damage.subscribe([&](ActorDamageBeforeEvent &) { attacker.moveToLevel(destination); });
+        attacker.tick(owner);
+        damage.unsubscribe(subscription);
+        require(attacker.getLevelEntity().registry() == &destination.getActorRegistry()
+                        && left.getHealth() == health - 2.0f && right.getHealth() == health - 2.0f
+                        && attacker.getLevelEntity().get<AreaAttackComponent>().mCooldowns.size() == 2,
+                "an attacker moved by its first hit lost its other target or its cooldowns");
+
+        attacker.moveToLevel(*arena.mLevel);
+        attacker.setPosition(at);
+        left.setNoDamageTicks(0);
+        attacker.tick(owner);
+        require(left.getHealth() == health - 2.0f, "the area attack hit again before its cooldown");
+        require(attacker.takeComponentBack("minecraft:area_attack"), "the cow kept the area attack");
+        attacker.tick(owner);
+        require(!attacker.getLevelEntity().all_of<AreaAttackComponent>(), "a lost area attack kept its state");
+    }
+
+    void fuseBurnsOnAcrossAWorldChange(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &cow = arena.spawn("minecraft:cow", Vector3f(0.5f, 100.0f, 0.5f));
+        cow.startDefinition(arena.mOwner);
+        cow.tick(arena.mOwner);
+        require(!cow.getLevelEntity().all_of<ExplodeComponent>(), "a mob without a fuse holds one");
+        require(cow.giveComponent("minecraft:explode", R"({"fuse_length": 0.25, "fuse_lit": true, "power": 0})"),
+                "the cow refused the fuse");
+
+        Level other("fuse-transfer", 1);
+        other.setWorldId(arena.mLevel->getWorldId());
+        int32_t ticks = 0;
+        for (; ticks < 2; ++ticks)
+            cow.tick(arena.mOwner);
+        cow.moveToLevel(other);
+        cow.moveToLevel(*arena.mLevel);
+        for (; ticks < 20 && !cow.isExpired(); ++ticks)
+            cow.tick(arena.mOwner);
+        require(ticks == 6, "a fuse of 5 ticks did not explode on the sixth across a world change");
+    }
+
     void traderLeadsItsLlamas(const std::filesystem::path &directory) {
         Arena arena(directory);
         MobActor &trader = arena.spawn("minecraft:wandering_trader", Vector3f(0.5f, 100.0f, 0.5f));
@@ -2241,6 +2299,8 @@ int main() {
         changedAttributesAreOwed(directory);
         mobsWaitForTheirChunk(directory);
         entitySpawnCountdownFollowsTheActor(directory);
+        areaAttackOutlivesAWorldChange(directory);
+        fuseBurnsOnAcrossAWorldChange(directory);
         traderLeadsItsLlamas(directory);
         std::cout << "mob component checks passed\n";
     } catch (const std::exception &error) {

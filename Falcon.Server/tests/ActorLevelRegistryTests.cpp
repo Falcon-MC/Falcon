@@ -3,6 +3,11 @@
 #include "Server/ServerPaths.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/Component/ActorDataFlagComponent.h"
+#include "World/Actor/Component/AdmireItemComponent.h"
+#include "World/Actor/Component/AreaAttackComponent.h"
+#include "World/Actor/Component/CelebrateHuntComponent.h"
+#include "World/Actor/Component/DwellerComponent.h"
+#include "World/Actor/Component/ExplodeComponent.h"
 #include "World/Actor/Component/ActorDefinitionIdentifierComponent.h"
 #include "World/Actor/Component/ActorOwnerComponent.h"
 #include "World/Actor/Component/ActorLimitedLifetimeComponent.h"
@@ -1892,6 +1897,33 @@ namespace {
         }
     };
 
+    void behaviourStateFollowsTheMob() {
+        Level first("behaviour-first", 1);
+        Level second("behaviour-second", 1);
+        EntityProbeCow cow(54, "minecraft:cow");
+        cow.moveToLevel(first);
+        const MobActor &reader = cow;
+        require(!reader.getDweller().isActive() && !reader.getAdmiration().isAdmiring() && !reader.isCelebrating()
+                        && !cow.entity()
+                                    .any_of<AdmireItemComponent, AreaAttackComponent, CelebrateHuntComponent,
+                                            DwellerComponent, ExplodeComponent>(),
+                "reading the behaviour state of a plain mob created its components");
+
+        cow.getDweller().queueRaidJoin();
+        cow.getAdmiration().resumeAfterLoad();
+        cow.getExplode();
+        cow.entity().emplace<CelebrateHuntComponent>(nullptr, 40, 3);
+        cow.entity().emplace<AreaAttackComponent>().mCooldowns[7] = 90;
+        const entt::handle left = cow.getLevelEntity();
+        cow.moveToLevel(second);
+        const entt::handle placed = cow.getLevelEntity();
+        require(!left && placed.all_of<ExplodeComponent>() && reader.getDweller().isRaidJoinQueued()
+                        && !reader.getAdmiration().isIdle() && reader.isCelebrating()
+                        && placed.get<CelebrateHuntComponent>().mSoundTicks == 3
+                        && placed.get<AreaAttackComponent>().mCooldowns.at(7) == 90,
+                "a world change lost some of the mob's behaviour state");
+    }
+
     void entityExistsFromCreation() {
         TestActor actor(50);
         const entt::handle outside = actor.entity();
@@ -2192,6 +2224,7 @@ int main() {
         ownerFollowsTheActor();
         registryFollowsTheLevel();
         worldDimensionsShareOneRegistry();
+        behaviourStateFollowsTheMob();
         entityExistsFromCreation();
         identityFollowsTheActor();
         spawnsKeepTheirPositionWhenTheSourceLeaves();

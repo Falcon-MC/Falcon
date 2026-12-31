@@ -15,7 +15,7 @@ class ServerPlayer;
 // minecraft:dweller: requests poi scans, keeps the mob registered with its village
 class MobDweller {
 public:
-    void tick(ServerNetworkHandler &owner, MobActor &mob);
+    static void tick(ServerNetworkHandler &owner, MobActor &mob);
 
     // an inhabitant or a defender hit by something makes it an aggressor of the village; a player hitting an
     // inhabitant loses standing
@@ -25,7 +25,7 @@ public:
     void onDeath(const MobActor &mob, const ServerPlayer *killer);
 
     // raiders are bound to the village they raid; no-op without the component
-    void joinVillage(ServerNetworkHandler &owner, const MobActor &mob, Village &village);
+    void joinVillage(ServerNetworkHandler &owner, MobActor &mob, Village &village);
 
     // joins once it is a hostile dweller of a raided village
     void queueRaidJoin() {
@@ -56,14 +56,21 @@ public:
     // only for a mob with the component, as the game saves it
     void saveNbt(const MobActor &mob, Tag &data) const;
 
+    static bool isSavedIn(const Tag &data);
+
     void loadNbt(const Tag &data);
 
 private:
     void _read(const json::Value &component);
 
-    void _updateVillage(ServerNetworkHandler &owner, MobActor &mob);
+    void _sync(const MobActor &mob);
 
-    void _recruitForRaid(ServerNetworkHandler &owner, const MobActor &mob) const;
+    static void _updateVillage(ServerNetworkHandler &owner, MobActor &mob);
+
+    // leaves the village it was in; a claim there runs the mob's events
+    static void _join(ServerNetworkHandler &owner, MobActor &mob, Village &village);
+
+    static void _recruitForRaid(ServerNetworkHandler &owner, const MobActor &mob);
 
     void _tryJoinRaid(ServerNetworkHandler &owner, const MobActor &mob);
 

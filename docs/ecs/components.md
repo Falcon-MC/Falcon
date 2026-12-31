@@ -665,7 +665,7 @@ Matches Falcon state:
 
 | Component | Domain | Holds | In Falcon today | Status |
 |---|---|---|---|---|
-| `AdmireItemComponent` | ai | `minecraft:admire_item` [J] | `MobActor::mAdmiration` (`MobAdmiration`) | replace `MobAdmiration` |
+| `AdmireItemComponent` | ai | `minecraft:admire_item` [J] | `AdmireItemComponent` (`mAdmiration`, a `MobAdmiration`), present on a mob that admires or barters | same name |
 | `AgeableComponent` | ai | `minecraft:ageable`: the age, negative while the mob grows, and whether a golden dandelion paused it [C] | `AgeableComponent` (`mAgeTicks`, which counts up, `mPaused`) | same name |
 | `AmbientSoundServerComponent` | ai | `minecraft:ambient_sound_interval`: the events with a condition, copied from the definition, and the ticks before the server names the event again; the client plays the sounds on its own [C] | `AmbientSoundServerComponent` (`mSource`, `mEvent`, `mTicks`), run by `MobAmbientSounds` | same name |
 | `AngerLevelComponent` | ai | `minecraft:anger_level`: how angry the mob is at each actor that disturbed it, highest first, the level `query.anger_level` reads and the next tick it goes down [C] | `AngerLevelComponent` (`mAngerLevel`, a `MobAngerLevel`), present on a mob something disturbed | same name |
@@ -674,9 +674,9 @@ Matches Falcon state:
 | `BreakBlocksComponent` | ai | `minecraft:break_blocks`: the blocks, copied from the definition [C] | `PathOptions::mBreakableBlocks`, for the paths and for `MobActor::_tickBreakBlocks` | not needed: it holds nothing that changes |
 | `BreakDoorAnnotationComponent` | ai | `minecraft:annotation.break_door`: the time and the difficulty, copied from the definition, the target, the ticks spent, the door and the point of the path [C] | `BreakDoorAnnotationComponent` (`mTargetId`, `mElapsedTicks`, `mDoor`, `mHasDoor`, `mPoint`), run by `DoorAnnotations`; the settings are in `PathOptions` | same name |
 | `BreedableComponent` | ai | `minecraft:breedable`: the love time, the cooldown, the cooldown a breeding sets, the player who fed it [C] | `BreedableComponent` (`mLoveTicks`, `mBreedCooldown`, `mLoveCause`); the cooldown to set is read in the definition | same name |
-| `CelebrateHuntComponent` | ai | `minecraft:celebrate_hunt` [J] | `MobActor::mCelebrationTicks`, `mCelebrationSoundTicks` | to create |
+| `CelebrateHuntComponent` | ai | `minecraft:celebrate_hunt` [J] | `CelebrateHuntComponent` (`mSource`, `mTicks`, `mSoundTicks`), present while the mob celebrates | same name |
 | `DespawnComponent` | ai | flag: `minecraft:despawn` is active [C] | read in the definition by `MobActor::_shouldDespawn` | not needed: an empty flag of the definition |
-| `DwellerComponent` | ai | `minecraft:dweller` [J] | `MobActor::mDweller` (`MobDweller`) | replace `MobDweller` |
+| `DwellerComponent` | ai | `minecraft:dweller` [J] | `DwellerComponent` (`mDweller`, a `MobDweller`), kept once the mob had one | same name |
 | `EconomyTradeableComponent` | ai | `minecraft:economy_trade_table` [J] | `MobActor::mEconomy` (`MobEconomy`) | replace `MobEconomy` |
 | `EntitySensorComponent` | ai | `minecraft:entity_sensor`: the subsensors, copied from the definition, and the tick each looks around again [C] | `EntitySensorComponent` (`mEntityCooldowns`); the subsensors are read in the definition | same name |
 | `EnvironmentSensorComponent` | ai | flag: `minecraft:environment_sensor` is active [C] | read in the definition by `EntityEvents::fireSensor`, for mobs and players | not needed: an empty flag of the definition |
@@ -718,7 +718,7 @@ Matches Falcon state:
 | `ActorDiedComponent` | combat | per tick: died this tick; removed at the end of the tick [C] | death handling in `ServerNetworkHandlerHealth.cpp` | to create |
 | `ActorIsKnockedBackOnDeathFlagComponent` | combat | flag: the hit that took the last health pushed the actor: its body is not immobile and keeps its motion [C] | the same flag, set by `Actor::knockBack`, read by `Actor::isKnockedBackOnDeath` | same name |
 | `ApplyKnockbackRulesComponent` | combat | `minecraft:apply_knockback_rules`: the presets, copied from the definition: a filter, the two powers, the cap, the slowdown, aimed or not, scaled by the damage or not [C] | `KnockbackRules::select`, from the definition | not needed: it holds nothing that changes |
-| `AreaAttackComponent` | combat | `minecraft:area_attack` [J] | `MobActor::mAreaAttack` (`MobAreaAttack`) | replace `MobAreaAttack` |
+| `AreaAttackComponent` | combat | `minecraft:area_attack` [J] | `AreaAttackComponent` (the settings and `mCooldowns` per target), run by `MobAreaAttack` | same name |
 | `AttackCooldownComponent` | combat | `minecraft:attack_cooldown` [J] | `MobAttackCooldownComponent` (`mSource`, `mTicksRemaining`) | rename from `MobAttackCooldownComponent` |
 | `BossComponent` | combat | `minecraft:boss`: the boss bar [J] | boss bars of `WitherActor` and `EnderDragon`, `ServerPlayer::getBossBars` | to create |
 | `BurnsInDaylightComponent` | combat | `minecraft:burns_in_daylight` [J] | `SunlightBurn::tick` | to create |
@@ -726,7 +726,7 @@ Matches Falcon state:
 | `DamageSensorComponent` | combat | `minecraft:damage_sensor`: the triggers, copied from the definition, and the last damage, whether it was fatal and its cause, for the filters its triggers test [C] | `MobActor::_damageTrigger`, from the definition; the filters get the damage from `EntityFilter::DamageScope` | not needed: the state lasts as long as the test of a hit |
 | `DealKineticDamageComponent` | combat | damage dealt by a charged kinetic weapon [N] | `UseKineticWeaponGoal` | to create |
 | `ExperienceRewardComponent` | combat | `minecraft:experience_reward` [J] | `ServerActor::takeDeathExperience` and its overrides | to create |
-| `ExplodeComponent` | combat | `minecraft:explode` [J] | `MobActor::mExplode` (`MobExplode`) | replace `MobExplode` |
+| `ExplodeComponent` | combat | `minecraft:explode` [J] | `ExplodeComponent` (`mExplode`, a `MobExplode`) | same name |
 | `FreezingComponent` | combat | freezing progress [N] | `FreezingSystem` | to create |
 | `FreezingImmuneComponent` | combat | cannot freeze [N] | `Actor::canFreeze` | to create |
 | `FreezingImmuneFromEquipmentComponent` | combat | cannot freeze thanks to leather armor [N] | `FreezingSystem` | to create |

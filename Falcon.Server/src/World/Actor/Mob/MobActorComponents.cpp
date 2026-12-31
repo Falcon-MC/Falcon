@@ -1,15 +1,20 @@
 #include "World/Actor/Mob/MobActor.h"
 
 #include "World/Actor/Component/ActorDataJumpDurationComponent.h"
+#include "World/Actor/Component/AdmireItemComponent.h"
 #include "World/Actor/Component/AmbientSoundServerComponent.h"
 #include "World/Actor/Component/AngerLevelComponent.h"
 #include "World/Actor/Component/AngryComponent.h"
+#include "World/Actor/Component/AreaAttackComponent.h"
 #include "World/Actor/Component/BoostableComponent.h"
 #include "World/Actor/Component/BreakDoorAnnotationComponent.h"
 #include "World/Actor/Component/BribeableComponent.h"
 #include "World/Actor/Component/CanSeeInvisibleFlagComponent.h"
+#include "World/Actor/Component/CelebrateHuntComponent.h"
 #include "World/Actor/Component/DashCooldownTimerComponent.h"
 #include "World/Actor/Component/DryingOutTimerComponent.h"
+#include "World/Actor/Component/DwellerComponent.h"
+#include "World/Actor/Component/ExplodeComponent.h"
 #include "World/Actor/Component/GeneticsComponent.h"
 #include "World/Actor/Component/GiveableComponent.h"
 #include "World/Actor/Component/HeartbeatServerComponent.h"
@@ -82,6 +87,16 @@ void MobActor::_copyComponentsTo(entt::handle destination) const {
         destination.emplace<HomeComponent>(*home);
     if (const auto *anger = source.try_get<AngerLevelComponent>())
         destination.emplace<AngerLevelComponent>(*anger);
+    if (const auto *explode = source.try_get<ExplodeComponent>())
+        destination.emplace<ExplodeComponent>(*explode);
+    if (const auto *areaAttack = source.try_get<AreaAttackComponent>())
+        destination.emplace<AreaAttackComponent>(*areaAttack);
+    if (const auto *admiration = source.try_get<AdmireItemComponent>())
+        destination.emplace<AdmireItemComponent>(*admiration);
+    if (const auto *dweller = source.try_get<DwellerComponent>())
+        destination.emplace<DwellerComponent>(*dweller);
+    if (const auto *celebration = source.try_get<CelebrateHuntComponent>())
+        destination.emplace<CelebrateHuntComponent>(*celebration);
     if (const auto *suspect = source.try_get<SuspectTrackingComponent>())
         destination.emplace<SuspectTrackingComponent>(*suspect);
     if (isPanicking())
