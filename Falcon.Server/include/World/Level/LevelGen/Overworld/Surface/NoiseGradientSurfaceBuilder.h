@@ -24,6 +24,8 @@ public:
 
     static NoiseGradientSurfaceBuilder sulfurCaves(int64_t levelSeed);
 
+    static NoiseGradientSurfaceBuilder iceCaves(int64_t levelSeed);
+
     // nullptr between ranges
     const BlockState *blockAt(int32_t x, int32_t y, int32_t z) const;
 

@@ -20,14 +20,9 @@ public:
         return *mKelp;
     }
 
-    const SimplexNoise &getIceCaveGradient() const {
-        return *mIceCaveGradient;
-    }
-
 private:
     explicit FeatureNoiseHolder(IRandom &random);
 
     std::shared_ptr<SimplexF> mMossSnapToCeiling;
     std::shared_ptr<SimplexNoise> mKelp;
-    std::shared_ptr<SimplexNoise> mIceCaveGradient;
 };

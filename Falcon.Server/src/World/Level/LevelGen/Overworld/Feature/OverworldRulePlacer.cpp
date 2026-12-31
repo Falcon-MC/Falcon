@@ -585,6 +585,12 @@ namespace {
         return blocks;
     }
 
+    const DripstoneBlocks &icicleBlocks() {
+        static const DripstoneBlocks blocks = {&VanillaBlocks::PACKED_ICE, &VanillaBlocks::ICICLE,
+                                               {"minecraft:calcite", "minecraft:stone", "minecraft:deepslate"}};
+        return blocks;
+    }
+
     bool isDripstoneBase(const DripstoneBlocks &dripstone, const BlockState &state) {
         return state.mName == dripstone.mBase().getIdentifier();
     }
@@ -1141,6 +1147,8 @@ struct OverworldRulePlacer::GrowingPlantDefinition {
 
 struct OverworldRulePlacer::Feature {
     const OreDefinition *mOre = nullptr;
+    // a vein that first gets a patch of rock around it
+    bool mHosted = false;
     const DiskDefinition *mDisk = nullptr;
     const GeodeDefinition *mGeode = nullptr;
     const LegacyTreeDefinition *mLegacyTree = nullptr;
@@ -1162,6 +1170,95 @@ struct OverworldRulePlacer::Feature {
     }
 };
 
+
+namespace {
+    // the game's icicle cluster: hanging ones only, from packed ice, 12 blocks wide
+    bool placeIcicleCluster(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
+        constexpr int32_t REACH = 32;
+        constexpr int32_t RADIUS = 6;
+        const auto open = [&](int32_t blockX, int32_t blockY, int32_t blockZ) {
+            return DecorationSupport::isAir(blocks.getBlockAt(blockX, blockY, blockZ));
+        };
+        if (!open(x, y, z))
+            return false;
+
+        static const BlockState icicle = VanillaBlocks::ICICLE().toBlockState();
+        const int32_t height = 3 + nextInt(random, 3);
+        const float density = 0.3f + (0.7f - 0.3f) * nextFloat(random);
+        for (int32_t offsetX = -RADIUS; offsetX <= RADIUS; offsetX++) {
+            for (int32_t offsetZ = -RADIUS; offsetZ <= RADIUS; offsetZ++) {
+                const int32_t columnX = x + offsetX;
+                const int32_t columnZ = z + offsetZ;
+                if (!open(columnX, y, columnZ))
+                    continue;
+
+                int32_t ceilingY = y + 1;
+                while (ceilingY < y + REACH && open(columnX, ceilingY, columnZ))
+                    ceilingY++;
+                const bool lava = isLava(blocks, columnX, ceilingY, columnZ);
+                if (!lava && blocks.getBlockAt(columnX, ceilingY, columnZ).mName != "minecraft:packed_ice")
+                    continue;
+
+                const float edge = static_cast<float>(std::min(RADIUS - std::abs(offsetX), RADIUS - std::abs(offsetZ)))
+                                   / 3.0f;
+                const double chance = edge > 1.0f ? 1.0 : static_cast<double>(edge * 0.9f + 0.1f);
+                if (chance <= nextDouble(random) || lava)
+                    continue;
+
+                int32_t length = 0;
+                if (nextFloat(random) <= density) {
+                    const float limit = static_cast<float>(height);
+                    const float away = static_cast<float>(std::abs(offsetX) + std::abs(offsetZ)) * 0.125f;
+                    const float mean = away > 1.0f ? 0.0f : limit * 0.5f * (1.0f - away);
+                    length = static_cast<int32_t>(std::clamp(nextGaussian(random) * 3.0f + mean, 0.0f, limit));
+                }
+                int32_t count = 0;
+                while (count < length && open(columnX, ceilingY - 1 - count, columnZ))
+                    count++;
+
+                for (int32_t i = 0; i < count; i++) {
+                    const int32_t left = count - i;
+                    BlockState state = withState(icicle, "dripstone_thickness",
+                                                 left == 1 ? "tip" : (left == 2 ? "frustum" : (i == 0 ? "base" : "middle")));
+                    Tag states = state.mStates;
+                    states.putByte("hanging", 1);
+                    states.putByte("attached_bit", i == 0 ? 1 : 0);
+                    blocks.setBlockStateAt(columnX, ceilingY - 1 - i, columnZ, BlockState(state.mName, states));
+                }
+            }
+        }
+        return true;
+    }
+
+    // ice_crystal_single_block_feature: over packed ice
+    bool placeIceCrystal(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &) {
+        static const BlockState crystal = withState(VanillaBlocks::ICE_CRYSTAL().toBlockState(), "minecraft:block_face",
+                                                    "up");
+        if (!DecorationSupport::isAir(blocks.getBlockAt(x, y, z))
+            || blocks.getBlockAt(x, y - 1, z).mName != "minecraft:packed_ice")
+            return false;
+        blocks.setBlockStateAt(x, y, z, crystal);
+        return true;
+    }
+
+    bool placeSnowLayer(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &) {
+        static const BlockState snow = VanillaBlocks::SNOW_LAYER().toBlockState();
+        if (!DecorationSupport::isAir(blocks.getBlockAt(x, y, z)))
+            return false;
+        blocks.setBlockStateAt(x, y, z, snow);
+        return true;
+    }
+
+    // the hosted ores of the ice caves: a patch of rock in the ice, then the ore's own vein in it
+    const OreDefinition &oreHost(int32_t y) {
+        static const OreDefinition STONE = {"minecraft:stone_ore_host_feature", 20, 0.0f,
+                                            {{&VanillaBlocks::STONE, {"minecraft:packed_ice", "minecraft:calcite"}, {}}}};
+        static const OreDefinition DEEPSLATE = {
+                "minecraft:deepslate_ore_host_feature", 20, 0.0f,
+                {{&VanillaBlocks::DEEPSLATE, {"minecraft:packed_ice", "minecraft:calcite"}, {}}}};
+        return y >= 0 ? STONE : DEEPSLATE;
+    }
+}
 
 OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry &entry) {
     // BDS 1.26.61 behavior packs, features/*.json
@@ -1231,6 +1328,27 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
              33,
              0.0f,
              {{&VanillaBlocks::GRAVEL, {"minecraft:stone", "minecraft:deepslate"}}}},
+            {"minecraft:intrusive_andesite_feature",
+             64,
+             0.0f,
+             {{&VanillaBlocks::ANDESITE, {"minecraft:stone", "minecraft:packed_ice", "minecraft:calcite"}}}},
+            {"minecraft:intrusive_diorite_feature",
+             64,
+             0.0f,
+             {{&VanillaBlocks::DIORITE, {"minecraft:stone", "minecraft:packed_ice", "minecraft:calcite"}}}},
+            {"minecraft:intrusive_dirt_feature",
+             33,
+             0.0f,
+             {{&VanillaBlocks::DIRT, {"minecraft:stone", "minecraft:packed_ice", "minecraft:calcite"}}}},
+            {"minecraft:intrusive_granite_feature",
+             64,
+             0.0f,
+             {{&VanillaBlocks::GRANITE, {"minecraft:stone", "minecraft:packed_ice", "minecraft:calcite"}}}},
+            {"minecraft:intrusive_gravel_ore_feature",
+             33,
+             0.0f,
+             {{&VanillaBlocks::GRAVEL,
+               {"minecraft:stone", "minecraft:deepslate", "minecraft:packed_ice", "minecraft:calcite"}}}},
             {"minecraft:iron_ore_feature",
              10,
              0.0f,
@@ -2199,6 +2317,7 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
     // BDS 1.26.61 behavior packs, features/small_dripstone*.json; the scatter keeps the default xyz order
     static const DripstoneDefinition DRIPSTONE = {&dripstoneBlocks, 3, 5, {0.1f, 0.3f, 0.1f, 1.0f}};
     static const DripstoneDefinition SULFUR_SPIKES = {&sulfurSpikeBlocks, 1, 4, {0.0f, 0.0f, 0.0f, 0.0f}};
+    static const DripstoneDefinition ICICLES = {&icicleBlocks, 3, 5, {0.0f, 0.0f, 0.0f, 0.0f}};
     static const Placed POINTED_DRIPSTONE = [] {
         Placed placed;
         placed.mPointedDripstone = &DRIPSTONE;
@@ -2469,6 +2588,35 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
     static const SnapDefinition ICE_CREVASSE_SNAP = {"minecraft:ice_crevasse_snap_to_floor_feature",
                                                      function(&IceCrevasseFeature::place),
                                                      8, 1, true, false, false, true, {}};
+    // BDS 1.26.70 behavior packs, features/ice_crystal*.json and snow_layer*.json
+    static const SnapDefinition ICE_CRYSTAL_SNAP = {"minecraft:ice_crystal_snap_to_floor_feature",
+                                                    function(&placeIceCrystal),
+                                                    32,
+                                                    1,
+                                                    true,
+                                                    false,
+                                                    false,
+                                                    false,
+                                                    {"minecraft:packed_ice"}};
+    static const ScatterDefinition ICE_CRYSTALS = {"minecraft:ice_crystal_scatter_feature",
+                                                   "2",
+                                                   {{6, "-2", "2"}, {0, "0", ""}, {6, "-2", "2"}},
+                                                   4,
+                                                   snap(ICE_CRYSTAL_SNAP)};
+    static const SnapDefinition SNOW_LAYER_SNAP = {"minecraft:snow_layer_snap_to_floor_feature",
+                                                   function(&placeSnowLayer),
+                                                   32,
+                                                   1,
+                                                   true,
+                                                   false,
+                                                   false,
+                                                   false,
+                                                   {}};
+    static const ScatterDefinition SNOW_LAYERS = {"minecraft:snow_layer_scatter_feature",
+                                                  "32",
+                                                  {{6, "-4", "4"}, {0, "0", ""}, {6, "-4", "4"}},
+                                                  0,
+                                                  snap(SNOW_LAYER_SNAP)};
     // BDS 1.26.61 behavior packs and definitions/features: roofed_tree_feature, roofed_tree_with_vines_feature and
     // the dark forest's random_roofed_forest_feature
     static const Tree::Acacia ROOFED = {2, 6, {3, 2}, 3,    {0, 4}, {0, 3}, {0, 0}, false, {2, 5}, {1, 1},
@@ -2664,6 +2812,14 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
             feature.mPlaced.mDripstoneCluster = &SULFUR_SPIKES;
         if (entry.mFeature == "minecraft:sulfur_spike_feature")
             feature.mPlaced.mPointedDripstone = &SULFUR_SPIKES;
+        if (entry.mFeature == "minecraft:icicle_cluster_feature")
+            feature.mPlaced.mFunction = &placeIcicleCluster;
+        if (entry.mFeature == "minecraft:large_icicle_feature")
+            feature.mPlaced.mLargeDripstone = &ICICLES;
+        if (entry.mFeature == ICE_CRYSTALS.mIdentifier)
+            feature.mPlaced.mScatter = &ICE_CRYSTALS;
+        if (entry.mFeature == SNOW_LAYERS.mIdentifier)
+            feature.mPlaced.mScatter = &SNOW_LAYERS;
         feature.mLegacyIce = entry.mFeature == "minecraft:legacy:ice_feature";
         for (const FossilDefinition &fossil: FOSSILS) {
             if (entry.mFeature == fossil.mIdentifier)
@@ -2674,8 +2830,11 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
                 feature.mGeode = &geode;
         }
     } else if (entry.mPass == UNDERGROUND_PASS) {
+        static const std::string HOSTED = "minecraft:hosted_";
+        feature.mHosted = entry.mFeature.starts_with(HOSTED);
+        const std::string name = feature.mHosted ? "minecraft:" + entry.mFeature.substr(HOSTED.size()) : entry.mFeature;
         for (const OreDefinition &ore: ORES) {
-            if (entry.mFeature == ore.mIdentifier)
+            if (name == ore.mIdentifier)
                 feature.mOre = &ore;
         }
     } else if (entry.mPass == SURFACE_PASS) {
@@ -2683,7 +2842,8 @@ OverworldRulePlacer::Feature OverworldRulePlacer::_find(const BiomeFeatureEntry 
             if (entry.mFeature == disk.mIdentifier)
                 feature.mDisk = &disk;
         }
-        feature.mPlaced.mLargeDripstone = entry.mFeature == "minecraft:large_dripstone_feature";
+        if (entry.mFeature == "minecraft:large_dripstone_feature")
+            feature.mPlaced.mLargeDripstone = &DRIPSTONE;
         if (entry.mFeature == SULFUR_POOL_SNAP.mIdentifier)
             feature.mPlaced.mSnap = &SULFUR_POOL_SNAP;
         if (entry.mFeature == ICE_CREVASSE_SNAP.mIdentifier)
@@ -4981,9 +5141,11 @@ void OverworldRulePlacer::_placeRule(BlockManager &blocks, const LevelChunk &chu
         if (fromPack) {
             Vector3i pos(position[0], position[1], position[2]);
             placePackFeature(blocks, entry.mFeature, pos, placement, remaining);
-        } else if (feature.mOre != nullptr)
+        } else if (feature.mOre != nullptr) {
+            if (feature.mHosted)
+                placeOre(blocks, oreHost(position[1]), position[0], position[1], position[2], placement);
             placeOre(blocks, *feature.mOre, position[0], position[1], position[2], placement);
-        else if (feature.mDisk != nullptr)
+        } else if (feature.mDisk != nullptr)
             _placeDisk(blocks, *feature.mDisk, position[0], position[1], position[2], placement);
         else if (feature.mGeode != nullptr)
             _placeGeode(blocks, *feature.mGeode, position[0], position[1], position[2], placement);
@@ -5427,8 +5589,8 @@ bool OverworldRulePlacer::_place(BlockManager &blocks, const Placed &placed, int
         return _placeDripstoneCluster(blocks, *placed.mDripstoneCluster, x, y, z, random);
     if (placed.mPointedDripstone != nullptr)
         return _placePointedDripstone(blocks, *placed.mPointedDripstone, x, y, z, random);
-    if (placed.mLargeDripstone)
-        return _placeLargeDripstone(blocks, x, y, z, random);
+    if (placed.mLargeDripstone != nullptr)
+        return _placeLargeDripstone(blocks, *placed.mLargeDripstone, x, y, z, random);
     if (placed.mLegacyFlower != nullptr)
         return _placeLegacyFlower(blocks, *placed.mLegacyFlower, x, y, z, random);
     if (placed.mHugeMushroom)
@@ -5862,8 +6024,8 @@ bool OverworldRulePlacer::_placePotentSulfurSearch(BlockManager &blocks, int32_t
     return false;
 }
 
-bool OverworldRulePlacer::_placeLargeDripstone(BlockManager &blocks, int32_t x, int32_t y, int32_t z,
-                                               std::mt19937 &random) {
+bool OverworldRulePlacer::_placeLargeDripstone(BlockManager &blocks, const DripstoneDefinition &large, int32_t x,
+                                               int32_t y, int32_t z, std::mt19937 &random) {
     // the game's large dripstone: radius 3 to 18, at most a third of the cave;
     // bluntness 0.3..0.9 up, 0.4..1 down; height scale 0.4..2; wind 0..0.3 from radius 4 and bluntness 0.6
     struct LargeDripstone {
@@ -5889,12 +6051,14 @@ bool OverworldRulePlacer::_placeLargeDripstone(BlockManager &blocks, int32_t x, 
     if (!isEmptyOrWater(blocks, x, y, z))
         return false;
 
+    const DripstoneBlocks &speleothem = large.mBlocks();
+
     const auto open = [&](int32_t blockX, int32_t blockY, int32_t blockZ) {
         return blockY <= LevelChunk::MAX_Y + 1 && blockY >= LevelChunk::MIN_Y
                && isEmptyOrWater(blocks, blockX, blockY, blockZ);
     };
     const auto surface = [&](int32_t blockX, int32_t blockY, int32_t blockZ) {
-        return isDripstoneBaseOrLava(dripstoneBlocks(), blocks, blockX, blockY, blockZ);
+        return isDripstoneBaseOrLava(speleothem, blocks, blockX, blockY, blockZ);
     };
     const ColumnEnd up = walkColumn(x, y, z, FACE_STEPS[1], 30, open, surface);
     const ColumnEnd down = walkColumn(x, y, z, FACE_STEPS[0], 30, open, surface);
@@ -5983,7 +6147,7 @@ bool OverworldRulePlacer::_placeLargeDripstone(BlockManager &blocks, int32_t x, 
 
     // column by column, a stalagmite no higher than the generation heightmap; speleothems are
     // replaced, and a column ends at the first other solid block once it has placed one
-    static const BlockState dripstoneBlock = VanillaBlocks::DRIPSTONE_BLOCK().toBlockState();
+    const BlockState dripstoneBlock = speleothem.mBase().toBlockState();
     const auto placeBlocks = [&](const LargeDripstone &dripstone) {
         const int32_t r = dripstone.mRadius;
         for (int32_t offsetX = -r; offsetX <= r; offsetX++) {

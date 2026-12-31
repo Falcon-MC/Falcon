@@ -27,11 +27,6 @@
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/ReedsFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SeaAnemoneFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SeaPickleFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCavesSnowLayerFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCavesSurfaceFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCrystalScatterFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/IcicleClusterFeature.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/LargeIcicleFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SwampFlowerDiscFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/SweetBerryBushFeature.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/TaigaGrassFeature.h"
@@ -67,11 +62,6 @@ void registerDecorationFeatures() {
     GenerateFeatureRegistry::registerFeature(std::make_shared<ReedsFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SeaAnemoneFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SeaPickleFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<IceCavesSurfaceFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<IceCrystalScatterFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<IcicleClusterFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<LargeIcicleFeature>());
-    GenerateFeatureRegistry::registerFeature(std::make_shared<IceCavesSnowLayerFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SwampFlowerDiscFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<SweetBerryBushFeature>());
     GenerateFeatureRegistry::registerFeature(std::make_shared<TaigaGrassFeature>());

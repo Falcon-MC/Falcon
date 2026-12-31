@@ -57,6 +57,7 @@ private:
     NormalNoisePtr mIcebergPillarRoofNoise;
     NormalNoisePtr mIcebergSurfaceNoise;
     NoiseGradientSurfaceBuilder mSulfurCaves;
+    NoiseGradientSurfaceBuilder mIceCaves;
     MesaSurfaceBuilder mMesa;
     std::map<int32_t, NoiseGradientSurfaceBuilder> mPackSurface;
     std::map<int32_t, NoiseGradientSurfaceBuilder> mPackSubsurface;

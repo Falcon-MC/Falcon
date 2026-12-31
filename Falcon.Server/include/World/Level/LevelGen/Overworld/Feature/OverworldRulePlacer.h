@@ -125,7 +125,7 @@ private:
         // the game's own dripstone and sulfur spike features, and large_dripstone_feature
         const DripstoneDefinition *mDripstoneCluster = nullptr;
         const DripstoneDefinition *mPointedDripstone = nullptr;
-        bool mLargeDripstone = false;
+        const DripstoneDefinition *mLargeDripstone = nullptr;
         const LegacyFlowerDefinition *mLegacyFlower = nullptr;
         const VegetationPatchDefinition *mVegetationPatch = nullptr;
         const GrowingPlantDefinition *mGrowingPlant = nullptr;
@@ -138,7 +138,7 @@ private:
                    || mAggregate != nullptr || mTree != nullptr || mLeafLitter || mMushroom != nullptr || mBeehiveSearch
                    || mHugeMushroom || mThreshold != nullptr || mSnap != nullptr || mBlob != nullptr
                    || mMultiface != nullptr || mDripstoneCluster != nullptr || mPointedDripstone != nullptr
-                   || mLargeDripstone || mLegacyFlower != nullptr || mVegetationPatch != nullptr
+                   || mLargeDripstone != nullptr || mLegacyFlower != nullptr || mVegetationPatch != nullptr
                    || mGrowingPlant != nullptr || mSequence != nullptr || mFunction != nullptr;
         }
     };
@@ -247,7 +247,8 @@ private:
     static bool _placePointedDripstone(BlockManager &blocks, const DripstoneDefinition &pointed, int32_t x, int32_t y,
                                        int32_t z, std::mt19937 &random);
 
-    static bool _placeLargeDripstone(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random);
+    static bool _placeLargeDripstone(BlockManager &blocks, const DripstoneDefinition &large, int32_t x, int32_t y,
+                                     int32_t z, std::mt19937 &random);
 
     static bool _placeLegacyFlower(BlockManager &blocks, const LegacyFlowerDefinition &flower, int32_t x, int32_t y,
                                    int32_t z, std::mt19937 &random);
