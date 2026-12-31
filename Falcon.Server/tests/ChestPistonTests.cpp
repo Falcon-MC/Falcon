@@ -2,6 +2,8 @@
 #include "Server/ServerPaths.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/ChestBlockActor.h"
+#include "World/Level/Block/Actor/MovingBlockActor.h"
+#include "World/Level/Block/Actor/PistonArmBlockActor.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/ChestBlock.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
@@ -125,6 +127,45 @@ namespace {
         require(moved->getContainer()->getContainerSize() == 27, "the moved half still opens as a double chest");
         require(!neighbour.isPaired() && !stays.isPaired(), "the moved half paired with a chest beside where it landed");
     }
+
+    // a moving block holds the place of a pushed block until it lands, and the sand above does not fall into it
+    void movingBlocksHoldTheirPlace() {
+        Fixture fixture;
+        Level &level = fixture.mLevel;
+        const Vector3i piston(8, 64, 3), first(8, 64, 4), second(8, 64, 5), last(8, 64, 6), sand(8, 65, 5);
+        const auto name = [&](const Vector3i &at) { return level.getBlockState(at.x, at.y, at.z).mName; };
+
+        BlockState state = VanillaBlocks::fromIdentifier("minecraft:piston")->toBlockState();
+        state.mStates.putInt("facing_direction", RedstoneFace::NORTH);
+        level.setBlock(piston, state, false);
+        level.onBlockPlaced(piston, state);
+        const auto *arm = level.getBlockActors().find<PistonArmBlockActor>(piston);
+        require(arm != nullptr && arm->getProgress() == 0.0f && !arm->isMoving(),
+                "a placed piston has no block actor for the client to draw its head from");
+
+        level.setBlock(first, BlockState("minecraft:stone"), false);
+        level.setBlock(second, BlockState("minecraft:dirt"), false);
+        level.setBlock(sand, BlockState("minecraft:sand"), false);
+        level.setBlock(Vector3i(8, 64, 2), VanillaBlocks::fromIdentifier("minecraft:redstone_block")->toBlockState(),
+                       false);
+        PistonSystem::onRedstoneUpdate(fixture.mOwner, level, piston, state);
+        for (int tick = 0; tick < 10 && name(last) != BlockNames::MOVING_BLOCK; ++tick)
+            fixture.step();
+        require(name(second) == BlockNames::MOVING_BLOCK && name(last) == BlockNames::MOVING_BLOCK,
+                "no moving block holds the places of the pushed blocks");
+        const auto *moving = level.getBlockActors().find<MovingBlockActor>(last);
+        const Tag carried = moving == nullptr ? Tag::ofCompound() : moving->getSpawnCompound();
+        require(moving != nullptr && carried.get("movingBlock") != nullptr
+                        && carried.get("movingBlock")->getString("name") == "minecraft:dirt"
+                        && carried.getInt("pistonPosZ") == piston.z && carried.getByte("expanding") == 1,
+                "the moving block does not say what it carries");
+
+        for (int tick = 0; tick < 6 && name(last) == BlockNames::MOVING_BLOCK; ++tick)
+            fixture.step();
+        require(name(second) == "minecraft:stone" && name(last) == "minecraft:dirt", "the pushed blocks did not land");
+        require(name(sand) == "minecraft:sand", "the sand fell into a moving block");
+        require(level.getBlockActors().find(last) == nullptr, "the moving block left its block actor behind");
+    }
 }
 
 int main() {
@@ -138,6 +179,7 @@ int main() {
         ServerPaths::setRoot(directory);
         run(false);
         run(true);
+        movingBlocksHoldTheirPlace();
         std::cout << "chest piston checks passed\n";
     } catch (const std::exception &error) {
         std::clog << "Chest piston regression failed: " << error.what() << '\n';

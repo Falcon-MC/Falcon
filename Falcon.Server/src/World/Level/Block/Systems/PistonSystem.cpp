@@ -4,6 +4,7 @@
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Level/Block/Actor/MovingBlockActor.h"
 #include "World/Level/Block/Actor/PistonArmBlockActor.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -70,6 +71,13 @@ namespace {
 
     void waitForTurn(const Level &level, const Vector3i &position) {
         gWaiting[&level].try_emplace(waitKey(position), WaitingPiston{position});
+    }
+
+    // the game tells the neighbours at every step of a move. Here it comes once all the cells are written: a rail
+    // on a block that moves with it must not find its support gone
+    void tellNeighbours(Level &level, const std::vector<Vector3i> &changed) {
+        for (const Vector3i &position: changed)
+            level.updateAround(position);
     }
 
     BlockState stateAt(Level &level, const Vector3i &position) {
@@ -410,7 +418,7 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     trackInception(owner, level, position, state, extending, toMove);
 
     // lifted out now (actors detached, container screens closed), placed when the arm animation ends in
-    // tick(); the client draws them meanwhile from the arm's data
+    // tick(); moving blocks hold their places meanwhile
     std::vector<BlockState> moved;
     std::vector<std::unique_ptr<BlockActor>> movedActors;
     moved.reserve(toMove.size());
@@ -429,14 +437,23 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     arm.beginMove(extending, toMove);
     owner.getScriptEngine().onPistonActivate(level, position, extending);
 
+    // before any block changes: the client makes its own moving blocks from the ones it still has there
+    BlockActionHandler::broadcastBlockActorData(owner, level, arm);
+
     for (size_t index = toMove.size(); index > 0; --index)
         level.setBlock(toMove[index - 1], BlockState(AIR), false);
 
     pushMobs(owner, level, position, toMove, extending ? std::optional<Vector3i>(armPosition) : std::nullopt,
              moveDirection);
+    std::vector<Vector3i> changed = toMove;
+    for (size_t index = 0; index < toMove.size(); ++index) {
+        const Vector3i destination = relative(toMove[index], moveDirection);
+        level.setBlock(destination, BlockState(BlockNames::MOVING_BLOCK), false);
+        level.getBlockActors().getOrCreate<MovingBlockActor>(destination).carry(moved[index], position, extending);
+        changed.push_back(destination);
+    }
     gPendingMoves[&level].push_back(
             PendingMove{position, toMove, std::move(moved), std::move(movedActors), moveDirection});
-    BlockActionHandler::broadcastBlockActorData(owner, level, arm);
 
     if (extending) {
         BlockState arm(sticky ? STICKY_PISTON_ARM_COLLISION : PISTON_ARM_COLLISION);
@@ -446,6 +463,8 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     } else if (isArmCollision(stateAt(level, armPosition).mName)) {
         level.setBlock(armPosition, BlockState(AIR), false);
     }
+    changed.push_back(armPosition);
+    tellNeighbours(level, changed);
 
     const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
     owner.playLevelSound(level, extending ? LevelSoundEvent::PISTON_OUT : LevelSoundEvent::PISTON_IN, center);
@@ -457,8 +476,14 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
 
 namespace {
     void completeMove(ServerNetworkHandler &owner, Level &level, PendingMove &move) {
+        std::vector<Vector3i> landed;
+        landed.reserve(move.mSources.size());
         for (size_t index = 0; index < move.mSources.size() && index < move.mMoved.size(); ++index) {
             const Vector3i destination = relative(move.mSources[index], move.mDirection);
+            // something took the place of the moving block: what it carried is gone, as in the game
+            if (stateAt(level, destination).mName != BlockNames::MOVING_BLOCK)
+                continue;
+            landed.push_back(destination);
             level.setBlock(destination, move.mMoved[index], false);
             RedstoneSystem::onObserverMoved(owner, level, destination);
 
@@ -471,6 +496,8 @@ namespace {
             level.getBlockActors().insert(std::move(blockActor));
             BlockActionHandler::broadcastBlockActorData(owner, level, inserted);
         }
+
+        tellNeighbours(level, landed);
 
         for (const Vector3i &source: move.mSources) {
             RedstoneSystem::updateAroundRedstone(owner, level, source);

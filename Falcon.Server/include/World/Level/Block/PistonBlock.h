@@ -12,6 +12,10 @@ public:
 
     const char *getBlockActorId() const override;
 
+    // the client draws the head of a piston from its block actor, one that never moved included
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
     void onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                   const BlockState &state) const override;
 };
