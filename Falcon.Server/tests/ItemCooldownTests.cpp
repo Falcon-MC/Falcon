@@ -1,3 +1,4 @@
+#include "Server/PropertiesSettings.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/ItemData.h"
 
@@ -82,6 +83,38 @@ namespace {
         player.tickItemCooldowns(340);
         require(player.getCooldownRemaining("shield", 310) == 0, "an ended cooldown was kept");
     }
+
+    // the game forgets them
+    void cooldownsAreForgottenByDefault() {
+        PropertiesSettings settings;
+        require(!settings.getKeepItemCooldowns(), "item cooldowns are kept by default");
+        settings.setProperty("keep-item-cooldowns", "true");
+        require(settings.getKeepItemCooldowns(), "keep-item-cooldowns cannot be turned on");
+    }
+
+    // the tick count of the next run has nothing to do with this one's
+    void cooldownsOutliveTheSession() {
+        ServerPlayer player(NetworkIdentifier{}, 103);
+        player.startCooldown("shield", 5000, 100);
+        player.startCooldown("mypack:dash", 5000, 600);
+        player.startCooldown("ender_pearl", 5000, 20);
+        Tag data = Tag::ofCompound();
+        player.saveItemCooldowns(data, 5040);
+
+        ServerPlayer loaded(NetworkIdentifier{}, 104);
+        loaded.loadItemCooldowns(data, 7);
+        require(loaded.getItemCooldownRemaining(stack("minecraft:shield"), 7) == 60
+                        && loaded.getCooldownRemaining("mypack:dash", 7) == 560,
+                "a cooldown did not come back with the ticks it had left");
+        require(loaded.getCooldownRemaining("ender_pearl", 7) == 0, "a cooldown that had ended came back");
+        require(loaded.getCooldownRemaining("shield", 67) == 0, "a loaded cooldown never ends");
+
+        Tag none = Tag::ofCompound();
+        player.saveItemCooldowns(none, 6000);
+        require(none.isEmpty(), "ended cooldowns were written");
+        loaded.loadItemCooldowns(none, 7);
+        require(loaded.getCooldownRemaining("shield", 7) == 0, "a save without cooldowns kept the old ones");
+    }
 }
 
 int main() {
@@ -89,6 +122,8 @@ int main() {
         cooldownMetadataMatchesVanilla();
         spearTiersShareCooldownCategory();
         categoriesTakeTheMinecraftNamespace();
+        cooldownsAreForgottenByDefault();
+        cooldownsOutliveTheSession();
         std::cout << "item cooldown regressions passed\n";
         return 0;
     } catch (const std::exception &error) {

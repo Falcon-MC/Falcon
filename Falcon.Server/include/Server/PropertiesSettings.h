@@ -403,6 +403,10 @@ public:
         return getBool("server-authoritative-dismount-strict");
     }
 
+    bool getKeepItemCooldowns() const {
+        return getBool("keep-item-cooldowns");
+    }
+
     bool getPredictedKnockback() const {
         return mPredictedKnockback;
     }

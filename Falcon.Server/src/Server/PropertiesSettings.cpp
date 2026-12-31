@@ -189,6 +189,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "on, clients are told not to use vibrant visuals"},
             {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "seconds a player waits between two skin changes"},
+            {"keep-item-cooldowns", "false", PropertyKind::Bool, 0, 0, nullptr,
+             "Falcon only: on, a player who leaves finds their item cooldowns where they were on their return; off, "
+             "they are gone, as on the official server"},
             {"spawn-protection", "16", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "blocks protected on each side of the spawn, a square, from non-operators and indirect changes including "
              "blasts, fire, fluids and pistons. 0 protects only the spawn column"},
