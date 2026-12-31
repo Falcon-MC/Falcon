@@ -40,6 +40,7 @@
 #include "World/Level/Block/TrappedChestBlock.h"
 #include "World/Level/Block/TntBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/Systems/BlockOccupants.h"
 #include "World/Level/Block/Systems/CommandBlockSystem.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Level.h"
@@ -169,7 +170,9 @@ namespace {
     // a wooden button stays pressed 30 ticks, a stone one 20
     const int WOODEN_BUTTON_TICKS = 30;
     const int STONE_BUTTON_TICKS = 20;
-    const int PRESSURE_PLATE_RECHECK_TICKS = 20;
+    // what a plate feels: the block less a sixteenth on each side, a quarter high
+    const float PLATE_INSET = 0.0625f;
+    const float PLATE_HEIGHT = 0.25f;
     // the game's lamp: an unpowered lamp goes dark four ticks later
     const int LIT_LAMP_TURN_OFF_DELAY = 4;
     const int OBSERVER_PULSE_TICKS = 2;
@@ -337,7 +340,7 @@ namespace {
     }
 
     enum class CircuitKind {
-        None, Wire, Torch, Repeater, Comparator, Observer, Producer, Consumer, Piston, Lamp, Door, Rail
+        None, Wire, Torch, Repeater, Comparator, Observer, Producer, Consumer, Piston, Lamp, Door, Rail, Target
     };
 
     // the blocks given a consumer by hooks of their own
@@ -389,7 +392,13 @@ namespace {
             return CircuitKind::Rail;
         if (dynamic_cast<const DoorOrientationBlock *>(block) != nullptr)
             return CircuitKind::Door;
-        if (RedstoneSystem::isPowerSource(state) || DetectorSystem::isHook(state) || DetectorSystem::isTarget(state)
+        if (DetectorSystem::isTarget(state))
+            return CircuitKind::Target;
+        // a straight plain rail has nothing to switch
+        if (BaseRailBlock::isAbstract(state.mName))
+            return stateInt(state, "rail_direction", 0) >= BaseRailBlock::CURVED_SOUTH_EAST ? CircuitKind::Consumer
+                                                                                            : CircuitKind::None;
+        if (RedstoneSystem::isPowerSource(state) || DetectorSystem::isHook(state)
             || dynamic_cast<const RedstoneBlock *>(block) != nullptr || dynamic_cast<const LeverBlock *>(block) != nullptr
             || dynamic_cast<const ButtonBlock *>(block) != nullptr
             || dynamic_cast<const PressurePlateBlock *>(block) != nullptr
@@ -472,6 +481,7 @@ namespace {
             const int facing = std::clamp(stateInt(state, "facing_direction", RedstoneFace::UP), 0, RedstoneFace::COUNT - 1);
             shape.mDirection = (uint8_t) RedstoneFace::opposite(facing);
         } else if (DetectorSystem::isTarget(state)) {
+            // a hit target gives its power to what is beside it and charges no block
             shape.mAllowAttachments = false;
         } else if (dynamic_cast<const RedstoneBlock *>(block) != nullptr) {
             shape.mAllowAttachments = false;
@@ -488,6 +498,7 @@ namespace {
         bool mAcceptFacingCapacitor = true;
         bool mFullHalfPulse = false;
         bool mNoWireStepDown = false;
+        bool mLetsWireRunDown = true;
         bool mIgnoreFirstUpdate = false;
         int mStrength = 0;
     };
@@ -497,7 +508,7 @@ namespace {
         const std::string &name = state.mName;
         ConsumerShape shape;
         // the blocks set up from the game's block table
-        if (name == "minecraft:dispenser" || name == "minecraft:dropper") {
+        if (name == "minecraft:dispenser" || name == "minecraft:dropper" || name == "minecraft:crafter") {
             shape.mPropagatePower = true;
             shape.mAcceptFacingCapacitor = false;
             shape.mFullHalfPulse = true;
@@ -506,8 +517,15 @@ namespace {
             shape.mPropagatePower = true;
             shape.mAcceptFacingCapacitor = false;
         } else if (dynamic_cast<const TntBlock *>(block) != nullptr || name == "minecraft:underwater_tnt"
-                   || BlockIdentifier::endsWith(name, "copper_bulb") || BlockIdentifier::endsWith(name, "_shelf")) {
+                   || BlockIdentifier::endsWith(name, "copper_bulb") || BlockIdentifier::endsWith(name, "_shelf")
+                   || name == "minecraft:sculk_shrieker") {
             shape.mAcceptFacingCapacitor = false;
+        } else if (name == "minecraft:hopper") {
+            // the only block dust on top does not run down from
+            shape.mNoWireStepDown = true;
+            shape.mLetsWireRunDown = false;
+        } else if (name == "minecraft:structure_block") {
+            shape.mNoWireStepDown = true;
         } else if (BlockIdentifier::endsWith(name, "_skull") || BlockIdentifier::endsWith(name, "_head")) {
             shape.mFullHalfPulse = true;
         } else if (BlockIdentifier::endsWith(name, "shulker_box")) {
@@ -534,7 +552,8 @@ namespace {
     bool skipsFirstUpdateItself(const BlockState &state) {
         const Block *block = VanillaBlocks::fromIdentifier(state.mName);
         return dynamic_cast<const DoorOrientationBlock *>(block) != nullptr
-               || dynamic_cast<const FenceGateBlock *>(block) != nullptr || state.mName == "minecraft:noteblock";
+               || dynamic_cast<const FenceGateBlock *>(block) != nullptr || state.mName == "minecraft:noteblock"
+               || BaseRailBlock::isAbstract(state.mName);
     }
 
     // the axis a powered rail lies on: south for the north-south shapes, west for the east-west ones
@@ -599,6 +618,15 @@ namespace {
                 }
                 break;
             }
+            case CircuitKind::Target:
+                // until a projectile hits it, a target carries power on like any solid block
+                if (producerSignal(level, position, state) == 0) {
+                    auto *idle = circuit.create<PoweredBlockComponent>(position, CircuitFace::NONE);
+                    if (idle != nullptr)
+                        idle->setConsumesAnyDirection(true);
+                    break;
+                }
+                [[fallthrough]];
             case CircuitKind::Producer: {
                 const ProducerShape shape = producerShape(state);
                 auto *producer = circuit.create<ProducerComponent>(position, shape.mDirection);
@@ -613,8 +641,10 @@ namespace {
                 // the search reaches the head from in front moving against the push: that face takes no power
                 const auto face = (uint8_t) RedstoneFace::opposite(PistonSystem::getPistonFace(state));
                 auto *piston = circuit.create<PistonConsumerComponent>(position, face);
-                if (piston != nullptr)
+                if (piston != nullptr) {
                     piston->setBlockedFace(face);
+                    piston->setBlocksWireStepDown(true);
+                }
                 break;
             }
             case CircuitKind::Lamp:
@@ -627,6 +657,7 @@ namespace {
                     consumer->setAcceptFacingCapacitor(shape.mAcceptFacingCapacitor);
                     consumer->setFullHalfPulse(shape.mFullHalfPulse);
                     consumer->setBlocksWireStepDown(shape.mNoWireStepDown);
+                    consumer->setLetsWireRunDown(shape.mLetsWireRunDown);
                     consumer->setIgnoreFirstUpdate(shape.mIgnoreFirstUpdate);
                     consumer->setStrength(shape.mStrength);
                 }
@@ -661,6 +692,17 @@ namespace {
                 static_cast<ComparatorCapacitor *>(component)
                         ->setSubtractMode(stateBool(state, "output_subtract_bit", false));
                 break;
+            case CircuitKind::Target: {
+                const int power = producerSignal(level, position, state);
+                if ((component->getBaseType() == CircuitComponentType::PoweredBlock) == (power == 0)) {
+                    component->setStrength(power);
+                    break;
+                }
+                circuit.removeComponents(position);
+                setupComponent(level, position, state);
+                circuit.getSceneGraph().invalidatePosition(position);
+                break;
+            }
             case CircuitKind::Producer:
                 component->setStrength(producerSignal(level, position, state));
                 break;
@@ -700,7 +742,10 @@ namespace {
         const auto signalAt = [&](const Vector3i &at) {
             const BlockState found = stateAt(level, at);
             const Block *block = VanillaBlocks::fromIdentifier(found.mName);
-            return block == nullptr ? -1 : block->getComparatorSignal(level, at, found);
+            if (block == nullptr)
+                return -1;
+            const int signal = block->getComparatorSignal(level, at, found);
+            return signal > 0 && !block->isReadByComparatorFrom(found, facing) ? 0 : signal;
         };
         const int signal = signalAt(front);
         if (signal >= 0)
@@ -853,51 +898,27 @@ namespace {
 
     int pressurePlateComputeStrength(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                      const BlockState &state, std::vector<uint64_t> *activators) {
-        const float minX = (float) position.x + 0.125f;
-        const float maxX = (float) position.x + 0.875f;
-        const float minY = (float) position.y;
-        const float maxY = (float) position.y + 0.25f;
-        const float minZ = (float) position.z + 0.125f;
-        const float maxZ = (float) position.z + 0.875f;
+        const PressurePlateBlock &plate = *blockAs<PressurePlateBlock>(state);
+        const auto x = (float) position.x;
+        const auto y = (float) position.y;
+        const auto z = (float) position.z;
+        const AxisAlignedBB felt(x + PLATE_INSET, y, z + PLATE_INSET, x + 1.0f - PLATE_INSET, y + PLATE_HEIGHT,
+                                 z + 1.0f - PLATE_INSET);
 
         int count = 0;
-
-        for (auto &entry: owner.getPlayers()) {
-            ServerPlayer &player = entry.second;
-            if (!player.isSpawned() || player.isDead() || !player.isIn(level))
+        for (const Actor *actor: BlockOccupants::within(owner, level, felt)) {
+            if (!plate.feels(*actor))
                 continue;
-
-            const Vector3f &feet = player.getPosition();
-            if (feet.x >= minX && feet.x <= maxX && feet.y >= minY && feet.y <= maxY && feet.z >= minZ
-                && feet.z <= maxZ) {
-                ++count;
-                if (activators != nullptr)
-                    activators->push_back(player.getRuntimeId());
-            }
+            ++count;
+            if (activators != nullptr)
+                activators->push_back(actor->getRuntimeId());
         }
-
-        for (auto &entry: owner.getActorMap()) {
-            ServerActor *actor = entry.second.get();
-            if (actor == nullptr || actor->isDead() || !actor->isIn(level))
-                continue;
-
-            const Vector3f &feet = actor->getPosition();
-            if (feet.x >= minX && feet.x <= maxX && feet.y >= minY && feet.y <= maxY && feet.z >= minZ
-                && feet.z <= maxZ) {
-                ++count;
-                if (activators != nullptr)
-                    activators->push_back(actor->getRuntimeId());
-            }
-        }
-
-        if (count == 0)
-            return 0;
-
-        return blockAs<PressurePlateBlock>(state)->getSignalForEntityCount(count);
+        return count == 0 ? 0 : plate.getSignalForEntityCount(count);
     }
 
+    // touched: an actor came onto a plate already down, which changes its strength and leaves its recheck as it was
     void pressurePlateUpdateState(ServerNetworkHandler &owner, Level &level, const Vector3i &position, int oldStrength,
-                                  Actor *source = nullptr) {
+                                  Actor *source = nullptr, bool touched = false) {
         const BlockState state = stateAt(level, position);
         if (!isA<PressurePlateBlock>(state))
             return;
@@ -914,7 +935,7 @@ namespace {
             plateUpdate.emit(event);
             if (event.isCancelled()) {
                 if (event.mRecheck && oldStrength > 0)
-                    level.scheduleUpdate(position, PRESSURE_PLATE_RECHECK_TICKS);
+                    level.scheduleUpdate(position, blockAs<PressurePlateBlock>(state)->getRecheckTicks());
                 return;
             }
             // the state a handler left: unchanged, it still holds the computed strength
@@ -943,8 +964,8 @@ namespace {
                 owner.playBlockSound(level, SOUND_POWER_ON, center, updated.getHash());
         }
 
-        if (powered)
-            level.scheduleUpdate(position, PRESSURE_PLATE_RECHECK_TICKS);
+        if (powered && !touched)
+            level.scheduleUpdate(position, blockAs<PressurePlateBlock>(state)->getRecheckTicks());
     }
 
 
@@ -958,12 +979,13 @@ namespace {
     void observerOnScheduled(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                              const BlockState &state) {
         (void) owner;
+        CircuitSystem &circuit = *stateOf(level).mCircuit;
         Tag states = state.mStates;
         if (!stateBool(state, "powered_bit", false)) {
             states.putByte("powered_bit", 1);
             setLockedBlock(level, position, BlockState(state.mName, states));
-            stateOf(level).mCircuit->setStrength(position, RedstoneSystem::MAX_SIGNAL);
-            level.scheduleUpdate(position, OBSERVER_PULSE_TICKS);
+            circuit.setStrength(position, RedstoneSystem::MAX_SIGNAL);
+            level.scheduleUpdate(position, OBSERVER_PULSE_TICKS + (circuit.isDueNextTick() ? 0 : 1));
             return;
         }
 
@@ -1187,7 +1209,10 @@ void RedstoneSystem::onBlockChanged(Level &level, const Vector3i &position, cons
     CircuitSystem &circuit = *stateOf(level).mCircuit;
     if (circuit.isLocked())
         return;
-    if (previous.mName != current.mName) {
+    // a plain rail has a part only while it is curved
+    const bool sameKind = previous.mName == current.mName
+                          && (!BaseRailBlock::isAbstract(current.mName) || kindOf(previous) == kindOf(current));
+    if (!sameKind) {
         circuit.removeComponents(position);
         if (hasCircuitKind(current))
             setupComponent(level, position, current);
@@ -1228,7 +1253,11 @@ void RedstoneSystem::onRedstoneUpdate(ServerNetworkHandler &owner, Level &level,
         if (lamp->isLit() && getStrength(level, position) == 0)
             setLockedBlock(level, position, RedstoneLampBlock::getUnlitState(state));
     } else if (dynamic_cast<const ObserverBlock *>(block) != nullptr) {
-        observerOnScheduled(owner, level, position, state);
+        // an observer flips on the circuit's beat only
+        if (stateOf(level).mCircuit->isDueNextTick())
+            observerOnScheduled(owner, level, position, state);
+        else
+            level.scheduleUpdate(position, 1);
     } else if (dynamic_cast<const ButtonBlock *>(block) != nullptr) {
         if (!stateBool(state, "button_pressed_bit", false))
             return;
@@ -1361,43 +1390,23 @@ void RedstoneSystem::tick(ServerNetworkHandler &owner, Level &level) {
     }
 
     std::unordered_set<int64_t> visited;
-    for (auto &entry: owner.getPlayers()) {
-        ServerPlayer &player = entry.second;
-        if (!player.isSpawned() || player.isDead() || !player.isIn(level))
-            continue;
-
-        _touchPressurePlate(owner, level, player, visited);
-    }
-
     // nearly no actor stands in a plate: the block is asked by address first, its answer kept per state
     static std::unordered_map<const BlockState *, bool> plates;
     bool actorInWire = false;
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor *actor = entry.second.get();
-        if (actor == nullptr)
-            continue;
-
-        const Vector3f &feet = actor->getPosition();
-        const BlockState *under = level.peekBlockPtr((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
-                                                     (int32_t) std::floor(feet.z));
-        // nearly every actor stands in air, neither wire nor plate
-        if (under != nullptr && under->mName == BlockNames::AIR)
-            continue;
-        if (under != nullptr) {
-            if (DetectorSystem::isWire(*under))
+    BlockOccupants::forEachActor(owner, level, [&](Actor &actor) {
+        BlockOccupants::forEachCell(BlockOccupants::boxOf(actor), [&](const Vector3i &cell) {
+            const BlockState *in = level.peekBlockPtr(cell.x, cell.y, cell.z);
+            if (in == nullptr || in->mName == BlockNames::AIR)
+                return;
+            if (DetectorSystem::isWire(*in))
                 actorInWire = true;
-            auto known = plates.find(under);
+            auto known = plates.find(in);
             if (known == plates.end())
-                known = plates.emplace(under, isA<PressurePlateBlock>(*under)).first;
-            if (!known->second)
-                continue;
-        }
-
-        if (actor->isDead() || !actor->isIn(level))
-            continue;
-
-        _touchPressurePlate(owner, level, *actor, visited);
-    }
+                known = plates.emplace(in, isA<PressurePlateBlock>(*in)).first;
+            if (known->second)
+                _touchPressurePlate(owner, level, actor, cell, visited);
+        });
+    });
 
     DetectorSystem::tick(owner, level, actorInWire);
 
@@ -1435,23 +1444,22 @@ void RedstoneSystem::tick(ServerNetworkHandler &owner, Level &level) {
 }
 
 void RedstoneSystem::_touchPressurePlate(ServerNetworkHandler &owner, Level &level, Actor &actor,
-                                         std::unordered_set<int64_t> &visited) {
-    const Vector3f &feet = actor.getPosition();
-    const Vector3i position((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
-
-    if (position.y < level.getMinY() || position.y > level.getMaxY())
+                                         const Vector3i &position, std::unordered_set<int64_t> &visited) {
+    const BlockState state = stateAt(level, position);
+    const PressurePlateBlock *plate = blockAs<PressurePlateBlock>(state);
+    if (plate == nullptr || !plate->feels(actor))
         return;
 
-    const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
-    if (state == nullptr || state->mName == BlockNames::AIR)
+    if (!visited.insert(packPosition(position)).second)
         return;
 
-    const int64_t key = packPosition(position);
-    if (!visited.insert(key).second || !isA<PressurePlateBlock>(*state))
+    const int strength = std::clamp(stateInt(state, "redstone_signal", 0), 0, MAX_SIGNAL);
+    if (strength != 0) {
+        const int now = plate->isWeighted() ? pressurePlateComputeStrength(owner, level, position, state, nullptr) : 0;
+        if (now > 0 && now != strength)
+            pressurePlateUpdateState(owner, level, position, strength, &actor, true);
         return;
-
-    if (std::clamp(stateInt(*state, "redstone_signal", 0), 0, MAX_SIGNAL) != 0)
-        return;
+    }
 
     pressurePlateUpdateState(owner, level, position, 0, &actor);
 }

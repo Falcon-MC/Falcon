@@ -4,6 +4,8 @@
 
 #include <string>
 
+class Actor;
+
 class PressurePlateBlock final : public Block {
 public:
     explicit PressurePlateBlock(const Block &block) : Block(block) {}
@@ -17,4 +19,11 @@ public:
     bool isSignalSource() const override;
 
     int getSignalForEntityCount(int count) const;
+
+    // stone plates feel mobs and players only, no plate feels an experience orb
+    bool feels(const Actor &actor) const;
+
+    bool isWeighted() const;
+
+    int getRecheckTicks() const;
 };

@@ -1,6 +1,9 @@
 #include "World/Level/Block/RedstoneTorchBlock.h"
 
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/Circuit/CircuitSystem.h"
+#include "World/Level/Block/Systems/RedstoneSystem.h"
+#include "World/Level/Level.h"
 
 FALCON_REGISTER_BLOCK(RedstoneTorchBlock, 165);
 
@@ -19,6 +22,14 @@ bool RedstoneTorchBlock::isSignalSource() const {
 
 bool RedstoneTorchBlock::isLit() const {
     return getIdentifier() == REDSTONE_TORCH;
+}
+
+void RedstoneTorchBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                            const BlockState &state) const {
+    BaseCircuitComponent *component = RedstoneSystem::circuitOf(level).findComponent(position);
+    if (component != nullptr && component->getInstanceType() == CircuitComponentType::Torch)
+        static_cast<RedstoneTorchCapacitor *>(component)->resetBurnOut();
+    TorchBlock::onNeighbourChanged(owner, level, position, state);
 }
 
 BlockState RedstoneTorchBlock::getLitState(const BlockState &state) {

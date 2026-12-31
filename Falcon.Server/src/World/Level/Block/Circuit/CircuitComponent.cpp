@@ -287,7 +287,8 @@ bool TransporterComponent::allowConnection(CircuitSceneGraph &graph, const Circu
             const BaseCircuitComponent *above = graph.getComponent(Vector3i(current.x, current.y + 1, current.z));
             if (above != nullptr && !above->isRemoved() && !above->blocksWireStepDown())
                 return false;
-            return true;
+            const BaseCircuitComponent *support = graph.getComponent(Vector3i(nearest.x, nearest.y - 1, nearest.z));
+            return support == nullptr || support->isRemoved() || support->letsWireRunDown();
         }
         if (current.y == nearest.y)
             return true;

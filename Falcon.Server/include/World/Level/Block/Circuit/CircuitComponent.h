@@ -247,6 +247,15 @@ public:
         mNoWireStepDown = blocks;
     }
 
+    // whether dust on top of this block runs down to the dust beside it: not from a hopper
+    bool letsWireRunDown() const {
+        return mLetsWireRunDown;
+    }
+
+    void setLetsWireRunDown(bool lets) {
+        mLetsWireRunDown = lets;
+    }
+
 
 protected:
     void addSourceItem(const CircuitSourceItem &item);
@@ -263,6 +272,7 @@ protected:
     int16_t mCachedStrength = 0;
     uint8_t mDirection = CircuitFace::NONE;
     bool mNoWireStepDown = false;
+    bool mLetsWireRunDown = true;
     bool mRemoved = false;
     Vector3i mPos;
 
@@ -332,11 +342,21 @@ public:
         mAllowAsPowerSource = allow;
     }
 
+    bool consumePowerAnyDirection() const override {
+        return mConsumesAnyDirection;
+    }
+
+    // a target: dust powers it from every side, whatever way the dust points
+    void setConsumesAnyDirection(bool any) {
+        mConsumesAnyDirection = any;
+    }
+
     bool hasDirectSource() const;
 
 private:
     bool mPromotedToProducer = false;
     bool mAllowAsPowerSource = true;
+    bool mConsumesAnyDirection = false;
 };
 
 class TransporterComponent : public BaseCircuitComponent {
@@ -533,6 +553,14 @@ public:
 
     bool isBurnedOut() const {
         return mBurnedOut;
+    }
+
+    // a neighbour changed: a burnt out torch tries again
+    void resetBurnOut() {
+        if (!mBurnedOut)
+            return;
+        mSelfPowerCount = 0;
+        mBurnedOut = false;
     }
 
     // the next torch of a torch ring, null when the torch is in none

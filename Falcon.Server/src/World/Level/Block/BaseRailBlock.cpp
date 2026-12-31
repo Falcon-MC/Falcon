@@ -6,6 +6,7 @@ FALCON_REGISTER_BLOCK(BaseRailBlock, 140);
 
 #include "World/Level/Block/BlockIdentifier.h"
 #include "World/Level/Block/BlockSupport.h"
+#include "World/Level/Block/Circuit/CircuitSystem.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
@@ -350,4 +351,44 @@ void BaseRailBlock::onPlacing(ServerNetworkHandler &owner, Level &level, const V
     Tag states = state.mStates;
     states.putInt("rail_direction", orientation);
     state = BlockState(state.mName, states);
+}
+
+void BaseRailBlock::onRedstonePower(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                    const BlockState &state) const {
+    const int current = state.mStates.getInt("rail_direction", 0);
+    if (!isAbstract(state.mName) || current < CURVED_SOUTH_EAST)
+        return;
+
+    // the rails that can join this one: those pointing at it, and those with an end free
+    std::vector<RailNeighbour> joinable;
+    for (const RailNeighbour &entry: railsAround(level, position, horizontalFaces())) {
+        if (connectsTo(entry.mOrientation, RedstoneFace::opposite(entry.mFace))
+            || railsConnected(level, entry.mPosition, entry.mOrientation).size() != 2)
+            joinable.push_back(entry);
+    }
+
+    static const int UNPOWERED[4] = {CURVED_SOUTH_EAST, CURVED_SOUTH_WEST, CURVED_NORTH_EAST, CURVED_NORTH_WEST};
+    static const int POWERED[4] = {CURVED_NORTH_WEST, CURVED_NORTH_EAST, CURVED_SOUTH_WEST, CURVED_SOUTH_EAST};
+    const int *preferred = RedstoneSystem::isGettingPower(owner, level, position) ? POWERED : UNPOWERED;
+    for (int index = 0; index < 4; ++index) {
+        const RailOrientation &info = orientationOf(preferred[index]);
+        const RailNeighbour *first = findByFace(joinable, info.mFirst);
+        const RailNeighbour *second = findByFace(joinable, info.mSecond);
+        if (first == nullptr || second == nullptr)
+            continue;
+        if (preferred[index] == current)
+            return;
+
+        // what the switch changes is the circuit's doing: its parts stay as they are
+        CircuitSystem &circuit = RedstoneSystem::circuitOf(level);
+        const bool locked = circuit.isLocked();
+        circuit.setLocked(true);
+        writeOrientation(owner, level, position, preferred[index]);
+        for (const RailNeighbour *joined: {first, second}) {
+            if (!connectsTo(joined->mOrientation, RedstoneFace::opposite(joined->mFace)))
+                connectSingle(owner, level, position, *joined, joined->mFace);
+        }
+        circuit.setLocked(locked);
+        return;
+    }
 }
