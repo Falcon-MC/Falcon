@@ -292,6 +292,13 @@ bool PistonSystem::canSticksBlock(const BlockState &state) {
     return PistonMovable::of(state.mName).mSticky;
 }
 
+void PistonSystem::ensureArm(Level &level, const Vector3i &position, const BlockState &state) {
+    if (level.getBlockActors().find(position) == nullptr && !isExtended(level, position, state))
+        level.getBlockActors()
+                .getOrCreate<PistonArmBlockActor>(position)
+                .rest(isSticky(state.mName), getPistonFace(state));
+}
+
 bool PistonSystem::isExtended(Level &level, const Vector3i &position, const BlockState &state) {
     const int face = getPistonFace(state);
     const BlockState ahead = stateAt(level, relative(position, face));

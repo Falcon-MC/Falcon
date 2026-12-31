@@ -26,8 +26,5 @@ void PistonBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, con
                                   const BlockState &state) const {
     (void) owner;
 
-    if (level.getBlockActors().find<PistonArmBlockActor>(position) == nullptr)
-        level.getBlockActors()
-                .getOrCreate<PistonArmBlockActor>(position)
-                .rest(PistonSystem::isSticky(state.mName), PistonSystem::getPistonFace(state));
+    PistonSystem::ensureArm(level, position, state);
 }

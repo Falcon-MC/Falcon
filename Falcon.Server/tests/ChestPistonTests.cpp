@@ -168,6 +168,20 @@ namespace {
     }
 }
 
+namespace {
+    // a client that joins later draws the arm from the block actor alone
+    void restingPiston() {
+        Fixture fixture;
+        const Vector3i position(5, 64, 9);
+        fixture.mLevel.setBlock(position, VanillaBlocks::fromIdentifier("minecraft:sticky_piston")->toBlockState(),
+                                false);
+        const BlockActor *arm = fixture.mLevel.getBlockActors().find(position);
+        require(arm != nullptr && arm->getSpawnCompound().getString("id") == "PistonArm"
+                        && arm->getSpawnCompound().getByte("Sticky") == 1,
+                "a piston that never moved has no arm to send");
+    }
+}
+
 int main() {
     const auto originalRoot = ServerPaths::getRoot();
     const auto directory = std::filesystem::temp_directory_path()
@@ -180,6 +194,7 @@ int main() {
         run(false);
         run(true);
         movingBlocksHoldTheirPlace();
+        restingPiston();
         std::cout << "chest piston checks passed\n";
     } catch (const std::exception &error) {
         std::clog << "Chest piston regression failed: " << error.what() << '\n';

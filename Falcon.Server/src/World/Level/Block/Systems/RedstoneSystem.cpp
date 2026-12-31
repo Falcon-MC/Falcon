@@ -630,6 +630,7 @@ namespace {
                     piston->setBlockedFace(face);
                     piston->setBlocksWireStepDown(true);
                 }
+                PistonSystem::ensureArm(level, position, state);
                 break;
             }
             case CircuitKind::Lamp:

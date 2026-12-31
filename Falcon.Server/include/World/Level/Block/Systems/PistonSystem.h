@@ -27,6 +27,9 @@ public:
 
     static int getStoredFacing(const BlockState &state);
 
+    // the client draws the arm from the piston's block actor, which one that never moved has not had yet
+    static void ensureArm(Level &level, const Vector3i &position, const BlockState &state);
+
     static bool isExtended(Level &level, const Vector3i &position, const BlockState &state);
 
     static bool isGettingPower(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
