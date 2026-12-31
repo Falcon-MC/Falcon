@@ -37,6 +37,7 @@ private:
 
     void applyWorlds();
     void write(leveldb::DB &journal, std::promise<void> &worldsWritten);
+    void writeDirectly(std::promise<void> &worldsWritten);
 };
 
 class SaveJournal {
@@ -53,13 +54,14 @@ public:
     static void waitForPlayer(const std::string &path);
 
     void finish(bool wait = true);
-    // the journal and the worlds are on the disk; throws when they are not
+    // the worlds, and the journal when the save uses it, are on the disk; throws when they are not
     void finishWorlds();
     bool isWriting() const {
         return mWriter.valid();
     }
     static bool isWritingWorlds();
-    void commit(SaveTransaction transaction, bool wait);
+    // plugin changes are only stored in the journal: a save holding some always uses it
+    void commit(SaveTransaction transaction, bool wait, bool journaled = true);
     std::optional<std::string> read(const std::string &key);
 
 private:

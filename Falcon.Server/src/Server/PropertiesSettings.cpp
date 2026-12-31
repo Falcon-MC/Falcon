@@ -122,6 +122,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "Falcon only: threads encoding chunk packets beside the main thread, 0 leaves it to the main thread"},
             {"autosave-interval", "6000", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "ticks between two autosaves, 0 disables"},
+            {"save-journal", "true", PropertyKind::Bool, 0, 0, nullptr,
+             "Falcon only: on, a crash during a save never leaves the worlds and the players apart; off, saves write "
+             "less to the disk, but a crash can lose or duplicate items. Plugin transactions always use it"},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
              "folder of the default world under worlds/"},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr,

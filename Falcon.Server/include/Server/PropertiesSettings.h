@@ -204,6 +204,10 @@ public:
         return getInt("autosave-interval");
     }
 
+    bool getSaveJournal() const {
+        return getBool("save-journal");
+    }
+
     std::string getLevelName() const {
         return getString("level-name");
     }
