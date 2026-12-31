@@ -8,6 +8,8 @@
 #include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/PluginText.h"
+#include "Network/PacketMiddlewares.h"
+#include "Network/ServerNetworkHandler.h"
 
 #include <chrono>
 #include <cstring>
@@ -46,6 +48,7 @@ namespace {
             {"on-entity-interact", "iII:i"},
             {"on-window-close", "iIi:"},
             {"on-container-close", "iIi:"},
+            {"on-middleware", "iIIiiii:"},
             {"on-generate-chunk", "iIiiii:i"},
     };
 
@@ -316,6 +319,7 @@ void WasmPlugin::_releaseRegistrations() {
     }
     for (const auto &task: mTasks)
         api.cancelTask(task.first);
+    PluginManager::getInstance().getOwner().getMiddlewares().removeOwner(&mPlugin);
 }
 
 thread_local WasmPlugin *WasmPlugin::sRunning = nullptr;
@@ -592,6 +596,52 @@ std::shared_ptr<WasmPlugin::WindowClose> WasmPlugin::addWindowClose(uint32_t han
 std::shared_ptr<WasmPlugin::WindowClose> WasmPlugin::takeWindowClose(WindowClose *close) {
     auto entry = mWindowCloses.extract(close);
     return entry.empty() ? nullptr : std::move(entry.mapped());
+}
+
+WasmPlugin::GuestMiddleware *WasmPlugin::addMiddleware(uint32_t handler) {
+    if (mMiddlewareCount >= MAX_BINDINGS)
+        return nullptr;
+    ++mMiddlewareCount;
+    return new GuestMiddleware{*this, handler};
+}
+
+void WasmPlugin::releaseMiddleware(GuestMiddleware *middleware) {
+    --middleware->mPlugin.mMiddlewareCount;
+    delete middleware;
+}
+
+bool WasmPlugin::runMiddleware(uint32_t handler, uint64_t player, const FalconMiddlewareCall &waiting) {
+    if (mFaulted || !hasExport(Export::Middleware))
+        return false;
+
+    FuelScope scope(*this);
+    uint32_t address = 0;
+    if (waiting.size > 0) {
+        mDepth++;
+        wasm_trap_t *trap = allocate(1, waiting.size, address);
+        mDepth--;
+
+        size_t size = 0;
+        uint8_t *memory = memoryData(size);
+        if (trap == nullptr && (uint64_t) address + waiting.size > size)
+            trap = wasmtime_trap_new("cabi_realloc returned memory out of bounds",
+                                     std::strlen("cabi_realloc returned memory out of bounds"));
+        if (trap != nullptr) {
+            _fault(messageOf(nullptr, trap));
+            return false;
+        }
+        std::memcpy(memory + address, waiting.data, waiting.size);
+    }
+
+    wasmtime_val_raw_t values[7];
+    values[0].i32 = (int32_t) handler;
+    values[1].i64 = (int64_t) waiting.token;
+    values[2].i64 = (int64_t) player;
+    values[3].i32 = (int32_t) waiting.step;
+    values[4].i32 = (int32_t) waiting.packetId;
+    values[5].i32 = (int32_t) address;
+    values[6].i32 = (int32_t) waiting.size;
+    return call(Export::Middleware, values, 7);
 }
 
 uint32_t WasmPlugin::addContainer(FalconContainer *container) {

@@ -567,12 +567,12 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const CommandBloc
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const StructureBlockUpdatePacket &packet) {
-    if (ServerPlayer *player = _getPlayer(id); player != nullptr)
+    if (ServerPlayer *player = _getPlayer(id); player != nullptr && player->isSpawned())
         getWorldOf(getLevelFor(*player)).getStructureBlocks().update(*this, *player, packet);
 }
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const StructureTemplateDataRequestPacket &packet) {
-    if (ServerPlayer *player = _getPlayer(id); player != nullptr)
+    if (ServerPlayer *player = _getPlayer(id); player != nullptr && player->isSpawned())
         getWorldOf(getLevelFor(*player)).getStructureBlocks().request(*this, *player, packet);
 }
 
@@ -833,7 +833,7 @@ void ServerNetworkHandler::_checkTerrainReady(ServerPlayer &player) {
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const RequestAbilityPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr)
+    if (player == nullptr || !player->isSpawned())
         return;
 
     if (packet.mAbility != Ability::Flying || packet.mType != AbilityValueType::Boolean)
@@ -992,7 +992,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const PacketViola
 
 void ServerNetworkHandler::handle(const NetworkIdentifier &id, const CommandRequestPacket &packet) {
     ServerPlayer *player = _getPlayer(id);
-    if (player == nullptr || !_allowPacket(id, RateLimitedPacket::Command))
+    // a modified client sends some from its loading screen, where a middleware may hold it
+    if (player == nullptr || !player->isSpawned() || !_allowPacket(id, RateLimitedPacket::Command))
         return;
 
     player->markActive(mCurrentTick);

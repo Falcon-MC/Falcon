@@ -37,6 +37,7 @@
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/LoginChainVerifier.h"
+#include "Network/PacketMiddlewares.h"
 #include "Network/ProxyLogin.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
 #include "Network/Handler/NetworkHandler.h"
@@ -110,6 +111,39 @@ struct PendingPlayerLogin {
 };
 
 namespace {
+    using LoginStep = void (*)(ServerNetworkHandler &, const NetworkIdentifier &, ServerPlayer &);
+
+    // goes on with next once the middlewares of the step let the player through, at once without any
+    void holdAtStep(ServerNetworkHandler &owner, PacketMiddlewares::Step step, const NetworkIdentifier &id,
+                    ServerPlayer &player, LoginStep next) {
+        PacketMiddlewares &middlewares = owner.getMiddlewares();
+        if (!middlewares.watches(step, player.getRuntimeId())) {
+            next(owner, id, player);
+            return;
+        }
+
+        middlewares.hold(step, player.getRuntimeId(), [&owner, id, next](PacketMiddlewares::Answer answer,
+                                                                        const std::string &reason) {
+            const auto held = owner.getPlayers().find(id);
+            if (held == owner.getPlayers().end() || owner.isLeaving(id))
+                return;
+            try {
+                if (answer == PacketMiddlewares::Answer::Next) {
+                    next(owner, id, held->second);
+                    return;
+                }
+                LOG_INFO(LogAreaID::Server, "Player %s was refused by a middleware", held->second.getName().c_str());
+                const bool late = answer == PacketMiddlewares::Answer::Expired;
+                const char *fallback = late ? "disconnectionScreen.timeout" : "disconnectionScreen.noReason";
+                owner._disconnect(id, late ? DisconnectReason::Timeout : DisconnectReason::NotAllowed,
+                                  reason.empty() ? std::string(fallback) : reason);
+                // not erased here: this may run inside a walk over the players
+            } catch (...) {
+                owner.closeAfterException(id);
+            }
+        });
+    }
+
     // the client's download bar moves once per chunk; the 100 it asks for at once must also fit the 16 MiB
     // send queue of a NetherNet connection
     const int64_t RESOURCE_PACK_CHUNK_SIZE = 128 * 1024;
@@ -591,6 +625,7 @@ void LoginHandler::admitLogin(ServerNetworkHandler &owner, const NetworkIdentifi
 }
 
 void LoginHandler::claimSave(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player) {
+    player.setLoginState(ServerPlayer::LoginState::Authenticated);
     // the save of its last leave waits for the one being written: so does the login, not the tick
     if (owner.holdLogin(id, player))
         return;
@@ -651,6 +686,10 @@ void LoginHandler::handleClientToServerHandshake(ServerNetworkHandler &owner, co
 }
 
 void LoginHandler::completeLogin(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player) {
+    holdAtStep(owner, PacketMiddlewares::Step::Login, id, player, &LoginHandler::holdForScripts);
+}
+
+void LoginHandler::holdForScripts(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player) {
     ScriptEngine &scripts = owner.getScriptEngine();
     if (scripts.isHoldingJoin(id))
         return;
@@ -1931,7 +1970,17 @@ void LoginHandler::checkTerrainReady(ServerNetworkHandler &owner, ServerPlayer &
     // before the spawn status: the client starts at full health, and a lower value once it plays reads as a hit
     owner._sendHealth(player);
 
+    // a change of dimension comes here too: only the join waits
+    if (player.mayEnterWorld())
+        sendPlayerSpawn(owner, player.getNetworkIdentifier(), player);
+    else
+        holdAtStep(owner, PacketMiddlewares::Step::Spawn, player.getNetworkIdentifier(), player,
+                   &LoginHandler::sendPlayerSpawn);
+}
+
+void LoginHandler::sendPlayerSpawn(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player) {
+    player.allowEntry();
     PlayStatusPacket spawn;
     spawn.mStatus = PlayStatusPacket::Status::PlayerSpawn;
-    owner.getNetworkHandler().send(player.getNetworkIdentifier(), spawn, owner.getCodecContext());
+    owner.getNetworkHandler().send(id, spawn, owner.getCodecContext());
 }

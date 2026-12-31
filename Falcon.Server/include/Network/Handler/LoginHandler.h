@@ -38,7 +38,7 @@ public:
     // reads nothing of a player before the save of its last leave: goes on over the next ticks when it has to wait
     static void claimSave(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player);
 
-    // scripts may hold it first: asyncPlayerJoin
+    // middlewares, then scripts may hold it first
     static void completeLogin(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player);
 
     // login success and the resource packs
@@ -92,4 +92,8 @@ public:
 private:
     static void admitLogin(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player,
                            bool accountKeyProven);
+
+    static void holdForScripts(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player);
+
+    static void sendPlayerSpawn(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player);
 };

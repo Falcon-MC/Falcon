@@ -4,6 +4,7 @@
 #include "Core/Event/EventBus.h"
 #include "Network/ChunkPacketCache.h"
 #include "Network/ClientProbe.h"
+#include "Network/PacketMiddlewares.h"
 #include "Network/PacketRateLimiter.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/PacketCodecContext.h"
@@ -169,6 +170,7 @@ struct ServerNetworkHandler::State {
     std::unordered_map<const Level *, HeldUnload> mHeldUnloads;
     // players back before the save of their last leave could start
     std::vector<HeldLogin> mHeldLogins;
+    PacketMiddlewares mMiddlewares;
     OpList mOps;
     AllowList mAllowList;
     BanList mBanList;

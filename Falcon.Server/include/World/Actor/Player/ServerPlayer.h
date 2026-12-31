@@ -97,10 +97,12 @@ public:
         Connecting = 0,
         NetworkSettingsSent = 1,
         EncryptionHandshake = 2,
-        LoggedIn = 3,
-        ResourcePacksSent = 4,
-        StartGameSent = 5,
-        Spawned = 6
+        // the account is let in: its save, a middleware or a script may still make it wait
+        Authenticated = 3,
+        LoggedIn = 4,
+        ResourcePacksSent = 5,
+        StartGameSent = 6,
+        Spawned = 7
     };
 
     ServerPlayer(const NetworkIdentifier &id, uint64_t runtimeId, PacketSender *sender = nullptr);
@@ -1648,6 +1650,15 @@ public:
         mSentChunkCount += count;
     }
 
+    // the first spawn status is sent: the client leaves its loading screen
+    bool mayEnterWorld() const {
+        return mMayEnterWorld;
+    }
+
+    void allowEntry() {
+        mMayEnterWorld = true;
+    }
+
     bool hasSpawnChunksReady() const {
         return mSpawnChunksReady;
     }
@@ -1852,6 +1863,7 @@ private:
     Vector3f mBroadcastRotation;
     size_t mSentChunkCount = 0;
     bool mSpawnChunksReady = false;
+    bool mMayEnterWorld = false;
     int32_t mLastChunkX = 0;
     int32_t mLastChunkZ = 0;
     bool mHasChunkPosition = false;

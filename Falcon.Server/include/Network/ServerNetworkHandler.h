@@ -78,6 +78,7 @@ class NaturalSpawner;
 class NetherNetInstance;
 class OpList;
 class PacketCodecContext;
+class PacketMiddlewares;
 class PlayerDataProvider;
 class PlayerMovementRegistry;
 class PluginManager;
@@ -747,6 +748,17 @@ public:
 
     bool saveAllActors(SaveTransaction *transaction = nullptr);
 
+    PacketMiddlewares &getMiddlewares();
+
+    // false for a packet the server does not read, or one a middleware must not delay
+    static bool canHoldPacket(MinecraftPacketIds packetId);
+
+    // disconnected already, its connection is about to close
+    bool isLeaving(const NetworkIdentifier &id) const;
+
+    // inside a catch: ends the connection the exception came from, never the server
+    void closeAfterException(const NetworkIdentifier &id);
+
     SaveJournal &getSaveJournal();
 
     void saveCheckpoint(SaveTransaction transaction, bool wait);
@@ -1228,6 +1240,9 @@ public:
     // a login packet out of step is rejected: no skipping auth, bans or the allowlist;
     // other packets before the game starts are ignored: vanilla clients send a few during login
     LoginGate _checkLoginState(const NetworkIdentifier &id, MinecraftPacketIds packetId);
+
+    void _holdPacket(const NetworkIdentifier &id, MinecraftPacketIds packetId, const std::shared_ptr<Packet> &packet,
+                     std::string payload);
 
     // the packet ids the server decodes from a client; clientbound and ignored packets are dropped before decode
     static const std::unordered_set<MinecraftPacketIds> &_serverboundPackets();

@@ -70,4 +70,6 @@ public:
     static void fillPresentation(FalconServerApi &api);
 
     static void fillMessages(FalconServerApi &api);
+
+    static void fillMiddlewares(FalconServerApi &api);
 };

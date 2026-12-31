@@ -37,6 +37,7 @@ public:
         EntityInteract,
         WindowClose,
         ContainerClose,
+        Middleware,
         GenerateChunk,
         Count
     };
@@ -63,6 +64,19 @@ public:
     std::shared_ptr<WindowClose> addWindowClose(uint32_t handler);
 
     std::shared_ptr<WindowClose> takeWindowClose(WindowClose *close);
+
+    struct GuestMiddleware {
+        WasmPlugin &mPlugin;
+        uint32_t mHandler;
+    };
+
+    // null past the limit
+    GuestMiddleware *addMiddleware(uint32_t handler);
+
+    static void releaseMiddleware(GuestMiddleware *middleware);
+
+    // false when the guest could not be called
+    bool runMiddleware(uint32_t handler, uint64_t player, const FalconMiddlewareCall &waiting);
 
     // the id the guest knows a container by, 0 past the limit
     uint32_t addContainer(FalconContainer *container);
@@ -260,6 +274,7 @@ private:
     FalconCommandSender *mSender = nullptr;
 
     std::unordered_map<WindowClose *, std::shared_ptr<WindowClose>> mWindowCloses;
+    size_t mMiddlewareCount = 0;
     std::unordered_map<uint32_t, FalconContainer *> mContainers;
     uint32_t mLastContainer = 0;
     std::vector<std::unique_ptr<Binding>> mBindings;
