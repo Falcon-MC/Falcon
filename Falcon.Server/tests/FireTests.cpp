@@ -8,6 +8,7 @@
 #include "World/Level/Block/Systems/BlockContactSystem.h"
 #include "World/Level/Block/Systems/FireSystem.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/Explosion.h"
 #include "World/Level/Level.h"
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
@@ -111,6 +112,20 @@ namespace {
         BlockContactSystem::tick(hearth.mOwner, *husk);
         require(husk->getHealth() < health && husk->isOnFire(), "a husk overlapping fire did not burn");
     }
+
+    // a blast on the ground throws a mob up, towards its eyes, and a wide one feels it from nearer
+    void blastThrowsUp() {
+        Hearth hearth;
+        auto *husk = dynamic_cast<MobActor *>(
+                hearth.mOwner.spawnActor(hearth.mLevel, "minecraft:husk", Vector3f(3.5f, 100.0f, 0.5f)));
+        require(husk != nullptr, "no husk to throw");
+        husk->setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+        const float health = husk->getHealth();
+        Explosion explosion(hearth.mOwner, hearth.mLevel, Vector3f(0.5f, 100.49f, 0.5f), 2.0, nullptr, false);
+        explosion.explodeWithoutBlocks();
+        require(husk->getHealth() < health, "the blast did not hurt the husk");
+        require(husk->getMotion().y > 0.0f && husk->getMotion().x > 0.0f, "the blast did not throw the husk up and away");
+    }
 }
 
 int main() {
@@ -127,6 +142,7 @@ int main() {
         soulFireStaysPut();
         endBedrockKeepsFire();
         burnsWhatOverlaps();
+        blastThrowsUp();
         std::cout << "fire checks passed\n";
     } catch (const std::exception &error) {
         std::cout << error.what() << '\n';
