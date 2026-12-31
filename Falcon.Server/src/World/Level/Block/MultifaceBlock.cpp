@@ -52,12 +52,13 @@ void MultifaceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &leve
 
     if (kept == bits)
         return;
+    // only its neighbours hear of it: told too, the block would lose the next face at once
     if (kept == 0) {
-        level.setBlock(position, VanillaBlocks::AIR().toBlockState(), true);
-        return;
+        level.setBlock(position, VanillaBlocks::AIR().toBlockState(), false);
+    } else {
+        Tag states = state.mStates;
+        states.putInt(STATE_FACES, kept);
+        level.setBlock(position, BlockState(state.mName, states), false);
     }
-
-    Tag states = state.mStates;
-    states.putInt(STATE_FACES, kept);
-    level.setBlock(position, BlockState(state.mName, states), true);
+    level.updateAround(position);
 }
