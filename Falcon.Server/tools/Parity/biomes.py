@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
             (out / "archive.txt").write_text("\n".join(source.namelist()))
         (folder / "bedrock_server").chmod(0o700)
         settings = PROPERTIES.replace("online-mode=true", "online-mode=false").replace("allow-list=true", "allow-list=false")
+        settings += "client-side-chunk-generation-enabled=true\n"
         (folder / "server.properties").write_text(settings)
         lines = []
         with subprocess.Popen(["stdbuf", "-oL", "./bedrock_server"], cwd=folder, stdin=subprocess.PIPE,
