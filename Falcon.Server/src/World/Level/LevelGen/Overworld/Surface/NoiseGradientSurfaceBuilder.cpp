@@ -29,6 +29,16 @@ namespace {
         static const BlockState state = VanillaBlocks::CINNABAR().toBlockState();
         return state;
     }
+
+    const BlockState &packedIceState() {
+        static const BlockState state = VanillaBlocks::PACKED_ICE().toBlockState();
+        return state;
+    }
+
+    const BlockState &calciteState() {
+        static const BlockState state = VanillaBlocks::CALCITE().toBlockState();
+        return state;
+    }
 }
 
 NoiseGradientSurfaceBuilder::NoiseGradientSurfaceBuilder(int64_t levelSeed, const std::string &noiseName,
@@ -46,6 +56,17 @@ NoiseGradientSurfaceBuilder NoiseGradientSurfaceBuilder::sulfurCaves(int64_t lev
             levelSeed, "minecraft:sulfur_cave_gradient", -5, {1.0f, 0.0f, 1.0f},
             {{-0.4f, -0.1f, &cinnabarState()}, {0.0f, 0.4f, &sulfurState()}, {0.4f, 1.0f, &cinnabarState()}},
             {&bedrockState()});
+}
+
+// biomes/ice_caves.biome.json: surface and subsurface builders are identical
+NoiseGradientSurfaceBuilder NoiseGradientSurfaceBuilder::iceCaves(int64_t levelSeed) {
+    return NoiseGradientSurfaceBuilder(levelSeed, "minecraft:ice_cave_gradient", -4, {1.0f, 0.0f, 1.0f},
+                                       {{0.5f, 0.7f, &calciteState()},
+                                        {0.3f, 0.5f, &packedIceState()},
+                                        {0.2f, 0.3f, &calciteState()},
+                                        {-0.5f, 0.2f, &packedIceState()},
+                                        {-0.6f, -0.5f, &calciteState()}},
+                                       {&bedrockState()});
 }
 
 // clamped to [-1, 1], low bound excluded

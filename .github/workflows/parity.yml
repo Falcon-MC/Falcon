@@ -28,3 +28,19 @@ jobs:
         with:
           name: worldgen
           path: worldgen
+  biomes:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: go build -o ../../../../probe .
+        working-directory: Falcon.Server/tools/Parity/biomeprobe
+      - run: python3 Falcon.Server/tools/Parity/biomes.py ./probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: biomes
+          path: biomes
