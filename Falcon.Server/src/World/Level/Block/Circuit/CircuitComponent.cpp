@@ -375,7 +375,8 @@ void RailTransporterComponent::addRailSource(BaseCircuitComponent *component, in
 }
 
 // only direct power reaches a rail. From outside the line it takes the source with the full reach; from the rail
-// before it, it takes each of that rail's sources with one rail less to go
+// before it, it takes each of that rail's sources with one rail less to go. As in the game each is read from the source
+// this search started at, whoever gave it to the rail before
 bool RailTransporterComponent::addSource(CircuitSceneGraph &graph, const CircuitTrackingInfo &info, int &dampening,
                                          bool &directlyPowered) {
     (void) graph;
@@ -403,7 +404,7 @@ bool RailTransporterComponent::addSource(CircuitSceneGraph &graph, const Circuit
             continue;
         const int lost = std::max(item.mDampening, 0);
         if (!sameItem(item.mPos, item.mData - 1, lost))
-            addRailSource(item.mComponent, lost, item.mPos, info.mCurrent.mDirection, item.mData - 1);
+            addRailSource(info.mPower.mComponent, lost, item.mPos, info.mCurrent.mDirection, item.mData - 1);
     }
     return mSources.size() != before;
 }
