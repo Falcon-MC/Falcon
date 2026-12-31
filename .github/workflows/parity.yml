@@ -1,70 +1,30 @@
 name: Bedrock parity
-
 on:
-  workflow_run:
-    workflows: [Nightly]
-    types: [completed]
-  push:
-    branches: [dev]
-    paths:
-      - Falcon.Server/tools/Parity/**
-      - .github/workflows/parity.yml
   workflow_dispatch:
-
 permissions:
   contents: read
   actions: read
-
-concurrency:
-  group: bedrock-parity-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: false
-
+env:
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: "2G"
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  CCACHE_PCH_EXTSUM: "true"
 jobs:
-  compare:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+  worldgen:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-build
         with:
-          persist-credentials: false
-
-      - name: Test the comparison runner
-        run: python3 -m unittest discover -s Falcon.Server/tools/Parity
-
-      - name: Resolve the published nightly
-        id: nightly
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.event.workflow_run.id }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$RUN" ]]; then
-            published=$(gh run view "$RUN" --json jobs --jq '.jobs[] | select(.name == "Publish the nightly") | .conclusion')
-            if [[ "$published" != success ]]; then
-              echo "No nightly published by this run." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/nightly" --jq .sha)
-          gh release download nightly -p FalconServer-linux-x64 -p FalconServer-linux-x64.sha256
-          grep -Ex '[0-9a-f]{64}  FalconServer-linux-x64' FalconServer-linux-x64.sha256 | sha256sum --check -
-          gh api "repos/$GITHUB_REPOSITORY/contents/Falcon.Protocol/include/Protocol/ProtocolInfo.h?ref=$sha" \
-            -H 'Accept: application/vnd.github.raw+json' > ProtocolInfo.h
-          gh release view nightly --json body --jq .body | grep -F "/commit/$sha)"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/nightly" --jq .sha)" = "$sha"
-          chmod +x FalconServer-linux-x64
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
-      - name: Compare with Bedrock Dedicated Server
-        if: steps.nightly.outputs.sha != ''
-        run: |
-          python3 Falcon.Server/tools/Parity/compare.py --falcon ./FalconServer-linux-x64 \
-            --commit "${{ steps.nightly.outputs.sha }}" --protocol-info ProtocolInfo.h
-
+          platform: linux-x64
+      - run: |
+          bash .github/scripts/configure.sh -DFALCON_BUILD_WORLDGEN_PARITY=ON
+          cmake --build build --parallel --target FalconWorldGenParity
+          ccache --show-stats
+      - run: python3 Falcon.Server/tools/Parity/worldgen.py --tool build/Falcon.Server/FalconWorldGenParity
       - uses: actions/upload-artifact@v4
-        if: always() && steps.nightly.outputs.sha != ''
+        if: always()
         with:
-          name: parity-${{ steps.nightly.outputs.sha }}
-          path: parity.json
-          if-no-files-found: error
+          name: worldgen
+          path: worldgen
