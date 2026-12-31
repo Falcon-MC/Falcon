@@ -29,17 +29,15 @@ ActorSize PluginActor::getSize() const {
     if (_hasOwnSize())
         return nominalSizeOr({mWidth, mHeight});
     const PluginContentRegistry::EntityEntry *entry = PluginContentRegistry::getInstance().findEntity(getTypeId());
-    const ActorSize size = entry == nullptr ? ActorSize{DEFAULT_WIDTH, DEFAULT_HEIGHT}
-                                            : ActorSize{entry->mWidth, entry->mHeight};
-    setNominalSize(size);
-    return size;
+    return definitionSize(entry == nullptr ? ActorSize{DEFAULT_WIDTH, DEFAULT_HEIGHT}
+                                           : ActorSize{entry->mWidth, entry->mHeight});
 }
 
 void PluginActor::setSize(float width, float height) {
     mWidth = width;
     mHeight = height;
     if (_hasOwnSize())
-        setNominalSize({width, height});
+        overrideDefinitionSize({width, height});
     else
         (void) getSize();
 }

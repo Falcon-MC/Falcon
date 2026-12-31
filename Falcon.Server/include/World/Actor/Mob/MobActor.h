@@ -156,6 +156,9 @@ public:
     // minecraft:collision_box of the active groups, times their minecraft:scale
     ActorSize definitionSize(const ActorSize &fallback) const;
 
+    // a size given to this mob alone: its definition no longer has a say in it, and clients are told
+    void overrideDefinitionSize(const ActorSize &size);
+
     PhysicsComponent getPhysics() const override;
 
     // the points of the mob follow the size just stored
@@ -189,7 +192,8 @@ public:
     // the blast of minecraft:explode once its fuse burned; the charged creeper looks at the mobs it kills
     virtual void detonate(ServerNetworkHandler &owner, Explosion &explosion, bool breaksBlocks);
 
-    // minecraft:health of the active groups sets the maximum: off by default, the classes roll their health
+    // minecraft:health of the active groups sets the health it spawns with and the maximum: off by default, the
+    // classes roll their health
     virtual bool followsDefinitionHealth() const {
         return false;
     }

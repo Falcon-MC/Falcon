@@ -9,10 +9,13 @@
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
 #include "Resources/ResourcePackManager.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace PluginApiHelpers;
@@ -258,7 +261,8 @@ namespace {
         return std::isfinite(value) && value >= 0.0f;
     }
 
-    int registerCustomEntity(FalconPlugin *source, const FalconCustomEntityDescriptor *descriptor) {
+    int registerCustomEntityDefinition(FalconPlugin *source, const FalconCustomEntityDescriptor *descriptor,
+                                       std::unique_ptr<json::Value> components) {
         LoadedPlugin *owner = plugin(source);
         if (owner == nullptr || descriptor == nullptr)
             return 0;
@@ -283,14 +287,43 @@ namespace {
         definition.mIsSummonable = descriptor->summonable != 0;
         definition.mCollisionWidth = entry.mWidth;
         definition.mCollisionHeight = entry.mHeight;
+        const json::Value *box = components == nullptr ? nullptr : components->get("minecraft:collision_box");
+        if (box != nullptr) {
+            if (const json::Value *width = box->get("width"))
+                definition.mCollisionWidth = (float) width->number(entry.mWidth);
+            if (const json::Value *height = box->get("height"))
+                definition.mCollisionHeight = (float) height->number(entry.mHeight);
+        }
 
         if (CustomContentRegistry::getInstance().registerActor(definition) == nullptr) {
             rejectDuplicate(owner, "entity", definition.mIdentifier);
             return 0;
         }
 
+        // before the class: what it makes looks its components up
+        if (components != nullptr)
+            EntityDefinitions::addPluginDefinition(definition.mIdentifier, std::move(components));
         PluginContentRegistry::getInstance().addEntity(definition.mIdentifier, entry);
         return 1;
+    }
+
+    int registerCustomEntity(FalconPlugin *source, const FalconCustomEntityDescriptor *descriptor) {
+        return registerCustomEntityDefinition(source, descriptor, nullptr);
+    }
+
+    int registerCustomEntityWithComponents(FalconPlugin *source, const FalconCustomEntityDescriptorV2 *descriptor) {
+        if (descriptor == nullptr)
+            return 0;
+        if (descriptor->componentsSize == 0)
+            return registerCustomEntity(source, &descriptor->entity);
+        if (descriptor->components == nullptr || descriptor->componentsSize > FALCON_CUSTOM_ENTITY_COMPONENTS_MAX_BYTES)
+            return 0;
+
+        std::unique_ptr<json::Value> components =
+                json::parse(std::string(descriptor->components, descriptor->componentsSize));
+        if (components == nullptr || !components->isObject())
+            return 0;
+        return registerCustomEntityDefinition(source, &descriptor->entity, std::move(components));
     }
 }
 
@@ -300,6 +333,7 @@ void PluginServerApi::fillContent(FalconServerApi &api) {
     api.registerCustomBlock = FALCON_API_GUARD(registerCustomBlock);
     api.registerCustomBlockWithComponents = FALCON_API_GUARD(registerCustomBlockWithComponents);
     api.registerCustomEntity = FALCON_API_GUARD(registerCustomEntity);
+    api.registerCustomEntityWithComponents = FALCON_API_GUARD(registerCustomEntityWithComponents);
     api.resourcePacksReplace = FALCON_API_GUARD(resourcePacksReplace);
     api.eventResourcePackCount = FALCON_API_GUARD(eventResourcePackCount);
     api.eventResourcePackAt = FALCON_API_GUARD(eventResourcePackAt);

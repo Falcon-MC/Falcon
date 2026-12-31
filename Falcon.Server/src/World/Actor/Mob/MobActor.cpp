@@ -2002,6 +2002,14 @@ ActorSize MobActor::definitionSize(const ActorSize &fallback) const {
     return _resolveDefinitionSize(fallback);
 }
 
+void MobActor::overrideDefinitionSize(const ActorSize &size) {
+    mDefinitionSizeFallback.reset();
+    setNominalSize(size);
+    sizeChanged();
+    markDataDirty(ActorFlags::WIDTH_DATA_ID);
+    markDataDirty(ActorFlags::HEIGHT_DATA_ID);
+}
+
 ActorSize MobActor::_resolveDefinitionSize(const ActorSize &fallback) const {
     // resolve just the box: rebuilding all components here changes when their tick caches become stale
     const auto *definition = EntityDefinitions::findCompiled(getDefinition());
@@ -3034,8 +3042,21 @@ float MobActor::resolveMaxHealth(Difficulty difficulty) const {
 }
 
 void MobActor::applyDefaults(Difficulty difficulty) {
-    const float health = resolveMaxHealth(difficulty);
-    setMaxHealth(health);
+    float health = resolveMaxHealth(difficulty);
+    float maximum = health;
+    if (const json::Value *component = followsDefinitionHealth() ? getComponent(HEALTH_COMPONENT) : nullptr) {
+        const json::Value *value = component->get("value");
+        if (value != nullptr && value->isNumber()) {
+            health = (float) value->number();
+        } else if (value != nullptr && value->isObject()) {
+            const float low = numberIn(value, "range_min", health);
+            const float high = std::max(low, numberIn(value, "range_max", low));
+            health = std::uniform_real_distribution<float>(low, high)(lifecycleRandom());
+        }
+        maximum = numberIn(component, "max", health);
+        health = std::min(health, maximum);
+    }
+    setMaxHealth(maximum);
     setHealth(health);
 }
 

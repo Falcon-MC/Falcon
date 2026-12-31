@@ -15,6 +15,11 @@ public:
 
     float getDefaultMaxHealth() const override;
 
+    // minecraft:health of the components it was registered with, or of one given to it alone
+    bool followsDefinitionHealth() const override {
+        return true;
+    }
+
     void tick(ServerNetworkHandler &owner) override;
 
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player) override;

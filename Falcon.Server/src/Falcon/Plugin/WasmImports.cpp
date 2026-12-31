@@ -575,6 +575,30 @@ namespace {
         call.resultS32(api().registerCustomBlockWithComponents(self(call), &extended) != 0);
     }
 
+    // the custom-entity record, flat: its fields are the first ten arguments
+    void registerCustomEntity(Call &call, const std::string *components) {
+        std::string identifier;
+        Binding *binding = nullptr;
+        const float width = call.f32(2);
+        const float height = call.f32(3);
+        const float maxHealth = call.f32(4);
+        const int32_t summonable = call.flag(5) ? 1 : 0;
+        if (!call.string(0, identifier) || !finite(call, width) || !finite(call, height) || !finite(call, maxHealth)
+            || !contentCallbacks(call, call.u32(6), call.u32(7), call.u32(8), call.u32(9), binding))
+            return;
+
+        const FalconCustomEntityDescriptor descriptor{
+                identifier.c_str(), width, height, maxHealth, summonable, binding->mHasFirst ? &runEntityTick : nullptr,
+                binding->mHasSecond ? &runEntityInteract : nullptr, binding};
+        if (components == nullptr) {
+            call.resultS32(api().registerCustomEntity(self(call), &descriptor) != 0);
+            return;
+        }
+
+        const FalconCustomEntityDescriptorV2 extended{descriptor, components->data(), (uint32_t) components->size()};
+        call.resultS32(api().registerCustomEntityWithComponents(self(call), &extended) != 0);
+    }
+
     std::vector<WasmImports::Definition> build() {
         return {
                 {"server", "server-block-network-id", "iiiii:i", [](Call &call) {
@@ -3167,22 +3191,16 @@ namespace {
                     call.resultS32(call.string(0, identifier) && api().removeRecipe(identifier.c_str()) != 0);
                 }},
                 {"content", "register-custom-entity", "iifffiiiii:i", [](Call &call) {
-                    std::string identifier;
-                    Binding *binding = nullptr;
-                    const float width = call.f32(2);
-                    const float height = call.f32(3);
-                    const float maxHealth = call.f32(4);
-                    const int32_t summonable = call.flag(5) ? 1 : 0;
-                    if (!call.string(0, identifier) || !finite(call, width) || !finite(call, height)
-                        || !finite(call, maxHealth)
-                        || !contentCallbacks(call, call.u32(6), call.u32(7), call.u32(8), call.u32(9), binding))
+                    registerCustomEntity(call, nullptr);
+                }},
+                {"content", "register-custom-entity-with-components", "iifffiiiiiii:i", [](Call &call) {
+                    if (call.u32(11) > FALCON_CUSTOM_ENTITY_COMPONENTS_MAX_BYTES) {
+                        call.resultS32(0);
                         return;
-
-                    const FalconCustomEntityDescriptor descriptor{
-                            identifier.c_str(), width, height, maxHealth, summonable,
-                            binding->mHasFirst ? &runEntityTick : nullptr,
-                            binding->mHasSecond ? &runEntityInteract : nullptr, binding};
-                    call.resultS32(api().registerCustomEntity(self(call), &descriptor) != 0);
+                    }
+                    std::string components;
+                    if (call.string(10, components))
+                        registerCustomEntity(call, &components);
                 }},
 
                 {"players", "player-allow-flight", "I:i", [](Call &call) {

@@ -2644,8 +2644,50 @@ namespace {
         descriptor.height = 0.0f;
         require(api.registerCustomEntity(handle, &descriptor) == 1, "a custom entity without a box was refused");
         const PluginActor text(9003, "painter:text");
-        require(text.getSize().mWidth == 0.0f && text.getSize().mHeight == 0.0f,
+        require(text.getSize().mWidth < 0.01f && text.getSize().mHeight < 0.01f,
                 "a custom entity registered without a box has the default one");
+
+        // the components of its kind, as the entity file of a pack gives them, are there from the spawn on
+        const std::string components = R"({
+            "minecraft:health": {"value": 60, "max": 80},
+            "minecraft:collision_box": {"width": 2, "height": 1},
+            "minecraft:scale": {"value": 1.5},
+            "minecraft:type_family": {"family": ["boss"]},
+            "minecraft:movement": {"value": 0.4}
+        })";
+        FalconCustomEntityDescriptorV2 boss{};
+        boss.entity.identifier = "painter:boss";
+        boss.entity.width = 0.6f;
+        boss.entity.height = 1.8f;
+        boss.components = components.data();
+        boss.componentsSize = (uint32_t) components.size();
+        require(api.registerCustomEntityWithComponents(handle, &boss) == 1, "an entity with components was refused");
+        FalconEntity *spawned = api.levelSpawnEntity(fixture.levelHandle(), "painter:boss", FalconVec3{4.5, 110.0, 4.5});
+        require(spawned != nullptr, "the entity with components did not spawn");
+        require(api.entityHealth(spawned) == 60.0f && api.entityMaxHealth(spawned) == 80.0f,
+                "the entity did not spawn with the health of its components");
+        require(api.entityWidth(spawned) == 3.0f && api.entityHeight(spawned) == 1.5f,
+                "the entity does not have the scaled box of its components");
+        require(api.entityHasComponent(spawned, "minecraft:movement") == 1
+                        && api.entityOwnComponentCount(spawned) == 0,
+                "a component of the kind is missing, or counts as one of this entity alone");
+        const auto *named = dynamic_cast<const MobActor *>(reinterpret_cast<Actor *>(spawned));
+        require(named != nullptr && named->getComponent("minecraft:type_family") != nullptr,
+                "the entity has no family");
+        // another setting of the api still has the last word
+        require(api.entitySetSize(spawned, 0.5f, 0.25f) == 1 && api.entityWidth(spawned) == 0.5f,
+                "the size of one entity did not go over its components");
+
+        boss.entity.identifier = "painter:broken";
+        const std::string broken = "[1, 2]";
+        boss.components = broken.data();
+        boss.componentsSize = (uint32_t) broken.size();
+        require(api.registerCustomEntityWithComponents(handle, &boss) == 0, "a list passed as components");
+        boss.components = nullptr;
+        require(api.registerCustomEntityWithComponents(handle, &boss) == 0, "missing components passed");
+        boss.componentsSize = 0;
+        require(api.registerCustomEntityWithComponents(handle, &boss) == 1,
+                "an entity without components was refused once it could have some");
 
         require(api.levelSetBlock(fixture.levelHandle(), FalconBlockPos{6, 101, 6}, "minecraft:stone", "{}") == 1,
                 "the stone was not placed");

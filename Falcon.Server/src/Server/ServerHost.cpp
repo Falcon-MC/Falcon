@@ -313,6 +313,7 @@ namespace {
         JigsawStructures::packStructures().loadPacks({});
         OverworldRulePlacer::loadPacks({});
         BiomeChunkGenDataRegistry::resetPacks();
+        EntityDefinitions::clearPluginDefinitions();
         EntityDefinitions::loadPacks({});
         ServerAnimations::loadPacks({});
         CustomContentRegistry::getInstance().reset();
