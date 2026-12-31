@@ -98,6 +98,17 @@ namespace {
         return state != nullptr ? *state : unloaded;
     }
 
+    // the same bound as opening the window: a mount walks off with it open
+    bool hasLeftOpenMount(ServerNetworkHandler &owner, ServerPlayer &player) {
+        InventoryManager &manager = player.getInventoryManager();
+        if (!manager.isContainerOpen() || manager.getPluginWindow(manager.getCurrentWindowId()) != nullptr)
+            return false;
+        const auto *mount = dynamic_cast<const MobActor *>(owner.getActor(manager.getContainerActorId()));
+        return mount != nullptr
+               && (!mount->sharesLevelWith(player)
+                   || mount->distanceSquaredTo(player) > ENTITY_INTERACT_REACH * ENTITY_INTERACT_REACH);
+    }
+
     bool hasLeftOpenContainer(ServerNetworkHandler &owner, ServerPlayer &player) {
         InventoryManager &manager = player.getInventoryManager();
         if (!manager.isContainerOpen())
@@ -575,8 +586,12 @@ void InventoryHandler::handleItemStackRequest(ServerNetworkHandler &owner, const
         trader = nullptr;
     }
 
+    const bool leftMount = hasLeftOpenMount(owner, player);
+    if (leftMount)
+        manager.onCurrentWindowRemove();
+
     const bool leftContainer = leftFurnace || leftCraftingTable || leftGrindstone || leftLoom || leftSmithing
-                               || leftWorkbench || leftTrade || hasLeftOpenContainer(owner, player);
+                               || leftWorkbench || leftTrade || leftMount || hasLeftOpenContainer(owner, player);
 
     // the enchanting table's block actor has slots of its own that no screen shows: the request never sees them
     const bool enchantingOpen = manager.isContainerOpen() && manager.getCurrentWindowType() == ContainerType::Enchantment

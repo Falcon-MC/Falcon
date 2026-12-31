@@ -41,6 +41,7 @@
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Protocol/Packets/ClientboundStonecutterSetRecipePacket.h"
 #include "Protocol/Packets/ContainerOpenPacket.h"
+#include "Protocol/Packets/UpdateEquipPacket.h"
 #include "Protocol/Packets/UpdateTradePacket.h"
 #include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/VirtualContainerOpenPacket.h"
@@ -115,6 +116,44 @@ namespace {
     bool furnaceItemsEqual(const ItemStack &left, const ItemStack &right) {
         return left.mDefinition == right.mDefinition && left.mBlockDefinition == right.mBlockDefinition
                && left.mCount == right.mCount && left.mDamage == right.mDamage && left.mTag == right.mTag;
+    }
+
+    Tag slotItemTag(const std::string &name) {
+        const int16_t ANY_AUX = 32767;
+        Tag item = Tag::ofCompound();
+        item.putString("Name", name.find(':') == std::string::npos ? "minecraft:" + name : name);
+        item.putShort("Aux", ANY_AUX);
+        return item;
+    }
+
+    // the slots the client draws beside the mount, with the ghost item of each and what it takes
+    Tag mountSlotsTag(const MobActor &mount) {
+        Tag slots = Tag::ofList(Tag::Type::Compound);
+        const json::Value *equippable = mount.getComponent("minecraft:equippable");
+        const json::Value *definitions = equippable == nullptr ? nullptr : equippable->get("slots");
+        if (definitions != nullptr && definitions->isArray()) {
+            for (const auto &definition: definitions->mArray) {
+                Tag accepted = Tag::ofList(Tag::Type::Compound);
+                const json::Value *names = definition->get("accepted_items");
+                if (names != nullptr && names->isArray()) {
+                    for (const auto &name: names->mArray) {
+                        Tag entry = Tag::ofCompound();
+                        entry.put("slotItem", slotItemTag(name->string()));
+                        accepted.addToList(std::move(entry));
+                    }
+                }
+                Tag slot = Tag::ofCompound();
+                slot.put("acceptedItems", std::move(accepted));
+                if (const json::Value *item = definition->get("item"))
+                    slot.put("item", slotItemTag(item->string()));
+                const json::Value *number = definition->get("slot");
+                slot.putInt("slotNumber", number == nullptr ? 0 : (int32_t) number->integer(0));
+                slots.addToList(std::move(slot));
+            }
+        }
+        Tag tag = Tag::ofCompound();
+        tag.put("slots", std::move(slots));
+        return tag;
     }
 }
 
@@ -1625,12 +1664,23 @@ bool InventoryManager::openEntityContainer(ServerActor &actor, ContainerType typ
     mCurrentWindowType = type;
     touchColumn(mContainerPosition);
 
-    ContainerOpenPacket open;
-    open.mWindowId = (int8_t) windowId;
-    open.mType = type;
-    open.mBlockPosition = mContainerPosition;
-    open.mUniqueActorId = actor.getUniqueId();
-    mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
+    const auto *mount = type == ContainerType::Horse ? dynamic_cast<const MobActor *>(&actor) : nullptr;
+    if (mount != nullptr) {
+        // opens the window by itself; a ContainerOpenPacket shows the mount without its saddle and armor slots
+        UpdateEquipPacket equip;
+        equip.mWindowId = windowId;
+        equip.mWindowType = containerTypeToId(type);
+        equip.mUniqueActorId = actor.getUniqueId();
+        equip.mTag = mountSlotsTag(*mount);
+        mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), equip);
+    } else {
+        ContainerOpenPacket open;
+        open.mWindowId = (int8_t) windowId;
+        open.mType = type;
+        open.mBlockPosition = mContainerPosition;
+        open.mUniqueActorId = actor.getUniqueId();
+        mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
+    }
     if (container != nullptr)
         _sendContentPackets(windowId, *container);
 
