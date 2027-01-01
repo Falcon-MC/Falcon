@@ -307,4 +307,8 @@ namespace PluginApiTests {
     std::vector<Case> inventoryEventCases();
 
     std::vector<Case> serverEventCases();
+
+    std::vector<Case> wasmCases();
+
+    std::vector<Case> wasmEventCases();
 }

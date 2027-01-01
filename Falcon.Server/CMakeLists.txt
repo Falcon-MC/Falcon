@@ -534,6 +534,9 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
                 tests/PluginApi/PluginApiServerEventTests.cpp
                 tests/PluginApi/PluginApiServerTests.cpp
                 tests/PluginApi/PluginApiTestSupport.cpp
+                tests/PluginApi/PluginApiWasmEventTests.cpp
+                tests/PluginApi/PluginApiWasmGuest.cpp
+                tests/PluginApi/PluginApiWasmTests.cpp
                 tests/PluginApi/PluginApiWorldTests.cpp)
         target_include_directories(FalconPluginApiSurfaceTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests")
         target_compile_definitions(FalconPluginApiSurfaceTests PRIVATE

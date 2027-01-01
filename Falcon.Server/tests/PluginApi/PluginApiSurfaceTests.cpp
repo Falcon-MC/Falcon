@@ -30,6 +30,7 @@ namespace {
             {"entity-events", &entityEventCases},
             {"block-events", &blockEventCases},
             {"inventory-events", &inventoryEventCases},
+            {"wasm", &wasmCases},
             {"server-events", &serverEventCases},
     };
 
