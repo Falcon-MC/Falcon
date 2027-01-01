@@ -112,6 +112,23 @@ namespace {
         }
     };
 
+    void clicksFollowTheProtections() {
+        Fixture fixture;
+        const Vector3i lever(ABOVE);
+        fixture.mLevel.setSpawnPosition(Vector3i(8, 64, 8));
+        const BlockState resting = VanillaBlocks::LEVER().toBlockState();
+        fixture.mLevel.setBlockState(lever.x, lever.y, lever.z, resting);
+        const auto pulled = [&] {
+            return !(fixture.mLevel.getBlockState(lever.x, lever.y, lever.z) == resting);
+        };
+        fixture.mPlayer->setOp(false);
+        fixture.click(lever, UP);
+        require(!pulled(), "a player used a block of the protected spawn");
+        fixture.mPlayer->setOp(true);
+        fixture.click(lever, UP);
+        require(pulled(), "an operator could not use a block of the protected spawn");
+    }
+
     void bucketsFollowTheProtections() {
         Fixture fixture;
         fixture.hold(fixture.mOwner.createItemStack("minecraft:water_bucket", 1));
@@ -605,6 +622,7 @@ namespace {
 int main() {
     try {
         EntityDefinitions::initialize();
+        clicksFollowTheProtections();
         bucketsFollowTheProtections();
         toolsFollowAdventureMode();
         allowAndDenyBlocksDecide();
