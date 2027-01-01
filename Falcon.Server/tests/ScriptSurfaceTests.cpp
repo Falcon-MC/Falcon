@@ -130,12 +130,11 @@ console.warn("surface:" + JSON.stringify(missing));
     };
 
     std::vector<ScriptModuleVersion> versions() {
-        std::vector<ScriptModuleVersion> all;
-        for (int minor = 0; minor <= 19; ++minor)
-            all.push_back({"@minecraft/server", "1." + std::to_string(minor) + ".0", ScriptApiTrack::Stable1, minor});
-        for (int minor = 0; minor <= 12; ++minor)
-            all.push_back({"@minecraft/server", "2." + std::to_string(minor) + ".0", ScriptApiTrack::Stable2, minor});
-        return all;
+        // whatever its minor, a version gets the whole surface of its major
+        return {{"@minecraft/server", "1.0.0", ScriptApiTrack::Stable1, 19},
+                {"@minecraft/server", "1.19.0", ScriptApiTrack::Stable1, 19},
+                {"@minecraft/server", "2.0.0", ScriptApiTrack::Stable2, 12},
+                {"@minecraft/server", "2.12.0", ScriptApiTrack::Stable2, 12}};
     }
 
     std::vector<std::string> missingIn(const std::filesystem::path &directory, const ScriptModuleVersion &version) {

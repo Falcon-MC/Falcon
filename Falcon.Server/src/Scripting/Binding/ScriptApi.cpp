@@ -2018,9 +2018,14 @@ void ScriptApi::_defineEnums() {
 
         JSValue object = JS_NewObject(mContext);
         for (const auto &value: mSurface.enumValues(name)) {
-            JSValue member = isNumber(value.second) ? JS_NewInt32(mContext, std::atoi(value.second.c_str()))
-                                                    : string(mContext, value.second);
+            const bool number = isNumber(value.second);
+            JSValue member = number ? JS_NewInt32(mContext, std::atoi(value.second.c_str()))
+                                    : string(mContext, value.second);
             JS_DefinePropertyValueStr(mContext, object, value.first.c_str(), member, JS_PROP_ENUMERABLE);
+            // a number leads back to its name: HudVisibility[0] is "Hide"
+            if (number)
+                JS_DefinePropertyValueStr(mContext, object, value.second.c_str(), string(mContext, value.first),
+                                          JS_PROP_ENUMERABLE);
         }
         mServerExports.emplace_back(name, object);
     }

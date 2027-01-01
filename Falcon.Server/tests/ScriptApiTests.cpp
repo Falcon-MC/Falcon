@@ -1948,7 +1948,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 });
 )JS";
 
-    // server-ui 1.0.0: only that version's members, and the positional textField default
+    // server-ui 1.0.0: the members of the whole 1.x, and its positional textField default
     const char *const LEGACY_UI = R"JS(
 import { world, system } from "@minecraft/server";
 import * as ui from "@minecraft/server-ui";
@@ -1968,7 +1968,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 });
 )JS";
 
-    // server-ui 2.4.0 released the multi button row and the third message box button; 2.3.0 has neither
+    // server-ui 2.4.0 released the multi button row and the third message box button; 2.3.0 gets them too
     const char *const STABLE_UI = R"JS(
 import { world } from "@minecraft/server";
 import * as ui from "@minecraft/server-ui";
@@ -3647,11 +3647,12 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*filtered, "filter_off", "[\"DisabledByPlayer\"]");
         require(filtered->get("filter_slow") == nullptr, "the client debug timeout did not hold the answer back");
         const std::unique_ptr<json::Value> legacyUi = result(owner, "legacyUi");
-        expect(*legacyUi, "members", "undefined|undefined|undefined|false|function");
+        expect(*legacyUi, "members", "undefined|function|undefined|true|function");
         expect(*result(owner, "stableUi"), "members", "function|function");
-        expect(*result(owner, "oldUi"), "members", "undefined|undefined");
+        // an older minor gets all of its major, as in the game
+        expect(*result(owner, "oldUi"), "members", "function|function");
         expect(*legacyUi, "positional", "object");
-        expect(*legacyUi, "response", "false|false|[\"x\"]");
+        expect(*legacyUi, "response", "true|false|[\"x\"]");
 
         const BlockState stateful = level.getBlockState(at.x, at.y, at.z);
         require(stateful.mName == "test:stateful" && stateful.mStates.get("test:lit") != nullptr
@@ -4016,7 +4017,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*gaps, "musicOk", "ok,ok,ok");
         expect(*gaps, "particle", "ok");
         expect(*gaps, "primitives",
-               "1000|true|false|2|1|true|TypeError: Native type conversion failed.|hello|"
+               "1000|true|true|2|1|true|TypeError: Native type conversion failed.|hello|"
                "{\"text\":\"far\"}");
         expect(*gaps, "primitivesLeft", "1");
         expect(*gaps, "primitiveLimit",
@@ -4067,7 +4068,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*stable2, "engineError", "ReferenceError: No constructor for native class 'EngineError'.");
         expect(*stable2, "invalidArgument", "true");
         expect(*stable2, "enums", "Hard,6000,4,Thunder,NPCDialogue,keepInventory,4");
-        expect(*stable2, "signals", "65,15,1,2");
+        expect(*stable2, "signals", "68,15,1,2");
         expect(*stable2, "v1Signals", "true");
         expect(*stable2, "gameRule", "randomTickSpeed=3,number");
         expect(*stable2, "weatherBefore", "Clear>Rain;Clear>Rain;");

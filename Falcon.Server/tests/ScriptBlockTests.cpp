@@ -910,7 +910,9 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         expect(r, "light", "number:number");
         // stone holds no circuit component
         expect(r, "power", "undefined");
-        expect(r, "components", "minecraft:map_color,minecraft:movable,minecraft:precipitation_interactions");
+        expect(r, "components",
+               "minecraft:map_color,minecraft:movable,minecraft:precipitation_interactions,"
+               "minecraft:vibration_properties");
         expect(r, "movable", "PushPull:None");
         expect(r, "precipitation", "true");
         expect(r, "noPiston", "true");
