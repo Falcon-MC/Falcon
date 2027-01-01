@@ -42,7 +42,7 @@ namespace {
 
         explicit Arena(const std::filesystem::path &directory) {
             const std::filesystem::path path = directory / "normal.properties";
-            std::ofstream(path) << "difficulty=normal\n";
+            std::ofstream(path) << "difficulty=normal\nspawn-protection=0\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             for (int32_t x = -2; x <= 2; x++) {
