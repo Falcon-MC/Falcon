@@ -1,8 +1,5 @@
 #include "World/Level/Block/Systems/LiquidPhysicsSystem.h"
 
-#include "Core/NBT/NbtIo.h"
-#include "Core/Utility/BinaryStream.h"
-#include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockData.h"
@@ -14,12 +11,10 @@
 #include "World/Level/Block/Systems/RandomTickSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Level.h"
+#include "World/Level/TickRecord.h"
 
 #include <algorithm>
 #include <cmath>
-#include <set>
-#include <stdexcept>
-#include <tuple>
 
 namespace {
     constexpr int32_t SOUND_FIZZ = 1004;
@@ -51,6 +46,18 @@ namespace {
         static const BlockState state;
         return state;
     }
+}
+
+LiquidPhysicsSystem::LiquidPhysicsSystem(Level &level) : mLevel(level), mRandomTicks(true) {
+    const auto readerOf = [this](const std::string &(LevelChunk::*record)() const) {
+        return [this, record](int32_t chunkX, int32_t chunkZ, std::vector<BlockTickingQueue::Entry> &entries,
+                              int64_t &savedTick) {
+            if (const LevelChunk *chunk = mLevel.peekChunkPtr(chunkX, chunkZ))
+                TickRecord::read((chunk->*record)(), entries, savedTick);
+        };
+    };
+    mTicks.setReader(readerOf(&LevelChunk::getPendingTicks));
+    mRandomTicks.setReader(readerOf(&LevelChunk::getRandomTicks));
 }
 
 void LiquidPhysicsSystem::moveStateFrom(LiquidPhysicsSystem &&other) {
@@ -729,88 +736,33 @@ std::vector<LiquidChange> LiquidPhysicsSystem::consumeChanges() {
     return result;
 }
 
-std::string LiquidPhysicsSystem::_saveRecord(const BlockTickingQueue &queue, int32_t chunkX, int32_t chunkZ) const {
-    const std::vector<BlockTickingQueue::Entry> *entries = queue.getColumnEntries(chunkX, chunkZ);
-    if (entries == nullptr)
-        return std::string();
-
-    std::vector<Tag> list;
-    for (const BlockTickingQueue::Entry &entry: *entries) {
-        Tag tick = Tag::ofCompound();
-        tick.putInt("x", entry.x);
-        tick.putInt("y", entry.y);
-        tick.putInt("z", entry.z);
-        tick.put("blockState", entry.block->toBlockState().toNbt());
-        tick.putLong("time", entry.due);
-        list.push_back(tick);
-    }
-
-    Tag record = Tag::ofCompound();
-    record.put("tickList", Tag::ofList(Tag::Type::Compound, list));
-    record.putInt("currentTick", (int32_t) queue.getColumnTick(chunkX, chunkZ));
-    BinaryStream stream;
-    NbtIo::writeTag(stream, record, NbtVariant::LittleEndian);
-    return stream.getBuffer();
-}
-
-void LiquidPhysicsSystem::_loadRecord(BlockTickingQueue &queue, int32_t chunkX, int32_t chunkZ,
-                                      const std::string &record) {
-    if (record.empty())
-        return;
-
-    Tag root;
-    try {
-        ReadOnlyBinaryStream stream(record);
-        // from the world's own save: as many ticks as the record holds, where a packet's list is kept short
-        EncodingSettings settings = stream.getEncodingSettings();
-        settings.mMaxListSize = std::max(settings.mMaxListSize, record.size());
-        stream.setEncodingSettings(settings);
-        root = NbtIo::readTag(stream, NbtVariant::LittleEndian);
-    } catch (const std::exception &) {
-        return;
-    }
-
-    const Tag *list = root.get("tickList");
-    if (list == nullptr || list->getType() != Tag::Type::List)
-        return;
-
-    // the game's guard against a chunk that filled up: past this many, a tick waiting twice is read once
-    constexpr size_t MAX_UNCHECKED_TICKS = 2000;
-    const bool checked = list->getList().size() > MAX_UNCHECKED_TICKS;
-    std::set<std::tuple<int64_t, int32_t, int32_t, int32_t, const Block *>> known;
-    std::vector<BlockTickingQueue::Entry> entries;
-    for (const Tag &tick: list->getList()) {
-        const Tag *state = tick.get("blockState");
-        if (state == nullptr)
-            continue;
-        const Block *block = VanillaBlocks::fromIdentifier(state->getString("name"));
-        if (block == nullptr)
-            continue;
-        const BlockTickingQueue::Entry entry{tick.getInt("x"), tick.getInt("y"), tick.getInt("z"), 0,
-                                             tick.getLong("time"), block};
-        if (checked && !known.emplace(entry.due, entry.x, entry.y, entry.z, block).second)
-            continue;
-        entries.push_back(entry);
-    }
-    queue.loadColumn(chunkX, chunkZ, root.getInt("currentTick"), entries);
-}
-
 // PendingTicks and RandomTicks, the same record for the second queue
 void LiquidPhysicsSystem::loadPendingTicks(LevelChunk &chunk) {
-    _loadRecord(mTicks, chunk.getX(), chunk.getZ(), chunk.getPendingTicks());
-    _loadRecord(mRandomTicks, chunk.getX(), chunk.getZ(), chunk.getRandomTicks());
+    if (!chunk.getPendingTicks().empty())
+        mTicks.leaveColumn(chunk.getX(), chunk.getZ(), TickRecord::count(chunk.getPendingTicks()));
+    if (!chunk.getRandomTicks().empty())
+        mRandomTicks.leaveColumn(chunk.getX(), chunk.getZ(), TickRecord::count(chunk.getRandomTicks()));
     if (chunk.needsLiquidMigration())
         _migrate(chunk);
 }
 
 bool LiquidPhysicsSystem::savePendingTicks(LevelChunk &chunk) const {
-    std::string pending = _saveRecord(mTicks, chunk.getX(), chunk.getZ());
-    std::string random = _saveRecord(mRandomTicks, chunk.getX(), chunk.getZ());
-    if (pending == chunk.getPendingTicks() && random == chunk.getRandomTicks())
-        return false;
-    chunk.setPendingTicks(std::move(pending));
-    chunk.setRandomTicks(std::move(random));
-    return true;
+    const auto refreshed = [&chunk](const BlockTickingQueue &queue, const std::string &record, std::string &out) {
+        if (queue.isColumnLeft(chunk.getX(), chunk.getZ()))
+            return false;
+        if (const auto *entries = queue.getColumnEntries(chunk.getX(), chunk.getZ()))
+            out = TickRecord::write(*entries, queue.getColumnTick(chunk.getX(), chunk.getZ()));
+        return out != record;
+    };
+    std::string pending;
+    std::string random;
+    const bool pendingChanged = refreshed(mTicks, chunk.getPendingTicks(), pending);
+    const bool randomChanged = refreshed(mRandomTicks, chunk.getRandomTicks(), random);
+    if (pendingChanged)
+        chunk.setPendingTicks(std::move(pending));
+    if (randomChanged)
+        chunk.setRandomTicks(std::move(random));
+    return pendingChanged || randomChanged;
 }
 
 // Falcon before data version 2 saved flowing blocks, falling ones at depth 0: the game keeps only still blocks,

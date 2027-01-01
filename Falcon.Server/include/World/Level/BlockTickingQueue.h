@@ -4,7 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 class Block;
@@ -59,6 +61,22 @@ public:
     // entries read back are rebased: a saved `currentTick` becomes the level's tick
     void loadColumn(int32_t chunkX, int32_t chunkZ, int64_t savedTick, const std::vector<Entry> &entries);
 
+    // gives the entries and saved tick of a column that was left in its record
+    using Reader = std::function<void(int32_t chunkX, int32_t chunkZ, std::vector<Entry> &entries, int64_t &savedTick)>;
+
+    void setReader(Reader reader) {
+        mReader = std::move(reader);
+    }
+
+    // a column whose ticks stay in the chunk's record, `count` of them, until something needs them: most chunks in
+    // view are too far to tick and leave as they came. Its clock starts now
+    void leaveColumn(int32_t chunkX, int32_t chunkZ, size_t count);
+
+    // nothing touched the column since it came in: its record still tells all
+    bool isColumnLeft(int32_t chunkX, int32_t chunkZ) const {
+        return mLeft.find(column(chunkX, chunkZ)) != mLeft.end();
+    }
+
     void dropColumn(int32_t chunkX, int32_t chunkZ);
 
     size_t getScheduledCount() const {
@@ -79,6 +97,12 @@ private:
         int64_t lastTicked = 0;
         std::vector<Entry> heap;
         bool warned = false;
+    };
+
+    struct Left {
+        int64_t tick = 0;
+        int64_t lastTicked = 0;
+        size_t count = 0;
     };
 
     struct Key {
@@ -109,6 +133,17 @@ private:
 
     Queue &_queueAt(int32_t x, int32_t z);
 
+    // a new chunk's clock: one still waiting for its turn this tick lags one tick behind
+    int64_t _clockFor(int64_t key) const;
+
+    // reads the column in when it was left in its record
+    void _open(int64_t key) const {
+        if (!mLeft.empty() && mLeft.find(key) != mLeft.end())
+            const_cast<BlockTickingQueue *>(this)->_readLeft(key);
+    }
+    void _readLeft(int64_t key);
+    void _fill(int32_t chunkX, int32_t chunkZ, int64_t savedTick, const std::vector<Entry> &entries);
+
     // told once a chunk, until its queue has emptied
     bool _isFull(Queue &queue, int32_t x, int32_t z) const;
 
@@ -120,6 +155,8 @@ private:
     static Entry _popHeap(std::vector<Entry> &heap);
 
     std::unordered_map<int64_t, Queue> mQueues;
+    std::unordered_map<int64_t, Left> mLeft;
+    Reader mReader;
     // entries still in a queue heap, counted: the same tick may be queued twice
     std::unordered_map<Key, uint32_t, KeyHash> mPending;
     std::vector<Entry> mActive;
@@ -136,6 +173,7 @@ private:
 template <typename Handler, typename Loaded>
 bool BlockTickingQueue::tickColumn(int64_t levelTick, int64_t key, Handler &&handler, Loaded &&isLoaded) {
     mCurrentColumn = key;
+    _open(key);
     auto found = mQueues.find(key);
     if (found == mQueues.end())
         return false;

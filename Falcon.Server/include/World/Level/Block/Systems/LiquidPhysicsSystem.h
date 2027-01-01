@@ -40,7 +40,7 @@ class ShownBlocks;
 // every change is recorded for callers to broadcast
 class LiquidPhysicsSystem {
 public:
-    explicit LiquidPhysicsSystem(Level &level) : mLevel(level), mRandomTicks(true) {}
+    explicit LiquidPhysicsSystem(Level &level);
 
     void moveStateFrom(LiquidPhysicsSystem &&other);
 
@@ -282,8 +282,6 @@ private:
 
     bool _blocksMotion(const BlockState &state) const;
 
-    std::string _saveRecord(const BlockTickingQueue &queue, int32_t chunkX, int32_t chunkZ) const;
-    void _loadRecord(BlockTickingQueue &queue, int32_t chunkX, int32_t chunkZ, const std::string &record);
     void _migrate(LevelChunk &chunk);
 
     Level &mLevel;
