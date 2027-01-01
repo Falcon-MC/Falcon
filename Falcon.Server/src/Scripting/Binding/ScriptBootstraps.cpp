@@ -351,7 +351,7 @@ namespace {
             return this.#id;
         }
         get localizationKey() {
-            return infoOf(this.#id, permutationsOf(this.#id)?.[0] ?? {}).localizationKey;
+            return native.blockLocalizationKey(this.#id);
         }
     }
 

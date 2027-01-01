@@ -2121,6 +2121,7 @@ void ScriptApi::_installBootstraps() {
     addFunction(mContext, data, "knownStates", ScriptVanillaBlocks::knownStates, 0);
     addFunction(mContext, data, "splitBlocks", ScriptVanillaBlocks::splitBlocks, 0);
     addFunction(mContext, data, "blockInfo", ScriptBlockData::blockInfo(), 2);
+    addFunction(mContext, data, "blockLocalizationKey", ScriptBlockData::localizationKey(), 1);
     addFunction(mContext, data, "permutationItem", ScriptBlockData::permutationItem(), 3);
     addFunction(mContext, data, "itemLocalizationKey", ScriptItemTypeData::localizationKey(), 1);
     addFunction(mContext, data, "has", surfaceHas, 1);

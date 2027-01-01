@@ -335,6 +335,10 @@ namespace {
         return BlockState(state.mName, state.mStates);
     }
 
+    JSValue dataLocalizationKey(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        return argc < 1 ? JS_UNDEFINED : string(ctx, localizationKeyOf(toString(ctx, argv[0])));
+    }
+
     JSValue dataBlockInfo(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
         if (argc < 1)
             return JS_UNDEFINED;
@@ -2207,6 +2211,10 @@ JSValue ScriptEntityStorage::transfer(ScriptApi &api, BlockEntityStorage &storag
 namespace ScriptBlockData {
     JSCFunction *blockInfo() {
         return dataBlockInfo;
+    }
+
+    JSCFunction *localizationKey() {
+        return dataLocalizationKey;
     }
 
     JSCFunction *permutationItem() {

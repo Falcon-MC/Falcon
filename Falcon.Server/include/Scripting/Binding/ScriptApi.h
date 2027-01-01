@@ -1018,6 +1018,8 @@ private:
 namespace ScriptBlockData {
     JSCFunction *blockInfo();
 
+    JSCFunction *localizationKey();
+
     JSCFunction *permutationItem();
 }
 
