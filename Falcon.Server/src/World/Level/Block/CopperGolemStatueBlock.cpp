@@ -100,6 +100,13 @@ bool CopperGolemStatueBlock::onInteract(ServerNetworkHandler &owner, ServerPlaye
     return true;
 }
 
+void CopperGolemStatueBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                             const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.getBlockActors().getOrCreate<CopperGolemStatueBlockActor>(position);
+}
+
 void CopperGolemStatueBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                                       const BlockState &state, const ItemStack &usedItem, int blockFace) const {
     (void) state;

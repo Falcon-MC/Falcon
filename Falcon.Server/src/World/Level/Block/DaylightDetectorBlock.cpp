@@ -5,6 +5,8 @@
 FALCON_REGISTER_BLOCK(DaylightDetectorBlock, 70);
 
 #include "Core/Math/MathConstants.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
+#include "World/Level/Block/Actor/DaylightDetectorBlockActor.h"
 #include "World/Level/Level.h"
 #include "World/Level/LightSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -16,7 +18,7 @@ FALCON_REGISTER_BLOCK(DaylightDetectorBlock, 70);
 namespace {
     const char *DAYLIGHT_DETECTOR = "minecraft:daylight_detector";
     const char *DAYLIGHT_DETECTOR_INVERTED = "minecraft:daylight_detector_inverted";
-    const int SEARCH_RADIUS = 11;
+    const char *SIGNAL = "redstone_signal";
 }
 
 DaylightDetectorBlock::DaylightDetectorBlock(const Block &base) : Block(base) {}
@@ -29,50 +31,37 @@ bool DaylightDetectorBlock::isSignalSource() const {
     return true;
 }
 
-int DaylightDetectorBlock::effectiveSkyLightAround(Level &level, const Vector3i &position) {
-    const int32_t skyReduction = level.getSkyLightSubtracted();
+const char *DaylightDetectorBlock::getBlockActorId() const {
+    return DaylightDetectorBlockActor::BLOCK_ACTOR_ID;
+}
 
-    int best = level.getSkyLightAt(position.x, position.y + 1, position.z) - skyReduction;
-    if (best >= LightSystem::MAX_LIGHT)
-        return LightSystem::MAX_LIGHT;
-
-    for (int dx = -SEARCH_RADIUS; dx <= SEARCH_RADIUS; ++dx) {
-        for (int dz = -SEARCH_RADIUS; dz <= SEARCH_RADIUS; ++dz) {
-            const int distance = std::abs(dx) + std::abs(dz);
-            if (distance == 0 || distance > SEARCH_RADIUS)
-                continue;
-
-            const int skyLight = level.getSkyLightAt(position.x + dx, position.y + 1, position.z + dz);
-            const int signal = skyLight - skyReduction - distance;
-
-            if (signal > best) {
-                best = signal;
-                if (best >= LightSystem::MAX_LIGHT)
-                    return LightSystem::MAX_LIGHT;
-            }
-        }
-    }
-
-    return std::max(0, best);
+void DaylightDetectorBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                            const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.getBlockActors().getOrCreate<DaylightDetectorBlockActor>(position);
 }
 
 int DaylightDetectorBlock::computeSignal(Level &level, const Vector3i &position, bool inverted) {
-    int signal = effectiveSkyLightAround(level, position) - level.getSkyLightSubtracted();
+    const int light = level.getSkyLightAt(position.x, position.y, position.z) - level.getSkyLightSubtracted();
+    if (inverted)
+        return std::clamp(LightSystem::MAX_LIGHT - light, 0, (int) LightSystem::MAX_LIGHT);
+    if (light <= 0)
+        return 0;
 
     float angle = LightSystem::calculateCelestialAngle(level.getTime()) * MathConstants::TWO_PI_F;
+    const float noon = angle < MathConstants::PI_F ? 0.0f : MathConstants::TWO_PI_F;
+    angle += (noon - angle) * 0.2f;
+    return std::clamp((int) std::lround((float) light * std::cos(angle)), 0, (int) LightSystem::MAX_LIGHT);
+}
 
-    if (signal > 0) {
-        const float target = angle < MathConstants::PI_F ? 0.0f : MathConstants::TWO_PI_F;
-        angle = angle + (target - angle) * 0.2f;
-        signal = (int) std::lround((float) signal * std::cos(angle));
-    }
-
-    signal = std::max(0, std::min(LightSystem::MAX_LIGHT, signal));
-
-    if (inverted)
-        signal = LightSystem::MAX_LIGHT - signal;
-
-    return signal;
+void DaylightDetectorBlock::readLight(Level &level, const Vector3i &position, const BlockState &state) {
+    const int signal = computeSignal(level, position, state.mName == DAYLIGHT_DETECTOR_INVERTED);
+    if (state.mStates.getInt(SIGNAL, 0) == signal)
+        return;
+    Tag states = state.mStates;
+    states.putInt(SIGNAL, signal);
+    level.setBlock(position, BlockState(state.mName, states), false);
 }
 
 bool DaylightDetectorBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,

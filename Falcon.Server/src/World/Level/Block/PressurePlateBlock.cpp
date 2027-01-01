@@ -68,6 +68,15 @@ int PressurePlateBlock::getSignalForEntityCount(int count) const {
     return RedstoneSystem::MAX_SIGNAL;
 }
 
+int PressurePlateBlock::shownFor(int strength) const {
+    return isWeighted() ? strength : std::min(strength, 1);
+}
+
+int PressurePlateBlock::strengthOf(const BlockState &state) const {
+    const int shown = std::clamp(state.mStates.getInt("redstone_signal", 0), 0, RedstoneSystem::MAX_SIGNAL);
+    return isWeighted() || shown == 0 ? shown : RedstoneSystem::MAX_SIGNAL;
+}
+
 bool PressurePlateBlock::feels(const Actor &actor) const {
     if (actor.hasKind<ExperienceOrbFlagComponent>())
         return false;

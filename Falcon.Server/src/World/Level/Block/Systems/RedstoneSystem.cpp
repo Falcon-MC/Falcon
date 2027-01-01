@@ -17,6 +17,7 @@
 #include "World/Level/Block/ButtonBlock.h"
 #include "World/Level/Block/CommandBlock.h"
 #include "World/Level/Block/StructureBlock.h"
+#include "World/Level/Block/Actor/DaylightDetectorBlockActor.h"
 #include "World/Level/Block/DaylightDetectorBlock.h"
 #include "World/Level/Block/DispenserBlock.h"
 #include "World/Level/Block/DoorBlock.h"
@@ -439,8 +440,9 @@ namespace {
             return stateBool(state, "button_pressed_bit", false) ? RedstoneSystem::MAX_SIGNAL : 0;
         if (dynamic_cast<const LecternBlock *>(block) != nullptr)
             return stateBool(state, "powered_bit", false) ? RedstoneSystem::MAX_SIGNAL : 0;
-        if (dynamic_cast<const PressurePlateBlock *>(block) != nullptr
-            || dynamic_cast<const DaylightDetectorBlock *>(block) != nullptr)
+        if (const auto *plate = dynamic_cast<const PressurePlateBlock *>(block))
+            return plate->strengthOf(state);
+        if (dynamic_cast<const DaylightDetectorBlock *>(block) != nullptr)
             return std::clamp(stateInt(state, "redstone_signal", 0), 0, RedstoneSystem::MAX_SIGNAL);
         if (dynamic_cast<const TrappedChestBlock *>(block) != nullptr)
             return trappedChestSignal(level, position);
@@ -620,6 +622,9 @@ namespace {
                     producer->setBlocksWireStepDown(shape.mNoWireStepDown);
                     producer->setStrength(producerSignal(level, position, state));
                 }
+                // one saved before its block actor existed
+                if (dynamic_cast<const DaylightDetectorBlock *>(VanillaBlocks::fromState(state)) != nullptr)
+                    level.getBlockActors().getOrCreate<DaylightDetectorBlockActor>(position);
                 break;
             }
             case CircuitKind::Piston: {
@@ -912,7 +917,7 @@ namespace {
         std::vector<uint64_t> activators;
         int strength = pressurePlateComputeStrength(owner, level, position, state, notify ? &activators : nullptr);
         Tag states = state.mStates;
-        states.putInt("redstone_signal", strength);
+        states.putInt("redstone_signal", blockAs<PressurePlateBlock>(state)->shownFor(strength));
         BlockState updated(state.mName, states);
         if (notify && (oldStrength > 0 || !activators.empty())) {
             PressurePlateUpdateBeforeEvent event(level, position, oldStrength, strength, updated, activators);
@@ -923,14 +928,14 @@ namespace {
                 return;
             }
             // the state a handler left: unchanged, it still holds the computed strength
-            strength = isA<PressurePlateBlock>(updated) ? updated.mStates.getInt("redstone_signal") : 0;
+            strength = isA<PressurePlateBlock>(updated) ? blockAs<PressurePlateBlock>(updated)->strengthOf(updated) : 0;
         }
 
         if (oldStrength != strength) {
             strength = redstoneChange(owner, level, position, oldStrength, strength);
             if (isA<PressurePlateBlock>(updated)) {
                 Tag adjusted = updated.mStates;
-                adjusted.putInt("redstone_signal", strength);
+                adjusted.putInt("redstone_signal", blockAs<PressurePlateBlock>(updated)->shownFor(strength));
                 updated = BlockState(updated.mName, adjusted);
             }
         }
@@ -1251,8 +1256,8 @@ void RedstoneSystem::onRedstoneUpdate(ServerNetworkHandler &owner, Level &level,
         level.setBlock(position, released, false);
         owner.playBlockSound(level, SOUND_POWER_OFF, centerOf(position), released.getHash());
         level.postGameEvent(GameEvents::BLOCK_DEACTIVATE, centerOf(position));
-    } else if (dynamic_cast<const PressurePlateBlock *>(block) != nullptr) {
-        const int power = std::clamp(stateInt(state, "redstone_signal", 0), 0, MAX_SIGNAL);
+    } else if (const auto *plate = dynamic_cast<const PressurePlateBlock *>(block)) {
+        const int power = plate->strengthOf(state);
         if (power > 0)
             pressurePlateUpdateState(owner, level, position, power);
     } else if (DetectorSystem::isWire(state)) {
@@ -1437,7 +1442,7 @@ void RedstoneSystem::_touchPressurePlate(ServerNetworkHandler &owner, Level &lev
     if (!visited.insert(packPosition(position)).second)
         return;
 
-    const int strength = std::clamp(stateInt(state, "redstone_signal", 0), 0, MAX_SIGNAL);
+    const int strength = plate->strengthOf(state);
     if (strength != 0) {
         const int now = plate->isWeighted() ? pressurePlateComputeStrength(owner, level, position, state, nullptr) : 0;
         if (now > 0 && now != strength)

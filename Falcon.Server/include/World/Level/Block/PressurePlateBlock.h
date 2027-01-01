@@ -25,5 +25,10 @@ public:
 
     bool isWeighted() const;
 
+    // a plate that is not weighted shows 1 while it is down, for a full signal
+    int shownFor(int strength) const;
+
+    int strengthOf(const BlockState &state) const;
+
     int getRecheckTicks() const;
 };
