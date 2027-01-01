@@ -159,11 +159,11 @@ namespace PluginApiTests {
         void recipes(Server &) {
             using falcon::Recipes;
             require(Recipes::addShaped("surface:cross", 3, 3,
-                                       {"", "minecraft:stick", "", "", "minecraft:diamond", "", "", "", ""},
-                                       "minecraft:nether_star", 2),
+                                       {"", "stick", "", "stick", "diamond", "stick", "", "stick", ""}, "nether_star",
+                                       2),
                     "the shaped recipe was refused");
             require(!Recipes::addShaped("surface:cross", 1, 1, {"stick"}, "nether_star"), "a taken identifier");
-            require(Recipes::addShapeless("surface:mix", {"minecraft:stick", "minecraft:dirt"}, "minecraft:diamond"),
+            require(Recipes::addShapeless("surface:mix", {"stick", "dirt"}, "diamond"),
                     "the shapeless recipe was refused");
             require(!Recipes::addShaped("surface:bad", 4, 1, {"stick", "stick", "stick", "stick"}, "diamond")
                             && !Recipes::addShaped("surface:bad", 2, 1, {"stick"}, "diamond")

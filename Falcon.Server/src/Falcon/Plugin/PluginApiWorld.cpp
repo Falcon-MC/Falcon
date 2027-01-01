@@ -44,12 +44,6 @@ namespace {
         return Vector3i(value.x, value.y, value.z);
     }
 
-    std::string withNamespace(const std::string &identifier) {
-        if (identifier.find(':') == std::string::npos)
-            return "minecraft:" + identifier;
-        return identifier;
-    }
-
     bool isLoaded(Level &value, int32_t x, int32_t z) {
         return value.isChunkResident(x >> 4, z >> 4);
     }

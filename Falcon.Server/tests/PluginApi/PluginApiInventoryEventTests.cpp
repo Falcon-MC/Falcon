@@ -127,8 +127,7 @@ namespace PluginApiTests {
         }
 
         void crafting(Server &server) {
-            require(falcon::Recipes::addShapeless("surface:gift", {"minecraft:stick"}, "minecraft:diamond", 2),
-                    "the recipe was refused");
+            require(falcon::Recipes::addShapeless("surface:gift", {"stick"}, "diamond", 2), "the recipe was refused");
             int32_t recipe = 0;
             LoginHandler::buildCraftingData(server.mOwner);
             for (size_t index = 0; index < server.mOwner.getRecipeOutputs().size(); ++index) {

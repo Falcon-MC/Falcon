@@ -462,11 +462,6 @@ namespace {
         return value != nullptr && *value != '\0';
     }
 
-    std::string withNamespace(const char *identifier) {
-        const std::string value(identifier);
-        return value.find(':') == std::string::npos ? "minecraft:" + value : value;
-    }
-
     bool queryMatches(const FalconEntityQuery &query, Actor &candidate) {
         if (hasText(query.type) && candidate.getIdentifier() != withNamespace(query.type))
             return false;
