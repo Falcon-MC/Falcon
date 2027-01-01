@@ -28,6 +28,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/SubChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/TickRecord.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/BlockStateSet.h"
@@ -7757,8 +7758,13 @@ void OverworldRulePlacer::_placeSpring(BlockManager &blocks, int32_t x, int32_t 
                          + isRock(x, y - 1, z);
     const int32_t open = isAir(x - 1, y, z) + isAir(x + 1, y, z) + isAir(x, y, z - 1) + isAir(x, y, z + 1)
                          + isAir(x, y - 1, z);
-    if (rock == 4 && open == 1)
-        blocks.setBlockStateAt(x, y, z, liquid);
+    if (rock != 4 || open != 1)
+        return;
+
+    // it starts to flow with the chunk
+    blocks.setBlockStateAt(x, y, z, liquid);
+    if (LevelChunk *chunk = blocks.getLevel().peekChunkPtr(x >> 4, z >> 4))
+        TickRecord::queue(*chunk, x, y, z, VanillaBlocks::fromIdentifier(liquid.mName), 1);
 }
 
 void OverworldRulePlacer::_placeLegacyIce(BlockManager &blocks, int32_t x, int32_t z, std::mt19937 &random) {

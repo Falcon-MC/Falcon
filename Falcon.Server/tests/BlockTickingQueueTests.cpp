@@ -195,6 +195,10 @@ namespace {
             require(read[i].x == entries[i].x && read[i].y == entries[i].y && read[i].z == entries[i].z
                             && read[i].due == entries[i].due && read[i].block == entries[i].block,
                     "a tick changed in its record");
+        const std::string merged = TickRecord::merge(record, TickRecord::write({{9, 9, 9, 0, 101, water()}}, 100));
+        require(TickRecord::read(merged, read, currentTick) && currentTick == -77 && read.size() == 4
+                        && read[3].x == 9 && read[3].due == -76,
+                "two records did not merge on one clock");
         for (size_t size = 0; size < record.size(); ++size)
             require(!TickRecord::read(record.substr(0, size), read, currentTick) && read.empty(),
                     "a record cut short was read");

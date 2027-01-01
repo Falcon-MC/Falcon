@@ -7,6 +7,7 @@
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Chunk/LevelChunk.h"
 
 #include <exception>
 #include <set>
@@ -257,6 +258,40 @@ std::string TickRecord::write(const std::vector<BlockTickingQueue::Entry> &entri
     putNumber(out, tick, (uint32_t) currentTick, 4);
     out.push_back('\0');
     return out;
+}
+
+std::string TickRecord::merge(const std::string &first, const std::string &second) {
+    if (first.empty() || second.empty())
+        return first.empty() ? second : first;
+
+    std::vector<BlockTickingQueue::Entry> entries;
+    std::vector<BlockTickingQueue::Entry> added;
+    int64_t currentTick = 0;
+    int64_t addedTick = 0;
+    read(first, entries, currentTick);
+    read(second, added, addedTick);
+    for (BlockTickingQueue::Entry &entry: added) {
+        entry.due += currentTick - addedTick;
+        entries.push_back(entry);
+    }
+    return write(entries, currentTick);
+}
+
+void TickRecord::queue(LevelChunk &chunk, int32_t x, int32_t y, int32_t z, const Block *block, int32_t delay) {
+    chunk.setPendingTicks(merge(chunk.getPendingTicks(), write({{x, y, z, 0, delay, block}}, 0)));
+}
+
+std::string TickRecord::ofChunk(const std::string &record, int32_t chunkX, int32_t chunkZ) {
+    if (record.empty())
+        return record;
+
+    std::vector<BlockTickingQueue::Entry> entries;
+    int64_t currentTick = 0;
+    read(record, entries, currentTick);
+    std::erase_if(entries, [&](const BlockTickingQueue::Entry &entry) {
+        return entry.x >> 4 != chunkX || entry.z >> 4 != chunkZ;
+    });
+    return entries.empty() ? std::string() : write(entries, currentTick);
 }
 
 size_t TickRecord::count(const std::string &record) {
