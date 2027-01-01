@@ -171,7 +171,8 @@ namespace PluginApiTests {
             });
             require(server.player().entity().damage(1, "fall"), "the player took no damage");
             same(cause, std::string("death.fell.accident.generic"), "the cause given for a player");
-            require(golem.damage(1), "the golem took no damage");
+            require(golem.damage(1, "fall"), "the golem took no damage");
+            same(cause, std::string("death.fell.accident.generic"), "the cause given for a mob");
             golem.setImmunityTicks(0);
             require(golem.damage(1, "", zombie) && attacker == zombie.handle(), "the attacker was lost");
             same(cause, std::string("death.attack.mob"), "the cause of a mob's hit");

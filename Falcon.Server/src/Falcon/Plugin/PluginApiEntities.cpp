@@ -241,15 +241,14 @@ namespace {
     int entityDamage(FalconEntity *target, float amount, const char *cause, FalconEntity *attacker) {
         Actor *value = entity(target);
         Actor *source = attacker == nullptr ? nullptr : entity(attacker);
+        const std::string key = deathMessageKeyFor(cause, source);
+        const ActorDamageSource damage =
+                source == nullptr ? ActorDamageSource::environment(key, value->getName())
+                                  : ActorDamageSource::attack(key, value->getName(), *source, source->getName(),
+                                                              source->getPosition());
 
         if (ServerPlayer *playerValue = asPlayer(value)) {
-            const std::string key = deathMessageKeyFor(cause, source);
-            const DamageResult result =
-                    owner().hurt(*playerValue, amount,
-                                 source == nullptr ? ActorDamageSource::environment(key, playerValue->getName())
-                                                   : ActorDamageSource::attack(key, playerValue->getName(), *source,
-                                                                               source->getName(),
-                                                                               source->getPosition()));
+            const DamageResult result = owner().hurt(*playerValue, amount, damage);
             return result == DamageResult::Dealt || result == DamageResult::Absorbed ? 1 : 0;
         }
 
@@ -257,7 +256,7 @@ namespace {
         if (actorValue == nullptr)
             return 0;
 
-        return owner().damageActor(*actorValue, amount, source) ? 1 : 0;
+        return owner().damageActor(*actorValue, amount, damage) ? 1 : 0;
     }
 
     void entityKill(FalconEntity *target) {
