@@ -18,6 +18,10 @@ public:
     std::vector<BlockPlacementEntry> getPlacementBlocks(Level &level, const Vector3i &position, const BlockState &state,
                                                         int playerFacing) const override;
 
+    // a lower half put by a command or a script brings its upper half
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
     std::vector<Vector3i> getAffectedBlocks(Level &level, const Vector3i &position,
                                             const BlockState &state) const override;
 

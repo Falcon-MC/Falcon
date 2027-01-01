@@ -785,7 +785,8 @@ namespace {
                            || currentIdentifier == "minecraft:lit_smoker";
         if (state.mBurnTime > 0 && (previousBurn == 0 || !isLit))
             updateLitState(owner, *level, position, true);
-        else if (state.mBurnTime == 0 && isLit)
+        // one lit by a command or a script, with no fuel, stays lit
+        else if (state.mBurnTime == 0 && previousBurn > 0 && isLit)
             updateLitState(owner, *level, position, false);
 
         if (previousBurn == state.mBurnTime && previousCook == state.mCookTime

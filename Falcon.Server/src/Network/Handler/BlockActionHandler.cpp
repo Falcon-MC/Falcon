@@ -60,6 +60,7 @@
 #include "Core/Math/VectorMath.h"
 #include "Core/Event/EventBus.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/CoralBlock.h"
 
 #include <algorithm>
 #include <map>
@@ -736,6 +737,24 @@ void BlockActionHandler::keepReplacedWater(ServerNetworkHandler &owner, Level &l
 
     level.setBlockStateAtLayer(position.x, position.y, position.z, 1, replaced);
     broadcastBlockUpdate(owner, level, position, replaced, 1);
+}
+
+void BlockActionHandler::fillWaterPlant(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+    const BlockState placed = level.getBlockState(position.x, position.y, position.z);
+    const bool fan = CoralBlock::isLiveCoral(placed.mName)
+                     && BlockIdentifier::endsWithAny(placed.mName, {"_coral_fan", "_coral_wall_fan"});
+    const bool pickle = placed.mName == BlockNames::SEA_PICKLE && !placed.mStates.getBool("dead_bit", false);
+    if (!fan && !pickle && placed.mName != BlockNames::KELP && placed.mName != BlockNames::SEAGRASS)
+        return;
+    const BlockState *held = level.peekBlockPtr(position.x, position.y, position.z, 1);
+    if (held == nullptr || LiquidView(*held).isWater())
+        return;
+
+    Tag source = Tag::ofCompound();
+    source.putInt("liquid_depth", 0);
+    level.setBlockStateAtLayer(position.x, position.y, position.z, 1, BlockState("minecraft:flowing_water", source));
+    if (const BlockState *filled = level.peekBlockPtr(position.x, position.y, position.z, 1))
+        broadcastBlockUpdate(owner, level, position, *filled, 1);
 }
 
 void BlockActionHandler::broadcastBlockUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,

@@ -7,6 +7,7 @@
 #include "Core/Event/EventBus.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Block/BlockTags.h"
 #include "World/Item/CraftingRecipeTable.h"
@@ -441,11 +442,13 @@ bool ScriptApi::readPermutation(JSValueConst permutation, BlockState &state) {
     return true;
 }
 
-BlockState ScriptApi::defaultBlockState(const std::string &identifier) {
+BlockState ScriptApi::defaultBlockState(const std::string &name) {
+    // the old name of the grass block
+    const std::string identifier = name == "minecraft:grass" ? BlockNames::GRASS_BLOCK : name;
     const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
     if (custom != nullptr)
         return BlockState(identifier, CustomContentRegistry::defaultStatesOf(*custom));
-    const Tag *states = BlockPaletteRegistry::getInstance().getDefaultStates(identifier);
+    const Tag *states = BlockPaletteRegistry::getInstance().getScriptStates(identifier);
     return states == nullptr ? BlockState(identifier) : BlockState(identifier, *states);
 }
 

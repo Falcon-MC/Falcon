@@ -25,6 +25,23 @@ BlockState TorchBlock::applyPlacementOrientation(const BlockState &state, const 
     return BlockState(result.mName, states);
 }
 
+void TorchBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                 const BlockState &state) const {
+    (void) owner;
+    if (state.mStates.getString("torch_facing_direction", "") != "unknown"
+        || BlockIdentifier::equalsAny(state.mName, {"minecraft:soul_torch", "minecraft:redstone_torch",
+                                                    "minecraft:unlit_redstone_torch"}))
+        return;
+
+    BlockState turned = state;
+    for (const char *side: {"west", "east", "north", "top"}) {
+        turned.mStates.putString("torch_facing_direction", side);
+        if (canSurvive(level, position, turned))
+            break;
+    }
+    level.setBlock(position, BlockState(state.mName, turned.mStates), false);
+}
+
 bool TorchBlock::canPlaceAt(Level &level, const Vector3i &position, int blockFace) const {
     const int face = blockFace >= PlacementOrientation::FACE_NORTH ? blockFace : PlacementOrientation::FACE_UP;
     const Vector3i supportPosition = BlockSupport::supportOf(position, face);

@@ -54,11 +54,14 @@ bool SetBlockCommand::resolveBlock(const std::string &name, BlockState &out) {
     std::string identifier = name;
     if (identifier.find(':') == std::string::npos)
         identifier = "minecraft:" + identifier;
+    // the old name of the grass block
+    if (identifier == "minecraft:grass")
+        identifier = BlockNames::GRASS_BLOCK;
 
     BlockPaletteRegistry &registry = BlockPaletteRegistry::getInstance();
     registry.initialize();
 
-    const Tag *states = registry.getDefaultStates(identifier);
+    const Tag *states = registry.getCommandStates(identifier);
     if (states == nullptr) {
         // the game takes a custom block wherever it takes a vanilla one
         const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
@@ -112,6 +115,7 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
 
     level.setBlock(position, state, false);
     BlockActionHandler::keepReplacedWater(handler, level, position, existing);
+    BlockActionHandler::fillWaterPlant(handler, level, position);
     level.onBlockPlaced(position, state);
     if (updateNeighbours)
         level.updateAround(position);
