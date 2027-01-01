@@ -33,6 +33,12 @@ public:
 
     void setSizeVariant(int variant);
 
+    // spawn_small, spawn_medium and spawn_large say its size
+    void setSpawnEvent(const std::string &event) override;
+
+    // the components of the size it drew
+    std::string getFirstEvent() const override;
+
     static ActorSize getSizeForVariant(int variant);
     ActorSize getSize() const override;
 

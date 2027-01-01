@@ -2698,8 +2698,13 @@ namespace {
         MobActor *mob = dynamic_cast<MobActor *>(&actor);
         if (mob == nullptr) {
             ServerActor *vehicle = dynamic_cast<ServerActor *>(&actor);
-            return kind == ScriptContainerRef::Kind::Inventory && vehicle != nullptr
-                   && vehicle->getEntityContainer() != nullptr;
+            if (kind != ScriptContainerRef::Kind::Inventory || vehicle == nullptr)
+                return false;
+            // a command block minecart has the component without a container a player can open
+            const json::Value *definition = EntityDefinitions::find(vehicle->getIdentifier());
+            const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+            return vehicle->getEntityContainer() != nullptr
+                   || (components != nullptr && components->get("minecraft:inventory") != nullptr);
         }
         if (kind == ScriptContainerRef::Kind::Equipment)
             return true;

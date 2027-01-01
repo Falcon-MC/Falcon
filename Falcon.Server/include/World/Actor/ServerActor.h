@@ -50,6 +50,10 @@ public:
 
     virtual void tick(ServerNetworkHandler &owner);
 
+    virtual ActorAttributes createDefaultAttributes() const {
+        return ActorAttributes::createActorDefaults();
+    }
+
     // its own values over the defaults every actor starts with
     virtual void initializeAttributes() {}
 

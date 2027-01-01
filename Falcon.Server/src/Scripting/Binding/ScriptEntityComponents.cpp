@@ -132,7 +132,10 @@ namespace {
             return mob->getComponent(id);
         if (actor.isPlayer())
             return playerDefinitionComponent(id);
-        return nullptr;
+        // a vehicle, a projectile or a prop keeps the definition it came with
+        const json::Value *definition = EntityDefinitions::find(actor.getIdentifier());
+        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+        return components == nullptr ? nullptr : components->get(id);
     }
 
     const AttributeData *attributeOf(const Actor &actor, const std::string &id) {
@@ -160,8 +163,9 @@ std::vector<std::string> ScriptApi::entityFamilies(Actor &actor) {
 }
 
 namespace {
-    // every actor keeps a health attribute here; in the game vehicles, projectiles, items and the like have none
-    bool isWithoutHealth(const Actor &actor) {
+    // every actor keeps health and speed attributes here; in the game vehicles, projectiles, items and the like have
+    // none
+    bool isWithoutAttributes(const Actor &actor) {
         static const std::unordered_set<std::string> IDENTIFIERS = {
                 "minecraft:area_effect_cloud", "minecraft:balloon", "minecraft:boat", "minecraft:chest_boat",
                 "minecraft:chest_minecart", "minecraft:command_block_minecart", "minecraft:cushion",
@@ -183,7 +187,7 @@ namespace {
             case Backing::Definition:
                 return definitionOf(actor, component.mId) != nullptr;
             case Backing::Attribute:
-                if (component.mId == std::string_view("minecraft:health") && isWithoutHealth(actor))
+                if (isWithoutAttributes(actor))
                     return false;
                 return attributeOf(actor, component.mId) != nullptr || definitionOf(actor, component.mId) != nullptr;
             case Backing::TypeFamily:

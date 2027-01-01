@@ -43,6 +43,8 @@ public:
         return nominalSizeOr({0.6f, 2.1f});
     }
 
+    ActorAttributes createDefaultAttributes() const override;
+
     const std::vector<Skin> &getSkins() const {
         return mSkins;
     }

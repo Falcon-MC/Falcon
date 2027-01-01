@@ -379,6 +379,10 @@ public:
     // the game overrides the movement attribute of a few mobs
     virtual float getMovementSpeed() const;
 
+    ActorAttributes createDefaultAttributes() const override {
+        return ActorAttributes::createMobDefaults();
+    }
+
     // added to the movement attribute while a goal holds it, as drinking a potion does: the ratio its moves keep
     float getMovementModifierScale() const;
 
@@ -431,8 +435,13 @@ public:
         return mParentRuntimeId;
     }
 
-    void setSpawnEvent(const std::string &event) {
+    virtual void setSpawnEvent(const std::string &event) {
         _definitionIdentifier().mInitEvent = event;
+    }
+
+    // the event a mob that already drew what it is starts with, instead of the one that draws it; empty for the others
+    virtual std::string getFirstEvent() const {
+        return {};
     }
 
     const std::string &getSpawnEvent() const {
@@ -856,6 +865,8 @@ public:
     }
 
 protected:
+    // the speeds its definition gives, into the attributes scripts and clients read: true when the clients must hear of it
+    bool _syncMovementAttributes();
     void _copyComponentsTo(entt::handle destination) const override;
     void _bindComponents() noexcept override;
     void _appendDirtyData(EntityDataMap &metadata) const override;
@@ -1182,9 +1193,6 @@ private:
     // held: what the player clicked with, before the interaction used it up
     void _emitInteractParticle(ServerNetworkHandler &owner, const ServerPlayer &player, const json::Value &particle,
                                const ItemStack &held);
-
-    // true when an attribute the client must hear about changed
-    bool _syncMovementAttributes();
 
     bool _syncMovementSpeed();
 

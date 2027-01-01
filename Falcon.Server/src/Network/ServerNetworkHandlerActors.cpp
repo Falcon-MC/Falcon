@@ -166,7 +166,7 @@ ServerActor *ServerNetworkHandler::spawnActor(Level &level, const std::string &i
                                                            runtimeId, PrimedTntActor::DEFAULT_FUSE))
                                                  : ActorClassRegistry::create(runtimeId, identifier);
     actor->setUniqueId(allocateActorUniqueId());
-    actor->getAttributes() = ActorAttributes::createActorDefaults();
+    actor->getAttributes() = actor->createDefaultAttributes();
     actor->initializeAttributes();
     actor->moveToLevel(level);
     actor->setPosition(position);

@@ -231,7 +231,7 @@ void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag
         else
             actor = ActorClassRegistry::create(runtimeId, identifier);
 
-        actor->getAttributes() = ActorAttributes::createActorDefaults();
+        actor->getAttributes() = actor->createDefaultAttributes();
 
         MobActor *mob = dynamic_cast<MobActor *>(actor.get());
         if (mob != nullptr)

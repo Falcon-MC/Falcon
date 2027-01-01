@@ -1,7 +1,7 @@
 import { world } from "@minecraft/server";
 
 // one case for each block or mob: the same small experiment, set up for all of them at once
-const all = `
+export const all = `
     activator_rail allium amethyst_block amethyst_cluster ancient_debris andesite anvil azalea azalea_leaves
     azalea_leaves_flowered azure_bluet bamboo bamboo_block bamboo_mosaic barrel barrier basalt beacon bed bedrock
     bee_nest beehive beetroot bell big_dripleaf blackstone blast_furnace blue_ice blue_orchid bone_block bookshelf
@@ -60,7 +60,7 @@ const all = `
     wooden_pressure_plate zombie_head
 `.trim().split(/\s+/);
 
-const mobs = `
+export const mobs = `
     allay armadillo armor_stand arrow axolotl bat bee blaze bogged boat breeze camel cat cave_spider chest_boat
     chest_minecart chicken cod command_block_minecart copper_golem cow creaking creeper dolphin donkey drowned
     elder_guardian ender_crystal enderman endermite evocation_illager falling_block fox frog ghast glow_squid goat
@@ -173,9 +173,17 @@ const traits = ["can_climb", "can_fly", "can_power_jump", "fire_immune", "floats
     "leashable", "lava_movement", "movement", "navigation.climb", "navigation.fly", "navigation.generic",
     "navigation.hover", "navigation.walk", "projectile", "push_through", "rideable", "tameable", "tamemount",
     "underwater_movement", "wants_jockey"];
+// what a mob draws at its spawn: one draw is kept, or the drawn part is left out
+const professions = ["armorer", "artisan", "blacksmith", "butcher", "cartographer", "cleric", "craftsman", "farmer", "fisherman",
+    "fletcher", "leatherworker", "librarian", "nitwit", "peasant", "priest", "shepherd", "stone_mason", "toolsmith",
+    "weaponsmith", "unskilled"];
+const speedRanges = { horse: [0.1125, 0.3375], zombie_horse: [0.205, 0.275] };
+const isOtherDraw = (id, mob, speed) => (id === "panda" && speed < 0.1)
+    || (id === "strider" && mob.hasComponent("minecraft:rideable"))
+    || (["slime", "magma_cube"].includes(id) && mob.getComponent("minecraft:variant")?.value !== 1);
 // an adult's families, its speed, what its components say it can do and its seats
 const facts = id => () => {
-    for (let attempt = 0; attempt < 30; attempt++) {
+    for (let attempt = 0; attempt < 60; attempt++) {
         let mob;
         try {
             mob = dim().spawnEntity("minecraft:" + id, { x: 0.5, y: 212, z: 5.5 });
@@ -184,8 +192,12 @@ const facts = id => () => {
         }
         try {
             if (mob.hasComponent("minecraft:is_baby")) continue;
-            const families = mob.getComponent("minecraft:type_family")?.getTypeFamilies().sort() ?? null;
-            const speed = mob.getComponent("minecraft:movement")?.defaultValue ?? null;
+            const families = mob.getComponent("minecraft:type_family")?.getTypeFamilies()
+                .filter(family => !professions.includes(family)).sort() ?? null;
+            let speed = mob.getComponent("minecraft:movement")?.defaultValue ?? null;
+            if (isOtherDraw(id, mob, speed)) continue;
+            const range = speedRanges[id];
+            if (range && speed >= range[0] - 1e-4 && speed <= range[1] + 1e-4) speed = range[0];
             const holds = traits.filter(trait => mob.hasComponent("minecraft:" + trait));
             const seats = mob.getComponent("minecraft:rideable")?.seatCount ?? null;
             return [families, speed === null ? null : Math.round(speed * 1e4) / 1e4, holds, seats];

@@ -143,6 +143,7 @@ namespace {
     // the block of a home is looked at every that many ticks and one more
     const int32_t HOME_CHECK_TICKS = 100;
     const float DEFAULT_MOVEMENT_SPEED = 0.25f;
+    const float DEFAULT_LIQUID_SPEED = 0.02f;
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
     const int32_t LOVE_HEARTS_INTERVAL = 16;
     const char *const LOOT_TABLE_PREFIX = "loot_tables/";
@@ -352,14 +353,17 @@ void MobActor::startDefinition(ServerNetworkHandler &owner) {
         // a transformation names the mob it came from as the other of its event
         // a copy: the event can move the mob to another world's registry
         const std::string spawnEvent = getSpawnEvent();
+        const std::string firstEvent = spawnEvent.empty() ? getFirstEvent() : spawnEvent;
         if (spawnEvent.empty() && mTransformedFrom != nullptr)
             fireEvent(owner, TRANSFORMED_EVENT, mTransformedFrom);
         else
-            fireEvent(owner, !spawnEvent.empty() ? spawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
+            fireEvent(owner, !firstEvent.empty() ? firstEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
         mTransformedFrom = nullptr;
         MobOffspring::expressGenes(owner, *this);
         if (!mEquipmentInherited)
             getEquipment().equipFromTable(owner, *this);
+        // whoever spawned it reads the speed its definition gives, not the default
+        _syncMovementAttributes();
     }
 }
 
@@ -2115,6 +2119,15 @@ bool MobActor::_syncMovementAttributes() {
             continue;
 
         attributes.setClamped(attribute.mAttribute, value);
+        changed = true;
+    }
+    // the speeds in water and lava, which every mob has: its definition moves the default too
+    ActorAttributes &attributes = getAttributes();
+    for (const char *name: {UNDERWATER_MOVEMENT_COMPONENT, LAVA_MOVEMENT_COMPONENT}) {
+        const float speed = numberIn(getComponent(name), "value", DEFAULT_LIQUID_SPEED);
+        if (attributes.getMaximum(name) == 0.0f || attributes.getDefault(name) == speed)
+            continue;
+        attributes.define(name, attributes.getMinimum(name), attributes.getBaseMaximum(name), speed, false);
         changed = true;
     }
     changed = _syncMovementSpeed() || changed;

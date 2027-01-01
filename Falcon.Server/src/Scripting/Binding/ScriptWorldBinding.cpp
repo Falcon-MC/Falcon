@@ -20,6 +20,7 @@
 #include "Server/PropertiesSettings.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Core/Event/EventBus.h"
 
@@ -793,6 +794,10 @@ namespace {
         JSValue refused = writableAt(*api, level, position);
         if (JS_IsException(refused))
             return refused;
+        // a falling block, a painting or a leash knot has no definition: the game doesn't know it as an entity type here
+        if (EntityDefinitions::find(type) == nullptr
+            && CustomContentRegistry::getInstance().getActorDefinition(type) == nullptr)
+            return api->throwError("InvalidArgumentError", "'" + type + "' is not a valid entity type.");
         ServerActor *actor = api->host().spawnActor(level, type, Vector3f((float) x, (float) y, (float) z));
         // the game's messages by failure: only the peaceful refusal and the fallback reach here
         if (actor == nullptr)
