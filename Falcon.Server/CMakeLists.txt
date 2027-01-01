@@ -173,8 +173,7 @@ file(GLOB_RECURSE FALCON_CORE_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 set(FALCON_EXECUTABLE_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/Server.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/SetupWizard.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/VersionChecker.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/SetupWizard.cpp")
 list(REMOVE_ITEM FALCON_CORE_SOURCES ${FALCON_EXECUTABLE_SOURCES})
 # built as its own library further down: the transport library links against it
 set(FALCON_TRANSPORT_TRANSCRIPT_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Network/TransportTranscript.cpp")
