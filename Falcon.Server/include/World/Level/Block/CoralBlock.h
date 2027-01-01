@@ -27,6 +27,10 @@ public:
     void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const override;
 
+    // a plant, dead or alive, only drops with Silk Touch: water washes it away for nothing
+    bool getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
+                  std::vector<BlockDrop> &drops) const override;
+
     // a plant stands on the block below, a coral block needs none
     bool canSurvive(Level &level, const Vector3i &position, const BlockState &state) const override;
 

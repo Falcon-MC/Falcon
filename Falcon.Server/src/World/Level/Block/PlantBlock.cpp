@@ -201,7 +201,7 @@ bool PlantBlock::getDrops(const BlockState &state, const ItemStack &tool, int32_
         return true;
     }
 
-    if (state.mName == "minecraft:red_shrub" || state.mName == "minecraft:nether_sprouts") {
+    if (state.mName == "minecraft:nether_sprouts") {
         if (isShears(tool))
             drops.push_back({state.mName, 1});
         return true;

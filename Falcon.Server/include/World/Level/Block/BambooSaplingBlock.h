@@ -8,6 +8,8 @@ public:
 
     static bool matches(const std::string &identifier);
 
+    std::string getResourceItem(const BlockState &state) const override;
+
     bool onFertilizedBy(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                         ServerPlayer *player, bool rapid) const override;
 

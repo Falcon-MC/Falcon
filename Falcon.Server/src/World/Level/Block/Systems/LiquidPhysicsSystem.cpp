@@ -718,7 +718,8 @@ void LiquidPhysicsSystem::normalizeWaterlogged(const Vector3i &position) {
         return;
     }
     // a column's water moves to layer 1 under a water block for an instant
-    if (!layer0.containsWater && layer0.material != LiquidMaterial::Water)
+    if (!layer0.containsWater && layer0.reaction != LiquidReaction::NoReaction
+        && layer0.material != LiquidMaterial::Water)
         _write(position, 1, air(), false);
 }
 
