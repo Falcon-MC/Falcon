@@ -82,6 +82,7 @@ namespace {
     void placedAsInTheGame() {
         ServerNetworkHandler owner("SetBlockStates", "", 1);
         Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.setOwner(&owner);
         level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
         for (int32_t x = 0; x < 16; ++x)
             level.setBlockState(x, 63, 4, VanillaBlocks::DIRT().toBlockState());
@@ -116,6 +117,8 @@ namespace {
             const BlockState *water = level.peekBlockPtr(12, 64, 4, 1);
             require(water != nullptr && water->mName == "minecraft:water",
                     std::string(name) + " came without its water");
+            // the plant first, or its water would move to its place
+            level.setBlockStateAtLayer(12, 64, 4, 1, BlockState("minecraft:air"));
             level.setBlockState(12, 64, 4, BlockState("minecraft:air"));
         }
         put(12, 64, "dead_tube_coral_fan");
@@ -123,15 +126,15 @@ namespace {
 
         // what stands on farmland and on a path
         const auto under = [&](const std::string &soil, const std::string &cover) {
-            put(14, 64, "air replace");
+            level.setBlockState(14, 64, 4, BlockState("minecraft:air"));
             level.setBlockState(14, 63, 4, BlockState(soil));
             put(14, 64, cover);
             return level.getBlockState(14, 63, 4).mName;
         };
-        for (const char *cover: {"glass", "oak_slab", "oak_fence", "chest", "ice", "oak_leaves", "piston"})
+        for (const char *cover: {"glass", "oak_slab", "calcite_slab", "oak_fence", "chest", "ice", "oak_leaves", "piston"})
             require(under("minecraft:farmland", cover) == "minecraft:farmland",
                     std::string("farmland died under ") + cover);
-        for (const char *cover: {"stone", "oak_planks", "glowstone", "honey_block"})
+        for (const char *cover: {"stone", "oak_planks", "glowstone", "honey_block", "soul_sand"})
             require(under("minecraft:farmland", cover) == "minecraft:dirt", std::string("farmland lived under ") + cover);
         for (const char *cover: {"glass", "oak_slab", "stone", "chest"})
             require(under("minecraft:grass_path", cover) == "minecraft:dirt", std::string("a path lived under ") + cover);
