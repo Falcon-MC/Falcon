@@ -511,6 +511,34 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(packet-middlewares FalconPacketMiddlewareTests tests/PacketMiddlewareTests.cpp)
     falcon_add_test(image-maps FalconImageMapTests tests/ImageMapTests.cpp)
     falcon_add_test(plugin-api FalconPluginApiTests tests/PluginApiTests.cpp)
+    include(cmake/PluginApiInventory.cmake)
+    set(FALCON_PLUGIN_API_INCLUDE "${falcon_plugin_api_SOURCE_DIR}/native/include")
+    falcon_plugin_api_inventory("${FALCON_PLUGIN_API_INCLUDE}/falcon/falcon_api.h"
+            "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests/PluginApiInventory.inc")
+    falcon_add_test(plugin-api-surface FalconPluginApiSurfaceTests tests/PluginApi/PluginApiSurfaceTests.cpp
+            TIMEOUT 300)
+    if(TARGET FalconPluginApiSurfaceTests)
+        target_sources(FalconPluginApiSurfaceTests PRIVATE
+                tests/PluginApi/PluginApiBadArgumentTests.cpp
+                tests/PluginApi/PluginApiBlockEventTests.cpp
+                tests/PluginApi/PluginApiContentTests.cpp
+                tests/PluginApi/PluginApiCoverage.cpp
+                tests/PluginApi/PluginApiEntityEventTests.cpp
+                tests/PluginApi/PluginApiEntityTests.cpp
+                tests/PluginApi/PluginApiInventoryEventTests.cpp
+                tests/PluginApi/PluginApiItemTests.cpp
+                tests/PluginApi/PluginApiLoginEventTests.cpp
+                tests/PluginApi/PluginApiPlayerEventTests.cpp
+                tests/PluginApi/PluginApiPlayerTests.cpp
+                tests/PluginApi/PluginApiPresentationTests.cpp
+                tests/PluginApi/PluginApiServerEventTests.cpp
+                tests/PluginApi/PluginApiServerTests.cpp
+                tests/PluginApi/PluginApiTestSupport.cpp
+                tests/PluginApi/PluginApiWorldTests.cpp)
+        target_include_directories(FalconPluginApiSurfaceTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests")
+        target_compile_definitions(FalconPluginApiSurfaceTests PRIVATE
+                FALCON_PLUGIN_API_HEADERS="${FALCON_PLUGIN_API_INCLUDE}/falcon")
+    endif()
     falcon_add_test(plugin-lifecycle-events FalconPluginLifecycleEventsTests tests/PluginLifecycleEventsTests.cpp)
     falcon_add_test(plugin-generators FalconPluginGeneratorTests tests/PluginGeneratorTests.cpp TIMEOUT 120)
     falcon_add_test(plugin-middlewares FalconPluginMiddlewareTests tests/PluginMiddlewareTests.cpp)
