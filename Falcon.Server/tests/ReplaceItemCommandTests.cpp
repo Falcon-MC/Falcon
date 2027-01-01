@@ -326,7 +326,12 @@ namespace {
         player.setGameType((int32_t) GameType::Creative);
         require(give.execute(origin, {"@a", "emerald", "1"}) && thrown("minecraft:emerald").empty(),
                 "a creative player threw what does not fit");
+        require(origin.mParameters.back()[1] == "1", "give told a creative player another amount");
         player.setGameType((int32_t) GameType::Survival);
+        // never more than 36 stacks: the inventory is full, so all of them are thrown
+        require(give.execute(origin, {"@a", "iron_sword", "32767"}) && origin.mParameters.back()[1] == "36"
+                        && thrown("minecraft:iron_sword").size() == 36,
+                "give made more stacks than an inventory holds");
         player.getInventory().clear();
 
         // a filled map is made for the entity that receives it
