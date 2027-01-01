@@ -542,6 +542,36 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
         target_compile_definitions(FalconPluginApiSurfaceTests PRIVATE
                 FALCON_PLUGIN_API_HEADERS="${FALCON_PLUGIN_API_INCLUDE}/falcon")
     endif()
+    # a server starts Java plugins with a runtime of 22 and up: the JDK of JAVA_HOME, or the first one of the path
+    find_package(Java 22 QUIET COMPONENTS Development)
+    if(Java_Development_FOUND)
+        include(cmake/PluginApiJavaTest.cmake)
+        falcon_add_test(plugin-api-java FalconPluginApiJavaTests tests/PluginApi/PluginApiJavaTests.cpp TIMEOUT 300)
+        target_sources(FalconPluginApiJavaTests PRIVATE
+                tests/PluginApi/PluginApiBlockEventTests.cpp
+                tests/PluginApi/PluginApiContentTests.cpp
+                tests/PluginApi/PluginApiCoverage.cpp
+                tests/PluginApi/PluginApiEntityEventTests.cpp
+                tests/PluginApi/PluginApiInventoryEventTests.cpp
+                tests/PluginApi/PluginApiLoginEventTests.cpp
+                tests/PluginApi/PluginApiPlayerEventTests.cpp
+                tests/PluginApi/PluginApiServerEventTests.cpp
+                tests/PluginApi/PluginApiTestSupport.cpp)
+        target_include_directories(FalconPluginApiJavaTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests")
+        target_compile_definitions(FalconPluginApiJavaTests PRIVATE
+                FALCON_PLUGIN_API_HEADERS="${FALCON_PLUGIN_API_INCLUDE}/falcon"
+                FALCON_TEST_JAVA_PLUGINS="${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests/java")
+        falcon_plugin_api_java_plugins(FalconPluginApiJavaTests "${falcon_plugin_api_SOURCE_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests/java")
+        get_filename_component(FALCON_TEST_JDK "${Java_JAVAC_EXECUTABLE}" REALPATH)
+        get_filename_component(FALCON_TEST_JDK "${FALCON_TEST_JDK}" DIRECTORY)
+        get_filename_component(FALCON_TEST_JDK "${FALCON_TEST_JDK}" DIRECTORY)
+        if(TEST plugin-api-java)
+            set_tests_properties(plugin-api-java PROPERTIES ENVIRONMENT "FALCON_JAVA_HOME=${FALCON_TEST_JDK}")
+        endif()
+    else()
+        message(STATUS "No JDK 22 or newer: the Java plugin api is not tested")
+    endif()
     falcon_add_test(plugin-lifecycle-events FalconPluginLifecycleEventsTests tests/PluginLifecycleEventsTests.cpp)
     falcon_add_test(plugin-generators FalconPluginGeneratorTests tests/PluginGeneratorTests.cpp TIMEOUT 120)
     falcon_add_test(plugin-middlewares FalconPluginMiddlewareTests tests/PluginMiddlewareTests.cpp)
