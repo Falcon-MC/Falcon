@@ -125,15 +125,18 @@ void BeehiveBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, c
     blockActors.getOrCreate<BeehiveBlockActor>(position);
 }
 
+void BeehiveBlock::onPlayerWillDestroy(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
+                                       const Vector3i &position, const BlockState &state) const {
+    (void) player;
+    (void) state;
+    if (BeehiveBlockActor *hive = level.getBlockActors().find<BeehiveBlockActor>(position))
+        hive->evacuate(owner, false);
+}
+
 void BeehiveBlock::onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const {
+    (void) owner;
     (void) state;
-
-    BeehiveBlockActor *hive = level.getBlockActors().find<BeehiveBlockActor>(position);
-    if (hive == nullptr)
-        return;
-
-    hive->evacuate(owner, false);
     level.getBlockActors().remove(position);
 }
 

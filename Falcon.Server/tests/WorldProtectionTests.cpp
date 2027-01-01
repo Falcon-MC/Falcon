@@ -18,6 +18,8 @@
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/VanillaItems.h"
+#include "World/Level/Block/Actor/BeehiveBlockActor.h"
+#include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Item/ItemProperties.h"
@@ -137,6 +139,26 @@ namespace {
         fixture.mPlayer->setGameType((int32_t) GameType::Creative);
         fixture.click(lever, UP);
         require(pulled(), "an operator in creative could not use a block of the protected spawn");
+    }
+
+    // the bees of a nest come out after its breaker, and only when a player breaks it
+    void nestsReleaseTheirBeesForPlayers() {
+        Fixture fixture;
+        const BlockState nest = VanillaBlocks::BEE_NEST().toBlockState();
+        const auto build = [&] {
+            fixture.mLevel.setBlock(ABOVE, nest, false);
+            Tag bee = Tag::ofCompound();
+            bee.putString("identifier", "minecraft:bee");
+            fixture.mLevel.getBlockActors().getOrCreate<BeehiveBlockActor>(ABOVE).addOccupant("minecraft:bee", bee, 600);
+        };
+        build();
+        BlockActionHandler::destroyBlockByServer(fixture.mOwner, fixture.mLevel, ABOVE, nest, true, ItemStack::air());
+        fixture.mLevel.getBlockActors().tick(fixture.mOwner);
+        require(fixture.mOwner.getActors().empty(), "a nest no player broke let its bees out");
+
+        build();
+        VanillaBlocks::fromState(nest)->onPlayerWillDestroy(fixture.mOwner, *fixture.mPlayer, fixture.mLevel, ABOVE, nest);
+        require(fixture.mOwner.getActors().size() == 1, "a nest a player broke kept its bees");
     }
 
     void bucketsFollowTheProtections() {
@@ -633,6 +655,7 @@ int main() {
     try {
         EntityDefinitions::initialize();
         clicksFollowTheProtections();
+        nestsReleaseTheirBeesForPlayers();
         bucketsFollowTheProtections();
         toolsFollowAdventureMode();
         allowAndDenyBlocksDecide();
