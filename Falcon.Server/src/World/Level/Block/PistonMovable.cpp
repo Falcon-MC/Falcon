@@ -29,7 +29,6 @@ namespace {
             "minecraft:jigsaw",
             "minecraft:jukebox",
             "minecraft:lodestone",
-            "minecraft:mangrove_roots",
             "minecraft:mob_spawner",
             "minecraft:moving_block",
             "minecraft:obsidian",
