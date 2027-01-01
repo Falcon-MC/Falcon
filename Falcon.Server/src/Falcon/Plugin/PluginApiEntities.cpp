@@ -296,15 +296,23 @@ namespace {
         if (ServerActor *actorValue = asActor(value))
             return hold(actorValue->getNameTag());
 
-        return hold(value->getName());
+        const ServerPlayer *playerValue = asPlayer(value);
+        return hold(playerValue == nullptr ? value->getName()
+                                           : playerValue->getPluginNameTag().value_or(playerValue->getName()));
     }
 
     void entitySetNameTag(FalconEntity *target, const char *nameTag) {
+        const std::string name = nameTag == nullptr ? std::string() : std::string(nameTag);
+        if (ServerPlayer *playerValue = asPlayer(entity(target))) {
+            owner().updatePlayerNameTag(*playerValue, name);
+            return;
+        }
+
         ServerActor *actorValue = asActor(entity(target));
         if (actorValue == nullptr)
             return;
 
-        actorValue->setNameTag(nameTag == nullptr ? std::string() : std::string(nameTag));
+        actorValue->setNameTag(name);
         owner().sendActorNameTag(*actorValue);
     }
 

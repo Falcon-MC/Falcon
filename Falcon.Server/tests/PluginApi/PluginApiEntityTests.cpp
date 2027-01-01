@@ -187,8 +187,10 @@ namespace PluginApiTests {
             same(pig.nameTag(), std::string(), "the cleared name tag");
             same(server.player().entity().nameTag(), std::string("Tester"), "the name of a player");
             require(server.player().setNameTag("Queen"), "the player's tag was refused");
-            require(server.mPlayer.getPluginNameTag() == "Queen", "the tag over the player");
+            same(server.player().entity().nameTag(), std::string("Queen"), "the tag over the player");
             same(server.player().name(), std::string("Tester"), "the login name");
+            server.player().entity().setNameTag("King");
+            same(server.player().entity().nameTag(), std::string("King"), "the tag given to the player's entity");
 
             require(!pig.isInvisible(), "the pig starts invisible");
             pig.setInvisible(true);
