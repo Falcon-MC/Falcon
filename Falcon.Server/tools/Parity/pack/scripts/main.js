@@ -414,7 +414,7 @@ system.runTimeout(() => {
         emit({ offset: i, begin: names.slice(i, i + 12) });
     try {
         dim = world.getDimension("overworld");
-        command("tickingarea add -8 210 0 8 210 60 parity true");
+        command("tickingarea add -24 210 -16 24 210 76 parity true");
         system.runTimeout(() => ready(100), 10);
     } catch (error) {
         emit({ fatal: String(error) });

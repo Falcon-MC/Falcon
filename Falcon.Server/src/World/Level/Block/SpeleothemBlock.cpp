@@ -1,6 +1,11 @@
 #include "World/Level/Block/SpeleothemBlock.h"
 
+#include "Network/Handler/BlockActionHandler.h"
+#include "Network/ServerNetworkHandler.h"
 #include "World/Level/Block/BlockQuery.h"
+#include "World/Level/Block/Components/PlacementOrientation.h"
+#include "World/Level/Block/PlacementHelpers.h"
+#include "World/Level/Block/Systems/FallingBlockSystem.h"
 #include "World/Level/Block/LiquidView.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
@@ -23,7 +28,31 @@ namespace {
 void SpeleothemBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                          const BlockState &state) const {
     refreshThickness(level, position, isHanging(state));
-    Block::onNeighbourChanged(owner, level, position, stateAt(level, position));
+    (void) owner;
+    if (!isHeld(level, position, state))
+        level.scheduleUpdate(position, 1);
+}
+
+void SpeleothemBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                        const BlockState &state) const {
+    (void) state;
+    const BlockState current = stateAt(level, position);
+    if (current.mName != getIdentifier() || isHeld(level, position, current))
+        return;
+    // the parts of a stalactite fall together
+    if (isHanging(current))
+        FallingBlockSystem::spawnFallingBlock(owner, level, position, current);
+    else
+        BlockActionHandler::destroyBlock(owner, level, position, current, true, ItemStack::air());
+}
+
+bool SpeleothemBlock::isHeld(Level &level, const Vector3i &position, const BlockState &state) const {
+    const bool hanging = isHanging(state);
+    const Vector3i root = offset(position, hanging ? 1 : -1);
+    const BlockState *support = level.peekBlockPtr(root.x, root.y, root.z);
+    return support == nullptr || pointsTowards(*support, hanging)
+           || PlacementHelpers::hasSolidFace(*support, hanging ? PlacementOrientation::FACE_DOWN
+                                                               : PlacementOrientation::FACE_UP);
 }
 
 bool SpeleothemBlock::isHanging(const BlockState &state) {

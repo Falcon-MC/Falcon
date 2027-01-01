@@ -20,6 +20,13 @@ public:
     void onRedstonePower(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                          const BlockState &state) const override;
 
+    // the game's skull wakes the blocks around it on its first tick: still water beside it starts to flow
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
+    void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                           const BlockState &state) const override;
+
     // a skull put on a floor faces the player, in 16 steps
     void onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                   const BlockState &state, const ItemStack &usedItem, int blockFace) const override;

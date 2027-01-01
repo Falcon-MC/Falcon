@@ -94,38 +94,12 @@ void ScaffoldingBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &playe
         PlayerAchievements::award(owner, player, AchievementId::TopOfTheWorld);
 }
 
-void ScaffoldingBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
-                                          const BlockState &state) const {
+BlockState ScaffoldingBlock::_supported(Level &level, const Vector3i &position, const BlockState &state) const {
     using namespace PlacementOrientation;
 
-    if (!state.mStates.contains(STABILITY))
-        return;
-
     const BlockState below = belowOf(level, position);
-    const bool hasBottom = state.mStates.contains(BOTTOM);
-    const bool bottom = showsBottom(below, state.mName);
-    const bool bottomChanged = hasBottom && (state.mStates.getByte(BOTTOM, 0) != 0) != bottom;
-    const auto store = [&](int stability) {
-        Tag states = state.mStates;
-        states.putInt(STABILITY, stability);
-        states.putByte(STABILITY_CHECK, 0);
-        if (hasBottom)
-            states.putByte(BOTTOM, bottom ? 1 : 0);
-        level.setBlock(position, BlockState(state.mName, states),
-                       bottomChanged && level.derivedStatesUpdateNeighbours());
-    };
-
-    if (DecorationSupport::isSolid(below)) {
-        if (state.mStates.getInt(STABILITY, 0) == 0 && state.mStates.getByte(STABILITY_CHECK, 0) == 0
-            && !bottomChanged)
-            return;
-
-        store(0);
-        return;
-    }
-
-    int stability = UNSTABLE_STABILITY;
-    for (int face = FACE_DOWN; face <= FACE_EAST; ++face) {
+    int stability = DecorationSupport::isSolid(below) ? 0 : UNSTABLE_STABILITY;
+    for (int face = FACE_DOWN; stability > 0 && face <= FACE_EAST; ++face) {
         if (face == FACE_UP)
             continue;
 
@@ -134,22 +108,55 @@ void ScaffoldingBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &le
             continue;
 
         const int sideStability = side.mStates.getInt(STABILITY, UNSTABLE_STABILITY);
-        if (sideStability >= stability)
-            continue;
-
-        stability = face == FACE_DOWN ? sideStability : sideStability + 1;
+        if (sideStability < stability)
+            stability = face == FACE_DOWN ? sideStability : sideStability + 1;
     }
 
-    if (stability >= UNSTABLE_STABILITY) {
+    Tag states = state.mStates;
+    states.putInt(STABILITY, stability);
+    if (states.contains(BOTTOM))
+        states.putByte(BOTTOM, showsBottom(below, state.mName) ? 1 : 0);
+    return BlockState(state.mName, states);
+}
+
+bool ScaffoldingBlock::isUnstable(const BlockState &state) const {
+    return state.mStates.getInt(STABILITY, 0) >= UNSTABLE_STABILITY;
+}
+
+void ScaffoldingBlock::markChecked(Level &level, const Vector3i &position, const BlockState &state) const {
+    if (!state.mStates.contains(STABILITY_CHECK) || state.mStates.getBool(STABILITY_CHECK, false))
+        return;
+    Tag states = state.mStates;
+    states.putByte(STABILITY_CHECK, 1);
+    level.setBlock(position, BlockState(state.mName, states), false);
+}
+
+void ScaffoldingBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                       const BlockState &state) const {
+    (void) owner;
+    if (!state.mStates.contains(STABILITY))
+        return;
+    const BlockState supported = _supported(level, position, state);
+    if (!(supported == state))
+        level.setBlock(position, supported, false);
+}
+
+void ScaffoldingBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                          const BlockState &state) const {
+    if (!state.mStates.contains(STABILITY))
+        return;
+
+    const BlockState supported = _supported(level, position, state);
+    if (supported == state)
+        return;
+    // one that loses its support breaks; one not checked since it was placed falls instead
+    if (isUnstable(supported) && !isUnstable(state) && state.mStates.getBool(STABILITY_CHECK, false)) {
         BlockActionHandler::destroyBlock(owner, level, position, state, true, ItemStack::air());
         return;
     }
 
-    if (state.mStates.getInt(STABILITY, 0) == stability && state.mStates.getByte(STABILITY_CHECK, 0) == 0
-        && !bottomChanged)
-        return;
-
-    store(stability);
+    const bool heard = supported.mStates.getInt(STABILITY, 0) != state.mStates.getInt(STABILITY, 0);
+    level.setBlock(position, supported, heard || level.derivedStatesUpdateNeighbours());
 }
 
 bool ScaffoldingBlock::getMoverCollisionShapes(const BlockState &state, const Vector3i &position,

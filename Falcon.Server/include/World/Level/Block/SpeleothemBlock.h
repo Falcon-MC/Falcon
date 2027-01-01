@@ -6,10 +6,23 @@ class SpeleothemBlock : public Block {
 public:
     explicit SpeleothemBlock(const Block &block) : Block(block) {}
 
+    // one hanging from nothing falls, one standing on nothing breaks: neither checks itself when it is placed
     void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const override;
 
+    // one that lost its hold goes a tick later, if nothing holds it by then
+    void onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                           const BlockState &state) const override;
+
+    // what changes beside it says nothing of its hold
+    bool watchesNeighbour(const Vector3i &position, const BlockState &state, const Vector3i *changed) const override {
+        (void) state;
+        return changed == nullptr || (changed->x == position.x && changed->z == position.z);
+    }
+
 protected:
+    bool isHeld(Level &level, const Vector3i &position, const BlockState &state) const;
+
     static bool isHanging(const BlockState &state);
 
     bool pointsTowards(const BlockState &state, bool hanging) const;

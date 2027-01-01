@@ -165,7 +165,8 @@ const loosened = experiment("loosened", [-8, -6, -4, -2, 0, 2, 4, 6, 8], 30, 2, 
         put(x, y - 1, z, "air");
         return placed;
     },
-    ({ x, y, z }) => [type(x, y, z), type(x, y - 1, z), type(x, y - 2, z)],
+    // an anvil may crack or break as it lands: only its fall counts
+    ({ id, x, y, z }) => id.endsWith("anvil") ? [type(x, y, z)] : [type(x, y, z), type(x, y - 1, z), type(x, y - 2, z)],
     // these leave water behind them, which runs over the other cells
     all.filter(id => !["kelp", "sea_pickle", "seagrass"].includes(id)));
 
@@ -179,6 +180,7 @@ const professions = ["armorer", "artisan", "blacksmith", "butcher", "cartographe
     "weaponsmith", "unskilled"];
 const speedRanges = { horse: [0.1125, 0.3375], zombie_horse: [0.205, 0.275] };
 const isOtherDraw = (id, mob, speed) => (id === "panda" && speed < 0.1)
+    || (id === "panda" && mob.getComponent("minecraft:type_family")?.getTypeFamilies().some(f => f.startsWith("panda_")))
     || (id === "strider" && mob.hasComponent("minecraft:rideable"))
     || (["slime", "magma_cube"].includes(id) && mob.getComponent("minecraft:variant")?.value !== 1);
 // an adult's families, its speed, what its components say it can do and its seats

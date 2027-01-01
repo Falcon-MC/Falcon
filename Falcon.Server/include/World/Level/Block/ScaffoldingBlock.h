@@ -33,9 +33,22 @@ public:
     void onPlacing(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                    BlockState &state) const override;
 
+    // a command or a script puts it with any state: it reads its support at once, and falls two ticks later when nothing
+    // holds it
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
+    bool isUnstable(const BlockState &state) const;
+
+    void markChecked(Level &level, const Vector3i &position, const BlockState &state) const;
+
     void onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position, const BlockState &state,
                   const ItemStack &usedItem, int blockFace) const override;
 
     void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                             const BlockState &state) const override;
+
+private:
+    // its state for what is around it now: the distance to a floor through the scaffolding, and the bottom frame
+    BlockState _supported(Level &level, const Vector3i &position, const BlockState &state) const;
 };

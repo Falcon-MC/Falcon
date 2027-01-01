@@ -6,6 +6,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/BlockEntityStorage.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
@@ -346,6 +347,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         ServerNetworkHandler owner("Script block storage", "", 1);
         ScriptEngine &engine = owner.getScriptEngine();
         engine.bindHost(owner);
+        // a script spawns only what has a definition
+        EntityDefinitions::initialize();
         BehaviorPackManager manager;
         manager.discover(packs.string());
         CustomContentRegistry::getInstance().load(manager, owner.getItemDefinitions(), owner.getBlockDefinitions());
