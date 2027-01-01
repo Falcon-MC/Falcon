@@ -12,6 +12,7 @@
 
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <random>
 #include <string>
 #include <string_view>
@@ -81,34 +82,20 @@ namespace {
         return state;
     }
 
-    struct LcgStep {
-        uint32_t mMultiplier = 1;
-        uint32_t mIncrement = 0;
-
-        uint32_t apply(uint32_t value) const {
-            return value * mMultiplier + mIncrement;
+    // the state after as many draws, without making them: most chunks have nothing that ticks
+    uint32_t skipDraws(uint32_t state, uint32_t draws) {
+        uint32_t multiplier = 3, increment = UPDATE_INCREMENT;
+        for (; draws != 0; draws >>= 1) {
+            if ((draws & 1) != 0)
+                state = state * multiplier + increment;
+            increment += increment * multiplier;
+            multiplier *= multiplier;
         }
-
-        LcgStep then(const LcgStep &next) const {
-            return {mMultiplier * next.mMultiplier, next.apply(mIncrement)};
-        }
-    };
-
-    // each inert nonempty section still advances the same generator, including at high randomtickspeed
-    std::array<LcgStep, LevelChunk::SUB_CHUNK_COUNT + 1> skippedSections(uint32_t speed) {
-        LcgStep step;
-        LcgStep power{3, UPDATE_INCREMENT};
-        for (; speed != 0; speed >>= 1) {
-            if ((speed & 1) != 0)
-                step = step.then(power);
-            power = power.then(power);
-        }
-
-        std::array<LcgStep, LevelChunk::SUB_CHUNK_COUNT + 1> skips{};
-        for (size_t i = 1; i < skips.size(); ++i)
-            skips[i] = skips[i - 1].then(step);
-        return skips;
+        return state;
     }
+
+    // what the game draws for each section up to the highest that is not empty
+    constexpr float DRAWS_PER_SECTION = 2.5f;
 }
 
 int RandomTickSystem::nextInt(int bound) {
@@ -164,8 +151,8 @@ void RandomTickSystem::tick(ServerNetworkHandler &owner, Level &level) {
     candidates.clear();
 
     std::array<TickClassification, 1024> classifications{};
-    const auto skips = skippedSections((uint32_t) speed);
     uint32_t lcgState = updateState();
+    const int32_t lowestSection = (level.getMinY() - LevelChunk::MIN_Y) >> 4;
     const auto &chunks = level.getActiveChunkOrder();
     constexpr size_t PREFETCH_DISTANCE = 16;
     for (size_t i = 0; i < chunks.size(); ++i) {
@@ -175,64 +162,45 @@ void RandomTickSystem::tick(ServerNetworkHandler &owner, Level &level) {
         if (chunk == nullptr)
             continue;
 
-        auto sections = chunk->getRandomTickSections(stateTicksRandomly);
-        const auto sample = [&](int index, uint32_t draw, int localY) {
-            const uint32_t lcg = draw >> 2;
-            const int localX = (int) (lcg & 0x0f);
-            const int localZ = (int) ((lcg >> 16) & 0x0f);
+        const auto sections = chunk->getRandomTickSections(stateTicksRandomly);
+        const int32_t height = std::bit_width(sections.mNonEmpty) - lowestSection;
+        if (height <= 0)
+            continue;
+        // spread over the whole column: a section full of stone takes its share of the draws
+        const int32_t draws = (int32_t) ((float) height * DRAWS_PER_SECTION) * speed;
+        if (sections.mEligible == 0) {
+            lcgState = skipDraws(lcgState, (uint32_t) draws);
+            continue;
+        }
 
-            const BlockState *state = chunk->getSubChunk(index).getPotentialRandomTickState(localX, localY, localZ);
+        for (int32_t draw = 0; draw < draws; ++draw) {
+            lcgState = lcgState * 3 + UPDATE_INCREMENT;
+            const uint32_t value = (uint32_t) std::abs((int32_t) lcgState >> 2);
+            const int32_t y = (int32_t) ((value >> 16) % (uint32_t) (height * 16));
+            const int32_t index = lowestSection + (y >> 4);
+            if ((sections.mEligible >> index & 1u) == 0)
+                continue;
+
+            const int localX = (int) (value & 0x0f);
+            const int localZ = (int) ((value >> 8) & 0x0f);
+            const BlockState *state = chunk->getSubChunk(index).getPotentialRandomTickState(localX, y & 15, localZ);
             if (state == nullptr)
-                return;
+                continue;
             const uintptr_t address = reinterpret_cast<uintptr_t>(state);
             auto &lookup = classifications[((address >> 4) ^ (address >> 14)) & (classifications.size() - 1)];
             if (lookup.mState != state)
                 lookup = {state, classify(*state)};
             if (!lookup.mResult.mEligible)
-                return;
+                continue;
 
             Candidate candidate;
-            candidate.mPosition = Vector3i((chunk->getX() << 4) + localX,
-                                           LevelChunk::MIN_Y + index * 16 + localY,
+            candidate.mPosition = Vector3i((chunk->getX() << 4) + localX, LevelChunk::MIN_Y + index * 16 + (y & 15),
                                            (chunk->getZ() << 4) + localZ);
             candidate.mBlock = lookup.mResult.mBlock;
             if (candidate.mBlock == nullptr)
                 candidate.mCustom = state->mName;
             candidates.push_back(candidate);
-        };
-
-        // one draw per nonempty section: jump straight to each sample and to the next chunk
-        if (speed == 1 && sections.mFirstDraw != UINT8_MAX) {
-            const uint32_t start = lcgState;
-            lcgState = skips[sections.mNonEmptyCount].apply(start);
-            const uint32_t firstDraw = skips[sections.mFirstDraw].apply(start);
-            const int firstY = (int) ((firstDraw >> 10) & 0x0f);
-            if ((sections.mFirstEligibleYMask & (1u << firstY)) != 0)
-                sample(std::countr_zero(sections.mEligible), firstDraw, firstY);
-            const uint32_t secondDraw = skips[sections.mSecondDraw].apply(start);
-            const int secondY = (int) ((secondDraw >> 10) & 0x0f);
-            if ((sections.mSecondEligibleYMask & (1u << secondY)) != 0)
-                sample(std::countr_zero(sections.mEligible & (sections.mEligible - 1)), secondDraw, secondY);
-            continue;
         }
-
-        uint16_t yMask = sections.mFirstEligibleYMask;
-        while (sections.mEligible != 0) {
-            const int index = std::countr_zero(sections.mEligible);
-            const uint32_t bit = uint32_t{1} << index;
-            lcgState = skips[std::popcount(sections.mNonEmpty & (bit - 1))].apply(lcgState);
-            sections.mNonEmpty &= ~(bit | (bit - 1));
-            sections.mEligible &= ~bit;
-
-            for (int32_t attempt = 0; attempt < speed; attempt++) {
-                lcgState = lcgState * 3 + UPDATE_INCREMENT;
-                const int localY = (int) ((lcgState >> 10) & 0x0f);
-                if ((yMask & (1u << localY)) != 0)
-                    sample(index, lcgState, localY);
-            }
-            yMask = UINT16_MAX;
-        }
-        lcgState = skips[std::popcount(sections.mNonEmpty)].apply(lcgState);
     }
     updateState() = lcgState;
 

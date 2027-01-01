@@ -463,8 +463,7 @@ int main() {
         verify(1u, 1u);
         require(section.getPotentialRandomTickState(0, 8, 0) == &section.getBlock(0, 8, 0),
                 "reusing a palette entry did not enable random ticks at its new height");
-        require(chunk.getRandomTickSections(mayTick).mFirstEligibleYMask == (1u | 1u << 8),
-                "Chunk metadata did not track eligible heights in the first section");
+        require(section.getRandomTickYMask() == (1u | 1u << 8), "the section did not track the heights that can tick");
 
         chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, water);
         chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, leaves);
