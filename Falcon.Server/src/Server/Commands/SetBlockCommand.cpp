@@ -184,6 +184,7 @@ bool SetBlockCommand::execute(CommandOrigin &sender, const std::vector<std::stri
         return false;
     }
 
+    mHandler.loadColumnContents(*level, position, position);
     if (!placeBlock(mHandler, *level, position, state, mode)) {
         sender.sendTranslation("commands.setblock.noChange", {});
         return false;

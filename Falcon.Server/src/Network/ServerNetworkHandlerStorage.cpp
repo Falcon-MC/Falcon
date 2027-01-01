@@ -10,7 +10,9 @@
 #include "World/Inventory/ItemStackNbt.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Inventory/TemporaryContainer.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/RespawnAnchorBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Text/StringUtil.h"
@@ -742,6 +744,40 @@ bool ServerNetworkHandler::_loadActiveColumnActors(Level &level, std::unordered_
     loadBlockActorsForChunk(level, chunkX, chunkZ);
     loaded.insert(column);
     return true;
+}
+
+bool ServerNetworkHandler::loadColumnContents(Level &level, const Vector3i &low, const Vector3i &high, bool always) {
+    const CustomContentRegistry &custom = CustomContentRegistry::getInstance();
+    const auto holds = [&](int32_t chunkX, int32_t chunkZ) {
+        for (int32_t x = std::max(low.x, chunkX * 16); x <= std::min(high.x, chunkX * 16 + 15); ++x) {
+            for (int32_t z = std::max(low.z, chunkZ * 16); z <= std::min(high.z, chunkZ * 16 + 15); ++z) {
+                for (int32_t y = low.y; y <= high.y; ++y) {
+                    const BlockState *state = level.peekBlockPtr(x, y, z);
+                    if (state == nullptr || state->mName == BlockNames::AIR)
+                        continue;
+                    const Block *block = VanillaBlocks::fromState(*state);
+                    if (block != nullptr ? block->getBlockActorId() != nullptr : custom.isCustomBlock(state->mName))
+                        return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    std::unordered_set<int64_t> &loaded = getWorldOf(level).getActorLoadedChunks(level.getDimensionType());
+    bool held = false;
+    for (int32_t chunkX = low.x >> 4; chunkX <= high.x >> 4; ++chunkX) {
+        for (int32_t chunkZ = low.z >> 4; chunkZ <= high.z >> 4; ++chunkZ) {
+            const int64_t column = ((int64_t) chunkX << 32) | (uint32_t) chunkZ;
+            const bool needed = always || holds(chunkX, chunkZ);
+            held = held || needed;
+            if (!needed || !level.isStorageOpen() || loaded.count(column) != 0)
+                continue;
+            if (_loadActiveColumnActors(level, loaded, column))
+                mState->mDeferredUnloads.insert(&level);
+        }
+    }
+    return held;
 }
 
 bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<int64_t> &activeColumns) {

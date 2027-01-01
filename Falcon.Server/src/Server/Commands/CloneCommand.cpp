@@ -157,6 +157,9 @@ bool CloneCommand::execute(CommandOrigin &sender, const std::vector<std::string>
         return false;
     }
 
+    const bool contents = mHandler.loadColumnContents(*level, low, high);
+    mHandler.loadColumnContents(*level, destination, targetHigh, contents);
+
     // read everything before writing anything; whole blocks go first, then what leans on them
     std::vector<Copied> whole;
     std::vector<Copied> leaning;

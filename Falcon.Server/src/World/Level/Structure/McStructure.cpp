@@ -390,6 +390,8 @@ McStructure McStructure::capture(ServerNetworkHandler &owner, Level &level, cons
     const Vector3i high(std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z));
     McStructure structure(Vector3i(high.x - low.x + 1, high.y - low.y + 1, high.z - low.z + 1));
     structure.mWorldOrigin = low;
+    if (blocks || entities)
+        owner.loadColumnContents(level, low, high, entities);
 
     if (blocks) {
         for (int32_t x = low.x; x <= high.x; ++x) {

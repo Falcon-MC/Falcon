@@ -5,6 +5,7 @@
 #include "Server/PropertiesSettings.h"
 #include "Server/ServerPaths.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
+#include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Item/ItemProperties.h"
@@ -308,6 +309,25 @@ namespace {
         RecordingOrigin refused(&arena.mOwner);
         require(!give.execute(refused, {"@a", "air"}) && refused.mKeys.back() == "commands.give.item.notFound",
                 "give claimed to have given air");
+        // what does not fit is thrown, in stacks no larger than the item allows
+        require(give.execute(origin, {"@a", "stone", "2304"}), "give refused to fill an inventory");
+        const auto thrown = [&arena](const char *identifier) {
+            std::vector<int> stacks;
+            for (const std::unique_ptr<ItemActor> &entity: arena.mOwner.getItemEntities()) {
+                if (entity->getItem().mDefinition->getIdentifier() == identifier)
+                    stacks.push_back(entity->getItem().mCount);
+            }
+            return stacks;
+        };
+        require(thrown("minecraft:stone") == std::vector<int>({64}), "the stone that did not fit was not thrown");
+        require(give.execute(origin, {"@a", "diamond", "70"}), "give refused a full inventory");
+        require(thrown("minecraft:diamond") == std::vector<int>({64, 6}),
+                "give destroyed the diamonds a full inventory has no room for");
+        player.setGameType((int32_t) GameType::Creative);
+        require(give.execute(origin, {"@a", "emerald", "1"}) && thrown("minecraft:emerald").empty(),
+                "a creative player threw what does not fit");
+        player.setGameType((int32_t) GameType::Survival);
+        player.getInventory().clear();
 
         // a filled map is made for the entity that receives it
         arena.answers("entity @a slot.hotbar 3 filled_map", true, SUCCESS_ENTITY);
