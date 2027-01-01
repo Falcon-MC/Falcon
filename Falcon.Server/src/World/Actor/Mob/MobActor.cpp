@@ -237,6 +237,7 @@ namespace {
     const char *const ADD_RIDER_COMPONENT = "minecraft:addrider";
     const char *const TRADE_RESUPPLY_COMPONENT = "minecraft:trade_resupply";
     const char *const MOVEMENT_ATTRIBUTE = "minecraft:movement";
+    const char *const RENDERS_WHEN_INVISIBLE_COMPONENT = "minecraft:renders_when_invisible";
     const char *const JUMP_STRENGTH_COMPONENT = "minecraft:horse.jump_strength";
     const float DEFAULT_JUMP_STRENGTH = 0.7f;
     const float MAXIMUM_JUMP_STRENGTH = 2.0f;
@@ -2010,6 +2011,8 @@ void MobActor::_syncBody(ServerNetworkHandler &owner) {
     _setFlag(owner, ActorFlag::BodyRotationBlocked, getComponent(BODY_ROTATION_BLOCKED_COMPONENT) != nullptr);
     _setFlag(owner, ActorFlag::IsIllagerCaptain, getComponent(IS_ILLAGER_CAPTAIN_COMPONENT) != nullptr);
     _setFlag(owner, ActorFlag::Stunned, getComponent(IS_STUNNED_COMPONENT) != nullptr);
+    // its client keeps drawing it while it is invisible
+    _setFlag(owner, ActorFlag::RendersWhenInvisible, getComponent(RENDERS_WHEN_INVISIBLE_COMPONENT) != nullptr);
     RideControlSystem::syncFlags(owner, *this);
     getAttributes().setClamped(KNOCKBACK_RESISTANCE_ATTRIBUTE,
                                numberIn(getComponent(KNOCKBACK_RESISTANCE_COMPONENT), "value", 0.0f));
