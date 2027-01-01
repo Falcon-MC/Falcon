@@ -1,4 +1,6 @@
+#include "Core/Event/EventBus.h"
 #include "Network/Handler/InventoryHandler.h"
+#include "Protocol/Packets/ContainerClosePacket.h"
 #include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Packets/InventorySlotPacket.h"
 #include "Protocol/Packets/ItemStackRequestPacket.h"
@@ -28,6 +30,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -360,6 +363,79 @@ namespace {
         owner.getPlayers().erase(id);
     }
 
+    // with no room left, what a closed screen held is thrown instead of staying where nothing shows it
+    void closedScreenThrowsWhatDoesNotFit(ServerNetworkHandler &owner) {
+        const NetworkIdentifier id("full-close", 4024);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4024).first->second;
+        player.setName("Full");
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(4.5f, 100.0f, 4.5f));
+        player.getInventoryManager().attach(&player, &owner);
+        PlayerInventory &inventory = player.getInventory();
+        for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot)
+            inventory.setItem(slot, owner.createItemStack("minecraft:stone", 64));
+        inventory.setItem(5, owner.createItemStack("minecraft:diamond", 63));
+        inventory.setCraftingItem(0, owner.createItemStack("minecraft:diamond", 3));
+        inventory.setCursor(owner.createItemStack("minecraft:iron_ingot", 4));
+        ItemStack *enchanted = inventory.resolveSlot(ContainerSlotType::EnchantingInput, 0);
+        require(enchanted != nullptr, "the enchanting table has no slot");
+        *enchanted = owner.createItemStack("minecraft:book", 1);
+
+        ContainerClosePacket close;
+        close.mWindowId = (int8_t) InventoryManager::CONTAINER_ID_NONE;
+        InventoryHandler::handleContainerClose(owner, player, close);
+
+        require(inventory.getCraftingItem(0).isAir() && inventory.getCursor().isAir()
+                        && inventory.resolveSlot(ContainerSlotType::EnchantingInput, 0)->isAir(),
+                "a closed screen kept items the player no longer sees");
+        std::map<std::string, int> thrown;
+        for (const std::unique_ptr<ItemActor> &item: owner.getItemEntities())
+            thrown[item->getItem().mDefinition->getIdentifier()] += item->getItem().mCount;
+        require(inventory.getItem(5).mCount == 64, "the room left in the inventory was not used first");
+        require(thrown == std::map<std::string, int>{{"minecraft:book", 1},
+                                                     {"minecraft:diamond", 2},
+                                                     {"minecraft:iron_ingot", 4}},
+                "the items that did not fit were lost or thrown twice");
+
+        owner.getItemEntities().clear();
+        owner.getPlayers().erase(id);
+    }
+
+    // a plugin that keeps the inventory keeps what the player had in hand and in the grid as well
+    void keptInventoryKeepsCursorAndGrid(ServerNetworkHandler &owner) {
+        const NetworkIdentifier id("death-kept", 4023);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4023).first->second;
+        player.setName("Keeper");
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.setPosition(Vector3f(4.5f, 100.0f, 4.5f));
+        player.getInventoryManager().attach(&player, &owner);
+        PlayerInventory &inventory = player.getInventory();
+        inventory.setItem(0, owner.createItemStack("minecraft:diamond", 1));
+        inventory.setCursor(owner.createItemStack("minecraft:diamond", 5));
+        inventory.setCraftingItem(0, owner.createItemStack("minecraft:iron_ingot", 3));
+
+        inventory.takeItemChanges();
+        inventory.trackItemChanges(true, true);
+        EventSignal<PlayerDeathBeforeEvent> &death = owner.getEventBus().before().mPlayerDeath;
+        const uint32_t subscription =
+                death.subscribe([](PlayerDeathBeforeEvent &event) { event.mKeepInventory = true; });
+        owner.hurt(player, 1000.0f, ActorDamageSource::environment("death.attack.outOfWorld", player.getName()));
+        death.unsubscribe(subscription);
+        require(player.getHealth() <= 0.0f, "the lethal hit was survived");
+        require(inventory.getItem(0).mCount == 1 && inventory.getCursor().mCount == 5
+                        && inventory.getCraftingItem(0).mCount == 3 && owner.getItemEntities().empty(),
+                "an inventory kept by a plugin lost what was on the cursor or in the crafting grid");
+        bool told = false;
+        for (const PlayerInventory::ItemChange &change: inventory.takeItemChanges())
+            told = change.mContainer == ContainerSlotType::Inventory && change.mSlot == 0 ? change.mAfter.mCount == 1 : told;
+        require(told, "scripts were not told that the kept item came back");
+        owner.getPlayers().erase(id);
+    }
+
     void run() {
         ServerNetworkHandler owner("Container leave", "", 1);
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -484,6 +560,8 @@ namespace {
         windowsStayInTheirWorld(owner);
         sharedChestSyncsBothViewers(owner);
         deathDropsCursorAndStationItems(owner);
+        keptInventoryKeepsCursorAndGrid(owner);
+        closedScreenThrowsWhatDoesNotFit(owner);
     }
 }
 

@@ -562,14 +562,8 @@ void ServerNetworkHandler::_killPlayerWithListeners(EventSignal<PlayerDeathBefor
                                                     std::string &deathMessage, bool ruleKeepsInventory) {
     PlayerInventory &inventory = player.getInventory();
 
-    // the inventory as it was, given back when a plugin keeps it after the rule dropped it
-    std::vector<ItemStack> items, armor;
-    for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot)
-        items.push_back(inventory.getItem(slot));
-    for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
-        armor.push_back(inventory.getArmor(slot));
-    const ItemStack offhand = inventory.getOffhand();
-    const ItemStack bodyArmor = inventory.getBodyArmor();
+    // cursor and crafting grid included: given back when a plugin keeps what the rule dropped
+    PlayerInventory before = inventory;
 
     DropCapture capture;
     if (!ruleKeepsInventory) {
@@ -585,12 +579,7 @@ void ServerNetworkHandler::_killPlayerWithListeners(EventSignal<PlayerDeathBefor
     death.emit(event);
 
     if (keepInventory && !ruleKeepsInventory) {
-        for (int slot = 0; slot < PlayerInventory::CONTAINER_SIZE; ++slot)
-            inventory.setItem(slot, items[(size_t) slot]);
-        for (int slot = 0; slot < PlayerInventory::ARMOR_SIZE; ++slot)
-            inventory.setArmor(slot, armor[(size_t) slot]);
-        inventory.setOffhand(offhand);
-        inventory.setBodyArmor(bodyArmor);
+        inventory.commitItemChanges(std::move(before));
         _sendInventory(player);
     } else if (!keepInventory) {
         if (ruleKeepsInventory) {

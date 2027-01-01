@@ -88,7 +88,7 @@ namespace {
 
         ContainerClosePacket close;
         close.mWindowId = (int8_t) InventoryManager::CONTAINER_ID_NONE;
-        InventoryHandler::handleContainerClose(first, close);
+        InventoryHandler::handleContainerClose(owner, first, close);
         require(chest.getViewerCount() == 1 && lid.size() == 1,
                 "the lid shut while the second player was still looking in");
 
