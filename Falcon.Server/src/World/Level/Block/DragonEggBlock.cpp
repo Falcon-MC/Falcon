@@ -31,9 +31,10 @@ bool DragonEggBlock::matches(const std::string &identifier) {
     return identifier == "minecraft:dragon_egg";
 }
 
-void DragonEggBlock::onTouch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+bool DragonEggBlock::onTouch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                              const BlockState &state) const {
     teleport(owner, owner.getLevelFor(player), position, state);
+    return true;
 }
 
 bool DragonEggBlock::onPunch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,

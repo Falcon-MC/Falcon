@@ -1667,13 +1667,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return true;
     };
 
-    const bool customBlock = scripts.onCustomBlockUse(player, clickedState.mName, transaction.mBlockPosition, face,
+    bool answered = scripts.onCustomBlockUse(player, clickedState.mName, transaction.mBlockPosition, face,
                                                       transaction.mClickPosition);
     const bool customItem =
             !blockOnly && scripts.onCustomItemUseOnBlock(player, level, transaction, before, clickedState);
     const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
     if (clickedBlock != nullptr)
-        clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState);
+        answered = clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState) || answered;
 
     const ItemStack &interactItem = inventory.getItemInHand();
     const bool useBlock = blockOnly || !player.getFlags().get(ActorFlag::Sneaking) || interactItem.isAir();
@@ -1705,7 +1705,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return finishInteraction();
 
     if (blockOnly)
-        return customBlock && finishInteraction();
+        return answered && finishInteraction();
 
     if (!itemFirst && useItem
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
@@ -1739,7 +1739,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
         && !evaporatingWater) {
         // Only a no-op can be retried. A handled interaction or a cancelled use must stay deduplicated.
-        if (customBlock || customItem)
+        if (answered || customItem)
             return finishInteraction();
         if (!targetInBounds)
             return false;
@@ -1780,7 +1780,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (heldItem.isAir() || heldItem.mCount <= 0 || heldItem.mDefinition == nullptr
         || (!bucket && heldItem.mBlockDefinition == nullptr && placerDefinition == nullptr))
-        return (customBlock || customItem) && finishInteraction();
+        return (answered || customItem) && finishInteraction();
 
     if (bucket)
         return adventureAllows(owner, player, heldItem, clickedState, target)
@@ -1806,7 +1806,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     // a slab or stackable block may merge into the clicked cell at the height limit
     if (target.y < level.getMinY() || target.y > level.getMaxY())
-        return (customBlock || customItem) && finishInteraction();
+        return (answered || customItem) && finishInteraction();
 
     if (!adventureAllows(owner, player, heldItem, clickedState, target) || !isChunkReady(level, target)
         || !mayChangeBlock(owner, player, target) || PistonSystem::isMovingInto(level, target))
@@ -1857,7 +1857,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (isBlockedByActor(owner, level, target, placedState, player)) {
         // The space above the new support can still be occupied until the jump clears it.
-        if (!player.isSimulated() && !customBlock && !customItem
+        if (!player.isSimulated() && !answered && !customItem
             && transaction.mTriggerType == ItemUseTriggerType::SimulationTick)
             player.allowHeldPlacementRetry();
         return false;

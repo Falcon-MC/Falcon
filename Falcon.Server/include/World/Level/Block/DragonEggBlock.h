@@ -10,7 +10,7 @@ public:
 
     static bool matches(const std::string &identifier);
 
-    void onTouch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+    bool onTouch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                  const BlockState &state) const override;
 
     bool onPunch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,

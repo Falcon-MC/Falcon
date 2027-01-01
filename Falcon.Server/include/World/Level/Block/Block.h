@@ -79,12 +79,15 @@ public:
         return onInteract(owner, player, position, state);
     }
 
-    virtual void onTouch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
+    // a use that reaches the block whatever the hand holds, sneaking or not, and does not stop the item's own use;
+    // true when the block answered it: the client is then not sent the blocks around again
+    virtual bool onTouch(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                          const BlockState &state) const {
         (void) owner;
         (void) player;
         (void) position;
         (void) state;
+        return false;
     }
 
     virtual void onStepOn(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
