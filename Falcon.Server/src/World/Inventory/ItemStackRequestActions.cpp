@@ -42,6 +42,21 @@
 
 namespace ItemStackRequests {
 
+    namespace {
+        // boxes dyed together hold different things: they leave one at a time, the next one with its own data
+        bool takesKeptData(const RequestContext &context, const ItemStack *source, int count) {
+            return source != &context.mCreatedOutput || context.mKeptData.size() <= 1 || count == 1;
+        }
+
+        void giveNextKeptData(RequestContext &context, const ItemStack *source) {
+            if (source != &context.mCreatedOutput || context.mKeptData.empty())
+                return;
+            context.mKeptData.erase(context.mKeptData.begin());
+            if (!context.mKeptData.empty() && !context.mCreatedOutput.isAir())
+                context.mCreatedOutput.mTag = context.mKeptData.front();
+        }
+    }
+
     bool moveItems(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action,
                    std::vector<TouchedSlot> &touched) {
         ItemStack *source = resolveSlot(inventory, context, action.mSource.mContainerName, action.mSource.mSlot);
@@ -71,7 +86,8 @@ namespace ItemStackRequests {
             return false;
         }
 
-        if (source->isAir() || action.mCount <= 0 || action.mCount > source->mCount) {
+        if (source->isAir() || action.mCount <= 0 || action.mCount > source->mCount
+            || !takesKeptData(context, source, action.mCount)) {
             return false;
         }
 
@@ -117,6 +133,7 @@ namespace ItemStackRequests {
         if (source->mCount <= 0) {
             *source = ItemStack::air();
         }
+        giveNextKeptData(context, source);
 
         inventory.assignNetId(*source);
         inventory.assignNetId(*destination);
@@ -184,7 +201,8 @@ namespace ItemStackRequests {
     bool removeItems(PlayerInventory &inventory, RequestContext &context, const ItemStackRequestAction &action,
                      std::vector<TouchedSlot> &touched, bool dropped) {
         ItemStack *source = resolveSlot(inventory, context, action.mSource.mContainerName, action.mSource.mSlot);
-        if (source == nullptr || source->isAir() || action.mCount <= 0 || action.mCount > source->mCount) {
+        if (source == nullptr || source->isAir() || action.mCount <= 0 || action.mCount > source->mCount
+            || !takesKeptData(context, source, action.mCount)) {
             return false;
         }
 
@@ -195,6 +213,8 @@ namespace ItemStackRequests {
         if (context.mAutoCraft && action.mType == ItemStackRequestActionType::Consume) {
             if (!isInventorySlot(action.mSource.mContainerName.mContainer))
                 return false;
+            if (context.mKeptIngredient != nullptr && source->mDefinition->getIdentifier() == context.mKeptIngredient)
+                keepItemData(context, *source, action.mCount);
             context.mAutoCraftIngredients[{source->mDefinition->getIdentifier(), source->mDamage}] += action.mCount;
             if (context.mObserveCraft) {
                 ItemStack ingredient = *source;
@@ -314,6 +334,7 @@ namespace ItemStackRequests {
         if (source->mCount <= 0) {
             *source = ItemStack::air();
         }
+        giveNextKeptData(context, source);
 
         inventory.assignNetId(*source);
         markTouched(touched, action.mSource.mContainerName, action.mSource.mSlot);

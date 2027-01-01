@@ -92,6 +92,8 @@ struct ItemStackRequestContext {
     LabTableCombine *mOutLabTableCombine = nullptr;
     bool mOffhandParity = false;
     bool *mOutEnchantResultChanged = nullptr;
+    // the result carries data the client could not predict from the recipe
+    bool *mOutResultKeepsData = nullptr;
     Level *mAnvilLevel = nullptr;
     Vector3i mAnvilPosition;
     std::function<bool()> mCanCommitAfterEvent;

@@ -240,8 +240,16 @@ std::vector<ItemStack> CrafterBlock::craftResults(ServerNetworkHandler &owner, c
         grid.push_back(inventory.getContainerItem(slot));
     const int32_t networkId =
             CraftingManager::findNetworkRecipe(grid, 3, owner.getRecipeOutputs(), owner.getRecipeSourceIndices());
-    if (networkId > 0)
-        return recipeOutputs(owner, networkId);
+    if (networkId > 0) {
+        std::vector<ItemStack> results = recipeOutputs(owner, networkId);
+        const size_t source = owner.getRecipeSourceIndices()[(size_t) networkId - 1];
+        const ItemStack *kept = source < CraftingRecipeTable::getRecipeCount()
+                                        ? CraftingManager::findKeptItem(grid, CraftingRecipeTable::getRecipes() + source)
+                                        : nullptr;
+        if (kept != nullptr && !results.empty())
+            results.front().mTag = kept->mTag;
+        return results;
+    }
 
     // the game's crafter takes every crafting table recipe, the multi recipes too
     BannerRecipes::Craft craft;

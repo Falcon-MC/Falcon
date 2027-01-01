@@ -324,3 +324,15 @@ bool CraftingManager::matchResult(const std::vector<ItemStack> &grid, int gridWi
     }
     return false;
 }
+
+const ItemStack *CraftingManager::findKeptItem(const std::vector<ItemStack> &grid, const CraftingRecipeData *recipe) {
+    if (recipe == nullptr || !recipe->mKeepsData)
+        return nullptr;
+
+    const std::string kept = CraftingRecipeTable::getIngredients()[recipe->mIngredientOffset].mItemId;
+    for (const ItemStack &item: grid) {
+        if (!isAir(item) && item.mDefinition != nullptr && item.mDefinition->getIdentifier() == kept)
+            return &item;
+    }
+    return nullptr;
+}

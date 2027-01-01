@@ -34,4 +34,7 @@ public:
                             const std::vector<ItemStack> &recipeOutputs,
                             const std::vector<uint32_t> &recipeSourceIndices, CraftingRecipeMatch &match,
                             ItemStack &outOutput, int32_t *outNetworkId = nullptr);
+
+    // the item of the grid whose data goes to the result, null for a recipe that keeps none
+    static const ItemStack *findKeptItem(const std::vector<ItemStack> &grid, const CraftingRecipeData *recipe);
 };

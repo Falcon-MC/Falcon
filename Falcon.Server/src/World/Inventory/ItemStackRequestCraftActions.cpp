@@ -801,6 +801,8 @@ namespace ItemStackRequests {
             const size_t sourceIndex = (*context.mRecipeSourceIndices)[(size_t) netId - 1];
             if (sourceIndex < CraftingRecipeTable::getRecipeCount()) {
                 const CraftingRecipeData &recipe = CraftingRecipeTable::getRecipes()[sourceIndex];
+                if (recipe.mKeepsData)
+                    context.mKeptIngredient = CraftingRecipeTable::getIngredients()[recipe.mIngredientOffset].mItemId;
                 const CraftingOutputData *results = CraftingRecipeTable::getOutputs() + recipe.mOutputOffset;
                 for (uint32_t index = 1; index < recipe.mOutputCount; ++index) {
                     if (context.mCodecContext == nullptr || results[index].mCount <= 0
@@ -858,6 +860,7 @@ namespace ItemStackRequests {
         context.mCreatedOutputActive = true;
         captureCraftInputs(context, grid, required, repetitions);
         context.mCraftRecipeId = netId;
+        const ItemStack *kept = CraftingManager::findKeptItem(grid, match.mRecipe);
         context.mCraftingMatch = std::move(match);
         context.mCraftingRequired = std::move(required);
         context.mCraftingConsumed.assign(context.mCraftingRequired.size(), 0);
@@ -866,6 +869,17 @@ namespace ItemStackRequests {
         // the recipe output as declared, not multiplied by the requested craft count
         context.mCraftedRecipeOutput = output;
         context.mCraftedRecipe = true;
+        if (kept != nullptr)
+            keepItemData(context, *kept, repetitions);
         return true;
+    }
+
+    void keepItemData(RequestContext &context, const ItemStack &ingredient, int count) {
+        if (context.mKeptData.empty()) {
+            context.mCreatedOutput.mTag = ingredient.mTag;
+            context.mCraftedRecipeOutput.mTag = ingredient.mTag;
+        }
+        context.mKeptData.insert(context.mKeptData.end(), (size_t) count, ingredient.mTag);
+        context.mResultKeepsData = context.mResultKeepsData || ingredient.mTag.isCompound();
     }
 }

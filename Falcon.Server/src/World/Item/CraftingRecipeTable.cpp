@@ -592,10 +592,17 @@ namespace {
                     loadShapedRecipe(storage, *recipe, tags, type->integer(-1) == 5);
                     break;
                 case 1:
-                case 3:
                 case 4:
                     loadShapelessRecipe(storage, *recipe, tags, type->integer(-1) == 4);
                     break;
+                // shulker boxes, bundles and harnesses that change colour
+                case 3: {
+                    const size_t first = storage.mRecipes.size();
+                    loadShapelessRecipe(storage, *recipe, tags, false);
+                    for (size_t index = first; index < storage.mRecipes.size(); ++index)
+                        storage.mRecipes[index].mKeepsData = true;
+                    break;
+                }
                 default:
                     break;
             }

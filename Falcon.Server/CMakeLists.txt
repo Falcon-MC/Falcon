@@ -485,6 +485,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(crafting-output-metadata FalconCraftingOutputMetadataTests tests/CraftingOutputMetadataTests.cpp
             ARGS metadata)
     falcon_register_test(crafting-output-nbt FalconCraftingOutputMetadataTests ARGS nbt)
+    falcon_register_test(crafting-dyed-data FalconCraftingOutputMetadataTests ARGS dyed)
     falcon_add_test(dispenser FalconDispenserTests tests/DispenserTests.cpp)
     falcon_add_test(projectile-sweep FalconProjectileSweepTests tests/ProjectileSweepTests.cpp)
     falcon_add_test(projectile-flight FalconProjectileFlightTests tests/ProjectileFlightTests.cpp)
