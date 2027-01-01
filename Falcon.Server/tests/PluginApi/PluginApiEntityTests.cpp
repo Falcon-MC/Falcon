@@ -410,6 +410,7 @@ namespace PluginApiTests {
             require(wolf.hasComponent("minecraft:angry"), "the event changed nothing");
             require(!wolf.triggerEvent("") && !server.player().entity().triggerEvent("minecraft:become_angry"),
                     "an event nobody has ran");
+            require(!wolf.triggerEvent("minecraft:no_such_event"), "an event the wolf does not have ran");
         }
 
         void commands(Server &server) {

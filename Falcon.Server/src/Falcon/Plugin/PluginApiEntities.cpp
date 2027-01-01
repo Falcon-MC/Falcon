@@ -12,6 +12,7 @@
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "Scripting/Binding/ScriptApi.h"
 #include "World/Actor/ActorPropertyStore.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Core/Event/EventBus.h"
 
@@ -527,7 +528,7 @@ namespace {
 
     int entityTriggerEvent(FalconEntity *target, const char *event) {
         MobActor *mob = target == nullptr ? nullptr : dynamic_cast<MobActor *>(entity(target));
-        if (mob == nullptr || !hasText(event))
+        if (mob == nullptr || !hasText(event) || !EntityEvents::has(*mob, event))
             return 0;
         mob->fireEvent(owner(), event);
         return 1;
