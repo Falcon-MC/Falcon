@@ -7,6 +7,7 @@
 #include "Network/Handler/ChunkStreamHandler.h"
 #include "Network/Handler/InventoryHandler.h"
 #include "Network/Handler/LoginHandler.h"
+#include "Protocol/Packets/ActorEventPacket.h"
 #include "Protocol/Packets/AddPlayerPacket.h"
 #include "Protocol/Packets/MobArmorEquipmentPacket.h"
 #include "Protocol/Packets/MobEquipmentPacket.h"
@@ -68,6 +69,14 @@ void ServerNetworkHandler::_sendPlayerSpawn(ServerPlayer &viewer, ServerPlayer &
     offhand.mHotbarSlot = PlayerInventory::OFFHAND_NETWORK_SLOT;
     offhand.mContainerId = PlayerInventory::CONTAINER_ID_OFFHAND;
     mNetworkHandler->send(viewer.getNetworkIdentifier(), offhand, mCodecContext);
+
+    // a player lying dead is shown dead, and not standing where it fell
+    if (target.isDead()) {
+        ActorEventPacket death;
+        death.mRuntimeActorId = (int64_t) target.getRuntimeId();
+        death.mEventId = (uint8_t) EntityEventType::DeathAnimation;
+        mNetworkHandler->send(viewer.getNetworkIdentifier(), death, mCodecContext);
+    }
 }
 
 void ServerNetworkHandler::_sendPlayerRemove(ServerPlayer &viewer, const ServerPlayer &target) {
