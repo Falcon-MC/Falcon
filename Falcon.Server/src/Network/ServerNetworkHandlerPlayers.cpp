@@ -284,7 +284,10 @@ void ServerNetworkHandler::broadcastPlayerMove(ServerPlayer &player) {
     move.mRotation = player.getRotation();
     move.mMode = MovePlayerMode::Normal;
     move.mOnGround = predicted.isActive() ? predicted.isOnGround() : player.isOnGround();
-    move.mTick = (int64_t) mCurrentTick;
+    // viewers follow the clock of the player's own inputs, the one of its pushes too; a predicted position runs
+    // ahead of them
+    const int64_t inputTick = player.getMovementInputs().lastProcessedTick();
+    move.mTick = mProperties.getPredictedKnockback() || inputTick < 0 ? (int64_t) mCurrentTick : inputTick;
 
     sendToActorViewers(player, move, false);
 }

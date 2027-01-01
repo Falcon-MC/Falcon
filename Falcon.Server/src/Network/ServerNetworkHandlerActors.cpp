@@ -1407,14 +1407,16 @@ void ServerNetworkHandler::sendActorMotion(Actor &actor) {
     packet.mRuntimeActorId = (int64_t) actor.getRuntimeId();
     packet.mMotion = actor.getMotion();
     if (actor.isPlayer()) {
-        // Only the player controlling this movement shares the input clock. Viewers receive the
-        // resulting positions through broadcastPlayerMove, including any predicted positions.
+        // Viewers get the push on the clock of this player's inputs, as the moves that follow it. With predicted
+        // positions they only get the moves.
         auto &player = static_cast<ServerPlayer &>(actor);
         packet.mTick = std::max<int64_t>(0, player.getMovementInputs().lastProcessedTick());
         if (player.isSpawned())
             mNetworkHandler->send(player.getNetworkIdentifier(), packet, mCodecContext);
         if (mProperties.getPredictedKnockback())
             player.predictKnockback(*this);
+        else
+            sendToActorViewers(player, packet, false);
         return;
     }
 

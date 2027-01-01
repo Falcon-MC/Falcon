@@ -148,6 +148,9 @@ ServerNetworkHandler::PlayerMovementInputResult ServerNetworkHandler::_consumePl
         committed = _applyPendingPlayerMove(player);
         if (mProperties.getPredictedKnockback())
             player.getPredictedKnockback().noteInput(*this, player, *packet, from, wasOnGround);
+        else
+            // one move for each input: with a single one a tick, two inputs that arrive together make the player jump
+            broadcastPlayerMove(player);
         const Vector3f position = player.getPosition();
         applyFlightRequests(true);
 

@@ -1,6 +1,7 @@
 #include "Core/Utility/BinaryStream.h"
 #include "Network/Handler/NetworkHandler.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Protocol/Packets/MovePlayerPacket.h"
 #include "Protocol/Packets/NetworkStackLatencyPacket.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
@@ -314,7 +315,7 @@ namespace {
         require(victim.getMotion().z > 0.3f, "the hit did not push away from the attacker as it sees the victim");
     }
 
-    void observerSeesPositionOnly(bool predicted) {
+    void observerSeesThePush(bool predicted) {
         Arena arena(predicted);
         ServerPlayer &victim = *arena.mVictim;
         ServerPlayer &viewer = *arena.mAttacker;
@@ -340,8 +341,44 @@ namespace {
         victim.setPosition(Vector3f(0.9f, FLOOR_Y + 0.4f, 0.5f));
         arena.mOwner.broadcastPlayerMove(victim);
         arena.mOwner.getNetworkHandler().setOutboundFilter(nullptr);
-        require(pushes == 1 && remotePushes == 0, "a player push was sent outside its input timeline");
+        require(pushes == 1 && remotePushes == (predicted ? 0 : 1), "a viewer did not get the push with the moves");
         require(moves == 1, "the viewer missed the resulting movement");
+    }
+
+    // two inputs that arrive together are two moves for who watches, each with its own tick
+    void oneMoveForEachInput() {
+        Arena arena(false);
+        ServerPlayer &victim = *arena.mVictim;
+        ServerPlayer &viewer = *arena.mAttacker;
+        viewer.getVisiblePlayers().insert(victim.getRuntimeId());
+        std::vector<int64_t> ticks;
+        arena.mOwner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (!(id == viewer.getNetworkIdentifier())
+                || Packet::peekId(header, sender, recipient) != MinecraftPacketIds::MovePlayer)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            MovePlayerPacket packet;
+            packet.readHeader(body);
+            packet.read(body, arena.mOwner.getCodecContext());
+            ticks.push_back(packet.mTick);
+            return false;
+        });
+        PlayerAuthInputPacket input;
+        for (const int64_t tick: {42, 43}) {
+            input.mTick = tick;
+            input.mPosition = Vector3f(0.5f + 0.1f * (float) (tick - 41), FLOOR_Y + 1.62f, 0.5f);
+            require(victim.getMovementInputs().enqueue(input), "a movement was refused");
+        }
+        MovementInputProbe::step(arena.mOwner, victim, 5000);
+        MovementInputProbe::step(arena.mOwner, victim, 5001);
+        arena.mOwner.broadcastPlayerMove(victim);
+        arena.mOwner.getNetworkHandler().setOutboundFilter(nullptr);
+        std::string shown;
+        for (const int64_t tick: ticks)
+            shown += " " + std::to_string(tick);
+        require(shown == " 42 43", "two inputs were not shown as two moves on their own ticks:" + shown);
     }
 
     void motionUsesProcessedInput(bool predicted) {
@@ -492,8 +529,9 @@ int main() {
         liquidsSlowThePush();
         wrongGuessesSlideBack();
         hitsFollowWhatTheAttackerSees();
-        observerSeesPositionOnly(false);
-        observerSeesPositionOnly(true);
+        observerSeesThePush(false);
+        observerSeesThePush(true);
+        oneMoveForEachInput();
         motionUsesProcessedInput(false);
         motionUsesProcessedInput(true);
         queuedInputBeforeTheHit(false);
