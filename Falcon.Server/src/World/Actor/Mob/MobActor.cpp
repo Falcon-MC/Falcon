@@ -142,6 +142,8 @@ namespace {
     const char *const TAG_HOME_DIMENSION = "HomeDimensionId";
     // the block of a home is looked at every that many ticks and one more
     const int32_t HOME_CHECK_TICKS = 100;
+    // a hit of a player or of a pet claims the death of a mob for five seconds
+    const int64_t DEATH_CLAIM_TICKS = 100;
     const float DEFAULT_MOVEMENT_SPEED = 0.25f;
     const float DEFAULT_LIQUID_SPEED = 0.02f;
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
@@ -3015,6 +3017,11 @@ void MobActor::onDamaged(ServerNetworkHandler &owner, Actor *attacker) {
     mLastHurtTick = owner.getCurrentTick();
     mNoActionTime->mTicks = 0;
     mLastHurtBy = attacker != nullptr && attacker != this ? attacker->getRuntimeId() : 0;
+    const MobActor *pet = attacker == this ? nullptr : dynamic_cast<const MobActor *>(attacker);
+    if ((attacker != nullptr && attacker->isPlayer()) || (pet != nullptr && pet->isTamed())) {
+        mClaimTick = mLastHurtTick;
+        mClaimedByPet = pet != nullptr;
+    }
     mHurtCount++;
     if (_entity().all_of<AdmireItemComponent>())
         getAdmiration().abort(owner, *this);
@@ -3212,6 +3219,11 @@ void MobActor::kill(ServerNetworkHandler &owner, ServerPlayer *source, int32_t l
     mConvertsOnDeath = !transformation.empty() && transformation == mHitTransformation;
     mHitTransformation.clear();
 
+    // fire, a fall or anything else that finishes it soon after leaves the rewards to who hit it
+    mDeathClaim = source != nullptr ? DeathClaim::Player : DeathClaim::None;
+    if (source == nullptr && owner.getCurrentTick() - mClaimTick < DEATH_CLAIM_TICKS)
+        mDeathClaim = mClaimedByPet ? DeathClaim::Pet : DeathClaim::Player;
+
     if (_entity().all_of<DwellerComponent>())
         getDweller().onDeath(*this, source);
 
@@ -3258,7 +3270,7 @@ void MobActor::dropDeathRewards(ServerNetworkHandler &owner, ServerPlayer *kille
     Level &level = owner.getLevelFor(*this);
     const int experience = _deathExperience(killer);
     dropLoot(owner, level, killer, lootingLevel);
-    getEquipment().dropOnDeath(owner, level, *this, killer != nullptr, lootingLevel);
+    getEquipment().dropOnDeath(owner, level, *this, killer != nullptr || mDeathClaim != DeathClaim::None, lootingLevel);
     mLeash.detach(owner, *this, true);
 
     if (experience > 0 && !mDeathExperienceTaken)
@@ -3281,10 +3293,11 @@ int MobActor::_experienceReward(const char *key, const ServerPlayer *player, boo
 }
 
 int MobActor::_deathExperience(const ServerPlayer *killer) const {
-    const int reward = _experienceReward("on_death", killer);
+    const bool claimed = killer != nullptr || mDeathClaim != DeathClaim::None;
+    const int reward = _experienceReward("on_death", killer, claimed);
     if (reward >= 0)
         return reward;
-    return killer == nullptr ? 0 : _classExperience();
+    return claimed ? _classExperience() : 0;
 }
 
 int MobActor::_classExperience() const {
@@ -3305,7 +3318,8 @@ void MobActor::dropLoot(ServerNetworkHandler &owner, Level &level, const ServerP
     context.mLootingLevel = lootingLevel;
     context.mDifficulty = (int32_t) owner.getProperties().getDifficulty();
     context.mRegionalDifficulty = level.getRegionalDifficulty(context.mDifficulty);
-    context.mKilledByPlayer = killer != nullptr;
+    context.mKilledByPlayer = killer != nullptr || mDeathClaim == DeathClaim::Player;
+    context.mKilledByPet = killer == nullptr && mDeathClaim == DeathClaim::Pet;
     context.mOnFire = isOnFire();
     context.mIsBaby = getComponent("minecraft:is_baby") != nullptr;
     context.mEntity = this;

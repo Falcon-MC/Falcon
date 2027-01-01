@@ -37,6 +37,7 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Definition/EntityFilter.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/ExperienceOrbActor.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Mob/Hostile/AbstractSlimeActor.h"
 #include "World/Actor/Mob/Component/MobShareables.h"
@@ -691,6 +692,98 @@ namespace {
         pickup.tick(arena.mOwner, villager);
         require(near->isRemoved() && !far->isRemoved() && !behind->isRemoved() && !unwanted->isRemoved(),
                 "the villager did not take the nearest item it wants");
+    }
+
+    void mobsStayWithTheGearTheyPickUp(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(2.5f, 100.0f, 2.5f));
+        zombie.startDefinition(arena.mOwner);
+        zombie.setPersistent(false);
+        for (int slot = 0; slot < MobEquipment::SLOT_COUNT; ++slot)
+            zombie.getEquipment().setSlot(slot, ItemStack::air());
+        const ItemActor *sword = arena.mOwner.dropItem(*arena.mLevel, Vector3f(3.0f, 100.0f, 2.5f),
+                                                       arena.mOwner.createItemStack("minecraft:diamond_sword", 1), {}, 0);
+        require(sword != nullptr, "could not drop a sword for the zombie");
+
+        PickupItemsGoal pickup(0.6f, 10.0f, 2.0f, 0);
+        require(pickup.canUse(arena.mOwner, zombie) && !zombie.isPersistent(), "the zombie ignored the sword");
+        pickup.start(arena.mOwner, zombie);
+        pickup.tick(arena.mOwner, zombie);
+        require(!zombie.getEquipment().getSlot(MobEquipment::MAINHAND).isAir(), "the zombie did not take the sword");
+        require(zombie.isPersistent(), "a mob holding the gear it picked up can despawn with it");
+    }
+
+    void oneWeaponInFourDrops(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(2.5f, 100.0f, 2.5f));
+        const auto drops = [&](bool byPlayer) {
+            for (int slot = 0; slot < MobEquipment::SLOT_COUNT; ++slot)
+                skeleton.getEquipment().setSlot(slot, ItemStack::air());
+            skeleton.getEquipment().setSlot(MobEquipment::MAINHAND, arena.mOwner.createItemStack("minecraft:bow", 1));
+            const size_t before = arena.mOwner.getItemEntities().size();
+            skeleton.getEquipment().dropOnDeath(arena.mOwner, *arena.mLevel, skeleton, byPlayer, 0);
+            return arena.mOwner.getItemEntities().size() - before;
+        };
+        size_t bows = 0;
+        for (int32_t kill = 0; kill < 2000; ++kill)
+            bows += drops(true);
+        // 500 expected, 19 to a standard deviation; the 8.5 % of Java gives 170
+        require(bows > 380 && bows < 620, "a mob does not drop its weapon one time in four");
+        for (int32_t kill = 0; kill < 100; ++kill)
+            require(drops(false) == 0, "a mob no player killed dropped its weapon");
+    }
+
+    // who hit it last gets the rewards when fire or a fall ends it, and a pet's kills count
+    void theLastHitClaimsTheRewards(const std::filesystem::path &directory) {
+        Arena arena(directory);
+        const NetworkIdentifier id("hunter", 9301);
+        ServerPlayer &player = arena.mOwner.getPlayers().try_emplace(id, id, 9301).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(*arena.mLevel);
+        player.setPosition(Vector3f(12.5f, 100.0f, 12.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+
+        const auto finish = [&](MobActor &mob) {
+            mob.hurt(arena.mOwner, 1000.0f, ActorDamageSource::environment("death.attack.inFire", "Zombie"));
+            require(!mob.isAlive(), "the fire did not kill the mob");
+        };
+        const auto orbs = [&] {
+            size_t count = 0;
+            for (const auto &entry: arena.mOwner.getActors())
+                count += dynamic_cast<const ExperienceOrbActor *>(entry.second.get()) != nullptr ? 1 : 0;
+            return count;
+        };
+        const auto burn = [&](Actor *attacker, int64_t later) {
+            MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(2.5f, 100.0f, 2.5f));
+            zombie.startDefinition(arena.mOwner);
+            const size_t before = orbs();
+            if (attacker != nullptr)
+                require(zombie.hurt(arena.mOwner, 1.0f, attacker), "the first hit missed");
+            for (int64_t tick = 0; tick < later; ++tick)
+                ServerTickProbe::advance(arena.mOwner);
+            finish(zombie);
+            return orbs() > before;
+        };
+        require(!burn(nullptr, 0), "a mob nobody hit gave experience");
+        require(burn(&player, 90), "a mob hit by a player and finished by fire gave no experience");
+        require(!burn(&player, 100), "a hit claimed a death five seconds later");
+
+        MobActor &wolf = arena.spawn("minecraft:wolf", Vector3f(4.5f, 100.0f, 2.5f));
+        require(!burn(&wolf, 0), "a wild wolf claimed experience");
+        wolf.startDefinition(arena.mOwner);
+        require(wolf.tameTo(arena.mOwner, player, "minecraft:tameable", false) && wolf.isTamed(),
+                "the wolf was not tamed");
+        require(burn(&wolf, 0), "the kill of a tamed wolf gave no experience");
+        for (int32_t kill = 0; kill < 60; ++kill) {
+            MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(2.5f, 100.0f, 2.5f));
+            blaze.startDefinition(arena.mOwner);
+            blaze.hurt(arena.mOwner, 1000.0f, &wolf);
+        }
+        bool rod = false;
+        for (const auto &item: arena.mOwner.getItemEntities())
+            rod = rod || (!item->getItem().isAir()
+                          && item->getItem().mDefinition->getIdentifier() == "minecraft:blaze_rod");
+        require(rod, "sixty blazes killed by a tamed wolf left no rod");
     }
 
     void pandaSitsAndEatsItsSnack(const std::filesystem::path &directory) {
@@ -2238,6 +2331,9 @@ int main() {
         lightningSwitchesMooshroomsOnce(directory);
         allayCollectsAndReturnsMatchingItems(directory);
         mobsGoForTheNearestItemTheyWant(directory);
+        mobsStayWithTheGearTheyPickUp(directory);
+        oneWeaponInFourDrops(directory);
+        theLastHitClaimsTheRewards(directory);
         dancingAllaysDuplicateOnce(directory);
         dolphinSurfacesForBreath(directory);
         dolphinFollowsSwimmers(directory);

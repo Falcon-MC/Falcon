@@ -46,7 +46,8 @@ namespace {
         static const ItemStack air = ItemStack::air();
         return air;
     }
-    const float DEFAULT_DROP_CHANCE = 0.085f;
+    // Bedrock's own, 0.085 is the one of Java
+    const float DEFAULT_DROP_CHANCE = 0.25f;
     const float LOOTING_DROP_BONUS = 0.01f;
     const int32_t DAMAGE_SPREAD_MARGIN = 3;
 

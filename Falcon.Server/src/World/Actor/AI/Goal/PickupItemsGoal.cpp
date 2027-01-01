@@ -145,6 +145,8 @@ void PickupItemsGoal::_pickUp(ServerNetworkHandler &owner, MobActor &mob, ItemAc
                                        : MobShareables::take(owner, mob, pickedUp);
     if (!stored)
         return;
+    // it may hold the gear of a dead player: it does not go when nobody is around
+    mob.setPersistent(true);
     owner.getScriptEngine().onEntityItemPickup(mob, pickedUp);
 
     ItemStack &remaining = item.getItem();
