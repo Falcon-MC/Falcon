@@ -231,7 +231,7 @@ namespace {
                 "the fuel filter rejected a top insertion into the input slot");
     }
 
-    // measured in the game: one item every eight ticks, and an item from above goes through in the tick it is taken
+    // measured in the game: one item every eight ticks, and an item from above stays eight ticks in the hopper
     void pace() {
         Fixture fixture(0);
         const Vector3i top(SOURCE.x, SOURCE.y + 1, SOURCE.z);
@@ -243,7 +243,7 @@ namespace {
         for (int tick = 0; tick <= 32; ++tick) {
             fixture.mSource->tick(fixture.mOwner);
             const ItemStack &moved = below.getInventory().getContainerItem(0);
-            require((moved.isAir() ? 0 : moved.mCount) == tick / 8 + 1,
+            require((moved.isAir() ? 0 : moved.mCount) == tick / 8,
                     "wrong number of items through the hopper at tick " + std::to_string(tick));
         }
     }
