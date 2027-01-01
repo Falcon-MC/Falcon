@@ -598,6 +598,13 @@ namespace {
                     "identifier":"example:natural",
                     "properties":{"example:stage":{"type":"int","range":[0,2],"default":0}}
                 },
+                "components":{
+                    "minecraft:health":{"value":20,"max":20},
+                    "minecraft:spell_effects":{"add_effects":[
+                        {"effect":"invisibility","duration":"infinite","visible":false},
+                        {"effect":"health_boost","duration":"infinite"}
+                    ]}
+                },
                 "component_groups":{
                     "example:large":{"minecraft:collision_box":{"width":1.5,"height":2.5}}
                 },
@@ -672,6 +679,7 @@ namespace {
 
         const int64_t uniqueId = natural->getUniqueId();
         const Tag legacyActor = natural->ServerActor::saveNbt();
+        Tag blessed = natural->saveNbt();
         for (const Tag &savedActor: {natural->saveNbt(), legacyActor}) {
             handler.removeActor(uniqueId);
             handler.spawnStoredActors(level, {savedActor});
@@ -682,6 +690,31 @@ namespace {
                     && restored->second->getSize().mHeight == ServerActor::DEFAULT_HEIGHT,
                     "loading the entity replayed its default spawn event");
         }
+
+        // the effects of a mob come back with it, and one it lost stays lost
+        const auto reload = [&](const Tag &saved) -> ServerActor & {
+            handler.removeActor(uniqueId);
+            handler.spawnStoredActors(level, {saved});
+            handler.tickActors();
+            return *handler.getActors().at(uniqueId);
+        };
+        ServerActor *mob = &reload(blessed);
+        require(mob->getFlags().get(ActorFlag::Invisible) && mob->hasEffect(MobEffectId::Invisibility),
+                "a mob came back without its invisibility");
+        require(!mob->getEffects().get(MobEffectId::Invisibility)->mParticles, "a hidden effect came back visible");
+        require(mob->getMaxHealth() == 24.0f, "the health boost of a mob was lost or given twice");
+        mob = &reload(mob->saveNbt());
+        require(mob->getMaxHealth() == 24.0f, "a second load changed the boosted health");
+        mob->getEffects().clear();
+        require(mob->getMaxHealth() == 20.0f, "the health boost stayed after its effect");
+        mob = &reload(mob->saveNbt());
+        require(!mob->hasEffect(MobEffectId::Invisibility), "a cleared effect came back");
+
+        // an older Falcon saved no effects
+        blessed.remove(ACTIVE_EFFECTS_TAG);
+        blessed.putLong(FalconDataVersion::TAG, 2);
+        require(reload(blessed).hasEffect(MobEffectId::Invisibility),
+                "a mob saved by an older version did not get its endless effect back");
 
         // generated actors have no saved identity and still need their initial event
         Tag generatedActor = legacyActor;

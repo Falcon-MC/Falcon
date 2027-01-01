@@ -12,6 +12,7 @@ class Actor;
 class EventBus;
 class Level;
 class ServerNetworkHandler;
+class Tag;
 
 enum class MobEffectId : int32_t {
     Speed = 1,
@@ -54,6 +55,8 @@ enum class MobEffectId : int32_t {
 };
 
 enum class MobEffectEvent : uint8_t { Add, Modify, Remove };
+
+inline constexpr const char *ACTIVE_EFFECTS_TAG = "ActiveEffects";
 
 struct MobEffectInstance {
     MobEffectId mId = MobEffectId::Speed;
@@ -247,6 +250,12 @@ public:
     bool add(const MobEffectInstance &instance, EventBus *outcomes);
     bool remove(MobEffectId id);
     void clear();
+
+    // the ActiveEffects list of players and mobs
+    Tag saveNbt() const;
+    static std::vector<MobEffectInstance> readNbt(const Tag &data);
+    // effects a saved mob already had: its attributes were saved with what they gave
+    void restore(const std::vector<MobEffectInstance> &effects);
     bool tick(int32_t tickDiff = 1, ServerNetworkHandler *owner = nullptr);
 
     bool has(MobEffectId id) const;

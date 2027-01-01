@@ -2799,6 +2799,8 @@ float MobActor::getAttackDamage() const {
 Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
 
+    if (!getEffects().getAll().empty())
+        data.put(ACTIVE_EFFECTS_TAG, getEffects().saveNbt());
     mDefinitionState->saveGroups(data, getTypeId());
     mDefinitionState->saveOwn(data);
     getAngerLevel().save(data);
@@ -2891,6 +2893,7 @@ Tag MobActor::saveNbt() const {
 
 void MobActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
+    getEffects().restore(MobEffectManager::readNbt(data));
     MobAngerLevel anger;
     anger.load(data);
     if (!anger.getNuisances().empty())
@@ -2993,8 +2996,12 @@ void MobActor::loadNbt(const Tag &data) {
 
     mDefinitionStarted = true;
     _markComponentsChanged();
-    // a loaded mob got its spell effects before it was saved
-    mDefinitionState->mSpellEffects = getComponent(ComponentId::SpellEffects);
+    // a loaded mob got its spell effects before it was saved; those without end that an older Falcon did not save
+    // come again
+    const json::Value *spellEffects = getComponent(ComponentId::SpellEffects);
+    const int64_t version = data.getLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
+    if (version >= FalconDataVersion::MOB_EFFECTS || !SpellEffects::hasEndless(spellEffects))
+        mDefinitionState->mSpellEffects = spellEffects;
     const int32_t variant = data.getInt("Variant", 0);
     if (variant != 0 && getDefinitionVariant(ComponentId::Variant) == nullptr)
         mInheritedVariant = variant;
