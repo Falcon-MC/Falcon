@@ -1436,6 +1436,20 @@ int main() {
             handler.autoSave(true);
             require(savedX("LeaverTwo") == 22.5f, "A full save missed a player who had just left");
 
+            // what a plugin changes as the player leaves is saved
+            auto &quits = handler.getEventBus().before().mPlayerLeaveMessage;
+            const uint32_t edit = quits.subscribe([&](PlayerLeaveMessageBeforeEvent &event) {
+                event.mPlayer.setPosition(Vector3f(41.5f, 100.0f, 0.5f));
+                handler.killPlayer(event.mPlayer, "death.attack.generic");
+            });
+            leave("LeaverTwo", 5007, 40.5f);
+            quits.unsubscribe(edit);
+            handler.autoSave(true);
+            Tag edited;
+            require(handler.getPlayerDataProvider().loadPlayerData("LeaverTwo", "", edited)
+                            && savedX("LeaverTwo") == 41.5f && edited.getFloat("Health", 20.0f) <= 0.0f,
+                    "A death during the leave was not saved");
+
             // what a plugin does to keep its own data with the player's
             bool savedWhileLeaving = false;
             auto &leaves = handler.getEventBus().after().mPlayerLeave;

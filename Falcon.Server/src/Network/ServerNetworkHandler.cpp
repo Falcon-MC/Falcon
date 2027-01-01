@@ -1849,10 +1849,6 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
             player->getInventoryManager().closeAllWindows();
             InventoryHandler::resetInventory(*this, *player);
         }
-        if (!player->isSimulated() && player->getLoginState() >= ServerPlayer::LoginState::StartGameSent)
-            _queueDepartedPlayer(*player);
-        EnderChestInventoryStore::getInstance().remove(player->getUniqueId());
-
         if (player->isSpawned()) {
             PlayerLeaveMessageBeforeEvent leaveMessage(*player, "§e" + player->getName() + " left the game",
                                                        leaveReason);
@@ -1889,6 +1885,12 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
         }
     }
     _endDataDrivenScreens(id, DataDrivenScreenOutcome::PlayerLeft);
+    if (player != nullptr && !player->getName().empty()) {
+        // saved last: what a listener of the leave did to the player, its death or an emptied inventory, counts
+        if (!player->isSimulated() && player->getLoginState() >= ServerPlayer::LoginState::StartGameSent)
+            _queueDepartedPlayer(*player);
+        EnderChestInventoryStore::getInstance().remove(player->getUniqueId());
+    }
     erasePlayer(id);
     // an awake player leaving can bring the remaining sleepers up to the threshold
     if (playerWorld != nullptr)

@@ -563,7 +563,7 @@ void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wai
     getSaveJournal().finish();
     for (auto &entry: mPlayers) {
         const ServerPlayer &player = entry.second;
-        // a plugin can save while a player leaves: its ender chest is gone by then, the data taken before counts
+        // a player already queued has given its data: its ender chest may be gone
         if (!player.getName().empty() && !player.isSimulated() && !_hasDepartedSave(player))
             _savePlayerData(player, transaction);
     }
