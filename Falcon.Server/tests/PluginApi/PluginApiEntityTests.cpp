@@ -130,7 +130,7 @@ namespace PluginApiTests {
 
             golem.setImmunityTicks(0);
             golem.setHealth(20);
-            require(!golem.damage(-5) && golem.health() == 20,
+            require(!golem.damage(NOT_A_NUMBER) && !golem.damage(-5) && golem.health() == 20,
                     "damage that is no damage changed the health to " + std::to_string(golem.health()));
 
             golem.setOnFire(100);

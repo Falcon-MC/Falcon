@@ -121,7 +121,7 @@ namespace {
                           int includeLiquids, int includePassable, FalconBlockHit *out) {
         Vector3f unit;
         const float length = rayLength(maxDistance);
-        if (out == nullptr || length <= 0.0f || !unitDirection(direction, unit))
+        if (out == nullptr || length <= 0.0f || !isFinite(origin) || !unitDirection(direction, unit))
             return 0;
 
         ScriptRaycast::BlockOptions options;
@@ -163,7 +163,7 @@ namespace {
                                      FalconEntity *except, double *distance) {
         Vector3f unit;
         float length = rayLength(maxDistance);
-        if (length <= 0.0f || !unitDirection(direction, unit))
+        if (length <= 0.0f || !isFinite(origin) || !unitDirection(direction, unit))
             return nullptr;
 
         Level &target = *level(handle);
@@ -198,6 +198,8 @@ namespace {
 
     uint32_t levelEntitiesInBox(FalconLevel *handle, FalconVec3 from, FalconVec3 to, FalconEntity **entities,
                                 uint32_t capacity) {
+        if (!isFinite(from) || !isFinite(to))
+            return 0;
         const Vector3f low((float) std::min(from.x, to.x), (float) std::min(from.y, to.y),
                            (float) std::min(from.z, to.z));
         const Vector3f high((float) std::max(from.x, to.x), (float) std::max(from.y, to.y),
@@ -219,8 +221,7 @@ namespace {
 
     uint32_t levelCollisionBoxes(FalconLevel *handle, FalconVec3 from, FalconVec3 to, FalconBox *boxes,
                                  uint32_t capacity) {
-        if (!std::isfinite(from.x) || !std::isfinite(from.y) || !std::isfinite(from.z) || !std::isfinite(to.x)
-            || !std::isfinite(to.y) || !std::isfinite(to.z))
+        if (!isFinite(from) || !isFinite(to))
             return 0;
         const AxisAlignedBB area((float) std::min(from.x, to.x), (float) std::min(from.y, to.y),
                                  (float) std::min(from.z, to.z), (float) std::max(from.x, to.x),

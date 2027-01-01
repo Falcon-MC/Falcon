@@ -240,6 +240,9 @@ namespace {
     }
 
     int entityDamage(FalconEntity *target, float amount, const char *cause, FalconEntity *attacker) {
+        if (!std::isfinite(amount))
+            return 0;
+
         Actor *value = entity(target);
         Actor *source = attacker == nullptr ? nullptr : entity(attacker);
         const std::string key = deathMessageKeyFor(cause, source);

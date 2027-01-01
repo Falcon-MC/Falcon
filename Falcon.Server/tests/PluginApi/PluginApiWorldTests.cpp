@@ -152,7 +152,8 @@ namespace PluginApiTests {
             near(hit->position.y, 100, "where the floor was hit");
             require(!world.raycastBlock({8.5, 105, 8.5}, {0, -1, 0}, 3)
                             && !world.raycastBlock({8.5, 105, 8.5}, {0, 0, 0}, 3)
-                            && !world.raycastBlock({8.5, 105, 8.5}, {0, -1, 0}, -3),
+                            && !world.raycastBlock({8.5, 105, 8.5}, {0, -1, 0}, -3)
+                            && !world.raycastBlock({std::nan(""), 105, 8.5}, {0, -1, 0}, 30),
                     "a ray that reaches nothing hit");
             require(world.setBlock({8, 102, 8}, "water")
                             && world.raycastBlock({8.5, 105, 8.5}, {0, -1, 0}, 20)->block.y == 99
@@ -168,6 +169,7 @@ namespace PluginApiTests {
             require(!world.raycastEntity({6.5, 100.4, 2.5}, {1, 0, 0}, 10, pig)
                             && !world.raycastEntity({6.5, 100.4, 2.5}, {1, 0, 0}, 2),
                     "the pig was hit anyway");
+            require(!world.raycastEntity({std::nan(""), 100.4, 2.5}, {1, 0, 0}, 10), "a ray from nowhere hit");
         }
 
         void queries(Server &server) {
@@ -178,7 +180,9 @@ namespace PluginApiTests {
             zombie.setNameTag("Zed");
             const auto inside = world.entitiesInBox({13, 101, 3}, {10, 100, 2});
             same(inside.size(), (size_t) 2, "the box holds the pig and the zombie");
-            require(world.entitiesInBox({0, 200, 0}, {1, 201, 1}).empty(), "an empty box holds something");
+            require(world.entitiesInBox({0, 200, 0}, {1, 201, 1}).empty()
+                            && world.entitiesInBox({std::nan(""), 0, 0}, {std::nan(""), 0, 0}).empty(),
+                    "an empty box holds something");
 
             const auto one = [&](const falcon::EntityQuery &query, const falcon::Entity &expected,
                                  const std::string &what) {

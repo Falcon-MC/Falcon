@@ -428,8 +428,7 @@ namespace {
     }
 
     FalconEntity *levelSpawnEntity(FalconLevel *handle, const char *identifier, FalconVec3 position) {
-        if (identifier == nullptr || !std::isfinite(position.x) || !std::isfinite(position.y)
-            || !std::isfinite(position.z))
+        if (identifier == nullptr || !isFinite(position))
             return nullptr;
 
         ServerActor *spawned = owner().spawnActor(*level(handle), withNamespace(identifier), toVector3f(position));
@@ -441,7 +440,7 @@ namespace {
 
     FalconEntity *levelSpawnItem(FalconLevel *handle, FalconVec3 position, FalconItem *dropped,
                                  const FalconVec3 *motion, int32_t pickupDelay) {
-        if (handle == nullptr || dropped == nullptr)
+        if (handle == nullptr || dropped == nullptr || !isFinite(position) || (motion != nullptr && !isFinite(*motion)))
             return nullptr;
 
         // without the network id of the slot it was copied from
@@ -458,7 +457,8 @@ namespace {
     }
 
     void levelStrikeLightning(FalconLevel *handle, FalconVec3 position) {
-        owner().strikeLightning(*level(handle), toVector3f(position));
+        if (isFinite(position))
+            owner().strikeLightning(*level(handle), toVector3f(position));
     }
 
     uint32_t serverWorldCount() {
@@ -513,8 +513,7 @@ namespace {
     }
 
     void levelCreateExplosion(FalconLevel *handle, FalconVec3 position, float power, int breakBlocks) {
-        if (!(power > 0.0f) || !std::isfinite(power) || !std::isfinite(position.x) || !std::isfinite(position.y)
-            || !std::isfinite(position.z))
+        if (!(power > 0.0f) || !std::isfinite(power) || !isFinite(position))
             return;
 
         // the same bound as an explosion event's size
