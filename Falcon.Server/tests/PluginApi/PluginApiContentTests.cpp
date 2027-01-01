@@ -211,6 +211,8 @@ namespace PluginApiTests {
                             && joining.getResourcePackOffer()->findById(second) != nullptr
                             && !joining.getResourcePackOffer()->mRequired,
                     "the player was not offered the new pack");
+            same(joining.getResourcePackOffer()->findById(first)->mContentKey, std::string("key"),
+                 "the key of the pack kept");
             require(packs.getOffer(false)->findById(second) == nullptr, "everyone was offered the new pack");
             require(server.plugin().replaceResourcePacks({}, false)
                             && packs.getOffer(false)->findById(first) == nullptr,
