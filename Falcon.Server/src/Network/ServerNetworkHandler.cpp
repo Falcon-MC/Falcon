@@ -2655,18 +2655,22 @@ void ServerNetworkHandler::_sendEntityData(ServerPlayer &player, OwnFlags ownFla
     const bool omitOwnFlags = ownFlags == OwnFlags::WhenChanged && player.getClientFlags() == player.getFlags();
     std::vector<NetworkIdentifier> recipients;
     for (const auto &entry: mPlayers) {
-        if (entry.first == own ? !omitOwnFlags : entry.second.isSpawned())
+        if (entry.first != own && entry.second.isSpawned())
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, entityData, mCodecContext);
-    if (!omitOwnFlags) {
-        player.setClientFlags(player.getFlags());
-        return;
-    }
 
-    std::erase_if(entityData.mMetadata.mEntries, [](const EntityDataEntry &entry) {
-        return entry.mId == ActorFlags::FLAGS_DATA_ID || entry.mId == ActorFlags::FLAGS_2_DATA_ID
-               || entry.mId == ActorFlags::FLAGS_3_DATA_ID;
+    // a size sent again could undo the pose the client took since
+    const std::pair<float, float> size{player.getBodyWidth(), player.getBodyHeight()};
+    const bool omitOwnSize = player.getClientBodySize() == size;
+    player.setClientBodySize(size.first, size.second);
+    if (!omitOwnFlags)
+        player.setClientFlags(player.getFlags());
+    std::erase_if(entityData.mMetadata.mEntries, [&](const EntityDataEntry &entry) {
+        if (entry.mId == ActorFlags::WIDTH_DATA_ID || entry.mId == ActorFlags::HEIGHT_DATA_ID)
+            return omitOwnSize;
+        return omitOwnFlags && (entry.mId == ActorFlags::FLAGS_DATA_ID || entry.mId == ActorFlags::FLAGS_2_DATA_ID
+                                || entry.mId == ActorFlags::FLAGS_3_DATA_ID);
     });
     mNetworkHandler->send(own, entityData, mCodecContext);
 }
@@ -2689,21 +2693,18 @@ void ServerNetworkHandler::updatePlayerNameTag(ServerPlayer &player, std::string
 EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
     EntityDataMap metadata;
 
-    if (player.hasScaleOverride()) {
-        constexpr int32_t BOUNDING_BOX_WIDTH = 53;
-        constexpr int32_t BOUNDING_BOX_HEIGHT = 54;
-        const std::pair<int32_t, float> dimensions[] = {
-            {ActorFlags::SCALE_DATA_ID, player.getScale()},
-            {BOUNDING_BOX_WIDTH, player.getBodyWidth()},
-            {BOUNDING_BOX_HEIGHT, player.getBodyHeight()},
-        };
-        for (const auto &[id, value]: dimensions) {
-            EntityDataEntry entry;
-            entry.mId = id;
-            entry.mFormat = EntityDataFormat::Float;
-            entry.mFloatValue = value;
-            metadata.mEntries.push_back(entry);
-        }
+    // the client takes the size of every player, its own included, from here: without the height of the pose it
+    // swims and crawls with a standing box
+    std::vector<std::pair<int32_t, float>> dimensions{{ActorFlags::WIDTH_DATA_ID, player.getBodyWidth()},
+                                                      {ActorFlags::HEIGHT_DATA_ID, player.getBodyHeight()}};
+    if (player.hasScaleOverride())
+        dimensions.insert(dimensions.begin(), {ActorFlags::SCALE_DATA_ID, player.getScale()});
+    for (const auto &[id, value]: dimensions) {
+        EntityDataEntry entry;
+        entry.mId = id;
+        entry.mFormat = EntityDataFormat::Float;
+        entry.mFloatValue = value;
+        metadata.mEntries.push_back(entry);
     }
 
     const std::pair<int32_t, EntityDefinitions::ComponentId> variants[] = {

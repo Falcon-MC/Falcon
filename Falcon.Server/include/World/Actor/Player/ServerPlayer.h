@@ -1296,6 +1296,15 @@ public:
         return mClientFlags;
     }
 
+    // the width and height last sent to the player's own client, which never works them out itself
+    const std::pair<float, float> &getClientBodySize() const {
+        return mClientBodySize;
+    }
+
+    void setClientBodySize(float width, float height) {
+        mClientBodySize = {width, height};
+    }
+
     void setClientFlags(const ActorFlags &flags) {
         mClientFlags = flags;
     }
@@ -1795,6 +1804,7 @@ private:
     int32_t mTicksSinceInAir = 0;
     bool mAwaitingConsumableRelease = false;
     ActorFlags mClientFlags;
+    std::pair<float, float> mClientBodySize{0.0f, 0.0f};
     bool mArmorHidden = false;
     int64_t mArmorRevealEndTick = 0;
     bool mHasLastRightClick = false;

@@ -772,6 +772,7 @@ namespace {
         entry.mId = ActorFlags::HEIGHT_DATA_ID;
         entry.mFloatValue = player.getPoseHeight();
         packet.mMetadata.mEntries.push_back(entry);
+        player.setClientBodySize(player.getBodyWidth(), player.getPoseHeight());
         owner.sendPacketTo(player.getNetworkIdentifier(), packet);
     }
 }

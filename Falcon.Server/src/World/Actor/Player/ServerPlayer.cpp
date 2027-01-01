@@ -251,7 +251,7 @@ JumpRidingScaleComponent &ServerPlayer::getJumpRidingScale() {
 }
 
 float ServerPlayer::getBodyHeight() const {
-    return hasScaleOverride() ? getPoseHeight() : MovementPhysics::PLAYER_HEIGHT;
+    return getPoseHeight();
 }
 
 float ServerPlayer::getPoseHeight() const {
