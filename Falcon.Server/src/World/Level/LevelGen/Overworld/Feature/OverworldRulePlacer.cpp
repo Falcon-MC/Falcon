@@ -756,6 +756,39 @@ namespace {
     }
 
     // 20 tries around the position, sugar canes two to four high where the ground touches water
+    bool isLeaves(const BlockState &state) {
+        const Block *block = VanillaBlocks::fromIdentifier(state.mName);
+        return block != nullptr && block->isLeaves();
+    }
+
+    bool takesMushroomsInLight(const BlockState &floor) {
+        static const BlockStateSet FLOORS = {
+                "minecraft:mycelium",     "minecraft:podzol",     "minecraft:crimson_nylium", "minecraft:warped_nylium",
+                "minecraft:oak_log",      "minecraft:spruce_log", "minecraft:birch_log",      "minecraft:jungle_log",
+                "minecraft:acacia_log",   "minecraft:dark_oak_log", "minecraft:mangrove_log", "minecraft:cherry_log",
+                "minecraft:pale_oak_log", "minecraft:poplar_log"};
+        return FLOORS.contains(floor);
+    }
+
+    // below the surface, or under something within ten blocks
+    bool isCovered(BlockManager &blocks, int32_t x, int32_t y, int32_t z) {
+        if (y < heightmapAt(blocks.getLevel(), x, z))
+            return true;
+        for (int32_t above = 1; above <= 10; ++above) {
+            if (!DecorationSupport::isAir(blocks.getBlockAt(x, y + above, z)))
+                return true;
+        }
+        return false;
+    }
+
+    bool isMushroomSpotCovered(BlockManager &blocks, int32_t x, int32_t y, int32_t z) {
+        static const int32_t AROUND[13][2] = {{0, 0},  {0, -1}, {1, 0},  {0, 1},  {-1, 0}, {1, -1}, {-1, -1},
+                                              {1, 1},  {-1, 1}, {0, -2}, {2, 0},  {0, 2},  {-2, 0}};
+        return std::all_of(std::begin(AROUND), std::end(AROUND), [&](const int32_t (&offset)[2]) {
+            return isCovered(blocks, x + offset[0], y, z + offset[1]);
+        });
+    }
+
     bool placeReeds(BlockManager &blocks, int32_t x, int32_t y, int32_t z, std::mt19937 &random) {
         static const BlockState reeds = VanillaBlocks::REEDS().toBlockState();
         for (int32_t attempt = 0; attempt < 20; attempt++) {
@@ -5808,7 +5841,7 @@ bool OverworldRulePlacer::_place(BlockManager &blocks, const Placed &placed, int
     if (placed.mLeafLitter)
         return _placeLeafLitter(blocks, x, y, z, random);
     if (placed.mMushroom != nullptr)
-        return _placeMushroom(blocks, placed.mMushroom, x, y, z);
+        return _placeMushroom(blocks, placed.mMushroom, x, y, z, random);
     if (placed.mThreshold != nullptr)
         return _placeThreshold(blocks, *placed.mThreshold, x, y, z, random);
     if (placed.mVegetationPatch != nullptr) {
@@ -7618,11 +7651,18 @@ bool OverworldRulePlacer::_placeLeafLitter(BlockManager &blocks, int32_t x, int3
     return true;
 }
 
-bool OverworldRulePlacer::_placeMushroom(BlockManager &blocks, Block (*mushroom)(), int32_t x, int32_t y, int32_t z) {
-    if (!DecorationSupport::isAir(blocks.getBlockAt(x, y, z)) || !BlockSupport::isSolid(blocks.getBlockAt(x, y - 1, z)))
-        return false;
+bool OverworldRulePlacer::_placeMushroom(BlockManager &blocks, Block (*mushroom)(), int32_t x, int32_t y, int32_t z,
+                                         std::mt19937 &random) {
+    // mycelium, podzol, nylium and logs take one in any light, other floors only where the whole surroundings are
+    // covered: never on top of a tree, nor in the open
+    const BlockState &floor = blocks.getBlockAt(x, y - 1, z);
+    if (DecorationSupport::isAir(blocks.getBlockAt(x, y, z)) && !DecorationSupport::isAir(floor)
+        && (takesMushroomsInLight(floor)
+            || (BlockSupport::isSolid(floor) && !isLeaves(floor) && isMushroomSpotCovered(blocks, x, y, z))))
+        blocks.setBlockStateAt(x, y, z, mushroom().toBlockState());
 
-    blocks.setBlockStateAt(x, y, z, mushroom().toBlockState());
+    // the way to the next try, drawn after the last one too
+    random.discard(6);
     return true;
 }
 
