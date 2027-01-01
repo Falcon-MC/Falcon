@@ -4,6 +4,10 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockIdentifier.h"
+#include "World/Level/Block/BlockMaterial.h"
+#include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/CropBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -101,8 +105,35 @@ void FarmlandBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level
     (void) owner;
     (void) state;
 
-    if (level.isSolidAt(position.x, position.y + 1, position.z))
+    if (isCoveredBy(level.getBlockState(position.x, position.y + 1, position.z)))
         turnToDirt(level, position);
+}
+
+// measured on BDS 1.26.70 with every block: slabs, stairs, fences, glass, leaves, ice and chests let it live
+bool FarmlandBlock::isCoveredBy(const BlockState &above) {
+    if (BlockDataTable::find(above.mName.c_str()) == nullptr)
+        return Level::isSolid(above);
+    if (BlockIdentifier::equalsAny(above.mName, {"minecraft:beacon", "minecraft:camera", "minecraft:glowstone",
+                                                 "minecraft:honey_block", "minecraft:jigsaw", "minecraft:sea_lantern",
+                                                 "minecraft:structure_block"}))
+        return true;
+    if (BlockIdentifier::equalsAny(above.mName, {"minecraft:compound_creator", "minecraft:element_constructor",
+                                                 "minecraft:invisible_bedrock", "minecraft:lab_table",
+                                                 "minecraft:mangrove_roots", "minecraft:material_reducer",
+                                                 "minecraft:piston", "minecraft:sticky_piston"}))
+        return false;
+
+    BlockMaterialType material;
+    if (BlockMaterial::find(above, material)) {
+        if (material == BlockMaterialType::Glass || material == BlockMaterialType::Ice
+            || material == BlockMaterialType::Leaves || material == BlockMaterialType::Grate
+            || material == BlockMaterialType::Cactus)
+            return false;
+        if ((BlockMaterial::flagsOf(material) & BlockMaterial::FLAG_SOLID) == 0
+            || !BlockMaterial::hasDefaultProperty(above))
+            return false;
+    }
+    return BlockShape::isFullCube(above);
 }
 
 void FarmlandBlock::onFallOn(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,

@@ -63,7 +63,8 @@ void MultifaceBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &leve
         }
     }
 
-    if (kept == bits)
+    // with no face at all it goes at the first change
+    if (kept == bits && bits != 0)
         return;
     // only its neighbours hear of it: told too, the block would lose the next face at once
     if (kept == 0) {
