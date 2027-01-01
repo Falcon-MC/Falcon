@@ -88,7 +88,7 @@ namespace {
     }
 
     FalconItem *itemCreate(const char *identifier, uint32_t count) {
-        if (identifier == nullptr)
+        if (identifier == nullptr || count == 0)
             return nullptr;
 
         const auto amount = (int32_t) std::min<uint32_t>(count, 0xFFFF);

@@ -11,7 +11,8 @@ namespace PluginApiTests {
         }
 
         void basics(Server &) {
-            require(!Item::create("no_such_item") && !Item::create(""), "an item of nothing");
+            require(!Item::create("no_such_item") && !Item::create("") && !Item::create("stone", 0),
+                    "an item of nothing");
             Item stone = make("stone", 5);
             require(stone.valid() && stone.owned() && !stone.isEmpty(), "the stone is no item");
             same(stone.identifier(), std::string("minecraft:stone"), "the identifier");
