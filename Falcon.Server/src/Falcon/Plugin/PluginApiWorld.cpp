@@ -686,10 +686,10 @@ bool PluginApiHelpers::resolveBlock(const std::string &name, const char *statesJ
 void PluginServerApi::fillWorld(FalconServerApi &api) {
     api.registerGenerator = FALCON_API_GUARD(registerGenerator);
     api.serverCreateWorld = FALCON_API_GUARD(serverCreateWorld);
-    api.levelFillBlocks = FALCON_API_GUARD(levelFillBlocks);
+    api.levelFillBlocks = FALCON_API_GUARD_OR(levelFillBlocks, (int64_t) -1);
     api.levelCloneBlocks = FALCON_API_GUARD(levelCloneBlocks);
     api.levelGetBlocks = FALCON_API_GUARD(levelGetBlocks);
-    api.levelLightLevel = FALCON_API_GUARD(levelLightLevel);
+    api.levelLightLevel = FALCON_API_GUARD_OR(levelLightLevel, -1);
     api.serverLevel = FALCON_API_GUARD(serverLevel);
     api.levelDimension = FALCON_API_GUARD(levelDimension);
     api.levelName = FALCON_API_GUARD(levelName);

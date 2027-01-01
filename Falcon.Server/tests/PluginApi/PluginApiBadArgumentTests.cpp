@@ -30,11 +30,17 @@ namespace PluginApiTests {
                 {"channelSendMessage", -1},
                 {"channelSendTranslated", -1},
                 {"entityDistanceSquared", -1},
+                {"entityExecuteCommand", -1},
+                {"entityState", -1},
                 {"eventImmunityTicks", -1},
+                {"levelFillBlocks", -1},
                 {"levelHighestBlockY", INT32_MIN},
+                {"levelLightLevel", -1},
                 {"mapCreateImage", -1},
+                {"playerInputPermission", -1},
                 {"playerOpenContainer", FALCON_CONTAINER_INVALID},
                 {"playerPing", -1},
+                {"playerPushFog", -1},
         };
 
         struct Handles {
@@ -215,7 +221,11 @@ namespace PluginApiTests {
             const auto refused = [&](const std::string &name, double value) {
                 same(value, REFUSALS.at(name), name + " off the main thread");
             };
+            refused("levelLightLevel", api.levelLightLevel(server.world().handle(), {1, 100, 1}, 0));
+            refused("entityState", api.entityState(zombie.handle(), 0));
+            refused("playerInputPermission", api.playerInputPermission(server.player().handle(), FALCON_INPUT_JUMP));
             refused("channelSendMessage", api.channelSendMessage("x", "y"));
+            require(api.itemDyeColor(nullptr) == -1, "no item is black off the main thread");
             require(api.onlinePlayerCount() == 0 && api.serverItemInfo("stone", nullptr) == 0,
                     "a thread read the game");
             require(api.serverVersion() != nullptr && server.mPlayer.getExperience().getXpLevel() == 3

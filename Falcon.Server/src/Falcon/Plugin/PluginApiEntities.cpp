@@ -743,7 +743,7 @@ namespace {
 
 void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.levelQueryEntities = FALCON_API_GUARD(levelQueryEntities);
-    api.entityState = FALCON_API_GUARD(entityState);
+    api.entityState = FALCON_API_GUARD_OR(entityState, -1);
     api.entityTriggerEvent = FALCON_API_GUARD(entityTriggerEvent);
     api.entitySetComponent = FALCON_API_GUARD(entitySetComponent);
     api.entityRemoveComponent = FALCON_API_GUARD(entityRemoveComponent);
@@ -759,7 +759,7 @@ void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.entityLookAt = FALCON_API_GUARD(entityLookAt);
     api.entitySetRotation = FALCON_API_GUARD(entitySetRotation);
     api.entityPlayAnimation = FALCON_API_GUARD(entityPlayAnimation);
-    api.entityExecuteCommand = FALCON_API_GUARD(entityExecuteCommand);
+    api.entityExecuteCommand = FALCON_API_GUARD_OR(entityExecuteCommand, -1);
     api.entitySetPluginDrawn = FALCON_API_GUARD(entitySetPluginDrawn);
     api.entityIsPluginDrawn = FALCON_API_GUARD(entityIsPluginDrawn);
     api.entitySetSize = FALCON_API_GUARD(entitySetSize);

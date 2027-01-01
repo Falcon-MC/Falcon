@@ -473,7 +473,7 @@ void PluginServerApi::fillItems(FalconServerApi &api) {
     api.itemBlockListCount = FALCON_API_GUARD(itemBlockListCount);
     api.itemBlockListAt = FALCON_API_GUARD(itemBlockListAt);
     api.itemSetBlockList = FALCON_API_GUARD(itemSetBlockList);
-    api.itemDyeColor = FALCON_API_GUARD(itemDyeColor);
+    api.itemDyeColor = FALCON_API_GUARD_OR(itemDyeColor, (int64_t) -1);
     api.itemSetDyeColor = FALCON_API_GUARD(itemSetDyeColor);
     api.itemCanEnchant = FALCON_API_GUARD(itemCanEnchant);
     api.itemCreate = FALCON_API_GUARD(itemCreate);
