@@ -257,7 +257,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "seconds between two compactions of the world's database, done when the world is quiet; 0 never compacts"},
             {"max-inbound-packets-per-second", "2500", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "packets one client may send per second before it is disconnected, 0 for no limit"},
-            {"max-game-packets-per-second", "80", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+            // a new name for max-game-packets-per-second: the 80 it wrote in the files refused players breaking
+            // blocks fast in creative
+            {"max-player-packets-per-second", "400", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "packets one player may send per second on average before being disconnected, with a reserve for lag "
              "spikes; chunk, pack and latency packets are not counted, 0 for no limit"},
             {"max-commands-per-second", "10", PropertyKind::Int, 0, UNBOUNDED, nullptr,

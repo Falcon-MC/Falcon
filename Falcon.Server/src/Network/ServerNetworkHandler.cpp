@@ -2231,7 +2231,11 @@ bool ServerNetworkHandler::_allowGamePacket(const NetworkIdentifier &id, Minecra
     if (mGamePacketLimiters.try_emplace(id, perSecond).first->second.tryAcquire())
         return true;
 
-    LOG_WARN(LogAreaID::Network, "Disconnecting %s: more packets than a player sends", id.getAddress().c_str());
+    std::string sent;
+    for (const auto &[kind, count]: limiter.mostSent(5))
+        sent += (sent.empty() ? "" : ", ") + std::string(toString((MinecraftPacketIds) kind)) + " " + std::to_string(count);
+    LOG_WARN(LogAreaID::Network, "Disconnecting %s: more packets than a player sends, in the last seconds: %s",
+             id.getAddress().c_str(), sent.c_str());
     _disconnect(id, DisconnectReason::BadPacket, "disconnectionScreen.unexpectedPacket");
     return false;
 }

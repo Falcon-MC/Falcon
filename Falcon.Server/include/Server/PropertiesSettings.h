@@ -356,7 +356,7 @@ public:
     }
 
     int getMaxGamePacketsPerSecond() const {
-        return getInt("max-game-packets-per-second");
+        return getInt("max-player-packets-per-second");
     }
 
     int getMaxInboundPacketsPerSecond() const {
