@@ -8,6 +8,8 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
+#include <limits>
+
 FALCON_REGISTER_ACTOR(NpcActor, NpcActor::IDENTIFIER);
 
 namespace {
@@ -21,6 +23,7 @@ namespace {
     const char *const PLAYER_SCENES_TAG = "PlayerSceneMapping";
     const char *const PLAYER_ID_TAG = "PlayerID";
     const char *const MOVEMENT_ATTRIBUTE = "minecraft:movement";
+    const char *const HEALTH_ATTRIBUTE = "minecraft:health";
 
     const json::Value *definitionComponent(const char *name) {
         const json::Value *definition = EntityDefinitions::find(NpcActor::IDENTIFIER);
@@ -74,6 +77,9 @@ NpcActor::NpcActor(uint64_t runtimeId, const std::string &identifier)
 
 ActorAttributes NpcActor::createDefaultAttributes() const {
     ActorAttributes attributes = ActorAttributes::createMobDefaults();
+    // no minecraft:health in its definition: nothing gives its health a maximum
+    attributes.define(HEALTH_ATTRIBUTE, 0.0f, std::numeric_limits<float>::max(), attributes.getDefault(HEALTH_ATTRIBUTE),
+                      true);
     const json::Value *movement = definitionComponent(MOVEMENT_ATTRIBUTE);
     const json::Value *speed = movement == nullptr ? nullptr : movement->get("value");
     if (speed != nullptr && speed->isNumber())

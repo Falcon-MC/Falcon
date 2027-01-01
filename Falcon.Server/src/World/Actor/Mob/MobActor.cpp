@@ -3168,7 +3168,11 @@ void MobActor::applyDefaults(Difficulty difficulty) {
         health = std::min(health, maximum);
     }
     setMaxHealth(maximum);
-    setHealth(getSpawnHealth(health));
+    const float spawned = getSpawnHealth(health);
+    // one that spawns short of its health, as a wither does, has that for a default too
+    if (spawned != health)
+        getAttributes().define(HEALTH_COMPONENT, 0.0f, maximum, spawned, false);
+    setHealth(spawned);
 }
 
 const LootTable *MobActor::getLootTable() const {

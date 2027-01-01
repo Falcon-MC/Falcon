@@ -3,7 +3,13 @@ import { system, world } from "@minecraft/server";
 // What a hit does beyond its damage, on the parity floor at y 210.
 const dim = () => world.getDimension("overworld");
 const run = command => { try { dim().runCommand(command); } catch { } };
-const spawn = (type, x, z) => dim().spawnEntity("minecraft:" + type, { x, y: 210, z });
+const spawn = (type, x, z) => {
+    for (;;) {
+        const mob = dim().spawnEntity("minecraft:" + type, { x, y: 210, z });
+        if (!mob.hasComponent("minecraft:is_baby")) return mob;
+        mob.remove();
+    }
+};
 const health = entity => { try { return entity.getComponent("minecraft:health").currentValue; } catch { return 0; } };
 const burning = entity => { try { return entity.getComponent("minecraft:onfire")?.onFireTicksRemaining ?? 0; } catch { return 0; } };
 
@@ -34,13 +40,16 @@ const fireFrom = (attacker, victim, difficulty, weapon) => () => {
     run("difficulty " + difficulty);
     run("time set midnight");
     const hitter = spawn(attacker, 0.5, 6.5), target = spawn(victim, 0.5, 8.5);
-    if (weapon) hitter.runCommand(`replaceitem entity @s slot.weapon.mainhand 0 ${weapon}`);
+    hitter.runCommand(`replaceitem entity @s slot.weapon.mainhand 0 ${weapon ?? "air"}`);
+    target.addEffect("slowness", 1200, { amplifier: 6, showParticles: false });
     hitter.setOnFire(60, false);
     hitter.addEffect("fire_resistance", 1200, { showParticles: false });
     hitter.applyDamage(1, { cause: "entityAttack", damagingEntity: target });
+    // the victim may kill it before its first hit, or not: it lives long enough to hit every time
+    hitter.addEffect("resistance", 1200, { amplifier: 4, showParticles: false });
     let longest = 0, hurt = false;
     const start = health(target);
-    return () => over(160, () => {
+    return () => over(300, () => {
         hurt ||= health(target) < start;
         longest = Math.max(longest, burning(target));
     }, () => [hurt, Math.ceil(longest / 20)]);
@@ -65,6 +74,7 @@ export const combatCases = {
         arena();
         const stand = spawn("armor_stand", 0.5, 11.5), husk = spawn("husk", 3.5, 8.5);
         husk.addEffect("resistance", 200, { amplifier: 4, showParticles: false });
+        husk.addEffect("slowness", 200, { amplifier: 6, showParticles: false });
         run("summon creeper 0.5 210 8.5 0 0 minecraft:start_exploding_forced");
         let thrown = {};
         const see = (name, entity) => {

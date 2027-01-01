@@ -46,6 +46,7 @@ namespace {
 
     const char *const UNDEAD_ACTORS[] = {"minecraft:bogged",
                                          "minecraft:drowned",
+                                         "minecraft:frostbite",
                                          "minecraft:husk",
                                          "minecraft:parched",
                                          "minecraft:phantom",

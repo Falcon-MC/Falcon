@@ -315,14 +315,8 @@ void ServerActor::tickFire(ServerNetworkHandler &owner) {
     if (getFireTicks() <= 0)
         return;
 
-    if (hasEffect(MobEffectId::FireResistance)) {
-        setFireTicks(0);
-        setOnFire(false);
-        owner.syncActorFlags(*this);
-        return;
-    }
-
-    if (getFireTicks() % 20 == 0)
+    // one that resists fire burns on without being hurt
+    if (getFireTicks() % 20 == 0 && !hasEffect(MobEffectId::FireResistance))
         hurt(owner, FIRE_TICK_DAMAGE, ActorDamageSource::environment("death.attack.inFire", getName()));
 
     setFireTicks(getFireTicks() - 1);
