@@ -6,9 +6,35 @@ FALCON_REGISTER_ITEM(FishingRodItem, 90);
 
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Projectile/FishingHookActor.h"
+#include "World/Inventory/InventoryManager.h"
+#include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
+
+namespace {
+    // the line a rod holds, on the item: the client takes the hook away when the rod in hand doesn't name it
+    const char *const TAG_HOOK_ID = "FishingHookId";
+
+    // hookId 0 takes the line off the rod
+    void tieHook(ServerPlayer &player, int64_t hookId) {
+        ItemStack rod = player.getInventory().getItemInHand();
+        if (rod.isAir() || rod.mDefinition == nullptr || !FishingRodItem::matches(rod.mDefinition->getIdentifier()))
+            return;
+        if (hookId != 0) {
+            if (!rod.mTag.isCompound())
+                rod.mTag = Tag::ofCompound();
+            rod.mTag.putLong(TAG_HOOK_ID, hookId);
+        } else if (!rod.mTag.isCompound() || !rod.mTag.remove(TAG_HOOK_ID)) {
+            return;
+        } else if (rod.mTag.isEmpty()) {
+            rod.mTag = Tag();
+        }
+        player.getInventory().setItemInHand(std::move(rod));
+        player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory,
+                                              player.getInventory().getSelectedSlot());
+    }
+}
 
 FishingRodItem::FishingRodItem(const Item &base) : Item(base) {}
 
@@ -31,6 +57,7 @@ bool FishingRodItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, co
     FishingHookActor *hook = _findHook(owner, player);
     if (hook != nullptr) {
         const int32_t durability = hook->retrieve(owner, player);
+        tieHook(player, 0);
         if (durability > 0)
             owner.damagePlayerHeldItem(player, durability);
         return true;
@@ -44,6 +71,7 @@ bool FishingRodItem::onUse(ServerNetworkHandler &owner, ServerPlayer &player, co
                                             });
     if (spawned == nullptr)
         return false;
+    tieHook(player, spawned->getUniqueId());
 
     owner.playLevelSound(owner.getLevelFor(player), LevelSoundEvent::THROW, player.getPosition(), "minecraft:player");
     return true;
