@@ -61,6 +61,24 @@ namespace ScriptRaycast {
         }
     }
 
+    // from inside a box the ray meets the face it leaves by, the first axis when several are as near
+    bool leavesBox(const float origin[3], const float direction[3], const AxisAlignedBB &box, float &distance, int &axis) {
+        const float low[3] = {box.mMinX, box.mMinY, box.mMinZ}, high[3] = {box.mMaxX, box.mMaxY, box.mMaxZ};
+        distance = std::numeric_limits<float>::infinity();
+        for (int index = 0; index < 3; ++index) {
+            if (origin[index] < low[index] || origin[index] > high[index])
+                return false;
+            if (std::fabs(direction[index]) < 1e-9f)
+                continue;
+            const float leave = ((direction[index] > 0.0f ? high[index] : low[index]) - origin[index]) / direction[index];
+            if (leave < distance) {
+                distance = leave;
+                axis = index;
+            }
+        }
+        return true;
+    }
+
     bool castBlocks(Level &level, const Vector3f &origin, const Vector3f &direction, const BlockOptions &options,
                     BlockHit &hit) {
         const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y
@@ -95,18 +113,22 @@ namespace ScriptRaycast {
                 boxesOf(level, *state, cell[0], cell[1], cell[2], options, boxes);
                 float best = -1.0f;
                 int bestAxis = 1;
+                bool bestLeaves = false;
                 for (const AxisAlignedBB &box: boxes) {
                     int axis = 1;
-                    const float at = intersectBox(origin, unit, Vector3f(box.mMinX, box.mMinY, box.mMinZ),
+                    float leave = 0.0f;
+                    const bool leaves = leavesBox(o, d, box, leave, axis);
+                    const float at = leaves ? leave : intersectBox(origin, unit, Vector3f(box.mMinX, box.mMinY, box.mMinZ),
                                                   Vector3f(box.mMaxX, box.mMaxY, box.mMaxZ), &axis);
                     if (at >= 0.0f && at <= options.mMaxDistance && (best < 0.0f || at < best)) {
                         best = at;
                         bestAxis = axis;
+                        bestLeaves = leaves;
                     }
                 }
                 if (best >= 0.0f) {
                     hit.mBlock = Vector3i(cell[0], cell[1], cell[2]);
-                    hit.mFace = faceName(bestAxis, step[bestAxis] < 0);
+                    hit.mFace = faceName(bestAxis, (step[bestAxis] < 0) != bestLeaves);
                     hit.mDistance = best;
                     hit.mFaceLocation = Vector3f(o[0] + d[0] * best - (float) cell[0],
                                                  o[1] + d[1] * best - (float) cell[1],

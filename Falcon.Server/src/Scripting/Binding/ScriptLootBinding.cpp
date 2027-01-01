@@ -110,9 +110,9 @@ namespace {
             return typeError(ctx);
         Level &level = api->resolveLevel(ref->mWorldId, ref->mDimension);
         if (ref->mY < level.getMinY() || ref->mY > level.getMaxY())
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(Vector3i(ref->mX, ref->mY, ref->mZ));
         if (level.peekChunkPtr(ref->mX >> 4, ref->mZ >> 4) == nullptr)
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(Vector3i(ref->mX, ref->mY, ref->mZ));
         const Vector3i position(ref->mX, ref->mY, ref->mZ);
         return blockLoot(ctx, &level, position, level.getBlockState(position.x, position.y, position.z), tool);
     }
@@ -141,7 +141,7 @@ namespace {
             return typeError(ctx);
         Actor *actor = api->resolveEntity(*ref);
         if (actor == nullptr)
-            return api->throwInvalidEntity("call", "generateLootFromEntity", *ref);
+            return api->throwInvalidEntity("call function", "generateLootFromEntity", *ref);
         const ServerActor *server = dynamic_cast<const ServerActor *>(actor);
         const std::string type = server != nullptr ? server->getTypeId() : std::string("minecraft:player");
         return rollTable(ctx, LootTableRegistry::getInstance().getForEntity(type), tool);

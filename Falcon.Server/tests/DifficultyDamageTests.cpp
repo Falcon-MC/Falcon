@@ -175,7 +175,7 @@ namespace {
         return *actor;
     }
 
-    // a burning mob sets what it hits alight with its own hit only: its arrow leaves a mob as it was
+    // neither the arrow nor the bare hit of a burning mob sets alight
     void burningShooter(const std::filesystem::path &directory) {
         Arena arena(directory, "hard");
         MobActor &skeleton = arena.spawn("minecraft:skeleton", Vector3f(0.5f, 100.0f, 0.5f));
@@ -190,7 +190,8 @@ namespace {
         zombie.setFireTicks(200);
         MobActor &villager = arena.spawn("minecraft:villager_v2", Vector3f(5.5f, 100.0f, 0.5f));
         MobAttack::hit(arena.mOwner, zombie, villager, zombie.getAttackDamage());
-        require(villager.isOnFire(), "a burning zombie's hit did not set a villager alight");
+        // its melee goal passes the fire on, by can_spread_on_fire: the hit alone does not
+        require(!villager.isOnFire(), "a burning mob's hit set a villager alight by itself");
     }
 
     // impact_damage scale_damage_with_difficulty: on by default from format 1.26.70, a mob's shot only

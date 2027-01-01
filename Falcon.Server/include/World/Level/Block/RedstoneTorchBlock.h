@@ -14,6 +14,9 @@ public:
 
     bool isLit() const;
 
+    void onNeighbourChanged(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                            const BlockState &state) const override;
+
     static BlockState getLitState(const BlockState &state);
 
     static BlockState getUnlitState(const BlockState &state);

@@ -9,6 +9,7 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockState.h"
+#include "World/Level/Block/Systems/BlockOccupants.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
 
@@ -157,23 +158,16 @@ namespace {
         }
     }
 
-    std::vector<Actor *> actorsOn(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
-        std::vector<Actor *> found;
-        const auto inside = [&](const Vector3f &feet) {
-            return (int32_t) std::floor(feet.x) == position.x && (int32_t) std::floor(feet.y) == position.y
-                   && (int32_t) std::floor(feet.z) == position.z;
-        };
-        for (auto &entry: owner.getPlayers()) {
-            ServerPlayer &player = entry.second;
-            if (player.isSpawned() && !player.isDead() && player.isIn(level) && inside(player.getPosition()))
-                found.push_back(&player);
-        }
-        for (auto &entry: owner.getActorMap()) {
-            ServerActor *actor = entry.second.get();
-            if (actor != nullptr && !actor->isDead() && actor->isIn(level) && inside(actor->getPosition()))
-                found.push_back(actor);
-        }
-        return found;
+    // the wire's own shape: flat on a block, or hanging between two hooks, or loose in the air
+    AxisAlignedBB wireBox(const Vector3i &position, const BlockState &state) {
+        const bool suspended = state.mStates.getBool("suspended_bit", false);
+        const bool attached = state.mStates.getBool("attached_bit", false);
+        const float bottom = suspended && attached ? 0.0625f : 0.0f;
+        const float top = !suspended ? 0.09375f : attached ? 0.15625f : 0.5f;
+        const auto x = (float) position.x;
+        const auto y = (float) position.y;
+        const auto z = (float) position.z;
+        return AxisAlignedBB(x, y + bottom, z, x + 1.0f, y + top, z + 1.0f);
     }
 }
 
@@ -222,7 +216,7 @@ int DetectorSystem::strongPower(Level &level, const Vector3i &position, const Bl
 namespace {
     // the after event only on a change, a recheck while occupied
     void checkPressed(ServerNetworkHandler &owner, Level &level, const Vector3i &cell, const BlockState &state) {
-        std::vector<Actor *> sources = actorsOn(owner, level, cell);
+        std::vector<Actor *> sources = BlockOccupants::within(owner, level, wireBox(cell, state));
         const bool pressed = !sources.empty();
         if (state.mStates.getBool("powered_bit", false) != pressed) {
             setBits(owner, level, cell, state, {{"powered_bit", pressed}});
@@ -243,35 +237,16 @@ void DetectorSystem::tick(ServerNetworkHandler &owner, Level &level, bool actorI
     const int64_t now = ++detectors.mTick;
 
     // an unpowered wire only, disarmed or not
-    const auto visit = [&](Actor &actor) {
-        const Vector3f &feet = actor.getPosition();
-        const Vector3i cell((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y), (int32_t) std::floor(feet.z));
-        // looked at in place first: nearly no actor stands in a wire
-        const BlockState *inPlace = level.peekBlockPtr(cell.x, cell.y, cell.z);
-        if (inPlace != nullptr && !isWire(*inPlace))
-            return;
-        const BlockState state = stateAt(level, cell);
-        if (isWire(state) && !state.mStates.getBool("powered_bit", false))
-            checkPressed(owner, level, cell, state);
-    };
-    for (auto &entry: owner.getPlayers()) {
-        ServerPlayer &player = entry.second;
-        if (player.isSpawned() && !player.isDead() && player.isIn(level))
-            visit(player);
-    }
-    for (auto &entry: owner.getActorMap()) {
-        if (!actorInWire)
-            break;
-        ServerActor *actor = entry.second.get();
-        if (actor == nullptr)
-            continue;
-        const Vector3f &feet = actor->getPosition();
-        const BlockState *inPlace = level.peekBlockPtr((int32_t) std::floor(feet.x), (int32_t) std::floor(feet.y),
-                                                       (int32_t) std::floor(feet.z));
-        if (inPlace != nullptr && !isWire(*inPlace))
-            continue;
-        if (!actor->isDead() && actor->isIn(level))
-            visit(*actor);
+    if (actorInWire) {
+        BlockOccupants::forEachActor(owner, level, [&](Actor &actor) {
+            BlockOccupants::forEachCell(BlockOccupants::boxOf(actor), [&](const Vector3i &cell) {
+                const BlockState *in = level.peekBlockPtr(cell.x, cell.y, cell.z);
+                if (in == nullptr || !isWire(*in) || in->mStates.getBool("powered_bit", false))
+                    return;
+                const BlockState state = *in;
+                checkPressed(owner, level, cell, state);
+            });
+        });
     }
 
     std::vector<int64_t> expired;

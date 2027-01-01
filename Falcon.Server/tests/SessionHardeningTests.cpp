@@ -115,6 +115,12 @@ namespace {
         require(spend(20 * 60, now) == 20 * 60, "a stall of the server spent the budget of a normal player");
         now += std::chrono::milliseconds(50);
         require(spend(1000, now) <= 204, "the credit of a stall outlived it");
+
+        limiter.count(144, now);
+        limiter.count(144, now);
+        limiter.count(44, now);
+        const auto sent = limiter.mostSent(1);
+        require(sent.size() == 1 && sent[0].first == 144 && sent[0].second == 2, "the busiest packet is not named");
     }
 
     // lists of empty compounds: a byte each on the wire, a whole Tag each in memory
@@ -191,8 +197,9 @@ namespace {
         join(owner, flooder, 9001);
         join(owner, streaming, 9002);
         join(owner, mapViewer, 9003);
-        for (int index = 0; index < 1000; ++index) {
+        for (int index = 0; index < 2000; ++index)
             receive(owner, flooder, RequestAbilityPacket());
+        for (int index = 0; index < 1000; ++index) {
             receive(owner, streaming, NetworkStackLatencyPacket());
             receive(owner, mapViewer, MapInfoRequestPacket());
         }

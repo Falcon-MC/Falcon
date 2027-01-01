@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 class ClimateAttributes {
 public:
@@ -12,5 +13,16 @@ public:
     float mSnowAccumulationMin = 0.0f;
     float mSnowAccumulationMax = 0.0f;
 
+    // is_humid of minecraft:humidity; without it the downfall decides
+    std::optional<bool> mHumid;
+
+    // fire burns and spreads less readily in a humid biome
+    bool isHumid() const {
+        return mHumid.value_or(mDownfall > HUMID_DOWNFALL);
+    }
+
     static const ClimateAttributes *getForBiome(int32_t biomeId);
+
+private:
+    static constexpr float HUMID_DOWNFALL = 0.85f;
 };

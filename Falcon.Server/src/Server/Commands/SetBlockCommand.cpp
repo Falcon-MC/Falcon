@@ -12,6 +12,9 @@
 #include "Protocol/Types/ItemStack.h"
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/DoorOrientationBlock.h"
+#include "World/Level/Block/DoubleBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -54,11 +57,14 @@ bool SetBlockCommand::resolveBlock(const std::string &name, BlockState &out) {
     std::string identifier = name;
     if (identifier.find(':') == std::string::npos)
         identifier = "minecraft:" + identifier;
+    // the old name of the grass block
+    if (identifier == "minecraft:grass")
+        identifier = BlockNames::GRASS_BLOCK;
 
     BlockPaletteRegistry &registry = BlockPaletteRegistry::getInstance();
     registry.initialize();
 
-    const Tag *states = registry.getDefaultStates(identifier);
+    const Tag *states = registry.getCommandStates(identifier);
     if (states == nullptr) {
         // the game takes a custom block wherever it takes a vanilla one
         const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
@@ -99,6 +105,11 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
     if (mode != "destroy" && existing == state)
         return false;
 
+    // a door comes whole, its upper half with the lower one; the upper half alone is refused
+    const auto *door = VanillaBlocks::getAs<DoorOrientationBlock>(state.mName);
+    if (door != nullptr && DoubleBlock::isUpperHalf(state))
+        return false;
+
     if (mode == "destroy" && existing.mName != BlockNames::AIR) {
         BlockActionHandler::destroyBlockByServer(handler, level, position, existing, true, ItemStack::air());
     } else {
@@ -112,6 +123,13 @@ bool SetBlockCommand::placeBlock(ServerNetworkHandler &handler, Level &level, co
 
     level.setBlock(position, state, false);
     BlockActionHandler::keepReplacedWater(handler, level, position, existing);
+    BlockActionHandler::fillWaterPlant(handler, level, position);
+    if (door != nullptr) {
+        for (const BlockPlacementEntry &upper: door->getPlacementBlocks(level, position, state, 0)) {
+            if (upper.mPosition.y <= level.getMaxY())
+                level.setBlock(upper.mPosition, upper.mState, false);
+        }
+    }
     level.onBlockPlaced(position, state);
     if (updateNeighbours)
         level.updateAround(position);

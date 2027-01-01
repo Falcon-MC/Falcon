@@ -5,7 +5,10 @@
 
 #include "World/Actor/ActorClassRegistry.h"
 #include "World/Actor/DamageCause.h"
+#include "World/Actor/Misc/ArmorStandActor.h"
 #include "World/Actor/Misc/ItemActor.h"
+#include "World/Actor/Misc/PrimedTntActor.h"
+#include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockData.h"
@@ -46,6 +49,7 @@ namespace {
     const int RAYS = 16;
     const double STEP_LEN = 0.3;
     const double DEFAULT_FIRE_CHANCE = 1.0 / 3.0;
+    const float EYE_HEIGHT_RATIO = 0.9f;
     const char *DEATH_KEY = "death.attack.explosion";
     const char *NETHER_STAR = "minecraft:nether_star";
 
@@ -418,6 +422,47 @@ namespace {
         const double y = (double) left.y - (double) right.y;
         const double z = (double) left.z - (double) right.z;
         return std::sqrt(x * x + y * y + z * z);
+    }
+
+    // cheap and never wrong about a target whose side is in reach
+    bool maybeReached(const Vector3f &position, float width, const Vector3f &source, double reach) {
+        return maybeWithin(position, source, reach + (double) width * 0.5);
+    }
+
+    // the game takes half the width of anything but a player off the distance
+    double blastDistance(const Vector3f &position, float width, const Vector3f &source) {
+        return std::max(0.0, distanceBetween(position, source) - (double) width * 0.5);
+    }
+
+    // a blast pushes towards the eyes: on level ground it throws upwards
+    Vector3f pushFrom(const Vector3f &source, const Vector3f &position, float aimHeight) {
+        return normalized(Vector3f(position.x - source.x, position.y + aimHeight - source.y, position.z - source.z));
+    }
+
+    bool hasEyes(const ServerActor &actor) {
+        return dynamic_cast<const MobActor *>(&actor) != nullptr
+               || dynamic_cast<const ArmorStandActor *>(&actor) != nullptr;
+    }
+
+    float aimHeightOf(const ServerActor &actor, float height) {
+        // a tnt is pushed at its middle, above the point it goes off from: two on one floor lift each other
+        if (dynamic_cast<const PrimedTntActor *>(&actor) != nullptr)
+            return PrimedTntActor::BASE_OFFSET;
+        return hasEyes(actor) ? height * EYE_HEIGHT_RATIO : 0.0f;
+    }
+
+    // the distance to a target counts from the eyes of what explodes, not from the point the push comes from
+    Vector3f measuredFrom(const ServerActor *actor, const Vector3f &source) {
+        if (actor == nullptr)
+            return source;
+        if (dynamic_cast<const PrimedTntActor *>(actor) != nullptr)
+            return Vector3f(source.x,
+                            source.y + (PrimedTntActor::BASE_OFFSET - (float) PrimedTntActor::EXPLOSION_Y_OFFSET),
+                            source.z);
+        if (!hasEyes(*actor))
+            return source;
+        const Vector3f position = actor->getPosition();
+        return Vector3f(position.x, position.y + actor->getSize().mHeight * EYE_HEIGHT_RATIO, position.z);
     }
 }
 
@@ -834,11 +879,12 @@ void Explosion::_markApart(BlastField &field) {
 
 void Explosion::_settleApart(const BlastField &field, const ExplosionBatch::Span &span) {
     const double reach = mSize * 2.0;
+    const Vector3f measured = measuredFrom(mSourceActor, mSource);
     for (size_t offset = 0; offset < span.mCount; ++offset) {
         const ExplosionBatch::Target &target = span.mFirst[offset];
-        if (target.mActor == mSourceActor || !maybeWithin(target.mPosition, mSource, reach))
+        if (target.mActor == mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, reach))
             continue;
-        const double distance = distanceBetween(target.mPosition, mSource) / reach;
+        const double distance = blastDistance(target.mPosition, target.mWidth, measured) / reach;
         if (distance > 1.0)
             continue;
         // gone at the end of the tick, and nothing hurts it: the push would move nothing
@@ -856,9 +902,7 @@ void Explosion::_settleApart(const BlastField &field, const ExplosionBatch::Span
 
         // an invulnerable target takes the push alone: no other explosion at work reaches it
         if (density >= 0.0f && target.mInvulnerable) {
-            const Vector3f &position = target.mPosition;
-            const Vector3f motion = normalized(
-                    Vector3f(position.x - mSource.x, position.y - mSource.y, position.z - mSource.z));
+            const Vector3f motion = pushFrom(mSource, target.mPosition, target.mAimHeight);
             const double impact = (1.0 - distance) * density;
             const Vector3f current = target.mActor->getMotion();
             target.mActor->setMotion(Vector3f(current.x + motion.x * (float) impact,
@@ -911,19 +955,19 @@ float Explosion::_calculateEntityDamage(double doubleRadius, double impact) {
 
 void Explosion::_damageEntities() {
     const double explosionSize = mSize * 2.0;
+    const Vector3f measured = measuredFrom(mSourceActor, mSource);
 
     for (auto &entry: mOwner.getPlayers()) {
         ServerPlayer &player = entry.second;
         if (!player.isSpawned() || player.isDead() || &mOwner.getLevelFor(player) != &mLevel)
             continue;
 
-        const double distance = distanceBetween(player.getPosition(), mSource) / explosionSize;
+        const double distance = distanceBetween(player.getPosition(), measured) / explosionSize;
         if (distance > 1.0)
             continue;
 
         const Vector3f position = player.getPosition();
-        const Vector3f motion = normalized(
-                Vector3f(position.x - mSource.x, position.y - mSource.y, position.z - mSource.z));
+        const Vector3f motion = pushFrom(mSource, position, player.getEyeHeight());
         const float density = _density(boundingBoxOf(position, "minecraft:player"));
         const double impact = (1.0 - distance) * density;
         const float damage = DamageCause::scaleForDifficulty(_calculateEntityDamage(explosionSize, impact),
@@ -964,9 +1008,7 @@ void Explosion::_damageEntities() {
         _field(FieldUse::Targets, nearby > FEW_TARGETS);
 
     const auto push = [this](const Target &target, double distance, float density) {
-        const Vector3f &position = target.mPosition;
-        const Vector3f motion = normalized(
-                Vector3f(position.x - mSource.x, position.y - mSource.y, position.z - mSource.z));
+        const Vector3f motion = pushFrom(mSource, target.mPosition, target.mAimHeight);
         const double impact = (1.0 - distance) * density;
         const Vector3f current = target.mActor->getMotion();
         target.mActor->setMotion(Vector3f(current.x + motion.x * (float) impact,
@@ -984,10 +1026,10 @@ void Explosion::_damageEntities() {
         for (size_t offset = 0; offset < span.mCount; ++offset) {
             const Target &target = span.mFirst[offset];
             ServerActor *actor = target.mActor;
-            if (actor == mSourceActor || !maybeWithin(target.mPosition, mSource, explosionSize))
+            if (actor == mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, explosionSize))
                 continue;
 
-            const double distance = distanceBetween(target.mPosition, mSource) / explosionSize;
+            const double distance = blastDistance(target.mPosition, target.mWidth, measured) / explosionSize;
             if (distance > 1.0)
                 continue;
             // gone at the end of the tick, and nothing hurts it: the push would move nothing
@@ -1040,7 +1082,7 @@ void Explosion::_damageEntities() {
             return;
 
         const Vector3f position = item->getPosition();
-        const double distance = distanceBetween(position, mSource) / explosionSize;
+        const double distance = blastDistance(position, itemSize.mWidth, measured) / explosionSize;
         if (distance > 1.0 || _isInsideWater(position))
             return;
 
@@ -1196,11 +1238,12 @@ size_t Explosion::_near() {
         mHullLow = Vector3i((int32_t) std::floor(mSource.x), (int32_t) std::floor(mSource.y),
                             (int32_t) std::floor(mSource.z));
         mHullHigh = mHullLow;
+        const Vector3f measured = measuredFrom(mSourceActor, mSource);
         for (const ExplosionBatch::Span &span: spans) {
             for (size_t offset = 0; offset < span.mCount; ++offset) {
                 const ExplosionBatch::Target &target = span.mFirst[offset];
-                if (target.mActor == mSourceActor || !maybeWithin(target.mPosition, mSource, explosionSize)
-                    || distanceBetween(target.mPosition, mSource) / explosionSize > 1.0)
+                if (target.mActor == mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, explosionSize)
+                    || blastDistance(target.mPosition, target.mWidth, measured) / explosionSize > 1.0)
                     continue;
                 ++nearby;
                 ActorSize size;
@@ -1885,6 +1928,7 @@ void ExplosionBatch::_addTarget(ServerActor &actor) {
     target.mPosition = actor.getPosition();
     target.mWidth = size.mWidth;
     target.mHeight = size.mHeight;
+    target.mAimHeight = aimHeightOf(actor, size.mHeight);
     target.mInvulnerable = actor.isInvulnerable();
     target.mIndex = mTargetCount++;
     mTargets[_cellOf(target.mPosition)].push_back(target);
@@ -2089,6 +2133,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
         for (size_t index = 0; index < blasts.size(); ++index) {
             const QuietBlast &blast = blasts[index];
             const double reach = blast.mSize * 2.0;
+            const Vector3f measured = measuredFrom(blast.mSourceActor, blast.mSource);
             bool anyone = false;
             const int32_t minX = (int32_t) std::floor(blast.mSource.x - (float) reach) >> CELL_SHIFT;
             const int32_t maxX = (int32_t) std::floor(blast.mSource.x + (float) reach) >> CELL_SHIFT;
@@ -2101,7 +2146,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
                         continue;
                     for (const Target &target: found->second) {
                         anyone = target.mActor != blast.mSourceActor
-                                 && maybeWithin(target.mPosition, blast.mSource, reach);
+                                 && maybeReached(target.mPosition, target.mWidth, measured, reach);
                         if (anyone)
                             break;
                     }
@@ -2156,6 +2201,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
             for (size_t index = first; index < last; ++index) {
                 const QuietBlast &blast = blasts[index];
                 const Vector3f &source = blast.mSource;
+                const Vector3f measured = measuredFrom(blast.mSourceActor, source);
                 const double reach = blast.mSize * 2.0;
 
                 // who stands in reach, and the box that holds them and the source
@@ -2173,9 +2219,9 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
                         if (found == buckets.end())
                             continue;
                         for (const Target &target: found->second) {
-                            if (target.mActor == blast.mSourceActor || !maybeWithin(target.mPosition, source, reach))
+                            if (target.mActor == blast.mSourceActor || !maybeReached(target.mPosition, target.mWidth, measured, reach))
                                 continue;
-                            const double distance = distanceBetween(target.mPosition, source) / reach;
+                            const double distance = blastDistance(target.mPosition, target.mWidth, measured) / reach;
                             if (distance > 1.0)
                                 continue;
                             // gone at the end of the tick, and nothing hurts it: the push would move nothing
@@ -2224,9 +2270,7 @@ void ExplosionBatch::settleQuiet(Level &level, const std::vector<QuietBlast> &bl
 
                     // an invulnerable target takes the push alone: nothing else of the world is touched
                     if (density >= 0.0f && target.mInvulnerable) {
-                        const Vector3f &position = target.mPosition;
-                        const Vector3f motion = normalized(
-                                Vector3f(position.x - source.x, position.y - source.y, position.z - source.z));
+                        const Vector3f motion = pushFrom(source, target.mPosition, target.mAimHeight);
                         const double impact = (1.0 - seen.mDistance) * density;
                         Vector3f &push = hand.mPushes[target.mIndex];
                         push = Vector3f(push.x + motion.x * (float) impact, push.y + motion.y * (float) impact,

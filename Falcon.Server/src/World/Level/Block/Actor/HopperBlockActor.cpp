@@ -289,9 +289,9 @@ bool HopperBlockActor::tick(ServerNetworkHandler &owner) {
     if (owner.isRedstoneEnabled() && isDisabled(state))
         return true;
 
-    // pulled first: an item crosses an empty hopper in one tick
-    bool changed = _pullItems(owner);
-    if (_pushItems(level, state))
+    // pushed first: what it pulls stays in it until its next turn
+    bool changed = _pushItems(level, state);
+    if (_pullItems(owner))
         changed = true;
 
     if (changed) {

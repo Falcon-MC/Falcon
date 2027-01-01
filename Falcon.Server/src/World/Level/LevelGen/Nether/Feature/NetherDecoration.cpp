@@ -6,6 +6,8 @@
 #include "World/Level/LevelGen/Feature/BlockManager.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 #include "World/Level/LevelGen/Random/GameRandom.h"
+#include "World/Level/Level.h"
+#include "World/Level/TickRecord.h"
 
 #include <string>
 #include <vector>
@@ -195,8 +197,13 @@ void NetherDecoration::_placeSpring(int32_t x, int32_t y, int32_t z, bool closed
         air += same(state, airState());
     }
 
-    if ((!closed && rock == 4 && air == 1) || rock == 5)
-        mBlocks.setBlockStateAt(x, y, z, lavaState());
+    if ((closed || rock != 4 || air != 1) && rock != 5)
+        return;
+
+    // it starts to flow with the chunk
+    mBlocks.setBlockStateAt(x, y, z, lavaState());
+    if (LevelChunk *chunk = mBlocks.getLevel().peekChunkPtr(x >> 4, z >> 4))
+        TickRecord::queue(*chunk, x, y, z, VanillaBlocks::fromIdentifier(lavaState().mName), 0);
 }
 
 void NetherDecoration::_placeFire(int32_t x, int32_t y, int32_t z) {

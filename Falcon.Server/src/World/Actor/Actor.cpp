@@ -46,6 +46,7 @@ namespace {
 
     const char *const UNDEAD_ACTORS[] = {"minecraft:bogged",
                                          "minecraft:drowned",
+                                         "minecraft:frostbite",
                                          "minecraft:husk",
                                          "minecraft:parched",
                                          "minecraft:phantom",
@@ -290,18 +291,6 @@ void Actor::playDefinitionSound(ServerNetworkHandler &owner, const std::string &
         owner.playNamedSound(level, sound, getPosition(), 1.0f, 1.0f);
     else
         owner.playLevelSound(level, sound, getPosition(), getIdentifier());
-}
-
-bool Actor::catchFireFrom(const Actor &attacker, Difficulty difficulty) {
-    if (!attacker.isOnFire() || attacker.isPlayer() || hasEffect(MobEffectId::FireResistance))
-        return false;
-
-    const int fireTicks = 2 * (int) difficulty * 20;
-    if (fireTicks <= getFireTicks())
-        return false;
-
-    setFireTicks(fireTicks);
-    return true;
 }
 
 std::string Actor::getName() const {

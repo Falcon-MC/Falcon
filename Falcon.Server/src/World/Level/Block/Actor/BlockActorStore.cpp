@@ -16,6 +16,7 @@
 #include "World/Level/Block/Actor/ChestBlockActor.h"
 #include "World/Level/Block/Actor/CommandBlockActor.h"
 #include "World/Level/Block/Actor/ConduitBlockActor.h"
+#include "World/Level/Block/Actor/DaylightDetectorBlockActor.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
 #include "World/Level/Block/Actor/CopperGolemStatueBlockActor.h"
 #include "World/Level/Block/Actor/DataDrivenBlockActor.h"
@@ -30,6 +31,7 @@
 #include "World/Level/Block/Actor/LodestoneBlockActor.h"
 #include "World/Level/Block/Actor/MobSpawnerBlockActor.h"
 #include "World/Level/Block/Actor/TrialSpawnerBlockActor.h"
+#include "World/Level/Block/Actor/MovingBlockActor.h"
 #include "World/Level/Block/Actor/PistonArmBlockActor.h"
 #include "World/Level/Block/Actor/StructureBlockActor.h"
 #include "World/Level/Level.h"
@@ -373,6 +375,7 @@ namespace {
                                                                     &createFurnace<FurnaceKind::Smoker>);
 }
 FALCON_REGISTER_BLOCK_ACTOR(PistonArmBlockActor);
+FALCON_REGISTER_BLOCK_ACTOR(MovingBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(CommandBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(BarrelBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(ShulkerBoxBlockActor);
@@ -402,6 +405,7 @@ FALCON_REGISTER_BLOCK_ACTOR(NoteBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(StructureBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(LodestoneBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(ConduitBlockActor);
+FALCON_REGISTER_BLOCK_ACTOR(DaylightDetectorBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(MobSpawnerBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(TrialSpawnerBlockActor);
 FALCON_REGISTER_BLOCK_ACTOR(BannerBlockActor);

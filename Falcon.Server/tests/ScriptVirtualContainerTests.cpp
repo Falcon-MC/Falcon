@@ -282,7 +282,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                bounds + "size, Value: 0, Property bounds: [1, 54]|" + bounds
                        + "size, Value: 55, Property bounds: [1, 54]|" + bounds
                        + "title length, Value: 257, Property bounds: [0, 256]|"
-                         "TypeError:undefined:Native type conversion failed.");
+                         "TypeError:undefined:Native setter cannot be assigned null or undefined.\nInterface "
+                         "property ['size'] in interface 'VirtualContainerOptions' expected type: number.\nFailed "
+                         "parsing interface to Function argument [0] ('options') in function "
+                         "'VirtualContainerManager::create' expected type: VirtualContainerOptions.");
         expect(*r, "crate", "true|27|Crate|\"\"|0|UserBusy|PlayerDead");
         expect(*r, "open",
                "Alex|VirtualContainerOpenError:ContainerScreenOpen:Cannot open the virtual container: the player "

@@ -16,6 +16,7 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Movement/ActorMovementSystem.h"
 #include "World/Actor/SunlightBurn.h"
+#include "World/Inventory/InventoryManager.h"
 #include "World/Item/EnchantmentData.h"
 #include "World/Item/ItemEnchantments.h"
 #include "World/Item/SpawnEggItem.h"
@@ -314,14 +315,8 @@ void ServerActor::tickFire(ServerNetworkHandler &owner) {
     if (getFireTicks() <= 0)
         return;
 
-    if (hasEffect(MobEffectId::FireResistance)) {
-        setFireTicks(0);
-        setOnFire(false);
-        owner.syncActorFlags(*this);
-        return;
-    }
-
-    if (getFireTicks() % 20 == 0)
+    // one that resists fire burns on without being hurt
+    if (getFireTicks() % 20 == 0 && !hasEffect(MobEffectId::FireResistance))
         hurt(owner, FIRE_TICK_DAMAGE, ActorDamageSource::environment("death.attack.inFire", getName()));
 
     setFireTicks(getFireTicks() - 1);
@@ -416,11 +411,6 @@ bool ServerActor::hurt(ServerNetworkHandler &owner, float amount, const ActorDam
         hurtArmor(owner, rawAmount, damageSource);
     owner.strikeThorns(*this, damageSource);
 
-    // a burning mob's own hit, never its projectile: the projectile burns its target only by its own fire
-    if (attacker != nullptr && !damageSource.mProjectile && getHealth() > 0.0f
-        && catchFireFrom(*attacker, owner.getProperties().getDifficulty()))
-        owner.syncActorFlags(*this);
-
     if (getHealth() > 0.0f)
         owner.syncActorAttributes(*this);
 
@@ -468,6 +458,11 @@ void ServerActor::fillSpawnMetadata(EntityDataMap &metadata) const {
     alwaysShow.mFormat = EntityDataFormat::Byte;
     alwaysShow.mByteValue = shown != nullptr && shown->boolean(false) ? 1 : 0;
     metadata.mEntries.push_back(alwaysShow);
+}
+
+bool ServerActor::openToRider(ServerNetworkHandler &, ServerPlayer &player) {
+    return getEntityContainer() != nullptr
+           && player.getInventoryManager().openEntityContainer(*this, ContainerType::Horse);
 }
 
 std::string ServerActor::getPickItem() const {

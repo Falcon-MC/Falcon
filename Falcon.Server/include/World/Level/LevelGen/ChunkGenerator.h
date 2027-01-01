@@ -44,6 +44,11 @@ public:
         return false;
     }
 
+    // true when the whole box of a structure holds the block, between its pieces too
+    virtual bool isInStructure(int32_t, int32_t, int32_t) const {
+        return false;
+    }
+
     // the features, on terrain already holding the structures of the chunk and its neighbours
     virtual void decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const = 0;
 

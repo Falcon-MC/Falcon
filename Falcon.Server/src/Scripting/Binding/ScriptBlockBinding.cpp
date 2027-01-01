@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptVanillaBlocks.h"
 
 #include "Network/Handler/BlockActionHandler.h"
 #include "Network/Handler/ItemActorHandler.h"
@@ -44,6 +45,7 @@
 #include "World/Level/Level.h"
 #include "World/Level/Map/MapColors.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/NoteBlock.h"
 #include "World/Level/Biome/BiomeRegistry.h"
 #include "World/Level/Vibration/VibrationProperties.h"
 
@@ -249,7 +251,11 @@ namespace {
         Vector3i mPosition;
 
         BlockState state() const {
-            return mLevel->getBlockState(mPosition.x, mPosition.y, mPosition.z);
+            const BlockState state = mLevel->getBlockState(mPosition.x, mPosition.y, mPosition.z);
+            // the place a piston pushes a block into holds a moving block until it lands
+            if (state.mName == "minecraft:air" && PistonSystem::isMovingInto(*mLevel, mPosition))
+                return VanillaBlocks::MOVING_BLOCK().toBlockState();
+            return state;
         }
     };
 
@@ -284,6 +290,13 @@ namespace {
         answers.mSpawnsOnSpread = properties.reaction == LiquidReaction::Popped;
         answers.mBlocking = properties.reaction == LiquidReaction::Blocking;
         answers.mBlockedFaces = properties.blockedFaces;
+        ScriptVanillaBlocks::Traits traits;
+        if (ScriptVanillaBlocks::traitsOf(state.mName, traits)) {
+            answers.mCanContain = traits.mCanContainLiquid;
+            answers.mDestroyedBySpread = traits.mDestroyedBySpread;
+            answers.mSpawnsOnSpread = traits.mSpawnsOnSpread;
+            answers.mBlocking = traits.mBlocksLiquid;
+        }
         return answers;
     }
 
@@ -308,45 +321,8 @@ namespace {
         if (!vanilla)
             return "tile." + name + ".name";
 
-        static const std::unordered_map<std::string, std::string> fences = {
-                {"oak_fence", "fence"},          {"acacia_fence", "acaciaFence"},
-                {"birch_fence", "birchFence"},   {"dark_oak_fence", "darkOakFence"},
-                {"jungle_fence", "jungleFence"}, {"spruce_fence", "spruceFence"}};
-        static const std::unordered_map<std::string, std::string> planks = {
-                {"oak_planks", "oak"},       {"spruce_planks", "spruce"}, {"birch_planks", "birch"},
-                {"jungle_planks", "jungle"}, {"acacia_planks", "acacia"}, {"dark_oak_planks", "big_oak"}};
-        // element 1 to 118, any other number reads unknown
-        static const char *const elements[] = {
-                "h",  "he", "li", "be", "b",  "c",  "n",  "o",  "f",  "ne", "na", "mg", "al", "si", "p",  "s",  "cl",
-                "ar", "k",  "ca", "sc", "ti", "v",  "cr", "mn", "fe", "co", "ni", "cu", "zn", "ga", "ge", "as", "se",
-                "br", "kr", "rb", "sr", "y",  "zr", "nb", "mo", "tc", "ru", "rh", "pd", "ag", "cd", "in", "sn", "sb",
-                "te", "i",  "xe", "cs", "ba", "la", "ce", "pr", "nd", "pm", "sm", "eu", "gd", "tb", "dy", "ho", "er",
-                "tm", "yb", "lu", "hf", "ta", "w",  "re", "os", "ir", "pt", "au", "hg", "tl", "pb", "bi", "po", "at",
-                "rn", "fr", "ra", "ac", "th", "pa", "u",  "np", "pu", "am", "cm", "bk", "cf", "es", "fm", "md", "no",
-                "lr", "rf", "db", "sg", "bh", "hs", "mt", "ds", "rg", "cn", "nh", "fl", "mc", "lv", "ts", "og"};
-
-        const auto fence = fences.find(name);
-        if (fence != fences.end())
-            return "tile." + fence->second + ".name";
-        const auto plank = planks.find(name);
-        if (plank != planks.end())
-            return "tile.planks." + plank->second + ".name";
-        // the skull class swaps tile. for item.
-        if (BlockIdentifier::equalsAny(identifier,
-                                       {"minecraft:skeleton_skull", "minecraft:wither_skeleton_skull",
-                                        "minecraft:zombie_head", "minecraft:player_head", "minecraft:creeper_head",
-                                        "minecraft:dragon_head", "minecraft:piglin_head"}))
-            return "item." + name + ".name";
-        if (name == "brewing_stand")
-            return "item.brewing_stand.name";
-        if (name == "seagrass")
-            return "tile.seagrass.seagrass.name";
-        if (name.compare(0, 8, "element_") == 0 && name.size() > 8
-            && name.find_first_not_of("0123456789", 8) == std::string::npos && name.size() <= 11) {
-            const int number = std::stoi(name.substr(8));
-            return std::string("tile.element.") + (number >= 1 && number <= 118 ? elements[number - 1] : "unknown")
-                   + ".name";
-        }
+        if (const char *key = ScriptVanillaBlocks::localizationKey(identifier))
+            return key;
         return "tile." + name + ".name";
     }
 
@@ -357,6 +333,10 @@ namespace {
         for (size_t index = 0; index < read.getKeys().size(); ++index)
             state.mStates.put(read.getKeys()[index], read.getValues()[index]);
         return BlockState(state.mName, state.mStates);
+    }
+
+    JSValue dataLocalizationKey(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        return argc < 1 ? JS_UNDEFINED : string(ctx, localizationKeyOf(toString(ctx, argv[0])));
     }
 
     JSValue dataBlockInfo(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -506,7 +486,7 @@ namespace {
         if (face < 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         const LiquidAnswers answers = liquidAnswers(blockAt(ctx, thisVal).state());
-        return JS_NewBool(ctx, !answers.mBlocking && ((answers.mBlockedFaces >> face) & 1) == 0);
+        return JS_NewBool(ctx, ((answers.mBlockedFaces >> face) & 1) == 0);
     }
 
     JSValue blockBottomCenter(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -521,9 +501,9 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         const Vector3i target(at.mPosition.x + (int32_t) std::floor(x), at.mPosition.y + (int32_t) std::floor(y),
                               at.mPosition.z + (int32_t) std::floor(z));
-        if (target.y < at.mLevel->getMinY() || target.y > at.mLevel->getMaxY())
-            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
-        if (at.mLevel->peekBlockPtr(target.x, target.y, target.z) == nullptr)
+        if (target.y < at.mLevel->getMinY() || target.y > at.mLevel->getMaxY() + 1)
+            return at.mApi->throwOutOfWorld(target);
+        if (at.mLevel->peekChunkPtr(target.x >> 4, target.z >> 4) == nullptr)
             return JS_UNDEFINED;
         return at.mApi->makeBlock(*at.mLevel, target.x, target.y, target.z);
     }
@@ -601,6 +581,15 @@ namespace {
     }
 
     // components each block has, in BlockComponentTypes order
+    // the jukebox and the beacon show their single slot; shelves, pots, crafters and enchanting tables show none
+    bool hasScriptInventory(const std::string &block, BlockActor *actor) {
+        if (block == "minecraft:beacon" || block == "minecraft:jukebox")
+            return true;
+        return actor != nullptr && actor->getContainer() != nullptr && dynamic_cast<CrafterBlockActor *>(actor) == nullptr
+               && !BlockIdentifier::equalsAny(block, {"minecraft:decorated_pot", "minecraft:enchanting_table"})
+               && block.find("_shelf") == std::string::npos;
+    }
+
     std::vector<std::string> componentIdsAt(Level &level, const Vector3i &position) {
         std::vector<std::string> ids;
         const BlockState state = level.getBlockState(position.x, position.y, position.z);
@@ -612,17 +601,15 @@ namespace {
         // every block answers, false when it is not climbable
         ids.emplace_back("minecraft:climbable");
         // a pack block's actor takes them only when its minecraft:block_entity asks for them
-        if (actor != nullptr
-            && (dynamic_cast<DataDrivenBlockActor *>(actor) == nullptr
-                || (custom != nullptr && custom->mDynamicProperties)))
+        if (actor != nullptr && custom != nullptr && custom->mDynamicProperties)
             ids.emplace_back("minecraft:dynamic_properties");
         if (hasEntityStorageAt(level, position))
             ids.emplace_back("minecraft:entity_storage");
         if (CauldronBlock::matches(state.mName))
             ids.emplace_back("minecraft:fluid_container");
-        if (custom != nullptr && custom->mInstrumentSound)
+        if (custom == nullptr || custom->mInstrumentSound)
             ids.emplace_back("minecraft:instrument_sound");
-        if (actor != nullptr && actor->getContainer() != nullptr && dynamic_cast<JukeboxBlockActor *>(actor) == nullptr)
+        if (hasScriptInventory(state.mName, actor))
             ids.emplace_back("minecraft:inventory");
         if (dynamic_cast<ItemFrameBlockActor *>(actor) != nullptr)
             ids.emplace_back("minecraft:item_frame");
@@ -639,7 +626,12 @@ namespace {
             ids.emplace_back("minecraft:recipe_processing");
         if (dynamic_cast<JukeboxBlockActor *>(actor) != nullptr)
             ids.emplace_back("minecraft:record_player");
-        if (RedstoneSystem::isPowerSource(state))
+        if (RedstoneSystem::isPowerSource(state)
+            && !BlockIdentifier::equalsAny(state.mName,
+                                           {"minecraft:observer", "minecraft:powered_comparator",
+                                            "minecraft:unpowered_comparator", "minecraft:powered_repeater",
+                                            "minecraft:unpowered_repeater", "minecraft:redstone_torch",
+                                            "minecraft:target"}))
             ids.emplace_back("minecraft:redstone_producer");
         if (dynamic_cast<SignBlockActor *>(actor) != nullptr)
             ids.emplace_back("minecraft:sign");
@@ -921,8 +913,10 @@ namespace {
         if (argc < 1 || !JS_IsNumber(argv[0]) || JS_ToInt32(ctx, &level, argv[0]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         // fill_level spans 0 to 6
-        if (level < 0 || level > 6)
-            return at.mApi->throwError("ArgumentOutOfBoundsError", "");
+        if (level < 0)
+            return at.mApi->throwError("Error", "Cannot set fillLevel property below 0.");
+        if (level > 6)
+            return at.mApi->throwError("Error", "Cannot set fillLevel property above 6.");
         if (!isCauldronAt(at))
             return invalidFluidContainer(at);
         const CauldronBlock cauldron(at.state());
@@ -1036,7 +1030,7 @@ namespace {
         else if (type == "minecraft:lingering_potion")
             potionType = 2;
         if (potionType < 0)
-            return at.mApi->throwError("Error", "Item " + type + " is not a potion.");
+            return at.mApi->throwError("Error", "Expected potion ItemStack.");
         if (!isCauldronAt(at))
             return invalidFluidContainer(at);
         const CauldronBlock cauldron(at.state());
@@ -1083,15 +1077,18 @@ namespace {
         if (face < 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
-            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+            return at.mApi->throwOutOfWorld(at.mPosition);
         if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
-            return at.mApi->throwError("LocationInUnloadedChunkError", "");
+            return at.mApi->throwUnloadedChunk(at.mPosition);
         if (face > 1)
-            return at.mApi->throwError("InvalidArgumentError", "");
+            return at.mApi->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. Value did not "
+                                                               "match one of the supported values.");
         sound = "note.none";
         const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(at.state().mName);
-        if (custom == nullptr)
+        if (custom == nullptr) {
+            sound = NoteBlock::vanillaSound(at.state().mName, face == 0);
             return JS_UNDEFINED;
+        }
         for (const auto &entry: custom->mInstrumentSounds) {
             if (entry.first == (face == 0 ? "down" : "up"))
                 sound = entry.second;
@@ -1167,9 +1164,9 @@ namespace {
     JSValue climbableGet(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
         const BlockAt at = blockAt(ctx, thisVal);
         if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
-            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+            return at.mApi->throwOutOfWorld(at.mPosition);
         if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
-            return at.mApi->throwError("LocationInUnloadedChunkError", "");
+            return at.mApi->throwUnloadedChunk(at.mPosition);
         const BlockState state = at.state();
         if (const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(state.mName))
             return JS_NewBool(ctx, magic == 0 ? custom->mCanClimb : custom->mCanHoldPositionWhileSneaking);
@@ -1346,6 +1343,9 @@ namespace {
 
     JSValue precipitationAccumulatesSnow(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const BlockAt at = blockAt(ctx, thisVal);
+        ScriptVanillaBlocks::Traits traits;
+        if (ScriptVanillaBlocks::traitsOf(at.state().mName, traits))
+            return JS_NewBool(ctx, traits.mAccumulatesSnow);
         return JS_NewBool(ctx, PrecipitationSystem::canHoldSnow(*at.mLevel, at.mPosition));
     }
 
@@ -1454,9 +1454,9 @@ namespace {
     JSValue namedTickBlock(JSContext *ctx, JSValueConst thisVal, BlockAt &at) {
         at = blockAt(ctx, thisVal);
         if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
-            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+            return at.mApi->throwOutOfWorld(at.mPosition);
         if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
-            return at.mApi->throwError("LocationInUnloadedChunkError", "");
+            return at.mApi->throwUnloadedChunk(at.mPosition);
         return JS_UNDEFINED;
     }
 
@@ -1927,9 +1927,9 @@ namespace {
     JSValue vibrationQuery(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
         const BlockAt at = blockAt(ctx, thisVal);
         if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
-            return at.mApi->throwError("LocationInUnloadedChunkError", "");
+            return at.mApi->throwUnloadedChunk(at.mPosition);
         if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
-            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+            return at.mApi->throwOutOfWorld(at.mPosition);
         const uint8_t flags = VibrationProperties::of(at.state());
         return JS_NewBool(ctx,
                           (flags & (magic == 0 ? VibrationProperties::DAMPENS : VibrationProperties::OCCLUDES)) != 0);
@@ -1938,9 +1938,9 @@ namespace {
     // the location checks come first, then the component
     JSValue storageTarget(const BlockAt &at, BlockEntityStorage *&storage) {
         if (at.mLevel->peekChunkPtr(at.mPosition.x >> 4, at.mPosition.z >> 4) == nullptr)
-            return at.mApi->throwError("LocationInUnloadedChunkError", "");
+            return at.mApi->throwUnloadedChunk(at.mPosition);
         if (at.mPosition.y < at.mLevel->getMinY() || at.mPosition.y > at.mLevel->getMaxY())
-            return at.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+            return at.mApi->throwOutOfWorld(at.mPosition);
         storage = entityStorageAt(*at.mLevel, at.mPosition);
         if (storage == nullptr)
             return at.mApi->throwError("InvalidBlockComponentError",
@@ -2213,6 +2213,10 @@ namespace ScriptBlockData {
         return dataBlockInfo;
     }
 
+    JSCFunction *localizationKey() {
+        return dataLocalizationKey;
+    }
+
     JSCFunction *permutationItem() {
         return dataPermutationItem;
     }
@@ -2464,6 +2468,6 @@ void ScriptApi::_bindBlockSurface() {
         JSValue constructor = constructorOf(entry[1]);
         if (!JS_IsUndefined(constructor) && mSurface.has(std::string(entry[1]) + ".static componentId"))
             JS_DefinePropertyValueStr(mContext, constructor, "componentId", string(mContext, entry[0]),
-                                      JS_PROP_ENUMERABLE);
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 }

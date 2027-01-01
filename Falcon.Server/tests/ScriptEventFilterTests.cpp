@@ -87,7 +87,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     on(after.entityHurt, "hurtMagic", { allowedDamageCauses: ["magic"] });
     on(after.entityHurt, "hurtFall", { allowedDamageCauses: ["fall"] });
     on(after.entityHurt, "hurtPlayer", { entityFilter: { type: "minecraft:player" } });
-    on(before.entityHurt, "beforeHurtCow", { entityTypes: ["minecraft:cow"], allowedDamageCauses: ["magic"] });
+    on(before.entityHurt, "beforeHurtCow", { entityFilter: { type: "minecraft:cow" }, allowedDamageCauses: ["magic"] });
     on(before.entityHurt, "beforeHurtFall", { allowedDamageCauses: ["fall"] });
     on(after.entityHitEntity, "hitByPlayer", { entityTypes: ["minecraft:player"] });
     on(after.entityHitEntity, "hitByCow", { entityTypes: ["minecraft:cow"] });
@@ -224,7 +224,8 @@ receive.subscribe(({ id }) => {
         });
         log("missing filter error");
     } catch (error) {
-        if (error.message !== "invalid slot filter")
+        // the game does not tell the error of the getter
+        if (!error.message.startsWith("Native type conversion failed."))
             throw error;
     }
 

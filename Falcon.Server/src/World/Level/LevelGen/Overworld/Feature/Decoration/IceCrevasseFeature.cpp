@@ -5,7 +5,6 @@
 #include "World/Level/LevelGen/Biome/BiomeIds.h"
 #include "World/Level/LevelGen/Feature/BlockManager.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
-#include "World/Level/LevelGen/Overworld/Feature/Decoration/IceCavesSupport.h"
 #include "World/Level/LevelGen/Overworld/Feature/FeatureRandom.h"
 
 #include <algorithm>
@@ -24,7 +23,8 @@ namespace {
     constexpr int16_t NO_FLOOR = LevelChunk::MIN_Y - 1;
 
     bool canCarve(const BlockState &state) {
-        return IceCavesSupport::isNaturalBaseBlock(state) || state.mName == "minecraft:packed_ice"
+        return state.mName == "minecraft:stone" || state.mName == "minecraft:deepslate"
+               || state.mName == "minecraft:tuff" || state.mName == "minecraft:packed_ice"
                || state.mName == "minecraft:calcite";
     }
 

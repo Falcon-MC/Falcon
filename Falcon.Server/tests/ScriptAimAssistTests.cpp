@@ -219,7 +219,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "twoNamespaces",
                "NamespaceNameError|There was an error with name 'a:b:c': string cannot have multiple "
                "namespaces.|DisallowedNamespace");
-        expect(*r, "notSettings", "TypeError|Native type conversion failed.");
+        expect(*r, "notSettings", "TypeError|Object did not have a native handle.\nFunction argument [0] ('category') in "
+                                 "function 'AimAssistRegistry::addCategory' expected type: AimAssistCategorySettings.");
         expect(*r, "unsetList", "undefined,undefined");
         expect(*r, "preset", "test:preset,default,hand,0,minecraft:cow,{\"minecraft:stick\":\"test:cat\"}");
         expect(*r, "unknownCategory", "InvalidArgumentError|Unknown category Id 'test:none'.|Unknown|0");
@@ -229,7 +230,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "emptyPreset", "InvalidArgumentError|Invalid provided value to argument 'presetId'.|Empty|0");
         expect(*r, "before", "undefined");
         expect(*r, "settings",
-               "{\"presetId\":\"test:preset\",\"targetMode\":\"Distance\",\"viewAngle\":{\"x\":50,\"y\":50},"
+               "{\"presetId\":\"test:preset\",\"targetMode\":\"Distance\",\"viewAngle\":{\"y\":50,\"x\":50},"
                "\"distance\":4}");
         expect(*r, "angle",
                "ArgumentOutOfBoundsError|Unsupported or out of bounds value passed to function argument [0]: "

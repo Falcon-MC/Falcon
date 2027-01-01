@@ -274,6 +274,9 @@ public:
 
     bool canRainAt(int32_t x, int32_t z);
 
+    // a biome so wet that fire burns faster and spreads less
+    bool isHumidAt(int32_t x, int32_t z);
+
     bool openStorage(const std::string &worldsDirectory);
 
     bool attachStorage(Level &overworld);
@@ -516,7 +519,10 @@ public:
 
     // /pregen: walks a spiral out of the centre, a few chunks a tick and only while no player waits for one; a
     // chunk lands in the map and is saved by the unload pass. Goes on at the next start when the server stops
-    bool startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius);
+    // limit: chunks a second at most, 0 for as many as the workers give
+    bool startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius, int32_t limit = 0);
+
+    static constexpr int32_t MAX_PREGEN_LIMIT = 1000;
 
     void stopPregen();
 
@@ -535,6 +541,18 @@ public:
     uint32_t getPregenTotal() const {
         return mPregenTotal;
     }
+
+    // those that are in, without the ones still with a worker
+    uint32_t getPregenDone() const {
+        return mPregenRequested - (uint32_t) mPregenKeys.size();
+    }
+
+    int32_t getPregenLimit() const {
+        return mPregenLimit;
+    }
+
+    // chunks a second over the last half minute, 0 until two seconds have passed
+    double getPregenRate() const;
 
     std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin,
                                                           std::vector<std::pair<int32_t, int32_t>> columns);
@@ -783,6 +801,8 @@ private:
 
     void _tickPregen();
 
+    void _measurePregen();
+
     void _savePregen();
 
     void _forgetPregen();
@@ -936,6 +956,16 @@ private:
     bool mPregenActive = false;
     uint32_t mPregenRequested = 0;
     uint32_t mPregenTotal = 0;
+    int32_t mPregenLimit = 0;
+    // what the limit allows now, in chunks
+    double mPregenCredit = 0.0;
+    std::chrono::steady_clock::time_point mPregenCreditTime;
+    struct PregenSample {
+        std::chrono::steady_clock::time_point mTime;
+        uint32_t mDone;
+    };
+    // one a second
+    std::deque<PregenSample> mPregenSamples;
     std::unordered_set<int64_t> mActiveColumns;
     // sorted by z, then x: block ticks run chunk by chunk in this order
     std::vector<int64_t> mActiveColumnOrder;

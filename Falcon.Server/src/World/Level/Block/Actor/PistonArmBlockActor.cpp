@@ -1,5 +1,7 @@
 #include "World/Level/Block/Actor/PistonArmBlockActor.h"
 
+#include "World/Level/Block/Systems/PistonSystem.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -52,7 +54,7 @@ void PistonArmBlockActor::loadNbt(const Tag &data, const PacketCodecContext &con
     mProgress = data.getFloat(TAG_PROGRESS, 1.0f);
     mLastProgress = data.getFloat(TAG_LAST_PROGRESS, 1.0f);
     mSticky = data.getByte(TAG_STICKY) != 0;
-    mExtending = data.getByte(TAG_EXTENDING) != 0;
+    mExtending = mState == STATE_EXTENDING || mState == STATE_EXTENDED;
     mFacing = data.getInt(TAG_FACING, 1);
     mFinished = mState != STATE_EXTENDING && mState != STATE_RETRACTING;
 
@@ -83,6 +85,14 @@ Tag PistonArmBlockActor::getSpawnCompound() const {
     data.putByte(TAG_STATE, mState);
     data.putByte(TAG_NEW_STATE, mNewState);
     return data;
+}
+
+bool PistonArmBlockActor::tick(ServerNetworkHandler &owner) {
+    (void) owner;
+
+    if (!mFinished)
+        PistonSystem::resumeMove(*mLevel, mPosition, *this);
+    return true;
 }
 
 void PistonArmBlockActor::beginMove(bool extending, std::vector<Vector3i> attachedBlocks) {

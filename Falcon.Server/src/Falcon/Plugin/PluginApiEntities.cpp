@@ -12,6 +12,7 @@
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "Scripting/Binding/ScriptApi.h"
 #include "World/Actor/ActorPropertyStore.h"
+#include "World/Actor/Definition/EntityEvents.h"
 #include "World/Actor/Mob/MobActor.h"
 #include "Core/Event/EventBus.h"
 
@@ -239,17 +240,19 @@ namespace {
     }
 
     int entityDamage(FalconEntity *target, float amount, const char *cause, FalconEntity *attacker) {
+        if (!std::isfinite(amount))
+            return 0;
+
         Actor *value = entity(target);
         Actor *source = attacker == nullptr ? nullptr : entity(attacker);
+        const std::string key = deathMessageKeyFor(cause, source);
+        const ActorDamageSource damage =
+                source == nullptr ? ActorDamageSource::environment(key, value->getName())
+                                  : ActorDamageSource::attack(key, value->getName(), *source, source->getName(),
+                                                              source->getPosition());
 
         if (ServerPlayer *playerValue = asPlayer(value)) {
-            const std::string key = deathMessageKeyFor(cause, source);
-            const DamageResult result =
-                    owner().hurt(*playerValue, amount,
-                                 source == nullptr ? ActorDamageSource::environment(key, playerValue->getName())
-                                                   : ActorDamageSource::attack(key, playerValue->getName(), *source,
-                                                                               source->getName(),
-                                                                               source->getPosition()));
+            const DamageResult result = owner().hurt(*playerValue, amount, damage);
             return result == DamageResult::Dealt || result == DamageResult::Absorbed ? 1 : 0;
         }
 
@@ -257,7 +260,7 @@ namespace {
         if (actorValue == nullptr)
             return 0;
 
-        return owner().damageActor(*actorValue, amount, source) ? 1 : 0;
+        return owner().damageActor(*actorValue, amount, damage) ? 1 : 0;
     }
 
     void entityKill(FalconEntity *target) {
@@ -297,15 +300,23 @@ namespace {
         if (ServerActor *actorValue = asActor(value))
             return hold(actorValue->getNameTag());
 
-        return hold(value->getName());
+        const ServerPlayer *playerValue = asPlayer(value);
+        return hold(playerValue == nullptr ? value->getName()
+                                           : playerValue->getPluginNameTag().value_or(playerValue->getName()));
     }
 
     void entitySetNameTag(FalconEntity *target, const char *nameTag) {
+        const std::string name = nameTag == nullptr ? std::string() : std::string(nameTag);
+        if (ServerPlayer *playerValue = asPlayer(entity(target))) {
+            owner().updatePlayerNameTag(*playerValue, name);
+            return;
+        }
+
         ServerActor *actorValue = asActor(entity(target));
         if (actorValue == nullptr)
             return;
 
-        actorValue->setNameTag(nameTag == nullptr ? std::string() : std::string(nameTag));
+        actorValue->setNameTag(name);
         owner().sendActorNameTag(*actorValue);
     }
 
@@ -454,11 +465,6 @@ namespace {
         return value != nullptr && *value != '\0';
     }
 
-    std::string withNamespace(const char *identifier) {
-        const std::string value(identifier);
-        return value.find(':') == std::string::npos ? "minecraft:" + value : value;
-    }
-
     bool queryMatches(const FalconEntityQuery &query, Actor &candidate) {
         if (hasText(query.type) && candidate.getIdentifier() != withNamespace(query.type))
             return false;
@@ -520,7 +526,7 @@ namespace {
 
     int entityTriggerEvent(FalconEntity *target, const char *event) {
         MobActor *mob = target == nullptr ? nullptr : dynamic_cast<MobActor *>(entity(target));
-        if (mob == nullptr || !hasText(event))
+        if (mob == nullptr || !hasText(event) || !EntityEvents::has(*mob, event))
             return 0;
         mob->fireEvent(owner(), event);
         return 1;
@@ -744,7 +750,7 @@ namespace {
 
 void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.levelQueryEntities = FALCON_API_GUARD(levelQueryEntities);
-    api.entityState = FALCON_API_GUARD(entityState);
+    api.entityState = FALCON_API_GUARD_OR(entityState, -1);
     api.entityTriggerEvent = FALCON_API_GUARD(entityTriggerEvent);
     api.entitySetComponent = FALCON_API_GUARD(entitySetComponent);
     api.entityRemoveComponent = FALCON_API_GUARD(entityRemoveComponent);
@@ -760,7 +766,7 @@ void PluginServerApi::fillEntities(FalconServerApi &api) {
     api.entityLookAt = FALCON_API_GUARD(entityLookAt);
     api.entitySetRotation = FALCON_API_GUARD(entitySetRotation);
     api.entityPlayAnimation = FALCON_API_GUARD(entityPlayAnimation);
-    api.entityExecuteCommand = FALCON_API_GUARD(entityExecuteCommand);
+    api.entityExecuteCommand = FALCON_API_GUARD_OR(entityExecuteCommand, -1);
     api.entitySetPluginDrawn = FALCON_API_GUARD(entitySetPluginDrawn);
     api.entityIsPluginDrawn = FALCON_API_GUARD(entityIsPluginDrawn);
     api.entitySetSize = FALCON_API_GUARD(entitySetSize);

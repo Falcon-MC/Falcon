@@ -9,3 +9,7 @@ bool PlayerAccess::isVisitor(const ServerNetworkHandler &owner, const ServerPlay
     return !player.isOp() && !player.isSimulated()
            && owner.getProperties().getDefaultPlayerPermissionLevel() == PlayerPermission::Visitor;
 }
+
+bool PlayerAccess::ignoresSpawnProtection(const ServerNetworkHandler &owner, const ServerPlayer &player) {
+    return player.isOp() && (player.isCreative() || !owner.getProperties().isSpawnProtectionForOperators());
+}

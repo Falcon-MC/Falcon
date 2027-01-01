@@ -6,6 +6,7 @@
 #include "Scripting/Content/CustomContentRegistry.h"
 #include "Scripting/ScriptEngine.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
 #include "World/Level/Block/Actor/BlockEntityStorage.h"
 #include "World/Level/Block/Actor/ContainerBlockActor.h"
@@ -346,6 +347,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         ServerNetworkHandler owner("Script block storage", "", 1);
         ScriptEngine &engine = owner.getScriptEngine();
         engine.bindHost(owner);
+        // a script spawns only what has a definition
+        EntityDefinitions::initialize();
         BehaviorPackManager manager;
         manager.discover(packs.string());
         CustomContentRegistry::getInstance().load(manager, owner.getItemDefinitions(), owner.getBlockDefinitions());
@@ -408,8 +411,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "errors",
                "Error:Invalid entity ID.|Error:The entity was not found in storage.|"
                "Error:The target block does not have entity storage.|"
-               "Error:The target block is the same entity storage.|TypeError:Native type conversion failed.|"
-               "TypeError:Native type conversion failed.");
+               "Error:The target block is the same entity storage.|TypeError:Native type conversion failed.\nFunction argument [0] ('entity') in function 'BlockEntityStorageComponent::store' expected type: Entity.|"
+               "TypeError:Native type conversion failed.\nFunction argument [0] ('entityId') in function 'BlockEntityStorageComponent::release' expected type: string.");
         expect(*r, "stoneStorage", "undefined");
         expect(*r, "moved", "0:1");
         expect(*r, "released", "minecraft:pig:true:0:4.5,4.5");
@@ -421,9 +424,16 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                "true:minecraft:block_entity_storage:minecraft:block_entity_storage:0:0:undefined:true");
         expect(*r, "itemStored", "true:1:1:minecraft:cow:1");
         expect(*r, "itemErrors",
-               "Error:The entity is already stored.|Error:Invalid entity ID.|LocationOutOfWorldBoundariesError:|"
-               "LocationOutOfWorldBoundariesError:|LocationInUnloadedChunkError:|"
-               "Error:The entity was not found in storage.|TypeError:Native type conversion failed.|"
+               "Error:The entity is already stored.|Error:Invalid entity ID.|LocationOutOfWorldBoundariesError:"
+               "Trying to access location (1.0, 1000.0, 1.0) which is outside of the world boundaries.|TypeError:NaN "
+               "value is not supported.\nInterface property ['x'] in interface 'DimensionLocation' expected type: "
+               "number.\nFailed parsing interface to Function argument [1] ('location') in function '"
+               "ItemBlockEntityStorageComponent::release' expected type: DimensionLocation.|LocationInUnloadedChunkError:"
+               "Trying to access location (100.0, 100.0, 100.0) which is not in a chunk currently loaded and ticking.|"
+               "Error:The entity was not found in storage.|TypeError:Native setter cannot be assigned null or "
+               "undefined.\nInterface property ['dimension'] in interface 'DimensionLocation' expected type: "
+               "Dimension.\nFailed parsing interface to Function argument [1] ('location') in function '"
+               "ItemBlockEntityStorageComponent::release' expected type: DimensionLocation.|"
                "Error:The target block does not have entity storage.|Error:The entity was not found in storage.:1");
         expect(*r, "itemGone", "0");
         expect(*r, "itemReleased", "minecraft:cow:true:0:9.25,100,9.75");

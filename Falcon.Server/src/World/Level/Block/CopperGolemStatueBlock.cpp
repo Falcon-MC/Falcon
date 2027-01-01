@@ -100,6 +100,13 @@ bool CopperGolemStatueBlock::onInteract(ServerNetworkHandler &owner, ServerPlaye
     return true;
 }
 
+void CopperGolemStatueBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                             const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.getBlockActors().getOrCreate<CopperGolemStatueBlockActor>(position);
+}
+
 void CopperGolemStatueBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                                       const BlockState &state, const ItemStack &usedItem, int blockFace) const {
     (void) state;
@@ -141,4 +148,11 @@ bool CopperGolemStatueBlock::onActorEvent(ServerNetworkHandler &owner, Level &le
 
 const char *CopperGolemStatueBlock::getBlockActorId() const {
     return CopperGolemStatueBlockActor::BLOCK_ACTOR_ID;
+}
+
+int CopperGolemStatueBlock::getComparatorSignal(Level &level, const Vector3i &position,
+                                                const BlockState &state) const {
+    (void) state;
+    const CopperGolemStatueBlockActor *statue = level.getBlockActors().find<CopperGolemStatueBlockActor>(position);
+    return statue == nullptr ? 0 : statue->getPose() + 1;
 }

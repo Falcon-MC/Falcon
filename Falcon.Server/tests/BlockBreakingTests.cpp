@@ -12,9 +12,12 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Inventory/PlayerInventory.h"
 #include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <chrono>
 #include <cmath>
@@ -23,6 +26,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 class ServerTickProbe {
 public:
@@ -368,6 +372,56 @@ namespace {
         checkSwordMining(owner, player, block);
         checkMiningEffects(owner, player, block);
     }
+
+    // the ore the client lights itself must light here too: sent back dark, the client lights it again and floods the
+    // server with uses
+    void checkRedstoneOre() {
+        ServerNetworkHandler owner("Redstone ore", "", 1);
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        const Vector3i position(8, 100, 8);
+        const NetworkIdentifier id("redstone-ore", 9201);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 9201).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(8.5f, 101.0f, 8.5f));
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+
+        const auto blockHere = [&]() -> const Block & {
+            const Block *block = VanillaBlocks::fromState(level.getBlockState(position.x, position.y, position.z));
+            require(block != nullptr, "the ore has no block");
+            return *block;
+        };
+        const auto isHere = [&](const char *name) {
+            return level.getBlockState(position.x, position.y, position.z).mName == name;
+        };
+        for (const auto &[dark, lit]:
+             {std::pair{BlockNames::REDSTONE_ORE, BlockNames::LIT_REDSTONE_ORE},
+              std::pair{BlockNames::DEEPSLATE_REDSTONE_ORE, BlockNames::LIT_DEEPSLATE_REDSTONE_ORE}}) {
+            const auto darken = [&, dark = dark] {
+                level.setBlockState(position.x, position.y, position.z, BlockState(dark));
+                require(!blockHere().hasRandomTick(), "a dark ore ticks");
+            };
+            darken();
+            require(blockHere().onTouch(owner, player, position, BlockState(dark)) && isHere(lit),
+                    "using an ore did not light it");
+            require(blockHere().onTouch(owner, player, position, BlockState(lit)) && isHere(lit),
+                    "using a lit ore was not answered");
+            require(blockHere().hasRandomTick(), "a lit ore never goes dark");
+            blockHere().onRandomTick(owner, level, position, BlockState(lit));
+            require(isHere(dark), "a lit ore did not go dark");
+
+            require(!blockHere().onPunch(owner, player, position, BlockState(dark)) && isHere(lit),
+                    "hitting an ore did not light it, or kept it from breaking");
+            darken();
+            player.getFlags().set(ActorFlag::Sneaking, true);
+            blockHere().onStepOn(owner, player, position, BlockState(dark));
+            require(isHere(dark), "sneaking over an ore lit it");
+            player.getFlags().set(ActorFlag::Sneaking, false);
+            blockHere().onStepOn(owner, player, position, BlockState(dark));
+            require(isHere(lit), "walking on an ore did not light it");
+        }
+    }
 }
 
 int main() {
@@ -383,6 +437,7 @@ int main() {
         checkMining(directory);
         checkMelonBreak(directory, false);
         checkMelonBreak(directory, true);
+        checkRedstoneOre();
     } catch (const std::exception &error) {
         std::clog << "Block breaking regression failed: " << error.what() << '\n';
         result = 1;

@@ -120,3 +120,13 @@ void CoralBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level, c
 bool CoralBlock::canSurvive(Level &level, const Vector3i &position, const BlockState &state) const {
     return isCoralBlock(state.mName) || BlockSupport::isHeldFrom(level, position, PlacementOrientation::FACE_DOWN);
 }
+
+bool CoralBlock::getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
+                          std::vector<BlockDrop> &drops) const {
+    (void) fortuneLevel;
+    if (isCoralBlock(state.mName))
+        return false;
+    if (hasSilkTouch(tool))
+        drops.push_back({state.mName, 1});
+    return true;
+}

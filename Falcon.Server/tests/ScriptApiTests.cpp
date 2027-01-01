@@ -159,7 +159,7 @@ r.invalidArgument = argument instanceof Error && argument.index === 1 && argumen
 r.enums = [Difficulty.Hard, TimeOfDay.Noon, MoonPhase.NewMoon, WeatherType.Thunder, ScriptEventSource.NPCDialogue,
            GameRule.KeepInventory, MemoryTier.SuperHigh].join(",");
 r.signals = [world.afterEvents, world.beforeEvents, system.afterEvents, system.beforeEvents]
-    .map((holder) => Object.keys(holder).filter((key) => typeof holder[key].subscribe === "function"
+    .map((holder) => Object.keys(Object.getPrototypeOf(holder)).filter((key) => typeof holder[key].subscribe === "function"
         && typeof holder[key].unsubscribe === "function").length).join(",");
 r.v1Signals = ["gameRuleChange", "weatherChange"].every((key) => key in world.afterEvents)
     && "weatherChange" in world.beforeEvents && "scriptEventReceive" in system.afterEvents;
@@ -387,7 +387,7 @@ system.runTimeout(() => {
     r.health = (health instanceof EntityHealthComponent) + ":" + health.effectiveMax + ":" + health.currentValue
         + ":" + (health.entity === cow);
     health.setCurrentValue(4);
-    r.healthSet = health.currentValue + ":" + capture(() => health.setCurrentValue(1000)).split(":")[0] + ":" + health.setCurrentValue(NaN) + ":"
+    r.healthSet = health.currentValue + ":" + capture(() => health.setCurrentValue(1000)).split(":")[0] + ":" + capture(() => health.setCurrentValue(NaN)).split(":")[0] + ":"
         + health.currentValue;
     health.resetToMaxValue();
     r.componentsCount = cow.getComponents().length > 5;
@@ -870,11 +870,11 @@ system.runTimeout(() => {
     r.enchant = (enchantable instanceof ItemEnchantableComponent) + ":" + enchantable.getEnchantments().length + ":"
         + enchantable.getEnchantment("minecraft:sharpness").level + ":" + enchantable.hasEnchantment("unbreaking") + ":"
         + enchantable.slots.join("|");
-    r.enchantErrors = [fail(() => enchantable.addEnchantment({ type: "nope", level: 1 })),
-        fail(() => enchantable.addEnchantment({ type: "sharpness", level: 9 })),
-        fail(() => enchantable.addEnchantment({ type: "power", level: 1 })),
-        fail(() => enchantable.canAddEnchantment({ type: "smite", level: 1 })),
-        enchantable.canAddEnchantment({ type: "unbreaking", level: 1 })].join(",");
+    r.enchantErrors = [fail(() => enchantable.addEnchantment({ type: new EnchantmentType("nope"), level: 1 })),
+        fail(() => enchantable.addEnchantment({ type: new EnchantmentType("sharpness"), level: 9 })),
+        fail(() => enchantable.addEnchantment({ type: new EnchantmentType("power"), level: 1 })),
+        fail(() => enchantable.canAddEnchantment({ type: new EnchantmentType("smite"), level: 1 })),
+        enchantable.canAddEnchantment({ type: new EnchantmentType("unbreaking"), level: 1 })].join(",");
     r.enchantTypes = EnchantmentTypes.get("minecraft:flame").id + ":" + EnchantmentTypes.get("flame").maxLevel + ":"
         + (EnchantmentTypes.getAll().length > 30) + ":" + (EnchantmentTypes.get("nope") === undefined) + ":"
         + EnchantmentSlot.Sword;
@@ -884,12 +884,12 @@ system.runTimeout(() => {
     const levels = () => axe.getEnchantments().map((e) => e.type.id + e.level).join(",");
     const merged = [];
     for (const level of [2, 1, 2]) {
-        axe.addEnchantment({ type: "efficiency", level });
+        axe.addEnchantment({ type: new EnchantmentType("efficiency"), level });
         merged.push(levels());
     }
-    axe.addEnchantment({ type: "efficiency", level: 5 });
-    merged.push(fail(() => axe.canAddEnchantment({ type: "efficiency", level: 1 })));
-    merged.push(fail(() => axe.addEnchantments([{ type: "unbreaking", level: 1 }, { type: "power", level: 1 }])));
+    axe.addEnchantment({ type: new EnchantmentType("efficiency"), level: 5 });
+    merged.push(fail(() => axe.canAddEnchantment({ type: new EnchantmentType("efficiency"), level: 1 })));
+    merged.push(fail(() => axe.addEnchantments([{ type: new EnchantmentType("unbreaking"), level: 1 }, { type: new EnchantmentType("power"), level: 1 }])));
     merged.push(levels());
     r.enchantMerge = merged.join(":");
 
@@ -998,7 +998,7 @@ system.runTimeout(() => {
         + toolDurability.unbreakable + ":" + fail(() => toolDurability.getDamageChanceRange()) + ":"
         + toolDurability.getDamageChance(1) + ":" + tool.matches("minecraft:iron_pickaxe") + ":" + tool.matches("stone");
     const toolEnchant = tool.getComponent("enchantable");
-    toolEnchant.addEnchantments([{ type: "efficiency", level: 2 }, { type: "unbreaking", level: 1 }]);
+    toolEnchant.addEnchantments([{ type: new EnchantmentType("efficiency"), level: 2 }, { type: new EnchantmentType("unbreaking"), level: 1 }]);
     toolEnchant.removeEnchantment("efficiency");
     r.enchantMore = toolEnchant.getEnchantments().map((e) => e.type.id + e.level).join(",");
     toolEnchant.removeAllEnchantments();
@@ -1948,7 +1948,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 });
 )JS";
 
-    // server-ui 1.0.0: only that version's members, and the positional textField default
+    // server-ui 1.0.0: the members of the whole 1.x, and its positional textField default
     const char *const LEGACY_UI = R"JS(
 import { world, system } from "@minecraft/server";
 import * as ui from "@minecraft/server-ui";
@@ -1968,7 +1968,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 });
 )JS";
 
-    // server-ui 2.4.0 released the multi button row and the third message box button; 2.3.0 has neither
+    // server-ui 2.4.0 released the multi button row and the third message box button; 2.3.0 gets them too
     const char *const STABLE_UI = R"JS(
 import { world } from "@minecraft/server";
 import * as ui from "@minecraft/server-ui";
@@ -3231,10 +3231,12 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*ddui, "clicked", "true");
         expect(*ddui, "closed", "ClientClosed|true|false|true|true|false");
         expect(*ddui, "box", "ClientClosed|1");
-        expect(*ddui, "observable", "3|TypeError:Native type conversion failed.");
+        expect(*ddui, "observable", "3|TypeError:Native type conversion failed.\nFunction argument [0] ('data') in function "
+                                   "'ObservableNumber' expected type: number.");
         expect(*ddui, "primitiveOptions",
-               "TypeError:Native optional type conversion failed.|TypeError:Native optional type conversion failed.|"
-               "TypeError:Native optional type conversion failed.|none");
+               "TypeError:Native type conversion failed.\nFunction argument [1] ('toggleOptions') in function 'ModalFormData::toggle' expected type: ModalFormDataToggleOptions | undefined.|"
+               "TypeError:Native type conversion failed.\nFunction argument [3] ('sliderOptions') in function 'ModalFormData::slider' expected type: ModalFormDataSliderOptions | undefined.|"
+               "TypeError:Native type conversion failed.\nFunction argument [0] ('options') in function 'CustomForm::divider' expected type: DividerOptions | undefined.|none");
 
         // getFilteredText: no text processor, so the text comes back as sent unless the player turned filtering off
         player.readSyncedClientOptions("{\"TextFilteringDebugTimeoutMilliSeconds\":600000}");
@@ -3350,7 +3352,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*loot, "stoneHand", "undefined");
         expect(*loot, "stonePick", "minecraft:cobblestone");
         expect(*loot, "entityType", "true");
-        expect(*loot, "tool", "TypeError:Native type conversion failed.");
+        expect(*loot, "tool", "TypeError:Object did not have a native handle.\nFunction argument [1] ('tool') in function "
+                            "'LootTableManager::generateLootFromTable' expected type: ItemStack | undefined.");
         expect(*loot, "constructor", "ReferenceError:No constructor for native class 'LootTable'.");
         expect(*loot, "pack", "custom/gem|minecraft:diamondx3");
 
@@ -3647,11 +3650,12 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*filtered, "filter_off", "[\"DisabledByPlayer\"]");
         require(filtered->get("filter_slow") == nullptr, "the client debug timeout did not hold the answer back");
         const std::unique_ptr<json::Value> legacyUi = result(owner, "legacyUi");
-        expect(*legacyUi, "members", "undefined|undefined|undefined|false|function");
+        expect(*legacyUi, "members", "undefined|function|undefined|true|function");
         expect(*result(owner, "stableUi"), "members", "function|function");
-        expect(*result(owner, "oldUi"), "members", "undefined|undefined");
+        // an older minor gets all of its major, as in the game
+        expect(*result(owner, "oldUi"), "members", "function|function");
         expect(*legacyUi, "positional", "object");
-        expect(*legacyUi, "response", "false|false|[\"x\"]");
+        expect(*legacyUi, "response", "true|true|[\"x\"]");
 
         const BlockState stateful = level.getBlockState(at.x, at.y, at.z);
         require(stateful.mName == "test:stateful" && stateful.mStates.get("test:lit") != nullptr
@@ -3713,7 +3717,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         if (e.get("error") != nullptr)
             require(false, "the entities pack threw: " + text(e, "error"));
         expect(e, "idBefore", std::to_string(loadedId - 77));
-        expect(e, "idAfter", "true:" + std::to_string(loadedId));
+        expect(e, "idAfter", "false:" + std::to_string(loadedId));
         expect(e, "enums", "void,entityAttack,Born,SelfHeal,Jump,Pressed,Touch,Attack,2,2");
         if (e.get("sbError") != nullptr)
             require(false, "the scoreboard part threw: " + text(e, "sbError"));
@@ -3733,7 +3737,9 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "sbDisplay", "true,test:kills,0");
         expect(e, "sbParticipants", "3,3");
         expect(e, "sbRemoveParticipant", "true,false");
-        expect(e, "sbBadSlot", "TypeError: Native type conversion failed.");
+        expect(e, "sbBadSlot",
+               "TypeError: Native type conversion failed.\nFunction argument [0] ('displaySlotId') in "
+               "function 'Scoreboard::getObjectiveAtDisplaySlot' expected type: DisplaySlotId.");
         expect(e, "sbClear", "test:kills,true");
         expect(e, "sbRemove", "true,false,Error: Failed to find objective 'test:other'.,false");
         expect(e, "sbStale", "Error: Failed to set invalid objective at DisplaySlot.");
@@ -3759,7 +3765,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "families", "cow,mob");
         expect(e, "familyQuery", "2,0");
         expect(e, "health", "true:10:10:true");
-        expect(e, "healthSet", "4:ArgumentOutOfBoundsError:false:4");
+        expect(e, "healthSet", "4:ArgumentOutOfBoundsError:TypeError:4");
         expect(e, "componentsCount", "true");
         expect(e, "movement", "true:true");
         expect(e, "missing", "true");
@@ -3811,7 +3817,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(e, "resetProperty", "function");
         expect(e, "matchesLevel", "true,false,false,true");
         expect(e, "player", "false,false,false,0,0,7,1,2");
-        expect(e, "input", "KeyboardAndMouse:Released:{\"x\":0,\"y\":0}");
+        expect(e, "input", "KeyboardAndMouse:Released:{\"y\":0,\"x\":0}");
         expect(e, "slot", "4:InvalidArgumentError");
         expect(e, "spawnBefore", "true");
         expect(e, "spawn", "5,70,6,true");
@@ -3840,13 +3846,18 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         // the game's unordered_set order, rehashed once past eight tags
         expect(e, "fogTags", "t1,untagged,t0,t2,t3,t4,t5,t6,t7,t8,t9");
         expect(e, "controlScheme",
-               "LockedPlayerRelativeStrafe|EngineError: An internal engine error occurred.|"
-               "InvalidArgumentError: Invalid value passed. Control Scheme 'CameraRelative' is not "
-               "allowed for current camera: [minecraft:first_person]|"
-               "TypeError: Native type conversion failed.|ok|PlayerRelative|ok|"
-               "LockedPlayerRelativeStrafe");
+               "LockedPlayerRelativeStrafe|EngineError: An internal engine error "
+               "occurred.|InvalidArgumentError: Invalid value passed. Control Scheme 'CameraRelative' "
+               "is not allowed for current camera: [minecraft:first_person]|TypeError: Native type "
+               "conversion failed.\nFunction argument [0] ('controlScheme') in function "
+               "'Player::setControlScheme' expected type: ControlScheme | "
+               "undefined.|ok|PlayerRelative|ok|LockedPlayerRelativeStrafe");
         expect(e, "splinePlay",
-               "ok|TypeError: Native type conversion failed.|TypeError: Native type conversion failed.");
+               "ok|TypeError: Native variant type conversion failed.\nFunction argument [0] "
+               "('splineType') in function 'Camera::playAnimation' expected type: CatmullRomSpline | "
+               "LinearSpline.|TypeError: Native type conversion failed.\nArray element [0] "
+               "('controlPoints') expected type: Vector3.\nFailed parsing array to Variable assignment "
+               "('controlPoints') for 'LinearSpline::controlPoints' expected type: Vector3[].");
         expect(e, "gameMode", "Creative");
         expect(e, "tickingClass", "true");
         expect(e, "ticking", "true:1:2:2");
@@ -3902,8 +3913,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(it, "durability", "true:1561:10:Error:ArgumentOutOfBoundsError");
         expect(it, "enchant", "true:1:3:false:Sword");
         expect(it, "enchantErrors",
-               "EnchantmentTypeUnknownIdError,EnchantmentLevelOutOfBoundsError,"
-               "EnchantmentTypeNotCompatibleError,EnchantmentLevelOutOfBoundsError,true");
+               "Error,EnchantmentLevelOutOfBoundsError,EnchantmentTypeNotCompatibleError,EnchantmentLeve"
+               "lOutOfBoundsError,true");
         expect(it, "enchantMerge",
                "efficiency2:efficiency2:efficiency3:EnchantmentLevelOutOfBoundsError:"
                "EnchantmentTypeNotCompatibleError:efficiency5");
@@ -3986,7 +3997,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*betaEntities, "target", "true");
         expect(*betaEntities, "betaPlayer", "true");
         expect(*betaEntities, "instrument",
-               "true:note.pling:note.none:InvalidArgumentError:TypeError:ok:PropertyOutOfBoundsError:true");
+               "true:note.pling:note.none:InvalidArgumentError:TypeError:ok:PropertyOutOfBoundsError:fal"
+               "se");
         expect(*betaEntities, "chat", "[A] ScriptPlayer!:§a");
         expect(*betaEntities, "chatCleared", "[A] ScriptPlayer:true");
         expect(*betaEntities, "eat", "true");
@@ -4003,26 +4015,32 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "ReferenceError: Native constructor for [Trigger::constructor] cannot be used in early execution.");
         expect(*gaps, "molang", "true");
         expect(*gaps, "molangDot", "Error: Variable name cannot contain '.' unless it is preceded by 'variable'.");
-        expect(*gaps, "molangType", "TypeError: Native type conversion failed.");
+        expect(*gaps, "molangType",
+               "TypeError: Native type conversion failed.\nFunction argument [1] ('vector') in function "
+               "'MolangVariableMap::setVector3' expected type: Vector3.");
         expect(*gaps, "constants", "20,24000,8,0,6");
         expect(*gaps, "trigger", "test:grow,true");
         expect(*gaps, "enums", "AnyItem,Console,Deferred,PlayerRelativeStrafe,IgnoreWaterlogging");
         expect(*gaps, "serializable", "true");
         expect(*gaps, "dimensionTypes", "minecraft:overworld,minecraft:nether,minecraft:the_end,test:void");
         expect(*gaps, "nether", "minecraft:nether,undefined");
-        expect(*gaps, "itemKey", "item.apple.name,tile.stone.name");
+        expect(*gaps, "itemKey", "item.apple.name,tile.stone.stone.name");
         expect(*gaps, "volume", "0|true|false|6|2");
         expect(*gaps, "music", "PropertyOutOfBoundsError: ");
         expect(*gaps, "musicOk", "ok,ok,ok");
         expect(*gaps, "particle", "ok");
         expect(*gaps, "primitives",
-               "1000|true|false|2|1|true|TypeError: Native type conversion failed.|hello|"
-               "{\"text\":\"far\"}");
+               "1000|true|true|2|1|true|TypeError: Object did not have a native handle.\nFunction "
+               "argument [0] ('text') in function 'PrimitiveShapesManager::addText' expected type: "
+               "TextPrimitive.|hello|{\"text\":\"far\"}");
         expect(*gaps, "primitivesLeft", "1");
         expect(*gaps, "primitiveLimit",
                "PrimitiveShapeError: PrimitiveShapesManager cannot add more shapes, limit reached: 1000");
         expect(*gaps, "primitivesCleared", "0");
-        expect(*gaps, "particleBadMap", "TypeError: Native type conversion failed.");
+        expect(*gaps, "particleBadMap",
+               "TypeError: Object did not have a native handle.\nFunction argument [2] "
+               "('molangVariables') in function 'Dimension::spawnParticle' expected type: "
+               "MolangVariableMap | undefined.");
 
         const std::unique_ptr<json::Value> legacyPack = result(owner, "legacy");
         expect(*legacyPack, "dimensions", "minecraft:overworld,minecraft:nether,minecraft:the_end");
@@ -4064,10 +4082,10 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*stable2, "chatSend", "false");
         expect(*stable2, "handle", "0");
         expect(*stable2, "legacyExport", "false");
-        expect(*stable2, "engineError", "ReferenceError: No constructor for native class 'EngineError'.");
+        expect(*stable2, "engineError", "ReferenceError: No constructor for native error 'EngineError'.");
         expect(*stable2, "invalidArgument", "true");
         expect(*stable2, "enums", "Hard,6000,4,Thunder,NPCDialogue,keepInventory,4");
-        expect(*stable2, "signals", "65,15,1,2");
+        expect(*stable2, "signals", "68,15,1,2");
         expect(*stable2, "v1Signals", "true");
         expect(*stable2, "gameRule", "randomTickSpeed=3,number");
         expect(*stable2, "weatherBefore", "Clear>Rain;Clear>Rain;");
@@ -4113,8 +4131,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "ReferenceError: Native property getter [World::gameRules] cannot be used in early execution.");
         expect(w, "editor", "false");
         expect(w, "memoryTier", "true");
-        expect(w, "earlyTier",
-               "ReferenceError: Native property getter [SystemInfo::memoryTier] cannot be used in early execution.");
+        // fixed in the object: no native call to refuse
+        expect(w, "earlyTier", "ok");
         expect(w, "earlySettings", "ok");
         expect(w, "settings", "{\"test:on\":true,\"test:level\":4}");
         expect(w, "waitZero", "EngineError: ");
@@ -4131,13 +4149,17 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "execution.");
         expect(w, "pvp", "true");
         expect(w, "rules", "false,3");
-        expect(w, "ruleType", "TypeError: Native type conversion failed.");
+        expect(w, "ruleType",
+               "TypeError: Native type conversion failed.\nVariable assignment ('keepInventory') for "
+               "'GameRules::keepInventory' expected type: boolean.");
         expect(w, "time", "229000,13000,9");
         expect(w, "moon", "true");
         expect(w, "timeRange", "Error: ");
         expect(w, "difficulty", "Hard");
         expect(w, "spawn", "10,70,-5");
-        expect(w, "spawnBounds", "LocationOutOfWorldBoundariesError: ");
+        expect(w, "spawnBounds",
+               "LocationOutOfWorldBoundariesError: Trying to access location (0.0, 5000.0, 0.0) which "
+               "is outside of the world boundaries.");
         expect(w, "players", "0,0");
         expect(w, "seed", "string");
         expect(w, "hardcore", "false");
@@ -4153,7 +4175,10 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         const std::string params = "{\"value\":42,\"list\":[\"a\",true]}";
         expect(c, "noNamespace", "true,NoNamespace");
         expect(c, "minecraftNamespace", "NamespaceNameError: ");
-        expect(c, "notObject", "TypeError: Native type conversion failed.");
+        expect(c, "notObject",
+               "TypeError: Native type conversion failed.\nFunction argument [1] ('customComponent') in "
+               "function 'BlockComponentRegistry::registerCustomComponent' expected type: "
+               "BlockCustomComponent.");
         expect(c, "registerBlock", "ok");
         expect(c, "duplicate",
                "BlockCustomComponentAlreadyRegisteredError: Block custom component 'test:hooks' was already registered.");
@@ -4161,33 +4186,33 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(c, "itemDuplicate",
                "ItemCustomComponentAlreadyRegisteredError: Item custom component 'test:wand' was already registered.");
         expect(c, "beforePlace",
-               "BlockComponentPlayerPlaceBeforeEvent|cancel+face+permutationToPlace+player|" + params
+               "BlockComponentPlayerPlaceBeforeEvent||" + params
                        + "|test:block|Up");
-        expect(c, "onPlace", "BlockComponentOnPlaceEvent|previousBlock|" + params + "|minecraft:air");
+        expect(c, "onPlace", "BlockComponentOnPlaceEvent||" + params + "|minecraft:air");
         expect(c, "beforeInteract", "Up|0.25|false");
         expect(c, "onPlayerInteract",
-               "BlockComponentPlayerInteractEvent|face+faceLocation+player|" + params + "|Up|0.25,0.75|truetrue|4");
+               "BlockComponentPlayerInteractEvent||" + params + "|Up|0.25,0.75|truetrue|4");
         expect(c, "onTick", "BlockComponentTickEvent||" + params);
         expect(c, "onRandomTick", "BlockComponentRandomTickEvent||" + params);
-        expect(c, "onStepOn", "BlockComponentStepOnEvent|entity|" + params);
-        expect(c, "onStepOff", "BlockComponentStepOffEvent|entity|" + params);
-        expect(c, "onEntityFallOn", "BlockComponentEntityFallOnEvent|entity+fallDistance|" + params + "|3.5;");
+        expect(c, "onStepOn", "BlockComponentStepOnEvent||" + params);
+        expect(c, "onStepOff", "BlockComponentStepOffEvent||" + params);
+        expect(c, "onEntityFallOn", "BlockComponentEntityFallOnEvent||" + params + "|3.5;");
         expect(c, "onRedstoneUpdate", "2>5;5>9;0>9;0>9;");
-        expect(c, "onBreak", "BlockComponentBlockBreakEvent|brokenBlockPermutation+entitySource|" + params + "|true");
-        expect(c, "onPlayerBreak", "BlockComponentPlayerBreakEvent|brokenBlockPermutation+player|" + params);
+        expect(c, "onBreak", "BlockComponentBlockBreakEvent||" + params + "|true");
+        expect(c, "onPlayerBreak", "BlockComponentPlayerBreakEvent||" + params);
         require(c.get("onPlayerDestroy") == nullptr, "a 2.x pack received the 1.x onPlayerDestroy hook");
-        expect(c, "onUse", "ItemComponentUseEvent|itemStack+source|{}");
+        expect(c, "onUse", "ItemComponentUseEvent||{}");
         expect(c, "onUseOn",
-               "ItemComponentUseOnEvent|blockFace+faceLocation+itemStack+source+usedOnBlockPermutation|{}|Up|1|"
+               "ItemComponentUseOnEvent|blockFace|{}|Up|1|"
                "truetrue");
-        expect(c, "onCompleteUse", "ItemComponentCompleteUseEvent|itemStack+source|{}");
-        expect(c, "onConsume", "ItemComponentConsumeEvent|itemStack+source|{}");
+        expect(c, "onCompleteUse", "ItemComponentCompleteUseEvent||{}");
+        expect(c, "onConsume", "ItemComponentConsumeEvent||{}");
         // onConsume needs minecraft:food and runs before onCompleteUse
         expect(c, "useOrder", "test:wand:complete;test:snack:consume;test:snack:complete;");
-        expect(c, "onHitEntity", "ItemComponentHitEntityEvent|attackingEntity+hadEffect+hitEntity+itemStack|{}");
+        expect(c, "onHitEntity", "ItemComponentHitEntityEvent||{}");
         expect(c, "onBeforeDurabilityDamage",
-               "ItemComponentBeforeDurabilityDamageEvent|attackingEntity+durabilityDamage+hitEntity+itemStack|{}|2");
-        expect(c, "onMineBlock", "ItemComponentMineBlockEvent|itemStack+minedBlockPermutation+source|{}");
+               "ItemComponentBeforeDurabilityDamageEvent||{}|2");
+        expect(c, "onMineBlock", "ItemComponentMineBlockEvent||{}");
         expect(c, "litHook", "ok");
         expect(c, "stateHook", "ok");
         expect(c, "resolve", "2,false");
@@ -4259,7 +4284,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*stable1, "register", "ok");
         expect(*stable1, "legacyName", "CustomComponentNameError,1");
         expect(*stable1, "legacyInteract", "1|BlockComponentPlayerInteractEvent");
-        expect(*stable1, "legacyDestroy", "destroyedBlockPermutation+player");
+        expect(*stable1, "legacyDestroy", "");
         require(stable1->get("legacyBreak") == nullptr, "a 1.x pack received the 2.x onPlayerBreak hook");
 
         const std::unique_ptr<json::Value> beta = result(owner, "beta");
@@ -4296,7 +4321,12 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "match existing namespace 'cmd'.");
         expect(*custom, "missingEnum",
                "CustomCommandError,EnumDependencyMissing,Custom Command depends on one or more unknown enums [cmd:nope].");
-        expect(*custom, "badType", "TypeError: Native type conversion failed.");
+        expect(*custom, "badType",
+               "TypeError: Native type conversion failed.\nInterface property ['type'] in interface 'CustomCommandParameter' "
+               "expected type: CustomCommandParamType.\nFailed parsing interface to Array element [0] "
+               "('mandatoryParameters')\nInterface property ['mandatoryParameters'] in interface 'CustomCommand'\nFunction "
+               "argument [0] ('customCommand') in function 'CustomCommandRegistry::registerCommand' expected type: "
+               "CustomCommand.");
         expect(*custom, "give", "ok");
         expect(*custom, "limit",
                "CustomCommandError,ParameterLimit,Custom Command 'cmd:nine' has '9' parameters, the limit is '8'.");
@@ -4314,9 +4344,11 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*custom, "dimension", "true,1|true,Server,none,none,4,red,1/2/3,undefined,undefined,undefined");
         expect(*custom, "failed", "0");
         expect(*custom, "unknown",
-               "CommandError: Unknown command: nosuchcommand. Please check that the command exists "
-               "and that you have permission to use it.");
-        expect(*custom, "parse", "CommandError: 'x' is not a valid number");
+               "CommandError: Error occurred with parsing command params: Syntax error: Unexpected "
+               "\"nosuchcommand\": at \">>nosuchcommand<<\"\n");
+        expect(*custom, "parse",
+               "CommandError: Error occurred with parsing command params: Syntax error: Unexpected "
+               "\"x\": at \"echo >>x<< red\"\n");
         expect(*custom, "playerRun",
                "1|true,Entity,minecraft:player,none,6,blue,5/6/7,true,minecraft:player,undefined");
         expect(*custom, "restricted", "true");

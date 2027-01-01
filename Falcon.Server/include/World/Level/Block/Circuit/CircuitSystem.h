@@ -44,6 +44,11 @@ public:
         mLockGraph = locked;
     }
 
+    // the next redstone tick evaluates the circuit: observers only flip then
+    bool isDueNextTick() const {
+        return mTickCounter >= TICK_RATE;
+    }
+
     // the dimension's redstone tick: true when the circuit was evaluated
     bool tickRedstone(CircuitBlockSource *region);
 

@@ -15,6 +15,9 @@ public:
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                     const BlockState &state) const override;
 
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
     void onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position, const BlockState &state,
                   const ItemStack &usedItem, int blockFace) const override;
 
@@ -23,4 +26,6 @@ public:
 
     bool onActorEvent(ServerNetworkHandler &owner, Level &level, const Vector3i &position, const BlockState &state,
                       const std::string &event, MobActor &source) const override;
+
+    int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
 };

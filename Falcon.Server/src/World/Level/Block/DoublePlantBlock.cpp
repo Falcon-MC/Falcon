@@ -80,6 +80,15 @@ std::vector<BlockPlacementEntry> DoublePlantBlock::getPlacementBlocks(Level &lev
     return {BlockPlacementEntry{Vector3i(position.x, position.y + 1, position.z), BlockState(state.mName, states)}};
 }
 
+void DoublePlantBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                       const BlockState &state) const {
+    (void) owner;
+    for (const BlockPlacementEntry &upper: getPlacementBlocks(level, position, state, 0)) {
+        if (!(level.getBlockState(upper.mPosition.x, upper.mPosition.y, upper.mPosition.z) == upper.mState))
+            level.setBlock(upper.mPosition, upper.mState, true);
+    }
+}
+
 std::vector<Vector3i> DoublePlantBlock::getAffectedBlocks(Level &level, const Vector3i &position,
                                                           const BlockState &state) const {
     return DoubleBlock::otherHalf(level, position, state);

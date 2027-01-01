@@ -4,6 +4,7 @@
 #include "World/Actor/Movement/ActorCollisionSystem.h"
 #include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/PlayerAchievements.h"
+#include "World/Level/Block/Actor/MovingBlockActor.h"
 #include "World/Level/Block/Actor/PistonArmBlockActor.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/Actor/BlockActorStore.h"
@@ -39,8 +40,6 @@ namespace {
     struct PendingMove {
         Vector3i mPiston;
         std::vector<Vector3i> mSources;
-        std::vector<BlockState> mMoved;
-        std::vector<std::unique_ptr<BlockActor>> mActors;
         int mDirection;
     };
 
@@ -70,6 +69,13 @@ namespace {
 
     void waitForTurn(const Level &level, const Vector3i &position) {
         gWaiting[&level].try_emplace(waitKey(position), WaitingPiston{position});
+    }
+
+    // the game tells the neighbours at every step of a move. Here it comes once all the cells are written: a rail
+    // on a block that moves with it must not find its support gone
+    void tellNeighbours(Level &level, const std::vector<Vector3i> &changed) {
+        for (const Vector3i &position: changed)
+            level.updateAround(position);
     }
 
     BlockState stateAt(Level &level, const Vector3i &position) {
@@ -284,6 +290,13 @@ bool PistonSystem::canSticksBlock(const BlockState &state) {
     return PistonMovable::of(state.mName).mSticky;
 }
 
+void PistonSystem::ensureArm(Level &level, const Vector3i &position, const BlockState &state) {
+    if (level.getBlockActors().find(position) == nullptr && !isExtended(level, position, state))
+        level.getBlockActors()
+                .getOrCreate<PistonArmBlockActor>(position)
+                .rest(isSticky(state.mName), getPistonFace(state));
+}
+
 bool PistonSystem::isExtended(Level &level, const Vector3i &position, const BlockState &state) {
     const int face = getPistonFace(state);
     const BlockState ahead = stateAt(level, relative(position, face));
@@ -410,7 +423,7 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     trackInception(owner, level, position, state, extending, toMove);
 
     // lifted out now (actors detached, container screens closed), placed when the arm animation ends in
-    // tick(); the client draws them meanwhile from the arm's data
+    // tick(); moving blocks hold their places meanwhile
     std::vector<BlockState> moved;
     std::vector<std::unique_ptr<BlockActor>> movedActors;
     moved.reserve(toMove.size());
@@ -429,14 +442,23 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     arm.beginMove(extending, toMove);
     owner.getScriptEngine().onPistonActivate(level, position, extending);
 
+    // before any block changes: the client makes its own moving blocks from the ones it still has there
+    BlockActionHandler::broadcastBlockActorData(owner, level, arm);
+
     for (size_t index = toMove.size(); index > 0; --index)
         level.setBlock(toMove[index - 1], BlockState(AIR), false);
 
     pushMobs(owner, level, position, toMove, extending ? std::optional<Vector3i>(armPosition) : std::nullopt,
              moveDirection);
-    gPendingMoves[&level].push_back(
-            PendingMove{position, toMove, std::move(moved), std::move(movedActors), moveDirection});
-    BlockActionHandler::broadcastBlockActorData(owner, level, arm);
+    std::vector<Vector3i> changed = toMove;
+    for (size_t index = 0; index < toMove.size(); ++index) {
+        const Vector3i destination = relative(toMove[index], moveDirection);
+        level.setBlock(destination, BlockState(BlockNames::MOVING_BLOCK), false);
+        level.getBlockActors().getOrCreate<MovingBlockActor>(destination)
+                .carry(moved[index], std::move(movedActors[index]), position, extending);
+        changed.push_back(destination);
+    }
+    gPendingMoves[&level].push_back(PendingMove{position, toMove, moveDirection});
 
     if (extending) {
         BlockState arm(sticky ? STICKY_PISTON_ARM_COLLISION : PISTON_ARM_COLLISION);
@@ -446,6 +468,8 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
     } else if (isArmCollision(stateAt(level, armPosition).mName)) {
         level.setBlock(armPosition, BlockState(AIR), false);
     }
+    changed.push_back(armPosition);
+    tellNeighbours(level, changed);
 
     const Vector3f center((float) position.x + 0.5f, (float) position.y + 0.5f, (float) position.z + 0.5f);
     owner.playLevelSound(level, extending ? LevelSoundEvent::PISTON_OUT : LevelSoundEvent::PISTON_IN, center);
@@ -457,20 +481,17 @@ bool PistonSystem::_doMove(ServerNetworkHandler &owner, Level &level, const Vect
 
 namespace {
     void completeMove(ServerNetworkHandler &owner, Level &level, PendingMove &move) {
-        for (size_t index = 0; index < move.mSources.size() && index < move.mMoved.size(); ++index) {
-            const Vector3i destination = relative(move.mSources[index], move.mDirection);
-            level.setBlock(destination, move.mMoved[index], false);
-            RedstoneSystem::onObserverMoved(owner, level, destination);
-
-            std::unique_ptr<BlockActor> &blockActor = move.mActors[index];
-            if (blockActor == nullptr)
+        std::vector<Vector3i> landed;
+        landed.reserve(move.mSources.size());
+        for (const Vector3i &source: move.mSources) {
+            const Vector3i destination = relative(source, move.mDirection);
+            // something took the place of the moving block: what it carried is gone, as in the game
+            if (!MovingBlockActor::land(owner, level, destination))
                 continue;
-
-            blockActor->setPosition(destination);
-            const BlockActor &inserted = *blockActor;
-            level.getBlockActors().insert(std::move(blockActor));
-            BlockActionHandler::broadcastBlockActorData(owner, level, inserted);
+            landed.push_back(destination);
+            RedstoneSystem::onObserverMoved(owner, level, destination);
         }
+        tellNeighbours(level, landed);
 
         for (const Vector3i &source: move.mSources) {
             RedstoneSystem::updateAroundRedstone(owner, level, source);
@@ -531,7 +552,39 @@ void PistonSystem::tick(ServerNetworkHandler &owner, Level &level) {
     }
 }
 
-// the moved blocks live only in memory until the arm stops: placed now, before anything is saved or unloaded
+void PistonSystem::resumeMove(Level &level, const Vector3i &position, const PistonArmBlockActor &arm) {
+    std::vector<PendingMove> &moves = gPendingMoves[&level];
+    for (const PendingMove &move: moves) {
+        if (move.mPiston == position)
+            return;
+    }
+    const BlockState state = stateAt(level, position);
+    if (!isPiston(state.mName))
+        return;
+    const int face = getPistonFace(state);
+    moves.push_back(PendingMove{position, arm.getAttachedBlocks(),
+                                arm.isExtending() ? face : RedstoneFace::opposite(face)});
+}
+
+// a move that stays inside the leaving columns is saved as it stands and goes on when they come back; one that
+// reaches out of them ends now, its two sides would not meet again
+void PistonSystem::settleLeaving(ServerNetworkHandler &owner, Level &level,
+                                 const std::unordered_set<int64_t> &columns) {
+    const auto found = gPendingMoves.find(&level);
+    if (found == gPendingMoves.end())
+        return;
+
+    const auto leaves = [&columns](const Vector3i &position) {
+        return columns.count(((int64_t) (position.x >> 4) << 32) | (uint32_t) (position.z >> 4)) != 0;
+    };
+    std::erase_if(found->second, [&](const PendingMove &move) {
+        return leaves(move.mPiston) && std::all_of(move.mSources.begin(), move.mSources.end(), [&](const Vector3i &at) {
+                   return leaves(at) && leaves(relative(at, move.mDirection));
+               });
+    });
+    finishMoves(owner, level, &columns);
+}
+
 void PistonSystem::finishMoves(ServerNetworkHandler &owner, Level &level, const std::unordered_set<int64_t> *columns) {
     const auto found = gPendingMoves.find(&level);
     if (found == gPendingMoves.end())

@@ -4,6 +4,8 @@
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Chunk/ChunkWorker.h"
 #include "World/Level/Level.h"
+#include "World/Level/World.h"
+#include "World/Level/WorldManager.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -55,6 +57,33 @@ namespace {
         if (load >= CRITICAL_LOAD)
             return PlayerBossBars::Color::Red;
         return load >= WARNING_LOAD ? PlayerBossBars::Color::Yellow : PlayerBossBars::Color::Green;
+    }
+
+    // the run of the player's dimension, or any other: it goes on when they leave
+    const Level *findPregen(ServerNetworkHandler &owner, ServerPlayer &player) {
+        const Level &own = owner.getLevelFor(player);
+        if (own.isPregenActive())
+            return &own;
+        for (World *world: owner.getWorlds().getWorlds()) {
+            for (const Level *level: world->getLevels()) {
+                if (level->isPregenActive())
+                    return level;
+            }
+        }
+        return nullptr;
+    }
+
+    // "2d 3h", "3h 12m", "4m 10s"
+    std::string timeLeft(double seconds) {
+        const uint64_t total = (uint64_t) seconds;
+        const auto pair = [](uint64_t large, const char *largeUnit, uint64_t small, const char *smallUnit) {
+            return std::to_string(large) + largeUnit + " " + std::to_string(small) + smallUnit;
+        };
+        if (total >= 86400)
+            return pair(total / 86400, "d", total % 86400 / 3600, "h");
+        if (total >= 3600)
+            return pair(total / 3600, "h", total % 3600 / 60, "m");
+        return total >= 60 ? pair(total / 60, "m", total % 60, "s") : std::to_string(total) + "s";
     }
 
     std::string format(const char *pattern, double first, double second, double third) {
@@ -132,14 +161,31 @@ void DebugHud::tick(ServerNetworkHandler &owner, ServerPlayer &player) {
             load = 0.0f;
             break;
         }
+        case Page::Pregen: {
+            const Level *level = findPregen(owner, player);
+            if (level == nullptr) {
+                setPage(player, Page::Off);
+                return;
+            }
+            const uint32_t done = level->getPregenDone();
+            const uint32_t total = level->getPregenTotal();
+            const double rate = level->getPregenRate();
+            title = "Pregen " + std::to_string(done) + "/" + std::to_string(total);
+            if (rate > 0.0)
+                title += format("  %.1f chunks/s  ", rate, 0.0, 0.0) + timeLeft((double) (total - done) / rate) + " left";
+            load = (float) ((double) done / (double) std::max<uint32_t>(1, total));
+            break;
+        }
         case Page::Off:
             return;
     }
 
     load = std::min(1.0f, std::max(0.0f, load));
+    // progress is no load: it never turns red
+    const PlayerBossBars::Color color = mPage == Page::Pregen ? PlayerBossBars::Color::Blue : colorForLoad(load);
     PlayerBossBars &bars = player.getBossBars();
     if (mBar == 0)
-        mBar = bars.add(title, load, colorForLoad(load));
+        mBar = bars.add(title, load, color);
     else
-        bars.update(mBar, title, load, colorForLoad(load));
+        bars.update(mBar, title, load, color);
 }

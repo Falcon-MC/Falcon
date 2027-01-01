@@ -48,6 +48,13 @@
 using namespace ScriptValues;
 
 namespace {
+    // where in the block the ray meets it: the far faces read 0 like the near ones
+    JSValue faceLocation(JSContext *ctx, const ScriptRaycast::BlockHit &hit) {
+        const auto within = [](float at) { return at - std::floor(at); };
+        return ScriptValues::vector3(ctx, within(hit.mFaceLocation.x), within(hit.mFaceLocation.y),
+                                     within(hit.mFaceLocation.z));
+    }
+
     struct EntityTarget {
         ScriptApi *mApi = nullptr;
         const ScriptEntityRef *mRef = nullptr;
@@ -341,6 +348,9 @@ namespace {
 
     JSValue entityGetFlag(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *, int magic) {
         const EntityTarget target = entityOf(ctx, thisVal);
+        if ((ScriptActorActions::State) magic == ScriptActorActions::State::OnGround
+            && ScriptTickState::hasJustSpawned(target.mApi->host(), target.mActor->getUniqueId()))
+            return JS_TRUE;
         return JS_NewBool(ctx, ScriptActorActions::state(target.mApi->host(), *target.mActor,
                                                          (ScriptActorActions::State) magic));
     }
@@ -414,8 +424,8 @@ namespace {
                 JSValue wanted = JS_GetProperty(ctx, states, properties[i].atom);
                 const Tag *actual = state.mStates.isCompound() ? state.mStates.get(toString(ctx, key)) : nullptr;
                 if (actual == nullptr)
-                    // a state only scripts see
-                    matches = toString(ctx, key) == "wall_block_type";
+                    // an old state only scripts see: it follows the block and its own states
+                    matches = true;
                 else if (actual->getType() == Tag::Type::String)
                     matches = toString(ctx, wanted) == actual->asString();
                 else if (actual->getType() == Tag::Type::Byte)
@@ -589,19 +599,13 @@ namespace {
         const bool present = JS_IsObject(options) && readNumber(ctx, options, "maxDistance", requested);
         // the option is an int: a value it cannot hold throws before the fraction is dropped
         if (present && (requested < INT32_MIN || requested > INT32_MAX)) {
-            char value[32];
-            if (std::isfinite(requested) && std::fabs(requested) < 1e15)
-                std::snprintf(value, sizeof(value), "%.0f", requested);
-            else
-                std::snprintf(value, sizeof(value), "%g", requested);
             JSValue fields = JS_NewObject(ctx);
             JS_SetPropertyStr(ctx, fields, "minValue", JS_NewFloat64(ctx, INT32_MIN));
             JS_SetPropertyStr(ctx, fields, "maxValue", JS_NewFloat64(ctx, INT32_MAX));
             JS_SetPropertyStr(ctx, fields, "value", JS_NewFloat64(ctx, requested));
             ScriptApi::fromContext(ctx)->throwError("PropertyOutOfBoundsError",
-                                                    std::string("Unsupported or out of bounds value set on Property: "
-                                                                "maxDistance, Value: ")
-                                                            + value + ", Property bounds: [-2147483648, 2147483647]",
+                                                    "Unsupported or out of bounds value set on Property: maxDistance, "
+                                                    "Property bounds: [-2147483648, 2147483647]",
                                                     fields);
             return -1;
         }
@@ -642,7 +646,7 @@ namespace {
                           target.mApi->makeBlock(level, hit.mBlock.x, hit.mBlock.y, hit.mBlock.z));
         JS_SetPropertyStr(ctx, result, "face", JS_NewString(ctx, hit.mFace));
         JS_SetPropertyStr(ctx, result, "faceLocation",
-                          vector3(ctx, hit.mFaceLocation.x, hit.mFaceLocation.y, hit.mFaceLocation.z));
+                          faceLocation(ctx, hit));
         return result;
     }
 
@@ -740,7 +744,8 @@ namespace {
             });
             return JS_UNDEFINED;
         }
-        return target.mApi->throwError("InvalidArgumentError", "The event " + event + " does not exist on " + type);
+        return target.mApi->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. The event " + event
+                                                                       + " does not exist on " + type);
     }
 
     JSValue entityGetNameTag(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -942,8 +947,8 @@ namespace {
     JSValue entityGetRotation(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const Vector3f &rotation = entityOf(ctx, thisVal).mActor->getRotation();
         JSValue object = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, object, "x", JS_NewFloat64(ctx, rotation.x));
         JS_SetPropertyStr(ctx, object, "y", JS_NewFloat64(ctx, rotation.y));
+        JS_SetPropertyStr(ctx, object, "x", JS_NewFloat64(ctx, rotation.x));
         return object;
     }
 
@@ -979,12 +984,27 @@ namespace {
         return JS_UNDEFINED;
     }
 
+    constexpr double MAX_IMPULSE = 1000.0;
+
+    std::string boundNumber(double value) {
+        char text[64];
+        std::snprintf(text, sizeof text, value == std::trunc(value) ? "%.0f" : "%.2f", value);
+        return text;
+    }
+
     JSValue entityApplyImpulse(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
         const EntityTarget target = entityOf(ctx, thisVal);
         double x = 0.0, y = 0.0, z = 0.0;
         if (argc < 1 || !readVector3(ctx, argv[0], x, y, z))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
+        for (const auto &[name, value]: {std::pair{"x", x}, std::pair{"y", y}, std::pair{"z", z}}) {
+            if (value < -MAX_IMPULSE || value > MAX_IMPULSE)
+                return target.mApi->throwError("ArgumentOutOfBoundsError",
+                                               "Unsupported or out of bounds value passed to function argument [0]: "
+                                               "vector." + std::string(name) + ", Value: " + boundNumber(value)
+                                                       + ", Argument bounds: [-1000, 1000]");
+        }
         const Vector3f motion = target.mActor->getMotion();
         ScriptTickState::rememberVelocity(target.mApi->host(), target.mActor->getUniqueId(), motion);
         if (!setMotion(target, Vector3f(motion.x + (float) x, motion.y + (float) y, motion.z + (float) z)))
@@ -1155,7 +1175,8 @@ namespace {
 
         MobEffectId id;
         if (!readEffectType(ctx, argv[0], id))
-            return target.mApi->throwError("InvalidArgumentError", "Invalid effect type");
+            return target.mApi->throwError("InvalidArgumentError",
+                                           "Invalid type passed to argument [0]. Expected type: effectType");
 
         int32_t duration = 0;
         JS_ToInt32(ctx, &duration, argv[1]);
@@ -1178,11 +1199,9 @@ namespace {
             return target.mApi->throwError(
                     "ArgumentOutOfBoundsError",
                     "Unsupported or out of bounds value passed to function argument [" + std::to_string(argument)
-                            + "], Value: " + std::to_string(value) + ", Argument bounds: [" + std::to_string(least)
+                            + "]: amplifier, Value: " + std::to_string(value) + ", Argument bounds: [" + std::to_string(least)
                             + ", " + std::to_string(most) + "]");
         };
-        if (duration < 1 || duration > MAX_EFFECT_TICKS)
-            return outOfBounds(1, duration, 1, MAX_EFFECT_TICKS);
         if (amplifier < 0 || amplifier > 255)
             return outOfBounds(2, amplifier, 0, 255);
 
@@ -1209,7 +1228,8 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         MobEffectId id;
         if (argc < 1 || !readEffectType(ctx, argv[0], id))
-            return target.mApi->throwError("InvalidArgumentError", "Invalid effect type");
+            return target.mApi->throwError("InvalidArgumentError",
+                                           "Invalid type passed to argument [0]. Expected type: effectType");
         if (target.mActor->getEffect(id) == nullptr)
             return JS_UNDEFINED;
         return target.mApi->makeEffect(*target.mActor, id);
@@ -1233,7 +1253,8 @@ namespace {
         const EntityTarget target = entityOf(ctx, thisVal);
         MobEffectId id;
         if (argc < 1 || !readEffectType(ctx, argv[0], id))
-            return target.mApi->throwError("InvalidArgumentError", "Invalid effect type");
+            return target.mApi->throwError("InvalidArgumentError",
+                                           "Invalid type passed to argument [0]. Expected type: effectType");
 
         const bool removed = target.mActor->removeEffect(id);
         if (removed && target.mServerActor != nullptr)
@@ -1245,6 +1266,8 @@ namespace {
         int32_t seconds = 0;
         if (argc >= 1)
             JS_ToInt32(ctx, &seconds, argv[0]);
+        if (seconds <= 0)
+            return JS_FALSE;
         entityOf(ctx, thisVal).mActor->setFireTicks(seconds * 20);
         return JS_TRUE;
     }
@@ -1314,9 +1337,9 @@ namespace {
         const std::string tag = toString(ctx, argv[0]);
         if (tag.size() > MAX_TAG_LENGTH)
             return target.mApi->throwError("ArgumentOutOfBoundsError",
-                                           "Unsupported or out of bounds value passed to function argument [0], Value: "
-                                                   + std::to_string(tag.size()) + ", Argument bounds: [0, "
-                                                   + std::to_string(MAX_TAG_LENGTH) + "]");
+                                           "Unsupported or out of bounds value passed to function argument [0]: tag length, "
+                                           "Value: " + std::to_string(tag.size()) + ", Argument max: "
+                                                   + std::to_string(MAX_TAG_LENGTH));
         return JS_NewBool(ctx, target.mActor->addTag(tag));
     }
 
@@ -1378,9 +1401,11 @@ namespace {
         if (argc < 1 || store.mValues == nullptr)
             return JS_UNDEFINED;
 
-        const ActorPropertyDescription *descriptor = store.find(toString(ctx, argv[0]));
+        const std::string name = toString(ctx, argv[0]);
+        const ActorPropertyDescription *descriptor = store.find(name);
         if (descriptor == nullptr)
-            return JS_UNDEFINED;
+            return target.mApi->throwError("Error", "Property \"" + name + "\" does not exist on Entity of type \""
+                                                            + target.mRef->mTypeId + "\".");
 
         store.mValues->reset(*descriptor);
         syncProperties(target);
@@ -1650,7 +1675,7 @@ namespace {
         int32_t amount = 0;
         if (argc >= 1)
             JS_ToInt32(ctx, &amount, argv[0]);
-        target.mPlayer->getExperience().addXp(amount);
+        target.mPlayer->addXp(amount);
         target.mApi->host().syncPlayerAttributes(*target.mPlayer);
         return JS_NewInt32(ctx, target.mPlayer->getExperience().getLifetimeTotalXp());
     }
@@ -1660,7 +1685,7 @@ namespace {
         int32_t levels = 0;
         if (argc >= 1)
             JS_ToInt32(ctx, &levels, argv[0]);
-        target.mPlayer->getExperience().addXpLevels(levels);
+        target.mPlayer->addXpLevels(levels);
         target.mApi->host().syncPlayerAttributes(*target.mPlayer);
         return JS_NewInt32(ctx, target.mPlayer->getExperience().getXpLevel());
     }
@@ -1668,6 +1693,7 @@ namespace {
     JSValue playerResetLevel(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const EntityTarget target = entityOf(ctx, thisVal);
         target.mPlayer->getExperience().reset();
+        target.mPlayer->syncExperience();
         target.mApi->host().syncPlayerAttributes(*target.mPlayer);
         return JS_UNDEFINED;
     }
@@ -1746,9 +1772,9 @@ namespace {
         JSValue location = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, location, "dimension",
                           target.mApi->makeDimension(owner.getLevel(player.getSpawnDimension())));
-        JS_SetPropertyStr(ctx, location, "x", JS_NewInt32(ctx, point.x));
-        JS_SetPropertyStr(ctx, location, "y", JS_NewInt32(ctx, point.y));
         JS_SetPropertyStr(ctx, location, "z", JS_NewInt32(ctx, point.z));
+        JS_SetPropertyStr(ctx, location, "y", JS_NewInt32(ctx, point.y));
+        JS_SetPropertyStr(ctx, location, "x", JS_NewInt32(ctx, point.x));
         return location;
     }
 
@@ -1768,7 +1794,8 @@ namespace {
         if (!valid)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         if (y < level.getMinY() || y > level.getMaxY())
-            return target.mApi->throwError("LocationOutOfWorldBoundariesError", "");
+            return target.mApi->throwOutOfWorld(
+                    Vector3i((int32_t) std::floor(x), (int32_t) std::floor(y), (int32_t) std::floor(z)));
 
         const Vector3i point((int32_t) std::floor(x), (int32_t) std::floor(y), (int32_t) std::floor(z));
         player.setSpawnPosition(point, level.getDimensionType(), target.mApi->host().getWorldOf(level).getName());
@@ -2030,8 +2057,8 @@ namespace {
         if (player == nullptr)
             return JS_EXCEPTION;
         JSValue vector = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, vector, "x", JS_NewFloat64(ctx, player->getInputState().mMoveX));
         JS_SetPropertyStr(ctx, vector, "y", JS_NewFloat64(ctx, player->getInputState().mMoveY));
+        JS_SetPropertyStr(ctx, vector, "x", JS_NewFloat64(ctx, player->getInputState().mMoveX));
         return vector;
     }
 
@@ -2094,11 +2121,34 @@ namespace {
     }
 
     // the translated name, then the translated potency for amplifiers 1 to 5
+    const char *const POTENCIES[] = {"II", "III", "IV", "V", "VI"};
+
+    // each word of the identifier with a capital, but for these two
+    std::string effectEnglishName(const std::string &identifier) {
+        if (identifier == "village_hero")
+            return "Hero of the Village";
+        if (identifier == "fatal_poison")
+            return "Poison";
+        std::string name = identifier;
+        bool start = true;
+        for (char &letter: name) {
+            if (letter == '_')
+                letter = ' ';
+            else if (start && letter >= 'a' && letter <= 'z')
+                letter = (char) (letter - 'a' + 'A');
+            start = letter == ' ';
+        }
+        return name;
+    }
+
     std::string effectDisplayName(const MobEffectInstance &effect) {
         const VanillaTexts &texts = VanillaTexts::getInstance();
-        std::string name = texts.translate(effectDescriptionId(getMobEffectName(effect.mId)));
+        // the english names when the server has no vanilla pack to read them from
+        std::string name = texts.isLoaded() ? texts.translate(effectDescriptionId(getMobEffectName(effect.mId)))
+                                            : effectEnglishName(getMobEffectName(effect.mId));
         if (effect.mAmplifier >= 1 && effect.mAmplifier <= 5)
-            name += " " + texts.translate("potion.potency." + std::to_string(effect.mAmplifier));
+            name += texts.isLoaded() ? " " + texts.translate("potion.potency." + std::to_string(effect.mAmplifier))
+                                     : std::string(" ") + POTENCIES[effect.mAmplifier - 1];
         return name;
     }
 
@@ -2170,7 +2220,15 @@ namespace {
         std::vector<std::string> ids;
         const char *const *vanilla = VanillaActorTable::getIdentifiers();
         for (size_t i = 0; i < VanillaActorTable::getCount(); ++i)
-            ids.emplace_back(vanilla[i]);
+        {
+            // no entity types to the game: blocks, decorations and edu things an actor carries
+            const std::string_view id = vanilla[i];
+            if (id != "minecraft:balloon" && id != "minecraft:elder_guardian_ghost" && id != "minecraft:evocation_fang"
+                && id != "minecraft:falling_block" && id != "minecraft:ice_bomb" && id != "minecraft:item"
+                && id != "minecraft:leash_knot" && id != "minecraft:painting")
+                ids.emplace_back(id);
+        }
+        ids.emplace_back("minecraft:player");
         for (const CustomActorDefinition &definition: CustomContentRegistry::getInstance().getActors()) {
             if (std::find(ids.begin(), ids.end(), definition.mIdentifier) == ids.end())
                 ids.push_back(definition.mIdentifier);
@@ -3270,7 +3328,7 @@ JSValue ScriptRayQueries::blockFromRay(JSContext *ctx, Level &level, const Vecto
     JS_SetPropertyStr(ctx, result, "block", api->makeBlock(level, hit.mBlock.x, hit.mBlock.y, hit.mBlock.z));
     JS_SetPropertyStr(ctx, result, "face", JS_NewString(ctx, hit.mFace));
     JS_SetPropertyStr(ctx, result, "faceLocation",
-                      vector3(ctx, hit.mFaceLocation.x, hit.mFaceLocation.y, hit.mFaceLocation.z));
+                      faceLocation(ctx, hit));
     return result;
 }
 

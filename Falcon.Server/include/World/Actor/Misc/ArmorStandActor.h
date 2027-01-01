@@ -51,6 +51,10 @@ public:
 
     void tick(ServerNetworkHandler &owner) override;
 
+    ActorAttributes createDefaultAttributes() const override {
+        return ActorAttributes::createMobDefaults();
+    }
+
     void initializeAttributes() override {
         setMaxHealth(MAX_HEALTH);
         setHealth(MAX_HEALTH);

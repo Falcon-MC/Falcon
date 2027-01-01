@@ -17,6 +17,11 @@ bool BambooSaplingBlock::matches(const std::string &identifier) {
     return identifier == "minecraft:bamboo_sapling";
 }
 
+std::string BambooSaplingBlock::getResourceItem(const BlockState &state) const {
+    (void) state;
+    return "minecraft:bamboo";
+}
+
 void BambooSaplingBlock::onRandomTick(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                       const BlockState &state) const {
     (void) owner;

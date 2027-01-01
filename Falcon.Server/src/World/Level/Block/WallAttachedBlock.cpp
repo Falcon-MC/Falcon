@@ -58,14 +58,27 @@ bool WallAttachedBlock::canSurvive(Level &level, const Vector3i &position, const
     int facing = FACE_UP;
     if (state.mStates.contains(CORAL_DIRECTION))
         facing = FAN_FACES[state.mStates.getInt(CORAL_DIRECTION, 0) & 3];
-    else if (state.mStates.contains(FACING_DIRECTION))
+    else if (state.mStates.contains(FACING_DIRECTION)) {
         facing = state.mStates.getInt(FACING_DIRECTION, 0);
+        // on no side, nothing holds it
+        if (facing < FACE_NORTH)
+            return false;
+    }
 
-    return facing <= FACE_DOWN || facing > FACE_EAST || BlockSupport::isHeldFrom(level, position, facing ^ 1);
+    return facing <= FACE_EAST && BlockSupport::isHeldFrom(level, position, facing ^ 1);
 }
 
 std::string WallAttachedBlock::getResourceItem(const BlockState &state) const {
     if (BlockIdentifier::endsWith(state.mName, WALL_FAN_SUFFIX))
         return BlockPickItem::identifierFor(state.mName);
     return state.mName;
+}
+
+bool WallAttachedBlock::getDrops(const BlockState &state, const ItemStack &tool, int32_t fortuneLevel,
+                                 std::vector<BlockDrop> &drops) const {
+    if (!BlockIdentifier::endsWithAny(state.mName, {FAN_SUFFIX, WALL_FAN_SUFFIX}))
+        return Block::getDrops(state, tool, fortuneLevel, drops);
+    if (hasSilkTouch(tool))
+        drops.push_back({getResourceItem(state), 1});
+    return true;
 }

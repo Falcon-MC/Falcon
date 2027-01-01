@@ -166,7 +166,7 @@ float WitherActor::resolveMaxHealth(Difficulty difficulty) const {
 }
 
 float WitherActor::getMovementSpeed() const {
-    return MOVEMENT_SPEED;
+    return mSpawnPending || mSpawningFrames > 0 ? 0.0f : MOVEMENT_SPEED;
 }
 
 float WitherActor::getFollowRange() const {
@@ -314,6 +314,8 @@ void WitherActor::_tickSpawning(ServerNetworkHandler &owner, Level &level) {
         // the wither has no offset on the attach point the game explodes at: its own position
         _explode(owner, level, getPosition());
         owner.playLevelSound(level, "spawn", getPosition(), IDENTIFIER);
+        // it moves from now on
+        _syncMovementAttributes();
     }
 
     _setInvulnerableTicks(owner, mSpawningFrames);

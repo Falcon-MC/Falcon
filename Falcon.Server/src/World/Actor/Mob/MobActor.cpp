@@ -143,6 +143,7 @@ namespace {
     // the block of a home is looked at every that many ticks and one more
     const int32_t HOME_CHECK_TICKS = 100;
     const float DEFAULT_MOVEMENT_SPEED = 0.25f;
+    const float DEFAULT_LIQUID_SPEED = 0.02f;
     const float DEFAULT_FOLLOW_RANGE = 16.0f;
     const int32_t LOVE_HEARTS_INTERVAL = 16;
     const char *const LOOT_TABLE_PREFIX = "loot_tables/";
@@ -236,6 +237,7 @@ namespace {
     const char *const ADD_RIDER_COMPONENT = "minecraft:addrider";
     const char *const TRADE_RESUPPLY_COMPONENT = "minecraft:trade_resupply";
     const char *const MOVEMENT_ATTRIBUTE = "minecraft:movement";
+    const char *const RENDERS_WHEN_INVISIBLE_COMPONENT = "minecraft:renders_when_invisible";
     const char *const JUMP_STRENGTH_COMPONENT = "minecraft:horse.jump_strength";
     const float DEFAULT_JUMP_STRENGTH = 0.7f;
     const float MAXIMUM_JUMP_STRENGTH = 2.0f;
@@ -352,14 +354,17 @@ void MobActor::startDefinition(ServerNetworkHandler &owner) {
         // a transformation names the mob it came from as the other of its event
         // a copy: the event can move the mob to another world's registry
         const std::string spawnEvent = getSpawnEvent();
+        const std::string firstEvent = spawnEvent.empty() ? getFirstEvent() : spawnEvent;
         if (spawnEvent.empty() && mTransformedFrom != nullptr)
             fireEvent(owner, TRANSFORMED_EVENT, mTransformedFrom);
         else
-            fireEvent(owner, !spawnEvent.empty() ? spawnEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
+            fireEvent(owner, !firstEvent.empty() ? firstEvent : mBorn ? BORN_EVENT : SPAWNED_EVENT);
         mTransformedFrom = nullptr;
         MobOffspring::expressGenes(owner, *this);
         if (!mEquipmentInherited)
             getEquipment().equipFromTable(owner, *this);
+        // whoever spawned it reads the speed its definition gives, not the default
+        _syncMovementAttributes();
     }
 }
 
@@ -2006,6 +2011,8 @@ void MobActor::_syncBody(ServerNetworkHandler &owner) {
     _setFlag(owner, ActorFlag::BodyRotationBlocked, getComponent(BODY_ROTATION_BLOCKED_COMPONENT) != nullptr);
     _setFlag(owner, ActorFlag::IsIllagerCaptain, getComponent(IS_ILLAGER_CAPTAIN_COMPONENT) != nullptr);
     _setFlag(owner, ActorFlag::Stunned, getComponent(IS_STUNNED_COMPONENT) != nullptr);
+    // its client keeps drawing it while it is invisible
+    _setFlag(owner, ActorFlag::RendersWhenInvisible, getComponent(RENDERS_WHEN_INVISIBLE_COMPONENT) != nullptr);
     RideControlSystem::syncFlags(owner, *this);
     getAttributes().setClamped(KNOCKBACK_RESISTANCE_ATTRIBUTE,
                                numberIn(getComponent(KNOCKBACK_RESISTANCE_COMPONENT), "value", 0.0f));
@@ -2115,6 +2122,15 @@ bool MobActor::_syncMovementAttributes() {
             continue;
 
         attributes.setClamped(attribute.mAttribute, value);
+        changed = true;
+    }
+    // the speeds in water and lava, which every mob has: its definition moves the default too
+    ActorAttributes &attributes = getAttributes();
+    for (const char *name: {UNDERWATER_MOVEMENT_COMPONENT, LAVA_MOVEMENT_COMPONENT}) {
+        const float speed = numberIn(getComponent(name), "value", DEFAULT_LIQUID_SPEED);
+        if (attributes.getMaximum(name) == 0.0f || attributes.getDefault(name) == speed)
+            continue;
+        attributes.define(name, attributes.getMinimum(name), attributes.getBaseMaximum(name), speed, false);
         changed = true;
     }
     changed = _syncMovementSpeed() || changed;
@@ -2783,6 +2799,8 @@ float MobActor::getAttackDamage() const {
 Tag MobActor::saveNbt() const {
     Tag data = ServerActor::saveNbt();
 
+    if (!getEffects().getAll().empty())
+        data.put(ACTIVE_EFFECTS_TAG, getEffects().saveNbt());
     mDefinitionState->saveGroups(data, getTypeId());
     mDefinitionState->saveOwn(data);
     getAngerLevel().save(data);
@@ -2875,6 +2893,7 @@ Tag MobActor::saveNbt() const {
 
 void MobActor::loadNbt(const Tag &data) {
     ServerActor::loadNbt(data);
+    getEffects().restore(MobEffectManager::readNbt(data));
     MobAngerLevel anger;
     anger.load(data);
     if (!anger.getNuisances().empty())
@@ -2977,8 +2996,12 @@ void MobActor::loadNbt(const Tag &data) {
 
     mDefinitionStarted = true;
     _markComponentsChanged();
-    // a loaded mob got its spell effects before it was saved
-    mDefinitionState->mSpellEffects = getComponent(ComponentId::SpellEffects);
+    // a loaded mob got its spell effects before it was saved; those without end that an older Falcon did not save
+    // come again
+    const json::Value *spellEffects = getComponent(ComponentId::SpellEffects);
+    const int64_t version = data.getLong(FalconDataVersion::TAG, FalconDataVersion::CURRENT);
+    if (version >= FalconDataVersion::MOB_EFFECTS || !SpellEffects::hasEndless(spellEffects))
+        mDefinitionState->mSpellEffects = spellEffects;
     const int32_t variant = data.getInt("Variant", 0);
     if (variant != 0 && getDefinitionVariant(ComponentId::Variant) == nullptr)
         mInheritedVariant = variant;
@@ -3152,7 +3175,11 @@ void MobActor::applyDefaults(Difficulty difficulty) {
         health = std::min(health, maximum);
     }
     setMaxHealth(maximum);
-    setHealth(getSpawnHealth(health));
+    const float spawned = getSpawnHealth(health);
+    // one that spawns short of its health, as a wither does, has that for a default too
+    if (spawned != health)
+        getAttributes().define(HEALTH_COMPONENT, 0.0f, maximum, spawned, false);
+    setHealth(spawned);
 }
 
 const LootTable *MobActor::getLootTable() const {

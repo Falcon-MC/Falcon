@@ -24,7 +24,8 @@ GoHomeGoal::GoHomeGoal(float speed, int32_t interval, float goalRadius, std::sha
 
 bool GoHomeGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
-    if (!mob.hasHome())
+    // one with no home has failed already: a bee then looks for a hive
+    if (!mob.hasHome() && mOnFailed == nullptr)
         return false;
 
     return mInterval <= 1 || std::uniform_int_distribution<int32_t>(0, mInterval - 1)(goHomeRandom()) == 0;
@@ -32,13 +33,14 @@ bool GoHomeGoal::canUse(ServerNetworkHandler &owner, MobActor &mob) {
 
 bool GoHomeGoal::canContinueToUse(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
-    return !mFinished && mob.hasHome();
+    return !mFinished && (mob.hasHome() || mOnFailed != nullptr);
 }
 
 void GoHomeGoal::start(ServerNetworkHandler &owner, MobActor &mob) {
     (void) owner;
     mFinished = false;
-    mob.getNavigation().moveTo(mob.getHomePosition(), mSpeed);
+    if (mob.hasHome())
+        mob.getNavigation().moveTo(mob.getHomePosition(), mSpeed);
 }
 
 void GoHomeGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
@@ -48,6 +50,12 @@ void GoHomeGoal::stop(ServerNetworkHandler &owner, MobActor &mob) {
 }
 
 void GoHomeGoal::tick(ServerNetworkHandler &owner, MobActor &mob) {
+    if (!mob.hasHome()) {
+        mFinished = true;
+        EntityEvents::fireTriggers(owner, mob, mOnFailed.get());
+        return;
+    }
+
     if (_isHome(mob)) {
         mFinished = true;
         mob.getNavigation().stop(mob);

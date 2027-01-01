@@ -36,6 +36,9 @@ public:
 
     void placeStructures(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const override;
 
+    // the structures that reach underground: the others stay out of what asks
+    bool isInStructure(int32_t x, int32_t y, int32_t z) const override;
+
     uint64_t getBiomeCacheId() const override;
 
     bool canDeferStructureNeighbours() const override;

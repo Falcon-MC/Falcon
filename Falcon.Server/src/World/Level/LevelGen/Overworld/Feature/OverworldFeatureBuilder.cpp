@@ -4,6 +4,7 @@
 #include "World/Level/LevelGen/Feature/ChunkGenerateContext.h"
 #include "World/Level/LevelGen/Feature/GenerateFeatureRegistry.h"
 #include "World/Level/LevelGen/Feature/GeneratorRoot.h"
+#include "World/Level/LevelGen/Overworld/Feature/EdgeWaterTicks.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldFreezer.h"
 #include "World/Level/LevelGen/Overworld/Feature/OverworldRulePlacer.h"
 #include "World/Level/Level.h"
@@ -49,18 +50,31 @@ namespace {
         return biomes;
     }
 
-    // the chunk's biomes, bottom section first, each section's cells in the order the generator fills them; the
-    // game lists them from its sections' palettes, whose order is not reproduced exactly
+    // the chunk's biomes as the game lists them: bottom section first, each biome where the section's blocks first
+    // show it (x, then z, then y)
     std::vector<int32_t> biomesInSectionOrder(const LevelChunk &chunk) {
         std::vector<int32_t> biomes;
-        for (int32_t sectionY = LevelChunk::MIN_Y; sectionY <= LevelChunk::MAX_Y; sectionY += 16) {
-            for (int32_t x = 0; x < 16; x += 4) {
-                for (int32_t z = 0; z < 16; z += 4) {
-                    for (int32_t y = sectionY; y < sectionY + 16; y += 4) {
-                        const int32_t biome = (int32_t) chunk.getBiomeAt(x, y, z);
-                        if (std::find(biomes.begin(), biomes.end(), biome) == biomes.end())
-                            biomes.push_back(biome);
-                    }
+        int32_t last = -1;
+        const auto add = [&](int32_t biome) {
+            if (biome == last)
+                return;
+
+            last = biome;
+            if (std::find(biomes.begin(), biomes.end(), biome) == biomes.end())
+                biomes.push_back(biome);
+        };
+
+        for (int32_t section = 0; section < LevelChunk::SUB_CHUNK_COUNT; section++) {
+            const int32_t sectionY = LevelChunk::MIN_Y + section * 16;
+            if (chunk.getSubChunk(section).hasOneBiome()) {
+                add((int32_t) chunk.getBiomeAt(0, sectionY, 0));
+                continue;
+            }
+
+            for (int32_t x = 0; x < 16; x++) {
+                for (int32_t z = 0; z < 16; z++) {
+                    for (int32_t y = sectionY; y < sectionY + 16; y++)
+                        add((int32_t) chunk.getBiomeAt(x, y, z));
                 }
             }
         }
@@ -148,4 +162,5 @@ void OverworldFeatureBuilder::apply(Level &level, LevelChunk &chunk, const Overw
 
     root.applySubChunkUpdate();
     OverworldFreezer::apply(chunk);
+    EdgeWaterTicks::apply(chunk);
 }

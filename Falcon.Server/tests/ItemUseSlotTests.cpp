@@ -58,6 +58,9 @@ namespace {
         require(owner.getActors().size() == 1, "one rod input must leave one hook in flight");
         auto *hook = dynamic_cast<FishingHookActor *>(owner.getActors().begin()->second.get());
         require(hook != nullptr && hook->isOwnedBy(player), "the hook lost its angler");
+        const Tag &rod = player.getInventory().getItemInHand().mTag;
+        require(rod.isCompound() && rod.getLong("FishingHookId") == hook->getUniqueId(),
+                "the rod does not name its hook: the client takes it away");
         const auto initial = hook->getLevelEntity();
         Level &level = owner.getLevelFor(*hook);
         {
@@ -76,6 +79,8 @@ namespace {
         MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);
         owner.tickActors();
         require(owner.getActors().empty(), "one reel input must remove the hook without recasting");
+        const Tag &reeled = player.getInventory().getItemInHand().mTag;
+        require(!reeled.isCompound() || !reeled.contains("FishingHookId"), "the rod still names the hook it reeled in");
     }
 
     // the durability the rod loses tells what the hook met on its first tick: 3 for an actor

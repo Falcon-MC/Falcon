@@ -234,6 +234,8 @@ public:
         Vector3f mPosition;
         float mWidth;
         float mHeight;
+        // from its feet to what a blast pushes: the eyes of a mob
+        float mAimHeight;
         bool mInvulnerable;
         // its place in the lists that run alongside the buckets
         uint32_t mIndex;

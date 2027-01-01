@@ -1,6 +1,7 @@
 #include "World/Level/Block/CreakingHeartBlock.h"
 
 #include "World/Actor/Mob/MobActor.h"
+#include "World/Actor/Movement/ActorPushSystem.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -12,6 +13,7 @@
 #include "Core/Math/VectorMath.h"
 #include "World/Level/Block/BlockNames.h"
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <random>
@@ -39,6 +41,7 @@ namespace {
     const int32_t UPDATE_TICKS = 20;
     const int32_t UPDATE_TICKS_VARIANCE = 5;
     const float PLAYER_RANGE = 32.0f;
+    const float COMPARATOR_RANGE = 32.0f;
     const int32_t SPAWN_ATTEMPTS = 5;
     const double SPAWN_RANGE_HORIZONTAL = 16.0;
     const int32_t SPAWN_RANGE_VERTICAL = 8;
@@ -290,4 +293,22 @@ bool CreakingHeartBlock::onActorEvent(ServerNetworkHandler &owner, Level &level,
     level.addParticle(CreakingHeartTrailParticle(source.getPosition(), position));
     owner.playLevelSound(level, LevelSoundEvent::CREAKING_HEART_TRAIL, centerOf(position));
     return true;
+}
+
+// 15 with the creaking at the heart, one less every 32/15 blocks between their centers
+int CreakingHeartBlock::getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const {
+    ServerNetworkHandler *owner = level.getOwner();
+    if (owner == nullptr || state.mStates.getString(HEART_STATE, UPROOTED) == UPROOTED)
+        return 0;
+    const std::vector<MobActor *> bound = findBoundActors(*owner, level, position);
+    if (bound.empty())
+        return 0;
+
+    const AxisAlignedBB box = ActorPushSystem::boundingBoxOf(*bound.front());
+    const Vector3f heart = centerOf(position);
+    const float x = heart.x - (box.mMinX + box.mMaxX) * 0.5f;
+    const float y = heart.y - (box.mMinY + box.mMaxY) * 0.5f;
+    const float z = heart.z - (box.mMinZ + box.mMaxZ) * 0.5f;
+    const float distance = std::min(std::sqrt(x * x + y * y + z * z), COMPARATOR_RANGE);
+    return 15 - (int) std::floor(distance / COMPARATOR_RANGE * 15.0f);
 }

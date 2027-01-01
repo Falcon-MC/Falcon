@@ -677,6 +677,7 @@ void Level::setOwner(ServerNetworkHandler *owner) {
     mOwner = owner;
     mSpawnProtectionRadius = owner ? owner->getProperties().getSpawnProtection() : -1;
     mSpawnProtectionOnCorner = owner != nullptr && owner->getProperties().isSpawnProtectionOnCorner();
+    mLiquidPhysics.setPendingTickLimit(owner != nullptr ? owner->getProperties().getMaxPendingTicksPerChunk() : 0);
 }
 
 bool Level::isWithinSpawnRadius(const Vector3i &position, int radius) const {
@@ -1378,7 +1379,7 @@ namespace {
     }
 }
 
-bool Level::startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius) {
+bool Level::startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radius, int32_t limit) {
     if (mChunkWorker == nullptr || !mChunkWorker->isRunning())
         return false;
 
@@ -1389,6 +1390,9 @@ bool Level::startPregen(int32_t centerChunkX, int32_t centerChunkZ, int32_t radi
     mPregenIndex = 0;
     mPregenRequested = 0;
     mPregenTotal = pregenChunksWithin(mPregenRadius);
+    mPregenLimit = std::clamp(limit, 0, MAX_PREGEN_LIMIT);
+    mPregenCredit = 0.0;
+    mPregenSamples.clear();
     mPregenActive = true;
     _savePregen();
     return true;
@@ -1413,6 +1417,7 @@ void Level::_savePregen() {
     data.putInt("Z", mPregenCenterZ);
     data.putInt("Radius", mPregenRadius);
     data.putInt("Done", (int32_t) done);
+    data.putInt("Limit", mPregenLimit);
     mStorage.saveSavedData(pregenKeyOf(mDimension), data);
 }
 
@@ -1436,6 +1441,9 @@ void Level::_resumePregen() {
     mPregenCenterZ = centerZ;
     mPregenRadius = radius;
     mPregenTotal = pregenChunksWithin(radius);
+    mPregenLimit = std::clamp(data.getInt("Limit", 0), 0, MAX_PREGEN_LIMIT);
+    mPregenCredit = 0.0;
+    mPregenSamples.clear();
     mPregenRequested = done;
     mPregenRing = 0;
     while (pregenChunksWithin(mPregenRing) <= done)
@@ -1494,9 +1502,40 @@ static void pregenPosition(int32_t ring, int32_t index, int32_t centerX, int32_t
     }
 }
 
+double Level::getPregenRate() const {
+    if (mPregenSamples.size() < 3)
+        return 0.0;
+
+    const PregenSample &first = mPregenSamples.front();
+    const PregenSample &last = mPregenSamples.back();
+    return (double) (last.mDone - first.mDone) / std::chrono::duration<double>(last.mTime - first.mTime).count();
+}
+
+void Level::_measurePregen() {
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (mPregenSamples.empty()) {
+        mPregenCreditTime = now;
+        mPregenSamples.push_back({now, getPregenDone()});
+        return;
+    }
+
+    // a server held up does not catch up all at once afterwards
+    const double elapsed = std::chrono::duration<double>(now - mPregenCreditTime).count();
+    mPregenCreditTime = now;
+    mPregenCredit = std::min(mPregenCredit + elapsed * mPregenLimit, std::max(1.0, mPregenLimit / 10.0));
+
+    if (now - mPregenSamples.back().mTime < std::chrono::seconds(1))
+        return;
+    mPregenSamples.push_back({now, getPregenDone()});
+    if (mPregenSamples.size() > 31)
+        mPregenSamples.pop_front();
+}
+
 void Level::_tickPregen() {
     if (!mPregenActive)
         return;
+
+    _measurePregen();
 
     // only while nobody waits: a completed result not yet inserted, or a non-pregen request pending
     if (!mCompletedChunks.empty() || mPendingChunks.size() != mPregenKeys.size())
@@ -1527,6 +1566,9 @@ void Level::_tickPregen() {
         pregenPosition(mPregenRing, mPregenIndex, mPregenCenterX, mPregenCenterZ, chunkX, chunkZ);
         const int64_t key = _packChunk(chunkX, chunkZ);
         if (mPendingChunks.count(key) == 0) {
+            if (mPregenLimit > 0 && mPregenCredit < 1.0)
+                return;
+
             // the workers are full: this chunk again next tick
             const bool resident = requestChunkAsync(chunkX, chunkZ);
             const bool requested = mPendingChunks.count(key) != 0;
@@ -1536,6 +1578,7 @@ void Level::_tickPregen() {
             // a resident chunk leaves no request to protect
             if (requested)
                 mPregenKeys.emplace(key, mPregenRequested);
+            mPregenCredit -= 1.0;
             issued++;
         }
 
@@ -2557,6 +2600,12 @@ bool Level::canRainAt(int32_t x, int32_t z) {
         return true;
 
     return climate->mRain && climate->mDownfall > 0.0f;
+}
+
+bool Level::isHumidAt(int32_t x, int32_t z) {
+    const int32_t biomeId = (int32_t) getChunk(x >> 4, z >> 4).getColumnBiome(x & 15, z & 15);
+    const ClimateAttributes *climate = ClimateAttributes::getForBiome(biomeId);
+    return climate != nullptr && climate->isHumid();
 }
 
 void Level::initializeWeather() {

@@ -33,4 +33,8 @@ public:
 
     void onPlacing(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                    BlockState &state) const override;
+
+    // redstone switches a curved plain rail where three or four rails meet
+    void onRedstonePower(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
 };

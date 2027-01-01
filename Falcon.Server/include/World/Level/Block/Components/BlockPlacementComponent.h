@@ -12,5 +12,5 @@ public:
 
     static BlockState apply(const BlockState &state, Level *level, float yaw, float pitch, int face,
                             const Vector3f &clickPosition, const Vector3f &playerPosition,
-                            const Vector3i &blockPosition);
+                            const Vector3i &blockPosition, float playerHeight = 1.8f);
 };

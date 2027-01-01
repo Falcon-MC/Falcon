@@ -13,6 +13,9 @@ public:
 
     static ActorAttributes createActorDefaults();
 
+    // what every living mob starts with, before its definition gives its own values
+    static ActorAttributes createMobDefaults();
+
     // adds the attribute when missing; false when it was already there
     bool ensure(const std::string &name, float minimum, float maximum, float value);
 

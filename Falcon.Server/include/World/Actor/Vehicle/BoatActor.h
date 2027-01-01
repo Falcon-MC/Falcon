@@ -72,6 +72,8 @@ public:
 
     Container *getEntityContainer() override;
 
+    bool openToRider(ServerNetworkHandler &owner, ServerPlayer &player) override;
+
     const json::Value *getLeashableComponent() const override;
 
     ActorLeash *getActorLeash() override {

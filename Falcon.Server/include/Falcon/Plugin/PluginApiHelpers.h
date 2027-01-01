@@ -7,6 +7,7 @@
 
 #include <falcon/falcon_api.h>
 
+#include <cmath>
 #include <string>
 
 class Actor;
@@ -25,6 +26,14 @@ namespace PluginApiHelpers {
 
     // a block by name, with a JSON object of states or null for the default ones; false when there is none
     bool resolveBlock(const std::string &name, const char *statesJson, BlockState &out);
+
+    inline std::string withNamespace(const std::string &identifier) {
+        return identifier.find(':') == std::string::npos ? "minecraft:" + identifier : identifier;
+    }
+
+    inline bool isFinite(const FalconVec3 &value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
 
     // the start of a plugin tick: the strings of the last one are gone
     void releaseHeld();

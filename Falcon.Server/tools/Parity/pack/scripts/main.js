@@ -2,8 +2,13 @@ import { BlockPermutation, EffectTypes, ItemStack, system, world } from "@minecr
 
 import { aiCases } from "./ai.js";
 import { blockCases } from "./blocks.js";
+import { catalogCases } from "./catalog.js";
+import { combatCases } from "./combat.js";
 import { entityCases } from "./entities.js";
 import { itemCases } from "./items.js";
+import { redstoneCases } from "./redstone.js";
+import { surfaceCases } from "./surface.js";
+import { worldCases } from "./world.js";
 
 const emit = record => console.warn("FALCON_PARITY " + JSON.stringify(record));
 const pos = (x, z) => ({ x, y: 210, z });
@@ -356,13 +361,14 @@ for (const id of effects) {
     };
 }
 
-for (const suite of [blockCases, entityCases, itemCases, aiCases]) {
+for (const suite of [blockCases, entityCases, itemCases, redstoneCases, worldCases, aiCases, combatCases, catalogCases]) {
     for (const [name, test] of Object.entries(suite)) {
         if (name in cases) throw new Error("Duplicate parity scenario " + name);
         cases[name] = test;
     }
 }
 
+Object.assign(cases, surfaceCases);
 const names = Object.keys(cases);
 function run(index) {
     if (index === names.length) {
@@ -410,7 +416,7 @@ system.runTimeout(() => {
         emit({ offset: i, begin: names.slice(i, i + 12) });
     try {
         dim = world.getDimension("overworld");
-        command("tickingarea add -8 210 0 8 210 60 parity true");
+        command("tickingarea add -24 210 -16 24 210 76 parity true");
         system.runTimeout(() => ready(100), 10);
     } catch (error) {
         emit({ fatal: String(error) });

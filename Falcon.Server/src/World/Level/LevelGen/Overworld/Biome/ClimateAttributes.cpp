@@ -80,6 +80,9 @@ namespace {
             add(result, BiomeIds::SULFUR_CAVES, 0.800000011920929f, 0.4000000059604645f, true);
             add(result, BiomeIds::ICE_CAVES, 0.0f, 0.0f, false);
 
+            // the one biome whose humidity component says otherwise than its downfall
+            result.at(BiomeIds::ROOFED_FOREST).mHumid = true;
+
             // the snow_accumulation of the vanilla biomes, from the 26.70 vanilla behaviour packs
             struct SnowAccumulation {
                 int32_t mBiomeId;

@@ -21,6 +21,15 @@ namespace {
     constexpr int MIN_SPLIT_COUNT = 2;
     constexpr int MAX_SPLIT_COUNT = 4;
 
+    struct SizeEvent {
+        const char *mEvent;
+        int mSize;
+    };
+
+    constexpr SizeEvent SIZE_EVENTS[] = {{"spawn_small", AbstractSlimeActor::SMALL_SIZE},
+                                         {"spawn_medium", AbstractSlimeActor::MEDIUM_SIZE},
+                                         {"spawn_large", AbstractSlimeActor::LARGE_SIZE}};
+
     std::mt19937 &slimeRandom() {
         static std::mt19937 generator(std::random_device{}());
         return generator;
@@ -44,6 +53,25 @@ void AbstractSlimeActor::setSizeVariant(int variant) {
     mSizeVariant = isValidSize(variant) ? variant : LARGE_SIZE;
     setNominalSize(getSizeForVariant(mSizeVariant));
     sizeChanged();
+}
+
+void AbstractSlimeActor::setSpawnEvent(const std::string &event) {
+    HostileActor::setSpawnEvent(event);
+    for (const SizeEvent &size: SIZE_EVENTS) {
+        if (event == size.mEvent)
+            setSizeVariant(size.mSize);
+    }
+}
+
+std::string AbstractSlimeActor::getFirstEvent() const {
+    const json::Value *definition = getDefinition();
+    const json::Value *events = definition == nullptr ? nullptr : definition->get("events");
+    for (const SizeEvent &size: SIZE_EVENTS) {
+        // a pack's own slime may not have them
+        if (size.mSize == mSizeVariant && events != nullptr && events->get(size.mEvent) != nullptr)
+            return size.mEvent;
+    }
+    return {};
 }
 
 ActorSize AbstractSlimeActor::getSizeForVariant(int variant) {

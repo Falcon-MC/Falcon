@@ -15,9 +15,16 @@ public:
     bool onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                     const BlockState &state) const override;
 
+    void onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                         const BlockState &state) const override;
+
+    const char *getBlockActorId() const override;
+
     bool isSignalSource() const override;
 
+    // the sky light it stands in, the lower the further the sun is from noon; what is missing of it when inverted
     static int computeSignal(Level &level, const Vector3i &position, bool inverted);
 
-    static int effectiveSkyLightAround(Level &level, const Vector3i &position);
+    // shows the signal of the light on the block when it changed: the circuit reads it there
+    static void readLight(Level &level, const Vector3i &position, const BlockState &state);
 };

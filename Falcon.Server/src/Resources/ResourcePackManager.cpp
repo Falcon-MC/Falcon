@@ -654,7 +654,9 @@ std::shared_ptr<const ResourcePackOffer> ResourcePackManager::replaceOffer(
             if (existing == nullptr)
                 return nullptr;
             pack = *existing;
-            pack.mContentKey = key;
+            // kept as it was offered: without its key an encrypted pack does not open
+            if (!key.empty())
+                pack.mContentKey = key;
         } else {
             if (archive.data == nullptr || archive.size > MAX_ARCHIVE_BYTES - total)
                 return nullptr;

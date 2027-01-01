@@ -16,6 +16,7 @@
 #include "Protocol/Types/ItemStack.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,7 +89,7 @@ namespace {
     }
 
     FalconItem *itemCreate(const char *identifier, uint32_t count) {
-        if (identifier == nullptr)
+        if (identifier == nullptr || count == 0)
             return nullptr;
 
         const auto amount = (int32_t) std::min<uint32_t>(count, 0xFFFF);
@@ -226,6 +227,8 @@ namespace {
 
         ItemStack &stack = *item(handle);
         const int32_t id = (int32_t) enchantment;
+        // the tag holds sixteen bits
+        level = std::min(level, (int32_t) std::numeric_limits<int16_t>::max());
         std::vector<EnchantmentInstance> enchantments = ItemEnchantments::read(stack);
 
         bool found = false;
@@ -473,7 +476,7 @@ void PluginServerApi::fillItems(FalconServerApi &api) {
     api.itemBlockListCount = FALCON_API_GUARD(itemBlockListCount);
     api.itemBlockListAt = FALCON_API_GUARD(itemBlockListAt);
     api.itemSetBlockList = FALCON_API_GUARD(itemSetBlockList);
-    api.itemDyeColor = FALCON_API_GUARD(itemDyeColor);
+    api.itemDyeColor = FALCON_API_GUARD_OR(itemDyeColor, (int64_t) -1);
     api.itemSetDyeColor = FALCON_API_GUARD(itemSetDyeColor);
     api.itemCanEnchant = FALCON_API_GUARD(itemCanEnchant);
     api.itemCreate = FALCON_API_GUARD(itemCreate);

@@ -4,6 +4,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LightSystem.h"
+#include "World/Level/TickRecord.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -509,6 +510,9 @@ std::shared_ptr<const ChunkDecoration> GeneratorChunkSource::_decorate(int32_t c
         mCache.getGenerator().decorate(mScratch, centre, nullptr);
 
     const std::shared_ptr<ChunkDecoration> result = _collect(*staged, false);
+    // a spring can land in a neighbour: the record holds the ticks of the whole 3x3
+    for (const LevelChunk *chunk: staged->mChunks)
+        result->mPendingTicks = TickRecord::merge(result->mPendingTicks, chunk->getPendingTicks());
     for (LevelChunk *chunk: staged->mChunks)
         mSpareChunks.push_back(std::move(*chunk));
     return result;
@@ -679,14 +683,13 @@ void GeneratorChunkSource::_finish(LevelChunk &chunk, std::vector<Tag> &blockAct
     // the structures first, then the decoration: what each placed in the chunk itself
     entities.clear();
     for (const Earlier &other: around) {
+        chunk.setPendingTicks(TickRecord::merge(
+                chunk.getPendingTicks(), TickRecord::ofChunk(other.mDecoration->mPendingTicks, chunkX, chunkZ)));
         if (other.mX != chunkX || other.mZ != chunkZ)
             continue;
         entities.insert(entities.end(), other.mDecoration->mEntities.begin(), other.mDecoration->mEntities.end());
-        if (&other != &around.front())
-            continue;
-        chunk.getStructureBounds() = other.mDecoration->mStructures;
-        if (!other.mDecoration->mPendingTicks.empty())
-            chunk.setPendingTicks(other.mDecoration->mPendingTicks);
+        if (&other == &around.front())
+            chunk.getStructureBounds() = other.mDecoration->mStructures;
     }
     if (!chunk.hasHeightmap())
         LightSystem::computeHeightmap(chunk);

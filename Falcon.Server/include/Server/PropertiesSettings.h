@@ -204,6 +204,10 @@ public:
         return getInt("autosave-interval");
     }
 
+    size_t getMaxPendingTicksPerChunk() const {
+        return (size_t) getInt("max-pending-ticks-per-chunk");
+    }
+
     bool getSaveJournal() const {
         return getBool("save-journal");
     }
@@ -306,6 +310,11 @@ public:
         return getBool("check-version-updates");
     }
 
+    // off, release or nightly
+    std::string getAutoUpdate() const {
+        return getString("auto-update");
+    }
+
     // off, a client that does not behave as the game does is refused or removed
     bool getAllowUnofficialClients() const {
         return getBool("allow-unofficial-clients");
@@ -337,6 +346,11 @@ public:
         return getInt("spawn-protection");
     }
 
+    // true: an operator has to be in creative to change or use the protected spawn
+    bool isSpawnProtectionForOperators() const {
+        return getString("spawn-protection-operators") == "creative";
+    }
+
     // true: around the corner where the coordinates of the spawn block meet, not around the block
     bool isSpawnProtectionOnCorner() const {
         return getString("spawn-protection-center") == "corner";
@@ -347,7 +361,7 @@ public:
     }
 
     int getMaxGamePacketsPerSecond() const {
-        return getInt("max-game-packets-per-second");
+        return getInt("max-player-packets-per-second");
     }
 
     int getMaxInboundPacketsPerSecond() const {

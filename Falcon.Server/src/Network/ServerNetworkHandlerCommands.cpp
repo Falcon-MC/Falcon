@@ -69,6 +69,7 @@
 #include "Server/Commands/DebugHudCommand.h"
 #include "Server/Commands/StatusCommand.h"
 #include "Server/Commands/StopCommand.h"
+#include "Server/Commands/UpdateCommand.h"
 #include "Server/Commands/StopSoundCommand.h"
 #include "Server/Commands/SummonCommand.h"
 #include "Server/Commands/RecipeCommand.h"
@@ -92,6 +93,8 @@
 #include "Protocol/Packets/CommandOutputPacket.h"
 #include "Protocol/Packets/SetPlayerGameTypePacket.h"
 #include "Protocol/Types/StartGameTypes.h"
+#include "Server/PlayerAccess.h"
+#include "Network/Handler/SpawnDenyBlocks.h"
 
 #include <algorithm>
 #include <climits>
@@ -447,6 +450,7 @@ void ServerNetworkHandler::_registerCommands() {
     mCommands.registerCommand(std::make_shared<DefaultGameModeCommand>(*this));
     mCommands.registerCommand(std::make_shared<SetMaxPlayersCommand>(*this));
     mCommands.registerCommand(std::make_shared<StopCommand>(*this));
+    mCommands.registerCommand(std::make_shared<UpdateCommand>(*this));
     mCommands.registerCommand(std::make_shared<SaveCommand>(*this, SaveCommand::Mode::Save));
     mCommands.registerCommand(std::make_shared<SaveCommand>(*this, SaveCommand::Mode::On));
     mCommands.registerCommand(std::make_shared<SaveCommand>(*this, SaveCommand::Mode::Off));
@@ -690,7 +694,10 @@ void ServerNetworkHandler::setPlayerGameMode(ServerPlayer &player, int gameMode)
     }
 
     const bool wasFlying = player.isFlying();
+    const bool ignoredProtection = PlayerAccess::ignoresSpawnProtection(*this, player);
     player.setGameType(gameMode);
+    if (PlayerAccess::ignoresSpawnProtection(*this, player) != ignoredProtection)
+        SpawnDenyBlocks::showAll(*this, player, ignoredProtection);
     player.setHungerEnabled(gameMode == (int32_t) GameType::Survival || gameMode == (int32_t) GameType::Adventure);
 
     // spectating leaves the flight of the mode before as it was: creative finds it again, up or down

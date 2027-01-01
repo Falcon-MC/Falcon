@@ -241,6 +241,7 @@ namespace {
         require(arena.mOpenCount == opened + 2 && arena.mOpened.mType == ContainerType::Inventory
                         && arena.mOpened.mWindowId == id && arena.mCloseCount == closed,
                 "retry did not resend the same inventory window");
+        require(arena.mOpened.mUniqueActorId == -1, "the player's inventory was opened as an actor's");
 
         auto &manager = player.getInventoryManager();
         manager.onCurrentWindowRemove();
@@ -251,6 +252,44 @@ namespace {
         require(arena.mOpenCount == opened + 3 && arena.mOpened.mWindowId != id,
                 "close acknowledgement did not release the queued open");
         manager.onClientRemoveWindow(arena.mOpened.mWindowId);
+    }
+
+    // a player's id comes from another session or world: an actor loaded later may have the same
+    void sharedUniqueId(Arena &arena) {
+        auto &player = arena.player(7201);
+        player.setUniqueId(0x7eee00000001);
+        Tag cow = Tag::ofCompound();
+        cow.putString("identifier", "minecraft:cow");
+        cow.putLong("UniqueID", player.getUniqueId());
+        std::vector<Tag> position;
+        for (const float value: {4.5f, 100.0f, 4.5f})
+            position.push_back(Tag::ofFloat(value));
+        cow.put("Pos", Tag::ofList(Tag::Type::Float, std::move(position)));
+        const size_t before = arena.mOwner.getActors().size();
+        arena.mOwner.spawnStoredActors(arena.mLevel, {cow});
+        require(arena.mOwner.getActors().size() == before + 1, "the stored cow did not spawn");
+        require(arena.mOwner.getActor(player.getUniqueId()) == nullptr, "a stored actor took the id of a player");
+    }
+
+    // the client shows nothing else to who sits in one, and then no screen at all until this one closes
+    void chestBoat(Arena &arena) {
+        auto &player = arena.player(7101);
+        ServerActor *boat = arena.mOwner.spawnActor(arena.mLevel, "minecraft:chest_boat", Vector3f(0.5f, 100.0f, 0.5f));
+        require(boat != nullptr && RideSystem::mount(arena.mOwner, player, *boat, true), "no seat in the chest boat");
+        InteractPacket request;
+        request.mAction = InteractPacket::Action::OpenInventory;
+        request.mRuntimeActorId = player.getRuntimeId();
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        require(arena.mOpened.mType == ContainerType::ChestBoat && arena.mOpened.mUniqueActorId == boat->getUniqueId(),
+                "the inventory key in a chest boat did not open its chest");
+        ContainerClosePacket close;
+        close.mWindowId = arena.mOpened.mWindowId;
+        close.mType = ContainerType::ChestBoat;
+        InventoryHandler::handleContainerClose(player, close);
+        RideSystem::dismount(arena.mOwner, player, true);
+        request.handle(player.getNetworkIdentifier(), arena.mOwner);
+        require(arena.mOpened.mType == ContainerType::Inventory, "out of the boat, the player's inventory did not open");
+        player.getInventoryManager().onClientRemoveWindow(arena.mOpened.mWindowId);
     }
 
     void horse(Arena &arena) {
@@ -715,6 +754,8 @@ int main() {
         Arena arena;
         horse(arena);
         retryMainInventory(arena);
+        chestBoat(arena);
+        sharedUniqueId(arena);
         for (int strength = 1; strength <= 5; ++strength)
             llama(arena, strength);
         bredLlama(arena);

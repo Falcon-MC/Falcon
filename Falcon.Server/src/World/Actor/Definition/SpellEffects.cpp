@@ -6,6 +6,7 @@
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -37,6 +38,16 @@ void SpellEffects::tick(ServerNetworkHandler &owner, Actor &actor, DefinitionSta
     state.mSpellEffects = active;
     if (active != nullptr)
         _apply(owner, actor, *active);
+}
+
+bool SpellEffects::hasEndless(const json::Value *component) {
+    const json::Value *additions = component == nullptr ? nullptr : component->get("add_effects");
+    if (additions == nullptr || !additions->isArray())
+        return false;
+    return std::any_of(additions->mArray.begin(), additions->mArray.end(), [](const auto &addition) {
+        const json::Value *duration = addition->get("duration");
+        return duration != nullptr && duration->string() == "infinite";
+    });
 }
 
 void SpellEffects::_apply(ServerNetworkHandler &owner, Actor &actor, const json::Value &component) {

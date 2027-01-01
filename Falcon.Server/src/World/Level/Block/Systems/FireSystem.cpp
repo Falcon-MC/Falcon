@@ -1,5 +1,6 @@
 #include "World/Level/Block/Systems/FireSystem.h"
 
+#include "World/Actor/Misc/PrimedTntActor.h"
 #include "World/Actor/MobEffect.h"
 #include "World/Actor/ServerActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -8,6 +9,7 @@
 #include "World/Level/Block/BlockSupport.h"
 #include "World/Level/Block/FireBlock.h"
 #include "World/Level/Block/SlabBlock.h"
+#include "World/Level/Block/TntBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Level.h"
@@ -21,6 +23,7 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/World.h"
 #include "Core/Event/EventBus.h"
+#include "Server/PlayerAccess.h"
 
 #include <algorithm>
 #include <array>
@@ -74,6 +77,8 @@ namespace {
 
     const int NEIGHBOUR_BOUND_HORIZONTAL = 300;
     const int NEIGHBOUR_BOUND_VERTICAL = 250;
+    const int HUMID_BOUND_PENALTY = 50;
+    const float HUMID_SPREAD_FACTOR = 0.5f;
     const int SPREAD_BASE_CHANCE = 100;
     const int SPREAD_HEIGHT_PENALTY = 100;
     const int SPREAD_CHANCE_BONUS = 40;
@@ -93,6 +98,10 @@ namespace {
 
         std::uniform_int_distribution<int> distribution(0, bound - 1);
         return distribution(fireRandom());
+    }
+
+    float nextFloat() {
+        return std::uniform_real_distribution<float>(0.0f, 1.0f)(fireRandom());
     }
 
     using BlockIdentifier::endsWith;
@@ -144,8 +153,10 @@ namespace {
         return BlockSupport::isSolid(state);
     }
 
-    bool burnsForever(const std::string &identifier) {
-        return identifier == "minecraft:netherrack" || identifier == "minecraft:magma";
+    // the bedrock of the end's pillars and portal says it in its state
+    bool burnsForever(const BlockState &state) {
+        return state.mName == "minecraft:netherrack" || state.mName == "minecraft:magma"
+               || state.mStates.getByte("infiniburn_bit", 0) != 0;
     }
 
     bool seesSky(Level &level, const Vector3i &position) {
@@ -184,17 +195,19 @@ namespace {
         level.onBlockPlaced(position, placed);
     }
 
-    // fire or a horizontal neighbour open to the sky, unless on a block burning forever
+    // the block or a horizontal neighbour is open to a rainy sky
+    bool isRainedOn(Level &level, const Vector3i &position) {
+        if (!level.hasSkyLight() || !level.isRaining() || !isChunkReady(level, position)
+            || !level.canRainAt(position.x, position.z))
+            return false;
+
+        return seesSky(level, position) || seesSky(level, relative(position, 1, 0, 0))
+               || seesSky(level, relative(position, -1, 0, 0)) || seesSky(level, relative(position, 0, 0, 1))
+               || seesSky(level, relative(position, 0, 0, -1));
+    }
+
     bool checkRain(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
-        if (!level.hasSkyLight() || !level.isRaining())
-            return false;
-
-        if (burnsForever(stateAt(level, relative(position, 0, -1, 0)).mName))
-            return false;
-
-        if (!seesSky(level, position) && !seesSky(level, relative(position, 1, 0, 0))
-            && !seesSky(level, relative(position, -1, 0, 0)) && !seesSky(level, relative(position, 0, 0, 1))
-            && !seesSky(level, relative(position, 0, 0, -1)))
+        if (burnsForever(stateAt(level, relative(position, 0, -1, 0))) || !isRainedOn(level, position))
             return false;
 
         extinguish(owner, level, position);
@@ -239,14 +252,19 @@ namespace {
         if (!allowFire(level, owner.getEventBus().before().mBlockBurn, position, source))
             return;
 
-        // replaced by fire (likelier while the source is young) or destroyed
-        if (nextInt(age + 10) < 5) {
-            setFire(owner, level, position, "minecraft:fire", std::min(age + nextInt(5) / 4, FireSystem::MAX_AGE));
-            FireSystem::scheduleUpdate(level, position, FireSystem::TICK_RATE);
+        if (VanillaBlocks::getAs<TntBlock>(state.mName) != nullptr) {
+            if (level.getGameRules().getBool("tntexplodes"))
+                TntBlock::prime(owner, level, position, PrimedTntActor::DEFAULT_FUSE);
             return;
         }
 
+        // replaced by fire (likelier while the source is young) or destroyed
+        const bool catches = nextInt(age + 10) < 5 && !isRainedOn(level, position);
         extinguish(owner, level, position);
+        if (!catches || !canNeighbourBurn(level, position))
+            return;
+        setFire(owner, level, position, "minecraft:fire", std::min(age + nextInt(5) / 4, FireSystem::MAX_AGE));
+        FireSystem::scheduleUpdate(level, position, FireSystem::TICK_RATE + nextInt(MAX_EXTRA_DELAY));
     }
 
     // every player and actor each tick: peek, no state copy
@@ -254,32 +272,6 @@ namespace {
         const BlockState *state = level.peekBlockPtr(position.x, position.y, position.z);
         // nearly every actor stands in air: no name to look up
         return state != nullptr && state->mName != BlockNames::AIR && FireSystem::matches(state->mName);
-    }
-
-    void touchActor(ServerNetworkHandler &owner, Level &level, ServerActor &actor) {
-        // the block first: it rules out nearly every actor before anything is asked of the actor
-        if (!actor.isIn(level))
-            return;
-
-        const Vector3f position = actor.getPosition();
-        const Vector3i block((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
-                             (int32_t) std::floor(position.z));
-
-        if (!isFireAt(level, block))
-            return;
-
-        if (actor.isDead() || actor.isProjectile() || actor.hasEffect(MobEffectId::FireResistance))
-            return;
-
-        owner.hurtActor(actor, FireSystem::CONTACT_DAMAGE, "death.attack.inFire", block);
-
-        if (actor.getFireTicks() < FireSystem::COMBUST_TICKS) {
-            const int32_t duration = owner.allowCombustion(actor, FireSystem::COMBUST_TICKS, nullptr, block);
-            if (duration > actor.getFireTicks()) {
-                actor.setFireTicks(duration);
-                owner.syncActorFlags(actor);
-            }
-        }
     }
 
     void touchPlayer(ServerNetworkHandler &owner, Level &level, ServerPlayer &player) {
@@ -345,7 +337,7 @@ bool FireSystem::canSurviveAt(Level &level, const Vector3i &position) {
 
 bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool canLightPortal,
                         ServerPlayer *igniter) {
-    if ((!igniter || !igniter->isOp()) && level.isSpawnProtected(position))
+    if ((!igniter || !PlayerAccess::ignoresSpawnProtection(owner, *igniter)) && level.isSpawnProtected(position))
         return false;
 
     if (!isChunkReady(level, position))
@@ -407,6 +399,9 @@ void FireSystem::onNormalUpdate(ServerNetworkHandler &owner, Level &level, const
         extinguish(owner, level, position);
         return;
     }
+    // soul fire only goes out with its ground: it does not age, spread or mind the rain
+    if (state.mName == "minecraft:soul_fire")
+        return;
 
     if (isFireTickEnabled(owner, level)
         && scheduleOf(level).mScheduled.count(RedstoneSystem::packPosition(position)) == 0)
@@ -426,17 +421,23 @@ void FireSystem::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, co
         extinguish(owner, level, position);
         return;
     }
+    if (state.mName == "minecraft:soul_fire")
+        return;
 
     if (checkRain(owner, level, position))
         return;
 
     const Vector3i below = relative(position, 0, -1, 0);
     const BlockState belowState = stateAt(level, below);
-    const bool forever = state.mName == "minecraft:soul_fire" || burnsForever(belowState.mName);
-    const int age = stateInt(state, "age", 0);
+    const bool forever = burnsForever(belowState);
+    int age = stateInt(state, "age", 0);
 
-    if (age < MAX_AGE)
-        setFire(owner, level, position, state.mName, std::min(age + nextInt(3), MAX_AGE));
+    if (!forever && age < MAX_AGE) {
+        const int older = std::min(age + nextInt(3) / 2, MAX_AGE);
+        if (older != age)
+            setFire(owner, level, position, state.mName, older);
+        age = older;
+    }
 
     scheduleUpdate(level, position, TICK_RATE + nextInt(MAX_EXTRA_DELAY));
 
@@ -452,12 +453,16 @@ void FireSystem::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, co
         return;
     }
 
-    tryToCatchBlockOnFire(owner, level, relative(position, 1, 0, 0), NEIGHBOUR_BOUND_HORIZONTAL, age, position);
-    tryToCatchBlockOnFire(owner, level, relative(position, -1, 0, 0), NEIGHBOUR_BOUND_HORIZONTAL, age, position);
-    tryToCatchBlockOnFire(owner, level, below, NEIGHBOUR_BOUND_VERTICAL, age, position);
-    tryToCatchBlockOnFire(owner, level, relative(position, 0, 1, 0), NEIGHBOUR_BOUND_VERTICAL, age, position);
-    tryToCatchBlockOnFire(owner, level, relative(position, 0, 0, 1), NEIGHBOUR_BOUND_HORIZONTAL, age, position);
-    tryToCatchBlockOnFire(owner, level, relative(position, 0, 0, -1), NEIGHBOUR_BOUND_HORIZONTAL, age, position);
+    // everything burns faster where the air is humid, and jumps half as well
+    const bool humid = level.isHumidAt(position.x, position.z);
+    const int horizontal = NEIGHBOUR_BOUND_HORIZONTAL - (humid ? HUMID_BOUND_PENALTY : 0);
+    const int vertical = NEIGHBOUR_BOUND_VERTICAL - (humid ? HUMID_BOUND_PENALTY : 0);
+    tryToCatchBlockOnFire(owner, level, relative(position, 1, 0, 0), horizontal, age, position);
+    tryToCatchBlockOnFire(owner, level, relative(position, -1, 0, 0), horizontal, age, position);
+    tryToCatchBlockOnFire(owner, level, below, vertical, age, position);
+    tryToCatchBlockOnFire(owner, level, relative(position, 0, 1, 0), vertical, age, position);
+    tryToCatchBlockOnFire(owner, level, relative(position, 0, 0, -1), horizontal, age, position);
+    tryToCatchBlockOnFire(owner, level, relative(position, 0, 0, 1), horizontal, age, position);
 
     // jumps into air next to flammables, 3x3 from one below to four above; less likely per level above
     // the first and with age, more with difficulty
@@ -478,17 +483,32 @@ void FireSystem::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, co
                 if (chance <= 0)
                     continue;
 
-                const int threshold = (chance + SPREAD_CHANCE_BONUS + difficulty * SPREAD_DIFFICULTY_FACTOR)
-                                      / (age + SPREAD_AGE_OFFSET);
-                if (threshold <= 0 || nextInt(bound) > threshold)
+                const float odds = (float) (chance + SPREAD_CHANCE_BONUS + difficulty * SPREAD_DIFFICULTY_FACTOR)
+                                   / (float) (age + SPREAD_AGE_OFFSET) * (humid ? HUMID_SPREAD_FACTOR : 1.0f);
+                if (odds < (float) bound * nextFloat() || isRainedOn(level, target))
                     continue;
 
                 if (!allowFire(level, owner.getEventBus().before().mFireSpread, target, position))
                     continue;
 
-                setFire(owner, level, target, "minecraft:fire", std::min(age + nextInt(5) / 4, MAX_AGE));
-                scheduleUpdate(level, target, TICK_RATE);
+                setFire(owner, level, target, "minecraft:fire", age);
+                scheduleUpdate(level, target, TICK_RATE + nextInt(MAX_EXTRA_DELAY));
             }
+        }
+    }
+}
+
+void FireSystem::touchActor(ServerNetworkHandler &owner, ServerActor &actor, const Vector3i &position, float damage) {
+    if (actor.isDead() || actor.isProjectile() || actor.hasEffect(MobEffectId::FireResistance))
+        return;
+
+    owner.hurtActor(actor, damage, "death.attack.inFire", position);
+
+    if (actor.getFireTicks() < COMBUST_TICKS) {
+        const int32_t duration = owner.allowCombustion(actor, COMBUST_TICKS, nullptr, position);
+        if (duration > actor.getFireTicks()) {
+            actor.setFireTicks(duration);
+            owner.syncActorFlags(actor);
         }
     }
 }
@@ -547,12 +567,6 @@ void FireSystem::tick(ServerNetworkHandler &owner, Level &level) {
 
     for (auto &entry: owner.getPlayers())
         touchPlayer(owner, level, entry.second);
-
-    for (auto &entry: owner.getActorMap()) {
-        ServerActor *actor = entry.second.get();
-        if (actor != nullptr)
-            touchActor(owner, level, *actor);
-    }
 }
 
 void FireSystem::forgetLevel(const Level &level) {

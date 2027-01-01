@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptVanillaBlocks.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 #include "Scripting/Binding/ScriptEntityStorage.h"
 #include "World/Inventory/VirtualContainer.h"
@@ -768,77 +769,15 @@ namespace {
         return JS_UNDEFINED;
     }
 
-    // description ids the game sets after registration; others keep the name
-    const std::pair<const char *, const char *> ITEM_DESCRIPTION_IDS[] = {
-            {"minecraft:carrot_on_a_stick", "carrotOnAStick"},
-            {"minecraft:cod", "fish"},
-            {"minecraft:cooked_cod", "cooked_fish"},
-            {"minecraft:cooked_mutton", "muttonCooked"},
-            {"minecraft:dark_oak_sign", "darkoak_sign"},
-            {"minecraft:diamond_horse_armor", "horsearmordiamond"},
-            {"minecraft:empty_map", "emptymap"},
-            {"minecraft:enchanted_golden_apple", "appleEnchanted"},
-            {"minecraft:filled_map", "map"},
-            {"minecraft:fire_charge", "fireball"},
-            {"minecraft:firework_rocket", "fireworks"},
-            {"minecraft:firework_star", "fireworksCharge"},
-            {"minecraft:glistering_melon_slice", "speckled_melon"},
-            {"minecraft:golden_horse_armor", "horsearmorgold"},
-            {"minecraft:iron_horse_armor", "horsearmoriron"},
-            {"minecraft:leather_horse_armor", "horsearmorleather"},
-            {"minecraft:lodestone_compass", "lodestonecompass"},
-            {"minecraft:melon_slice", "melon"},
-            {"minecraft:music_disc_11", "record_11"},
-            {"minecraft:music_disc_13", "record_13"},
-            {"minecraft:music_disc_5", "record_5"},
-            {"minecraft:music_disc_blocks", "record_blocks"},
-            {"minecraft:music_disc_bounce", "record_bounce"},
-            {"minecraft:music_disc_cat", "record_cat"},
-            {"minecraft:music_disc_chirp", "record_chirp"},
-            {"minecraft:music_disc_creator", "record_creator"},
-            {"minecraft:music_disc_creator_music_box", "record_creator_music_box"},
-            {"minecraft:music_disc_far", "record_far"},
-            {"minecraft:music_disc_flurry", "record_flurry"},
-            {"minecraft:music_disc_lava_chicken", "record_lava_chicken"},
-            {"minecraft:music_disc_mall", "record_mall"},
-            {"minecraft:music_disc_mellohi", "record_mellohi"},
-            {"minecraft:music_disc_otherside", "record_otherside"},
-            {"minecraft:music_disc_pigstep", "record_pigstep"},
-            {"minecraft:music_disc_precipice", "record_precipice"},
-            {"minecraft:music_disc_relic", "record_relic"},
-            {"minecraft:music_disc_stal", "record_stal"},
-            {"minecraft:music_disc_strad", "record_strad"},
-            {"minecraft:music_disc_tears", "record_tears"},
-            {"minecraft:music_disc_wait", "record_wait"},
-            {"minecraft:music_disc_ward", "record_ward"},
-            {"minecraft:mutton", "muttonRaw"},
-            {"minecraft:nether_star", "netherStar"},
-            {"minecraft:oak_sign", "sign"},
-            {"minecraft:photo_item", "photo"},
-            {"minecraft:popped_chorus_fruit", "chorus_fruit_popped"},
-            {"minecraft:sugar_cane", "reeds"},
-            {"minecraft:totem_of_undying", "totem"},
-            {"minecraft:tropical_fish", "clownfish"},
-            {"minecraft:turtle_scute", "turtle_shell_piece"},
-    };
-
-    std::string descriptionIdOf(const std::string &identifier) {
-        for (const auto &entry: ITEM_DESCRIPTION_IDS) {
-            if (identifier == entry.first)
-                return entry.second;
-        }
-        return withoutNamespace(identifier);
-    }
-
-    // "item." + description id + ".name"
-    // item description ids only: block ids and per-class overrides are not mapped
     JSValue itemGetLocalizationKey(JSContext *ctx, ScriptApi &api, ScriptItemData &data, int, JSValueConst *) {
         if (const Tag *name = ItemNetworkIdTable::findComponent(data.mTypeId, "minecraft:display_name"))
             return string(ctx, name->getString("value"));
+        if (const char *key = ScriptVanillaBlocks::itemLocalizationKey(data.mTypeId))
+            return string(ctx, key);
         ItemStack stack;
         const bool block = gameStack(api, data, stack) && stack.mBlockDefinition != nullptr;
         return string(ctx, block ? "tile." + withoutNamespace(data.mTypeId) + ".name"
-                                 : "item." + descriptionIdOf(data.mTypeId) + ".name");
+                                 : "item." + withoutNamespace(data.mTypeId) + ".name");
     }
 
     JSValue typeLocalizationKey(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -931,7 +870,7 @@ namespace {
     JSValue requireUnstackable(ScriptApi &api, const ScriptItemData &data) {
         if (maxAmountOf(api, data) > 1)
             return api.throwError("UnsupportedFunctionalityError",
-                                  "Cannot set dynamic properties on stackable items.");
+                                  "Unsupported functionality: Cannot set dynamic properties on stackable items.");
         return JS_UNDEFINED;
     }
 
@@ -1218,11 +1157,11 @@ namespace {
         if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)
             || std::fabs(position.x) >= WORLD_EDGE || std::fabs(position.z) >= WORLD_EDGE
             || std::floor(position.y) < (float) level->getMinY() || std::floor(position.y) > (float) level->getMaxY())
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(position);
         const int32_t chunkX = (int32_t) std::floor(position.x) >> 4;
         const int32_t chunkZ = (int32_t) std::floor(position.z) >> 4;
         if (level->peekChunkPtr(chunkX, chunkZ) == nullptr)
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(position);
         // the stack outlives the spawn's events
         const std::shared_ptr<ScriptItemData> data = componentItem(ctx, thisVal);
         BlockEntityStorage storage = itemStorageOf(*data);
@@ -1249,9 +1188,9 @@ namespace {
         Level &targetLevel = api->resolveLevel(target->mWorldId, target->mDimension);
         const Vector3i targetPosition(target->mX, target->mY, target->mZ);
         if (targetLevel.peekChunkPtr(targetPosition.x >> 4, targetPosition.z >> 4) == nullptr)
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(targetPosition);
         if (targetPosition.y < targetLevel.getMinY() || targetPosition.y > targetLevel.getMaxY())
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(targetPosition);
         BlockEntityStorage *destination = ScriptEntityStorage::blockStorage(targetLevel, targetPosition);
         if (destination == nullptr)
             return ScriptEntityStorage::error(*api, BlockEntityStorage::Result::NoTargetStorage);
@@ -1273,7 +1212,8 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         if (argc < 1)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
-        const std::string typeId = withNamespace(typeIdOf(ctx, argv[0]));
+        const std::string given = typeIdOf(ctx, argv[0]);
+        const std::string typeId = ScriptVanillaBlocks::itemMadeFrom(given);
         int32_t amount = 1;
         if (argc >= 2 && !JS_IsUndefined(argv[1]) && JS_ToInt32(ctx, &amount, argv[1]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
@@ -1284,7 +1224,7 @@ namespace {
         probe.mTypeId = typeId;
         ItemStack stack;
         if (!api->toItemStack(probe, stack))
-            return api->throwError("Error", "Invalid item identifier '" + typeId + "'.");
+            return api->throwError("Error", "Invalid item identifier '" + given + "'.");
         // not clamped to the item's stack size, unlike the amount setter
         return api->makeItemStack(typeId, amount);
     }
@@ -1491,7 +1431,7 @@ namespace {
         int32_t min = 0, max = 0;
         if (!damageChanceRange(componentData(ctx, thisVal), min, max))
             return ScriptApi::fromContext(ctx)->throwError("Error",
-                                                           "Failed to call function 'getDamageChanceRange'.");
+                                                           "Failed to get property 'damageRange'.");
         JSValue range = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, range, "min", JS_NewInt32(ctx, min));
         JS_SetPropertyStr(ctx, range, "max", JS_NewInt32(ctx, max));
@@ -1647,7 +1587,10 @@ namespace {
     JSValue potionEffectGetDuration(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const std::string &id = ScriptApi::fromContext(ctx)->native<ScriptNamedRef>(thisVal)->mName;
         const std::vector<PotionEffect> effects = getPotionEffects(findPotionId(id));
-        if (effects.empty() || effects.front().mInstant)
+        // no effect at all lasts no time
+        if (effects.empty())
+            return JS_NewInt32(ctx, 0);
+        if (effects.front().mInstant)
             return JS_UNDEFINED;
         return JS_NewInt32(ctx, effects.front().mDuration);
     }
@@ -1697,10 +1640,14 @@ namespace {
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
         const int32_t potion = findPotionId(typeIdOf(ctx, argv[0]));
         if (potion < 0)
-            return api->throwError("InvalidPotionEffectTypeError", "");
+            return api->throwError("InvalidPotionEffectTypeError",
+                                   "PotionEffectType <" + typeIdOf(ctx, argv[0])
+                                           + "> does not exist. Prefer to use MinecraftPotionEffectTypes enum.");
         const char *item = deliveryItem(typeIdOf(ctx, argv[1]));
         if (item == nullptr)
-            return api->throwError("InvalidPotionDeliveryTypeError", "");
+            return api->throwError("InvalidPotionDeliveryTypeError",
+                                   "PotionDeliveryType <" + typeIdOf(ctx, argv[1])
+                                           + "> does not exist. Prefer to use MinecraftPotionDeliveryTypes enum.");
         JSValue stack = api->makeItemStack(item, 1);
         api->native<ScriptItemRef>(stack)->mItem->mDamage = potion;
         return stack;
@@ -1722,7 +1669,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const EnchantmentData *enchantment = argc >= 1 ? enchantmentOf(ctx, argv[0]) : nullptr;
         if (enchantment == nullptr)
-            return api->throwError("EnchantmentTypeUnknownIdError", "");
+            return api->throwError("Error", "Unknown enchantment type ID.");
         return makeEnchantmentType(*api, *enchantment);
     }
 
@@ -1772,7 +1719,7 @@ namespace {
         enchantment = enchantmentOf(ctx, type);
         JS_FreeValue(ctx, type);
         if (enchantment == nullptr)
-            return api->throwError("EnchantmentTypeUnknownIdError", "");
+            return api->throwError("EnchantmentTypeUnknownIdError", "Unknown enchantment type ID.");
         JSValue levelValue = JS_GetPropertyStr(ctx, value, "level");
         const int failed = JS_ToInt32(ctx, &level, levelValue);
         JS_FreeValue(ctx, levelValue);
@@ -1906,7 +1853,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const EnchantmentData *enchantment = argc >= 1 ? enchantmentOf(ctx, argv[0]) : nullptr;
         if (enchantment == nullptr)
-            return api->throwError("EnchantmentTypeUnknownIdError", "");
+            return api->throwError("EnchantmentTypeUnknownIdError", "Unknown enchantment type ID.");
         ItemStack stack;
         if (!enchantStack(*api, componentData(ctx, thisVal), stack))
             return JS_UNDEFINED;
@@ -1942,7 +1889,7 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const EnchantmentData *enchantment = argc >= 1 ? enchantmentOf(ctx, argv[0]) : nullptr;
         if (enchantment == nullptr)
-            return api->throwError("EnchantmentTypeUnknownIdError", "");
+            return api->throwError("EnchantmentTypeUnknownIdError", "Unknown enchantment type ID.");
         ScriptItemData &data = componentData(ctx, thisVal);
         ItemStack stack;
         if (!enchantStack(*api, data, stack))
@@ -2027,20 +1974,28 @@ namespace {
             JS_SetPropertyStr(ctx, fields, "pageIndex", JS_NewInt32(ctx, pageIndex));
             return api.throwError("BookPageContentError", "", fields);
         }
-        return api.throwError("BookError", "", fields);
+        return api.throwError("BookError",
+                              std::strcmp(reason, "ExceedsMaxPages") == 0
+                                      ? "Failed to set book contents as the amount of pages exceeds the maximum of 50."
+                                      : "Failed to sign book as the title exceeds the maximum length of 16.",
+                              fields);
     }
 
     // insert: the page goes before index, else it replaces it; missing pages are created empty
     JSValue writePage(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, bool insert) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         int32_t index = -1;
-        if (argc < 2 || JS_ToInt32(ctx, &index, argv[0]) != 0 || index < 0)
+        if (argc < 2 || JS_ToInt32(ctx, &index, argv[0]) != 0)
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+        if (index < 0)
+            return JS_UNDEFINED;
         const std::string text = pageText(ctx, argv[1]);
         if (text.size() > MAX_PAGE_LENGTH)
             return throwPageError(*api, "ExceedsMaxPageLength", index);
         ScriptItemData &data = componentData(ctx, thisVal);
         std::vector<std::string> pages = pagesOf(data);
+        if ((size_t) index >= MAX_BOOK_PAGES)
+            return throwPageError(*api, "ExceedsMaxPages", -1);
         if ((size_t) index >= pages.size())
             pages.resize((size_t) index + (insert ? 0 : 1));
         if (insert)
@@ -2274,7 +2229,8 @@ namespace {
         const Tag *banned = storage->get("banned_items");
         if (reason == nullptr && banned != nullptr && banned->getType() == Tag::Type::List) {
             for (const Tag &entry: banned->getList()) {
-                if (entry.getString("name") == item.mDefinition->getIdentifier())
+                // shulker_box is the old name of the white one
+                if (ScriptVanillaBlocks::itemMadeFrom(entry.getString("name")) == item.mDefinition->getIdentifier())
                     reason = "BannedItem";
             }
         }
@@ -2698,8 +2654,13 @@ namespace {
         MobActor *mob = dynamic_cast<MobActor *>(&actor);
         if (mob == nullptr) {
             ServerActor *vehicle = dynamic_cast<ServerActor *>(&actor);
-            return kind == ScriptContainerRef::Kind::Inventory && vehicle != nullptr
-                   && vehicle->getEntityContainer() != nullptr;
+            if (kind != ScriptContainerRef::Kind::Inventory || vehicle == nullptr)
+                return false;
+            // a command block minecart has the component without a container a player can open
+            const json::Value *definition = EntityDefinitions::find(vehicle->getIdentifier());
+            const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+            return vehicle->getEntityContainer() != nullptr
+                   || (components != nullptr && components->get("minecraft:inventory") != nullptr);
         }
         if (kind == ScriptContainerRef::Kind::Equipment)
             return true;

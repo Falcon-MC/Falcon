@@ -323,21 +323,7 @@ LevelChunk::RandomTickSections LevelChunk::getRandomTickSections(bool (*mayTick)
         }
         mRandomTickDirtySections &= ~bit;
     }
-    auto &sections = mRandomTickSections;
-    const uint32_t first = sections.mEligible;
-    const uint32_t second = first & (first - 1);
-    const auto drawNumber = [&](uint32_t eligible) -> uint8_t {
-        if (eligible == 0)
-            return 0;
-        const uint32_t bit = uint32_t{1} << std::countr_zero(eligible);
-        return (uint8_t) (std::popcount(sections.mNonEmpty & (bit - 1)) + 1);
-    };
-    sections.mFirstEligibleYMask = first == 0 ? 0 : mSubChunks[std::countr_zero(first)].getRandomTickYMask();
-    sections.mSecondEligibleYMask = second == 0 ? 0 : mSubChunks[std::countr_zero(second)].getRandomTickYMask();
-    sections.mNonEmptyCount = (uint8_t) std::popcount(sections.mNonEmpty);
-    sections.mFirstDraw = (second & (second - 1)) != 0 ? UINT8_MAX : drawNumber(first);
-    sections.mSecondDraw = drawNumber(second);
-    return sections;
+    return mRandomTickSections;
 }
 
 void LevelChunk::forEachBlock(

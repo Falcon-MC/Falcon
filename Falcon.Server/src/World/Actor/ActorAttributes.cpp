@@ -58,6 +58,19 @@ ActorAttributes ActorAttributes::createActorDefaults() {
     return attributes;
 }
 
+ActorAttributes ActorAttributes::createMobDefaults() {
+    const float unbounded = std::numeric_limits<float>::max();
+
+    ActorAttributes attributes;
+    attributes._add("minecraft:health", 0.0f, 20.0f, 20.0f);
+    attributes._add("minecraft:movement", 0.0f, unbounded, 0.7f);
+    attributes._add("minecraft:underwater_movement", 0.0f, unbounded, 0.02f);
+    attributes._add("minecraft:lava_movement", 0.0f, unbounded, 0.02f);
+    attributes._add("minecraft:knockback_resistance", KNOCKBACK_RESISTANCE_MINIMUM, 1.0f, 0.0f);
+    attributes._add("minecraft:absorption", 0.0f, unbounded, 0.0f);
+    return attributes;
+}
+
 bool ActorAttributes::ensure(const std::string &name, float minimum, float maximum, float value) {
     for (const AttributeData &attribute: mAttributes) {
         if (attribute.mName == name)

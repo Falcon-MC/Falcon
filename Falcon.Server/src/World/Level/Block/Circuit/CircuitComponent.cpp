@@ -287,7 +287,8 @@ bool TransporterComponent::allowConnection(CircuitSceneGraph &graph, const Circu
             const BaseCircuitComponent *above = graph.getComponent(Vector3i(current.x, current.y + 1, current.z));
             if (above != nullptr && !above->isRemoved() && !above->blocksWireStepDown())
                 return false;
-            return true;
+            const BaseCircuitComponent *support = graph.getComponent(Vector3i(nearest.x, nearest.y - 1, nearest.z));
+            return support == nullptr || support->isRemoved() || support->letsWireRunDown();
         }
         if (current.y == nearest.y)
             return true;
@@ -374,7 +375,8 @@ void RailTransporterComponent::addRailSource(BaseCircuitComponent *component, in
 }
 
 // only direct power reaches a rail. From outside the line it takes the source with the full reach; from the rail
-// before it, it takes each of that rail's sources with one rail less to go
+// before it, it takes each of that rail's sources with one rail less to go. As in the game each is read from the source
+// this search started at, whoever gave it to the rail before
 bool RailTransporterComponent::addSource(CircuitSceneGraph &graph, const CircuitTrackingInfo &info, int &dampening,
                                          bool &directlyPowered) {
     (void) graph;
@@ -402,7 +404,7 @@ bool RailTransporterComponent::addSource(CircuitSceneGraph &graph, const Circuit
             continue;
         const int lost = std::max(item.mDampening, 0);
         if (!sameItem(item.mPos, item.mData - 1, lost))
-            addRailSource(item.mComponent, lost, item.mPos, info.mCurrent.mDirection, item.mData - 1);
+            addRailSource(info.mPower.mComponent, lost, item.mPos, info.mCurrent.mDirection, item.mData - 1);
     }
     return mSources.size() != before;
 }
@@ -421,10 +423,8 @@ bool RailTransporterComponent::allowConnection(CircuitSceneGraph &graph, const C
     if (next->getDirection() != axis)
         return false;
     const uint8_t face = info.mCurrent.mDirection;
-    if (face != axis && face != CircuitFace::opposite(axis))
-        return false;
-    const int rise = (mUphill == face ? 1 : 0) - (nextRail->mUphill == CircuitFace::opposite(face) ? 1 : 0);
-    return info.mCurrent.mPos.y - info.mNearest.mPos.y == rise;
+    // whatever their levels: the game does not look at the slopes
+    return face == axis || face == CircuitFace::opposite(axis);
 }
 
 bool RailTransporterComponent::evaluate(CircuitSystem &system, const Vector3i &position) {

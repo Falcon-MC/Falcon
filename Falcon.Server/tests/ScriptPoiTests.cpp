@@ -191,8 +191,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "takeNone", "none");
         expect(*r, "temporary", "minecraft:home|minecraft:cartographer|minecraft:meeting|undefined|3");
         expect(*r, "thrown",
-               "Error:boom|TypeError:Native type conversion failed.|TypeError:Native type conversion failed.|"
-               "TypeError:Native type conversion failed.|TypeError:Native type conversion failed.");
+               "Error:boom|TypeError:Native type conversion failed.\nFunction argument [0] ('position') in function 'PoiBlockManager::at' expected type: Vector3.|"
+               "TypeError:Native type conversion failed.\nFunction argument [3] ('occupancyFilter') in function 'PoiBlockManager::getInRange' expected type: PoiBlockOccupancyFilter | undefined.|"
+               "TypeError:Native variant type conversion failed.\nFunction argument [1] ('filter') in function 'PoiBlockManager::exists' expected type: Closure: (PoiBlockType) => boolean | PoiNameFilter | PoiTagFilter.|"
+               "TypeError:Object did not have a native handle.\nFunction argument [0] ('other') in function 'PoiBlockType::equals' expected type: PoiBlockType.");
 
         // a broken block takes its poi along; the temporary one stays while its chunk does
         level.setBlock(Vector3i(1, 70, 1), state("minecraft:air"), true);

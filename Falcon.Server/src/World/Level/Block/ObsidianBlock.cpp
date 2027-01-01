@@ -9,6 +9,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelSoundEventPacket.h"
 #include "Core/Event/EventBus.h"
+#include "Server/PlayerAccess.h"
 
 #include <string>
 #include <vector>
@@ -18,12 +19,17 @@ FALCON_REGISTER_BLOCK(ObsidianBlock, 8);
 using namespace PortalHelpers;
 
 namespace {
+    bool mayChange(const Level &level, const ServerPlayer &player) {
+        return level.getOwner() == nullptr ? player.isOp()
+                                           : PlayerAccess::ignoresSpawnProtection(*level.getOwner(), player);
+    }
+
     bool isObsidianAt(Level &level, int32_t x, int32_t y, int32_t z) {
         return identifierAt(level, x, y, z) == OBSIDIAN_IDENTIFIER;
     }
 
     bool canFillPortal(Level &level, const std::vector<Vector3i> &blocks, const ServerPlayer *igniter) {
-        if (!igniter || !igniter->isOp()) {
+        if (!igniter || !mayChange(level, *igniter)) {
             for (const Vector3i &block: blocks) {
                 if (level.isSpawnProtected(block))
                     return false;

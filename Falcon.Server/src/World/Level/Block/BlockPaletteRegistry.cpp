@@ -16,6 +16,69 @@
 #include <utility>
 
 namespace {
+    enum class StateKind : uint8_t { Text, Bit, Number };
+
+    struct GameDefault {
+        const char *mName;
+        const char *mState;
+        StateKind mKind;
+        const char *mText;
+        int32_t mValue;
+        bool mScripts;
+        bool mCommands;
+    };
+
+    // where a bare block name does not give the first states of the palette, measured on BDS 1.26.70 for every block
+    const GameDefault GAME_DEFAULTS[] = {
+            {"minecraft:amethyst_cluster", "minecraft:block_face", StateKind::Text, "up", 0, true, true},
+            {"minecraft:large_amethyst_bud", "minecraft:block_face", StateKind::Text, "up", 0, true, true},
+            {"minecraft:medium_amethyst_bud", "minecraft:block_face", StateKind::Text, "up", 0, true, true},
+            {"minecraft:small_amethyst_bud", "minecraft:block_face", StateKind::Text, "up", 0, true, true},
+            {"minecraft:ice_crystal", "minecraft:block_face", StateKind::Text, "up", 0, true, true},
+            {"minecraft:chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:trapped_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:ender_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:exposed_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:weathered_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:oxidized_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:waxed_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:waxed_exposed_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:waxed_weathered_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:waxed_oxidized_copper_chest", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:stonecutter_block", "minecraft:cardinal_direction", StateKind::Text, "north", 0, true, true},
+            {"minecraft:small_dripleaf_block", "minecraft:cardinal_direction", StateKind::Text, "east", 0, true, true},
+            {"minecraft:small_dripleaf_block", "upper_block_bit", StateKind::Bit, "", 1, true, true},
+            {"minecraft:big_dripleaf", "big_dripleaf_head", StateKind::Bit, "", 1, true, true},
+            {"minecraft:pointed_dripstone", "hanging", StateKind::Bit, "", 1, true, true},
+            {"minecraft:icicle", "hanging", StateKind::Bit, "", 1, true, true},
+            {"minecraft:sulfur_spike", "hanging", StateKind::Bit, "", 1, true, true},
+            {"minecraft:suspicious_sand", "hanging", StateKind::Bit, "", 1, true, true},
+            {"minecraft:suspicious_gravel", "hanging", StateKind::Bit, "", 1, true, true},
+            {"minecraft:glow_lichen", "multi_face_direction_bits", StateKind::Number, "", 63, true, true},
+            {"minecraft:resin_clump", "multi_face_direction_bits", StateKind::Number, "", 63, false, true},
+            {"minecraft:sculk_vein", "multi_face_direction_bits", StateKind::Number, "", 63, false, true},
+            {"minecraft:mushroom_stem", "huge_mushroom_bits", StateKind::Number, "", 15, true, true},
+            {"minecraft:brown_mushroom_block", "huge_mushroom_bits", StateKind::Number, "", 14, true, false},
+            {"minecraft:red_mushroom_block", "huge_mushroom_bits", StateKind::Number, "", 14, true, false},
+            {"minecraft:vine", "vine_direction_bits", StateKind::Number, "", 15, false, true},
+            {"minecraft:ladder", "facing_direction", StateKind::Number, "", 3, false, true},
+            {"minecraft:frame", "facing_direction", StateKind::Number, "", 5, false, true},
+            {"minecraft:bed", "head_piece_bit", StateKind::Bit, "", 1, false, true},
+            {"minecraft:straw_bed", "head_piece_bit", StateKind::Bit, "", 1, false, true},
+            {"minecraft:pale_hanging_moss", "tip", StateKind::Bit, "", 1, false, true},
+            {"minecraft:trip_wire", "suspended_bit", StateKind::Bit, "", 1, false, true},
+    };
+
+    void write(Tag &states, const GameDefault &entry) {
+        if (entry.mKind == StateKind::Text)
+            states.putString(entry.mState, entry.mText);
+        else if (entry.mKind == StateKind::Bit)
+            states.putByte(entry.mState, (int8_t) entry.mValue);
+        else
+            states.putInt(entry.mState, entry.mValue);
+    }
+
     // the other startup registries load on their own threads meanwhile
     const size_t MAX_PARSE_THREADS = 4;
 
@@ -266,6 +329,16 @@ void BlockPaletteRegistry::initialize() {
         palette.mDefaultNetworkId.emplace(brittleIce, BlockStateHasher::hash(brittleIce, states.front()));
     }
 
+    for (const GameDefault &entry: GAME_DEFAULTS) {
+        const auto first = palette.mDefaultStates.find(entry.mName);
+        if (first == palette.mDefaultStates.end())
+            continue;
+        if (entry.mScripts)
+            write(palette.mScriptStates.try_emplace(entry.mName, first->second).first->second, entry);
+        if (entry.mCommands)
+            write(palette.mCommandStates.try_emplace(entry.mName, first->second).first->second, entry);
+    }
+
     *this = std::move(palette);
     mLoaded = true;
     LOG_INFO(LogAreaID::Server, "Loaded %zu block palette default states", mDefaultStates.size());
@@ -277,6 +350,16 @@ const Tag *BlockPaletteRegistry::getDefaultStates(const std::string &identifier)
         return nullptr;
 
     return &found->second;
+}
+
+const Tag *BlockPaletteRegistry::getScriptStates(const std::string &identifier) const {
+    const auto found = mScriptStates.find(identifier);
+    return found == mScriptStates.end() ? getDefaultStates(identifier) : &found->second;
+}
+
+const Tag *BlockPaletteRegistry::getCommandStates(const std::string &identifier) const {
+    const auto found = mCommandStates.find(identifier);
+    return found == mCommandStates.end() ? getDefaultStates(identifier) : &found->second;
 }
 
 const std::vector<std::string> &BlockPaletteRegistry::getBlockNames() const {

@@ -52,8 +52,9 @@ std::vector<CommandOverloadData> ClearCommand::getOverloads() const {
     CommandParamData itemParameter;
     itemParameter.mName = "itemName";
     itemParameter.mOptional = true;
-    itemParameter.mHasType = true;
-    itemParameter.mType = CommandParamType::String;
+    itemParameter.mHasEnumData = true;
+    itemParameter.mEnumData.mName = "Item";
+    itemParameter.mEnumData.mValues = CommandEnums::itemValues();
 
     CommandParamData dataParameter;
     dataParameter.mName = "data";

@@ -8,6 +8,8 @@
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Player/ServerPlayer.h"
 
+#include <limits>
+
 FALCON_REGISTER_ACTOR(NpcActor, NpcActor::IDENTIFIER);
 
 namespace {
@@ -20,11 +22,17 @@ namespace {
     const char *const ACTIONS_TAG = "Actions";
     const char *const PLAYER_SCENES_TAG = "PlayerSceneMapping";
     const char *const PLAYER_ID_TAG = "PlayerID";
+    const char *const MOVEMENT_ATTRIBUTE = "minecraft:movement";
+    const char *const HEALTH_ATTRIBUTE = "minecraft:health";
 
-    const json::Value *definitionData() {
+    const json::Value *definitionComponent(const char *name) {
         const json::Value *definition = EntityDefinitions::find(NpcActor::IDENTIFIER);
         const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
-        const json::Value *npc = components == nullptr ? nullptr : components->get("minecraft:npc");
+        return components == nullptr ? nullptr : components->get(name);
+    }
+
+    const json::Value *definitionData() {
+        const json::Value *npc = definitionComponent("minecraft:npc");
         return npc == nullptr ? nullptr : npc->get("npc_data");
     }
 
@@ -65,6 +73,19 @@ NpcActor::NpcActor(uint64_t runtimeId, const std::string &identifier)
     const json::Value *data = definitionData();
     if (data != nullptr && data->isObject())
         mNpcData = json::stringify(*data);
+}
+
+ActorAttributes NpcActor::createDefaultAttributes() const {
+    ActorAttributes attributes = ActorAttributes::createMobDefaults();
+    // no minecraft:health in its definition: nothing gives its health a maximum
+    attributes.define(HEALTH_ATTRIBUTE, 0.0f, std::numeric_limits<float>::max(), attributes.getDefault(HEALTH_ATTRIBUTE),
+                      true);
+    const json::Value *movement = definitionComponent(MOVEMENT_ATTRIBUTE);
+    const json::Value *speed = movement == nullptr ? nullptr : movement->get("value");
+    if (speed != nullptr && speed->isNumber())
+        attributes.define(MOVEMENT_ATTRIBUTE, 0.0f, attributes.getMaximum(MOVEMENT_ATTRIBUTE), (float) speed->mNumber,
+                          false);
+    return attributes;
 }
 
 int32_t NpcActor::getSkinIndex() const {

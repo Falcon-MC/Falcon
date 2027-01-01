@@ -3,6 +3,7 @@
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/BlockTickingQueue.h"
+#include "World/Level/Block/Circuit/CircuitSystem.h"
 #include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Block/Systems/RedstoneSystem.h"
 #include "World/Level/Block/VanillaBlocks.h"
@@ -82,8 +83,11 @@ namespace {
             return 0;
         }
 
+        // ends on the circuit's beat: an observer hearing a change now lights exactly two ticks later
         void settle() {
             for (int tick = 0; tick < 10; ++tick)
+                step();
+            if (!RedstoneSystem::circuitOf(mLevel).isDueNextTick())
                 step();
         }
     };

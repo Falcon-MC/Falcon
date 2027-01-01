@@ -1,5 +1,6 @@
 #include "Server/Server.h"
 
+#include "Server/AutoUpdater.h"
 #include "Server/VersionChecker.h"
 #include "Core/Debug/BedrockLog.h"
 #include "Core/Threading/ThreadName.h"
@@ -28,6 +29,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -401,9 +403,20 @@ void startServer(const ServerSettings &settings) {
     auto terminal = std::make_shared<ConsoleTerminal>();
     setupServerLogging(terminal);
 
+    const std::filesystem::path executable = AutoUpdater::executablePath();
+    if (!executable.empty() && AutoUpdater::recover(executable) == AutoUpdater::Recovery::Restored) {
+        LOG_ERROR(LogAreaID::Server, "The last update did not start. The Falcon before it is back in its place");
+        BedrockLog::flush();
+        AutoUpdater::restart(executable, settings.arguments);
+        LOG_ERROR(LogAreaID::Server, "Start the server again to run it");
+        BedrockLog::shutdown();
+        std::_Exit(1);
+    }
+
     if (settings.runSetupWizard && SetupWizard::isInteractive() && SetupWizard::isNeeded(PROPERTIES_FILE)) {
         SetupWizard wizard(PROPERTIES_FILE, OPS_FILE, ALLOWLIST_FILE);
         if (!wizard.run(settings.acceptLicense, settings.language)) {
+            AutoUpdater::postpone(executable);
             BedrockLog::shutdown();
             return;
         }
@@ -416,8 +429,10 @@ void startServer(const ServerSettings &settings) {
         options.portOverride = (unsigned short) atoi(portOverride);
 
     ServerHost host;
-    if (!host.start(options))
+    if (!host.start(options)) {
+        AutoUpdater::postpone(executable);
         return;
+    }
 
     const PropertiesSettings &properties = host.getHandler().getProperties();
     const bool telemetry = properties.getEmitServerTelemetry();
@@ -428,8 +443,9 @@ void startServer(const ServerSettings &settings) {
                                                                                                          : "raknet",
                                              properties.getMaxPlayers());
 
-    if (properties.getCheckVersionUpdates())
-        VersionChecker::checkForUpdatesAsync();
+    const std::string autoUpdate = properties.getAutoUpdate();
+    if (autoUpdate != "off" || properties.getCheckVersionUpdates())
+        VersionChecker::checkForUpdatesAsync(VersionChecker::channelOf(autoUpdate), autoUpdate != "off");
 
     ServerNetworkHandler &networkHandler = host.getHandler();
     std::signal(SIGINT, requestShutdown);
@@ -476,6 +492,11 @@ void startServer(const ServerSettings &settings) {
     }
 #endif
 
+    // an update that ran this long is kept
+    constexpr std::chrono::seconds UPDATE_TRIAL(60);
+    const auto trialEnd = std::chrono::steady_clock::now() + UPDATE_TRIAL;
+    bool onTrial = true;
+
     bool failed = false;
     while (gRunning.load() && !host.isStopRequested()) {
         try {
@@ -493,6 +514,10 @@ void startServer(const ServerSettings &settings) {
 
             // the wait handles logins and movement too: an error there ends with the same save
             const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            if (onTrial && now >= trialEnd) {
+                onTrial = false;
+                AutoUpdater::confirm(executable);
+            }
             if (now - nextTick > catchupResetInterval)
                 nextTick = now;
             else
@@ -512,6 +537,9 @@ void startServer(const ServerSettings &settings) {
     if (consoleThread.joinable())
         consoleThread.join();
     host.shutdown();
+    // stopped before its trial was over, but stopped well
+    if (!failed && onTrial)
+        AutoUpdater::confirm(executable);
     ServerTelemetry::getInstance().stop();
     BedrockLog::shutdown();
 
@@ -527,6 +555,7 @@ void startServer(const ServerSettings &settings) {
 int main(int argc, char **argv) {
     falcon::setCurrentThreadName("Falcon-Main");
     ServerSettings settings;
+    settings.arguments = argv;
     std::string packOptimizerConfig;
 
     for (int index = 1; index < argc; ++index) {

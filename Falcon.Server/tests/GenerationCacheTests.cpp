@@ -1,9 +1,11 @@
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Chunk/LevelChunk.h"
+#include "World/Level/TickRecord.h"
 #include "World/Level/LevelGen/Biome/BiomeChunkGenDataRegistry.h"
 #include "World/Level/LevelGen/ChunkGenerator.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
 #include "World/Level/LevelGen/GeneratorChunkSource.h"
+#include "World/Level/LevelGen/Nether/NetherGenerator.h"
 #include "World/Level/LevelGen/Overworld/OverworldGenerator.h"
 #include "World/Level/LevelGen/Overworld/OverworldGeneratorConstants.h"
 #include "World/Level/LevelGen/Overworld/OverworldNoiseHolder.h"
@@ -16,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -120,6 +123,42 @@ namespace {
         require(first.getTerrainGenerations() < second.getTerrainGenerations(), "Unused neighbours were generated");
     }
 
+    // the water along a chunk's border that stands on something else, and every spring, wait for a tick
+    void generatedLiquidsWait() {
+        const auto count = [](const ChunkGenerator &generator, DimensionType dimension, int32_t atX, int32_t atZ) {
+            TerrainCache cache(generator);
+            GeneratorChunkSource source(12345, dimension, cache);
+            size_t edges = 0;
+            size_t springs = 0;
+            for (int32_t chunkX = atX; chunkX < atX + 3; ++chunkX) {
+                for (int32_t chunkZ = atZ; chunkZ < atZ + 3; ++chunkZ) {
+                    std::vector<Tag> actors, entities;
+                    const LevelChunk chunk = source.generate(chunkX, chunkZ, actors, entities);
+                    std::vector<BlockTickingQueue::Entry> ticks;
+                    int64_t clock = 0;
+                    if (!chunk.getPendingTicks().empty())
+                        TickRecord::read(chunk.getPendingTicks(), ticks, clock);
+                    for (const BlockTickingQueue::Entry &tick: ticks) {
+                        require(tick.x >> 4 == chunkX && tick.z >> 4 == chunkZ, "a tick waits in another chunk");
+                        const int x = tick.x & 15;
+                        const int z = tick.z & 15;
+                        const bool water = chunk.getBlock(x, tick.y, z).mName == "minecraft:water";
+                        if (water && (x == 0 || x == 15 || z == 0 || z == 15))
+                            ++edges;
+                        else
+                            ++springs;
+                    }
+                }
+            }
+            return std::pair{edges, springs};
+        };
+        const auto overworld = count(OverworldGenerator(12345), DimensionType::Overworld, 212, -60);
+        require(overworld.first > 0, "no water along a border waits for a tick");
+        require(overworld.second > 0, "no spring waits for a tick");
+        const auto nether = count(NetherGenerator(12345), DimensionType::Nether, 0, 0);
+        require(nether.first == 0 && nether.second > 0, "no spring of the nether waits for a tick");
+    }
+
     // every block of the area, each chunk with every decoration reaching it
     uint64_t generateArea(int32_t originX, int32_t originZ, int32_t size) {
         const std::unique_ptr<ChunkGenerator> generator = DimensionFactory::createGenerator(DimensionType::Overworld,
@@ -169,6 +208,7 @@ int main() {
         terrainColumnWrites();
         aquiferCellTransitions();
         structureNeighbours();
+        generatedLiquidsWait();
         cachesKeepTheWorld();
         std::cout << "generation cache checks passed\n";
     } catch (const std::exception &error) {

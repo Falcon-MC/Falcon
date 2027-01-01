@@ -138,6 +138,7 @@
 #include <thread>
 #include <utility>
 #include "Protocol/Packets/UpdateAttributesPacket.h"
+#include "Server/PlayerAccess.h"
 
 #include <rtc/global.hpp>
 
@@ -1848,10 +1849,6 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
             player->getInventoryManager().closeAllWindows();
             InventoryHandler::resetInventory(*this, *player);
         }
-        if (!player->isSimulated() && player->getLoginState() >= ServerPlayer::LoginState::StartGameSent)
-            _queueDepartedPlayer(*player);
-        EnderChestInventoryStore::getInstance().remove(player->getUniqueId());
-
         if (player->isSpawned()) {
             PlayerLeaveMessageBeforeEvent leaveMessage(*player, "§e" + player->getName() + " left the game",
                                                        leaveReason);
@@ -1888,6 +1885,12 @@ void ServerNetworkHandler::_closeSession(const NetworkIdentifier &id, Disconnect
         }
     }
     _endDataDrivenScreens(id, DataDrivenScreenOutcome::PlayerLeft);
+    if (player != nullptr && !player->getName().empty()) {
+        // saved last: what a listener of the leave did to the player, its death or an emptied inventory, counts
+        if (!player->isSimulated() && player->getLoginState() >= ServerPlayer::LoginState::StartGameSent)
+            _queueDepartedPlayer(*player);
+        EnderChestInventoryStore::getInstance().remove(player->getUniqueId());
+    }
     erasePlayer(id);
     // an awake player leaving can bring the remaining sleepers up to the threshold
     if (playerWorld != nullptr)
@@ -2228,10 +2231,16 @@ bool ServerNetworkHandler::_allowGamePacket(const NetworkIdentifier &id, Minecra
             break;
     }
 
-    if (mGamePacketLimiters.try_emplace(id, perSecond).first->second.tryAcquire())
+    GamePacketLimiter &limiter = mGamePacketLimiters.try_emplace(id, perSecond).first->second;
+    limiter.count((int32_t) packetId);
+    if (limiter.tryAcquire())
         return true;
 
-    LOG_WARN(LogAreaID::Network, "Disconnecting %s: more packets than a player sends", id.getAddress().c_str());
+    std::string sent;
+    for (const auto &[kind, count]: limiter.mostSent(5))
+        sent += (sent.empty() ? "" : ", ") + std::string(toString((MinecraftPacketIds) kind)) + " " + std::to_string(count);
+    LOG_WARN(LogAreaID::Network, "Disconnecting %s: more packets than a player sends, in the last seconds: %s",
+             id.getAddress().c_str(), sent.c_str());
     _disconnect(id, DisconnectReason::BadPacket, "disconnectionScreen.unexpectedPacket");
     return false;
 }
@@ -2646,18 +2655,22 @@ void ServerNetworkHandler::_sendEntityData(ServerPlayer &player, OwnFlags ownFla
     const bool omitOwnFlags = ownFlags == OwnFlags::WhenChanged && player.getClientFlags() == player.getFlags();
     std::vector<NetworkIdentifier> recipients;
     for (const auto &entry: mPlayers) {
-        if (entry.first == own ? !omitOwnFlags : entry.second.isSpawned())
+        if (entry.first != own && entry.second.isSpawned())
             recipients.push_back(entry.first);
     }
     mNetworkHandler->sendToMany(recipients, entityData, mCodecContext);
-    if (!omitOwnFlags) {
-        player.setClientFlags(player.getFlags());
-        return;
-    }
 
-    std::erase_if(entityData.mMetadata.mEntries, [](const EntityDataEntry &entry) {
-        return entry.mId == ActorFlags::FLAGS_DATA_ID || entry.mId == ActorFlags::FLAGS_2_DATA_ID
-               || entry.mId == ActorFlags::FLAGS_3_DATA_ID;
+    // a size sent again could undo the pose the client took since
+    const std::pair<float, float> size{player.getBodyWidth(), player.getBodyHeight()};
+    const bool omitOwnSize = player.getClientBodySize() == size;
+    player.setClientBodySize(size.first, size.second);
+    if (!omitOwnFlags)
+        player.setClientFlags(player.getFlags());
+    std::erase_if(entityData.mMetadata.mEntries, [&](const EntityDataEntry &entry) {
+        if (entry.mId == ActorFlags::WIDTH_DATA_ID || entry.mId == ActorFlags::HEIGHT_DATA_ID)
+            return omitOwnSize;
+        return omitOwnFlags && (entry.mId == ActorFlags::FLAGS_DATA_ID || entry.mId == ActorFlags::FLAGS_2_DATA_ID
+                                || entry.mId == ActorFlags::FLAGS_3_DATA_ID);
     });
     mNetworkHandler->send(own, entityData, mCodecContext);
 }
@@ -2680,21 +2693,18 @@ void ServerNetworkHandler::updatePlayerNameTag(ServerPlayer &player, std::string
 EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
     EntityDataMap metadata;
 
-    if (player.hasScaleOverride()) {
-        constexpr int32_t BOUNDING_BOX_WIDTH = 53;
-        constexpr int32_t BOUNDING_BOX_HEIGHT = 54;
-        const std::pair<int32_t, float> dimensions[] = {
-            {ActorFlags::SCALE_DATA_ID, player.getScale()},
-            {BOUNDING_BOX_WIDTH, player.getBodyWidth()},
-            {BOUNDING_BOX_HEIGHT, player.getBodyHeight()},
-        };
-        for (const auto &[id, value]: dimensions) {
-            EntityDataEntry entry;
-            entry.mId = id;
-            entry.mFormat = EntityDataFormat::Float;
-            entry.mFloatValue = value;
-            metadata.mEntries.push_back(entry);
-        }
+    // the client takes the size of every player, its own included, from here: without the height of the pose it
+    // swims and crawls with a standing box
+    std::vector<std::pair<int32_t, float>> dimensions{{ActorFlags::WIDTH_DATA_ID, player.getBodyWidth()},
+                                                      {ActorFlags::HEIGHT_DATA_ID, player.getBodyHeight()}};
+    if (player.hasScaleOverride())
+        dimensions.insert(dimensions.begin(), {ActorFlags::SCALE_DATA_ID, player.getScale()});
+    for (const auto &[id, value]: dimensions) {
+        EntityDataEntry entry;
+        entry.mId = id;
+        entry.mFormat = EntityDataFormat::Float;
+        entry.mFloatValue = value;
+        metadata.mEntries.push_back(entry);
     }
 
     const std::pair<int32_t, EntityDefinitions::ComponentId> variants[] = {
@@ -2822,10 +2832,10 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
 }
 
 void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
-    const bool wasOp = player.isOp();
+    const bool ignoredProtection = PlayerAccess::ignoresSpawnProtection(*this, player);
     player.setOpLevel(level);
-    if (player.isOp() != wasOp)
-        SpawnDenyBlocks::showAll(*this, player, wasOp);
+    if (PlayerAccess::ignoresSpawnProtection(*this, player) != ignoredProtection)
+        SpawnDenyBlocks::showAll(*this, player, ignoredProtection);
     mChannels.refresh();
     _sendAbilities(player);
 
@@ -3281,7 +3291,7 @@ void ServerNetworkHandler::changeWorldSpawn(Level &level, const Vector3i &spawn)
     const Vector3i previous = level.getSpawnPosition();
     const auto showDenied = [&](bool denied) {
         for (auto &entry: mPlayers) {
-            if (!entry.second.isOp() && entry.second.isIn(level))
+            if (!PlayerAccess::ignoresSpawnProtection(*this, entry.second) && entry.second.isIn(level))
                 SpawnDenyBlocks::showAll(*this, entry.second, denied);
         }
     };

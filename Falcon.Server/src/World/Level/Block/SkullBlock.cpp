@@ -40,6 +40,19 @@ void SkullBlock::onRedstonePower(ServerNetworkHandler &owner, Level &level, cons
         BlockActionHandler::broadcastBlockActorData(owner, level, *skull);
 }
 
+void SkullBlock::onPlacedInLevel(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                 const BlockState &state) const {
+    FaceAttachedBlock::onPlacedInLevel(owner, level, position, state);
+    level.scheduleUpdate(position, 1);
+}
+
+void SkullBlock::onScheduledUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
+                                   const BlockState &state) const {
+    (void) owner;
+    (void) state;
+    level.getLiquidPhysics().updateNeighbours(position);
+}
+
 void SkullBlock::onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                           const BlockState &state, const ItemStack &usedItem, int blockFace) const {
     (void) usedItem;

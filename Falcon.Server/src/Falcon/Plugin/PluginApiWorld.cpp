@@ -44,12 +44,6 @@ namespace {
         return Vector3i(value.x, value.y, value.z);
     }
 
-    std::string withNamespace(const std::string &identifier) {
-        if (identifier.find(':') == std::string::npos)
-            return "minecraft:" + identifier;
-        return identifier;
-    }
-
     bool isLoaded(Level &value, int32_t x, int32_t z) {
         return value.isChunkResident(x >> 4, z >> 4);
     }
@@ -74,7 +68,8 @@ namespace {
 
     bool applyStateValue(Tag &states, const std::string &key, const json::Value &value) {
         Tag *current = states.get(key);
-        if (current == nullptr)
+        // 1.5 or a number past the integers is no state, not the whole part of it
+        if (current == nullptr || (value.isNumber() && value.number(0.0) != (double) value.integer()))
             return false;
 
         switch (current->getType()) {
@@ -199,17 +194,6 @@ namespace {
         const Vector3i at = toVector3i(position);
         if (!SetBlockCommand::placeBlock(owner(), *value, at, state, "replace"))
             return 0;
-
-        // a chest or a sign a plugin places holds items or text at once, as one a player places does
-        const Block *placed = VanillaBlocks::fromState(state);
-        const char *actorId = placed == nullptr ? nullptr : placed->getBlockActorId();
-        BlockActorStore &actors = value->getBlockActors();
-        if (actorId != nullptr && actors.find(at) == nullptr) {
-            if (std::unique_ptr<BlockActor> created = BlockActorStore::create(actorId)) {
-                created->setPosition(at);
-                actors.insert(std::move(created));
-            }
-        }
         return 1;
     }
 
@@ -285,6 +269,11 @@ namespace {
             out->maxStackSize = (uint32_t) std::max(1, custom->mMaxStackSize);
             out->maxDurability = custom->mMaxDurability;
             out->attackDamage = std::max(0, custom->mDamage);
+            out->armorSlot = (uint32_t) custom->mWearableSlot;
+            out->armorPoints = custom->mWearableSlot == ArmorSlot::None ? 0 : custom->mProtection;
+            // as eating it counts them
+            out->nutrition = custom->mIsFood ? custom->mNutrition : 0;
+            out->saturation = (float) out->nutrition * custom->mSaturationModifier * 2.0f;
             return 1;
         }
         out->name = data->mName;
@@ -307,8 +296,20 @@ namespace {
             return 0;
         const std::string name = withNamespace(identifier);
         const BlockData *data = BlockDataTable::find(name.c_str());
-        if (data == nullptr)
-            return 0;
+        if (data == nullptr) {
+            const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(name);
+            if (custom == nullptr)
+                return 0;
+            *out = {};
+            out->name = intern(custom->mDisplayName);
+            out->hardness = custom->mDestroyTime;
+            out->blastResistance = custom->mExplosionResistance;
+            out->lightEmission = (uint32_t) std::max(0, custom->mLightEmission);
+            out->transparent = custom->mLightDampening < 15 ? 1 : 0;
+            out->solid = custom->mCollision.mEnabled ? 1 : 0;
+            out->maxStackSize = 64;
+            return 1;
+        }
         out->name = data->mName;
         out->hardness = data->mHardness;
         out->blastResistance = data->mResistance;
@@ -434,8 +435,7 @@ namespace {
     }
 
     FalconEntity *levelSpawnEntity(FalconLevel *handle, const char *identifier, FalconVec3 position) {
-        if (identifier == nullptr || !std::isfinite(position.x) || !std::isfinite(position.y)
-            || !std::isfinite(position.z))
+        if (identifier == nullptr || !isFinite(position))
             return nullptr;
 
         ServerActor *spawned = owner().spawnActor(*level(handle), withNamespace(identifier), toVector3f(position));
@@ -447,7 +447,7 @@ namespace {
 
     FalconEntity *levelSpawnItem(FalconLevel *handle, FalconVec3 position, FalconItem *dropped,
                                  const FalconVec3 *motion, int32_t pickupDelay) {
-        if (handle == nullptr || dropped == nullptr)
+        if (handle == nullptr || dropped == nullptr || !isFinite(position) || (motion != nullptr && !isFinite(*motion)))
             return nullptr;
 
         // without the network id of the slot it was copied from
@@ -464,7 +464,8 @@ namespace {
     }
 
     void levelStrikeLightning(FalconLevel *handle, FalconVec3 position) {
-        owner().strikeLightning(*level(handle), toVector3f(position));
+        if (isFinite(position))
+            owner().strikeLightning(*level(handle), toVector3f(position));
     }
 
     uint32_t serverWorldCount() {
@@ -519,8 +520,7 @@ namespace {
     }
 
     void levelCreateExplosion(FalconLevel *handle, FalconVec3 position, float power, int breakBlocks) {
-        if (!(power > 0.0f) || !std::isfinite(power) || !std::isfinite(position.x) || !std::isfinite(position.y)
-            || !std::isfinite(position.z))
+        if (!(power > 0.0f) || !std::isfinite(power) || !isFinite(position))
             return;
 
         // the same bound as an explosion event's size
@@ -686,10 +686,10 @@ bool PluginApiHelpers::resolveBlock(const std::string &name, const char *statesJ
 void PluginServerApi::fillWorld(FalconServerApi &api) {
     api.registerGenerator = FALCON_API_GUARD(registerGenerator);
     api.serverCreateWorld = FALCON_API_GUARD(serverCreateWorld);
-    api.levelFillBlocks = FALCON_API_GUARD(levelFillBlocks);
+    api.levelFillBlocks = FALCON_API_GUARD_OR(levelFillBlocks, (int64_t) -1);
     api.levelCloneBlocks = FALCON_API_GUARD(levelCloneBlocks);
     api.levelGetBlocks = FALCON_API_GUARD(levelGetBlocks);
-    api.levelLightLevel = FALCON_API_GUARD(levelLightLevel);
+    api.levelLightLevel = FALCON_API_GUARD_OR(levelLightLevel, -1);
     api.serverLevel = FALCON_API_GUARD(serverLevel);
     api.levelDimension = FALCON_API_GUARD(levelDimension);
     api.levelName = FALCON_API_GUARD(levelName);

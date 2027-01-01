@@ -1,6 +1,8 @@
 #include "World/Level/Block/FireBlock.h"
 
+#include "World/Actor/ServerActor.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/Systems/FireSystem.h"
 #include "World/Level/Block/BlockData.h"
 #include "World/Level/Block/PlacementHelpers.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
@@ -51,4 +53,12 @@ BlockState FireBlock::updateShape(Level &level, const Vector3i &position, const 
         states.putByte(properties[face],
                        !grounded && neighbours[face] != nullptr && neighbours[face]->mBurnChance > 0 ? 1 : 0);
     return BlockState(state.mName, states);
+}
+
+void FireBlock::onActorInside(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,
+                              const BlockState &state) const {
+    ServerActor *burned = dynamic_cast<ServerActor *>(&actor);
+    if (burned != nullptr)
+        FireSystem::touchActor(owner, *burned, position,
+                               FireSystem::CONTACT_DAMAGE * (state.mName == "minecraft:soul_fire" ? 2.0f : 1.0f));
 }

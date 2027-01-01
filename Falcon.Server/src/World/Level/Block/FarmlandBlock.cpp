@@ -4,6 +4,10 @@
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/BlockClassRegistry.h"
+#include "World/Level/Block/BlockData.h"
+#include "World/Level/Block/BlockIdentifier.h"
+#include "World/Level/Block/BlockMaterial.h"
+#include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/CropBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
 #include "World/Level/Block/Systems/BlockChangeSystem.h"
@@ -101,8 +105,43 @@ void FarmlandBlock::onNeighbourChanged(ServerNetworkHandler &owner, Level &level
     (void) owner;
     (void) state;
 
-    if (level.isSolidAt(position.x, position.y + 1, position.z))
+    if (isCoveredBy(level.getBlockState(position.x, position.y + 1, position.z)))
         turnToDirt(level, position);
+}
+
+// measured on BDS 1.26.70 with every block: slabs, stairs, fences, glass, leaves, ice and chests let it live
+bool FarmlandBlock::isCoveredBy(const BlockState &above) {
+    // the newest of these have no data of their own here yet
+    if (BlockIdentifier::startsWith(above.mName, "minecraft:")
+        && (BlockIdentifier::endsWithAny(above.mName, {"_stairs", "_wall"})
+            || (BlockIdentifier::endsWith(above.mName, "_slab")
+                && !BlockIdentifier::endsWith(above.mName, "_double_slab")
+                && above.mName.find("double_cut_copper_slab") == std::string::npos)))
+        return false;
+    if (BlockDataTable::find(above.mName.c_str()) == nullptr)
+        return Level::isSolid(above);
+    if (BlockIdentifier::equalsAny(above.mName, {"minecraft:beacon", "minecraft:camera", "minecraft:chemical_heat",
+                                                 "minecraft:glowstone", "minecraft:honey_block", "minecraft:jigsaw",
+                                                 "minecraft:mud", "minecraft:sea_lantern", "minecraft:soul_sand",
+                                                 "minecraft:structure_block", "minecraft:underwater_tnt"}))
+        return true;
+    if (BlockIdentifier::equalsAny(above.mName, {"minecraft:chorus_flower", "minecraft:compound_creator",
+                                                 "minecraft:element_constructor",
+                                                 "minecraft:invisible_bedrock", "minecraft:lab_table",
+                                                 "minecraft:mangrove_roots", "minecraft:material_reducer",
+                                                 "minecraft:piston", "minecraft:sticky_piston"}))
+        return false;
+    BlockMaterialType material;
+    if (BlockMaterial::find(above, material)) {
+        if (material == BlockMaterialType::Glass || material == BlockMaterialType::Ice
+            || material == BlockMaterialType::Leaves || material == BlockMaterialType::Grate
+            || material == BlockMaterialType::Cactus)
+            return false;
+        if ((BlockMaterial::flagsOf(material) & BlockMaterial::FLAG_SOLID) == 0
+            || !BlockMaterial::hasDefaultProperty(above))
+            return false;
+    }
+    return BlockShape::isFullCube(above);
 }
 
 void FarmlandBlock::onFallOn(ServerNetworkHandler &owner, Actor &actor, const Vector3i &position,

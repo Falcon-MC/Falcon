@@ -26,11 +26,16 @@ bool RedstoneComparatorBlock::isPowered(const BlockState &state) const {
 }
 
 BlockState RedstoneComparatorBlock::getPoweredState(const BlockState &state) const {
-    return BlockState(POWERED_COMPARATOR, state.mStates);
+    // the lit torch is a state of its own
+    Tag states = state.mStates;
+    states.putByte("output_lit_bit", 1);
+    return BlockState(POWERED_COMPARATOR, states);
 }
 
 BlockState RedstoneComparatorBlock::getUnpoweredState(const BlockState &state) const {
-    return BlockState(UNPOWERED_COMPARATOR, state.mStates);
+    Tag states = state.mStates;
+    states.putByte("output_lit_bit", 0);
+    return BlockState(UNPOWERED_COMPARATOR, states);
 }
 
 bool RedstoneComparatorBlock::onInteract(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,

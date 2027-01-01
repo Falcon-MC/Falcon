@@ -102,29 +102,7 @@ namespace {
         return map;
     }
 
-    BiomeFeatureEntry featureEntry(const char *identifier, const char *feature) {
-        BiomeFeatureEntry entry;
-        entry.mIdentifier = identifier;
-        entry.mFeature = feature;
-        entry.mEvalOrder = 1;
-        return entry;
-    }
-
-    std::vector<BiomeFeatureEntry> iceCavesFeatures() {
-        return {
-                featureEntry("falcon:ice_caves_surface_feature_rules", "falcon:ice_caves_surface_feature"),
-                featureEntry("minecraft:ice_caves_after_surface_ice_crystal_feature_rules",
-                             "minecraft:ice_crystal_scatter_feature"),
-                featureEntry("minecraft:ice_caves_after_surface_icicle_feature_rules",
-                             "minecraft:icicle_cluster_feature"),
-                featureEntry("minecraft:ice_caves_after_surface_large_icicle_feature_rules",
-                             "minecraft:large_icicle_feature"),
-                featureEntry("minecraft:ice_caves_after_surface_snow_layer_feature_rules",
-                             "minecraft:snow_layer_scatter_feature")
-        };
-    }
-
-    // a rule of the dappled forest's own: uniform x and z over the chunk, y on the heightmap
+    // a rule with uniform x and z over the chunk and y on the heightmap
     BiomeFeatureEntry heightmapRule(const char *identifier, const char *feature, const char *pass,
                                     const char *iterations, int32_t numerator, int32_t denominator) {
         BiomeFeatureEntry entry;
@@ -140,91 +118,6 @@ namespace {
         entry.mChancePercent = "100.000000";
         entry.mIterations = iterations;
         return entry;
-    }
-
-    // the packet dump sends no generation data for it: the rules whose biome filters pass its tags
-    // (vanilla_1.26.50 feature_rules), in the order every other biome keeps them; its own three come where the
-    // other biomes keep theirs, between gravel and sand and after the tall grass
-    std::vector<BiomeFeatureEntry> dappledForestFeatures(
-            const std::unordered_map<int32_t, std::vector<BiomeFeatureEntry>> &known) {
-        static const char *const SHARED[] = {
-                "minecraft:overworld_after_surface_reeds_feature_rules",
-                "minecraft:overworld_underwater_magma_feature",
-                "minecraft:forest_after_surface_tall_grass_feature_rules",
-                "",
-                "minecraft:overworld_amethyst_geode_feature",
-                "minecraft:overworld_underground_iron_ore_small_feature",
-                "minecraft:overworld_underground_diamond_ore_feature_square",
-                "minecraft:overworld_underground_coal_ore_upper_feature",
-                "minecraft:overworld_underground_andesite_feature",
-                "minecraft:overworld_underground_iron_ore_upper_feature",
-                "minecraft:overworld_underground_gold_ore_feature",
-                "minecraft:overworld_underground_diamond_ore_buried_feature",
-                "minecraft:overworld_underground_andesite_lower_feature",
-                "minecraft:overworld_underground_gravel_ore_feature",
-                "minecraft:overworld_underground_coal_ore_feature",
-                "minecraft:overworld_underground_andesite_upper_feature",
-                "minecraft:overworld_underground_copper_ore_feature",
-                "minecraft:overworld_underground_coal_ore_lower_feature",
-                "minecraft:overworld_underground_diamond_ore_feature",
-                "minecraft:overworld_underground_iron_ore_middle_feature",
-                "minecraft:overworld_underground_diamond_ore_large_feature",
-                "minecraft:overworld_underground_diorite_feature",
-                "minecraft:overworld_underground_diorite_lower_feature",
-                "minecraft:overworld_underground_diorite_upper_feature",
-                "minecraft:overworld_underground_redstone_ore_lower_feature",
-                "minecraft:overworld_underground_dirt_feature",
-                "minecraft:overworld_underground_extra_gravel_ore_feature",
-                "minecraft:overworld_underground_gold_ore_lower_feature",
-                "minecraft:overworld_underground_granite_feature",
-                "minecraft:overworld_underground_granite_lower_feature",
-                "minecraft:overworld_underground_granite_upper_feature",
-                "minecraft:overworld_underground_iron_ore_feature",
-                "minecraft:overworld_underground_lapis_ore_buried_feature",
-                "minecraft:overworld_underground_lapis_ore_feature",
-                "minecraft:overworld_underground_redstone_ore_feature",
-                "minecraft:overworld_underground_tuff_feature",
-                "minecraft:overworld_surface_springs_feature",
-                "minecraft:overworld_surface_gravel_feature",
-                "",
-                "minecraft:minecraft:overworld_surface_sand_feature",
-                "minecraft:overworld_surface_clay_feature",
-                "minecraft:overworld_underground_glow_lichen_feature",
-                "minecraft:overworld_underground_deepslate_feature",
-                "minecraft:overworld_extra_cave_carver_feature",
-                "minecraft:overworld_cave_carver_feature"
-        };
-        std::vector<BiomeFeatureEntry> features;
-        bool afterSurface = true;
-        for (const char *identifier: SHARED) {
-            if (*identifier == '\0') {
-                if (afterSurface) {
-                    features.push_back(heightmapRule(
-                            "minecraft:dappled_forest_after_surface_brown_mushroom_feature_rules",
-                            "minecraft:scatter_brown_mushroom_feature", "after_surface_pass", "1.000000", 1, 2));
-                } else {
-                    features.push_back(heightmapRule("minecraft:scatter_tree_dappled_forest_feature_rules",
-                                                     "minecraft:select_tree_dappled_forest_feature", "surface_pass",
-                                                     "6.000000", 0, 0));
-                    features.push_back(heightmapRule("minecraft:scatter_red_shrub_bush_feature_rules",
-                                                     "minecraft:scatter_red_shrub_bush_feature", "surface_pass",
-                                                     "1.000000", 0, 0));
-                }
-                afterSurface = false;
-                continue;
-            }
-            for (const auto &biome: known) {
-                const auto found = std::find_if(biome.second.begin(), biome.second.end(),
-                                                [&](const BiomeFeatureEntry &entry) {
-                                                    return entry.mIdentifier == identifier;
-                                                });
-                if (found == biome.second.end())
-                    continue;
-                features.push_back(*found);
-                break;
-            }
-        }
-        return features;
     }
 
     std::string stripNamespace(const std::string &name) {
@@ -556,6 +449,9 @@ void BiomeChunkGenDataRegistry::loadPacks(const std::vector<BehaviorPack> &packs
             attributes.mDownfall = data.mDownfall =
                     (float) std::clamp(member(*climate, "downfall").number(data.mDownfall), 0.0, 1.0);
             attributes.mRain = data.mRain = data.mDownfall > 0.0f;
+            const auto &humid = member(member(components, "minecraft:humidity"), "is_humid");
+            if (humid.mType == json::Value::Type::Boolean)
+                attributes.mHumid = humid.mBoolean;
             const auto &snow = member(*climate, "snow_accumulation");
             if (snow.isArray() && !snow.mArray.empty())
                 attributes.mSnowAccumulationMin = (float) std::clamp(snow.mArray[0]->number(0.0), 0.0, 100.0);
@@ -882,25 +778,6 @@ void BiomeChunkGenDataRegistry::initialize() {
 
         _featuresByBiome()[biomeId] = features;
     }
-
-    if (_featuresByBiome().find(BiomeIds::ICE_CAVES) == _featuresByBiome().end())
-        _featuresByBiome()[BiomeIds::ICE_CAVES] = iceCavesFeatures();
-    auto &iceCaves = _featuresByBiome().at(BiomeIds::ICE_CAVES);
-    static constexpr const char *CREVASSE_RULE = "minecraft:ice_caves_surface_ice_crevasse_feature_rules";
-    if (std::none_of(iceCaves.begin(), iceCaves.end(), [](const BiomeFeatureEntry &entry) {
-            return entry.mIdentifier == CREVASSE_RULE;
-        })) {
-        BiomeFeatureEntry crevasse = featureEntry(CREVASSE_RULE, "minecraft:ice_crevasse_snap_to_floor_feature");
-        crevasse.mPass = "surface_pass";
-        crevasse.mCoordinates[0] = {1, "0.000000", "16.000000"};
-        crevasse.mCoordinates[1] = {1, "-40.000000", "256.000000"};
-        crevasse.mCoordinates[2] = {1, "0.000000", "16.000000"};
-        crevasse.mChancePercent = "100.000000";
-        crevasse.mIterations = "16.000000";
-        iceCaves.push_back(std::move(crevasse));
-    }
-    if (_featuresByBiome().find(BiomeIds::DAPPLED_FOREST) == _featuresByBiome().end())
-        _featuresByBiome()[BiomeIds::DAPPLED_FOREST] = dappledForestFeatures(_featuresByBiome());
 
     auto &valley = _featuresByBiome()[NetherBiomeIds::SOULSAND_VALLEY];
     const char *const fossil = "minecraft:nether_fossil_feature";

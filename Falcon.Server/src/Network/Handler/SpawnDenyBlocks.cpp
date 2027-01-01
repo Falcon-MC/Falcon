@@ -7,11 +7,12 @@
 #include "World/Level/Block/BlockShape.h"
 #include "World/Level/Block/BlockState.h"
 #include "World/Level/Level.h"
+#include "Server/PlayerAccess.h"
 
 #include <vector>
 
 void SpawnDenyBlocks::show(ServerNetworkHandler &owner, ServerPlayer &player, int32_t chunkX, int32_t chunkZ) {
-    if (player.isOp() || player.isSimulated())
+    if (PlayerAccess::ignoresSpawnProtection(owner, player) || player.isSimulated())
         return;
 
     const UpdateSubChunkBlocksPacket packet = blocksOf(owner.getLevelFor(player), chunkX, chunkZ, true);

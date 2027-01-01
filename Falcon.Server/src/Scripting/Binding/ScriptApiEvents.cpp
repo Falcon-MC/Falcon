@@ -7,6 +7,7 @@
 #include "Core/Event/EventBus.h"
 #include "World/Level/Level.h"
 #include "Network/ServerNetworkHandler.h"
+#include "World/Level/Block/BlockNames.h"
 #include "World/Level/Block/BlockPaletteRegistry.h"
 #include "World/Level/Block/BlockTags.h"
 #include "World/Item/CraftingRecipeTable.h"
@@ -161,6 +162,7 @@ void ScriptApi::install() {
     _bindCommands();
     _installBootstraps();
     _defineEnums();
+    _shapeExports();
     _registerModules();
     _subscribeGameEvents();
 }
@@ -435,17 +437,32 @@ bool ScriptApi::readPermutation(JSValueConst permutation, BlockState &state) {
         JS_FreeValue(mContext, JS_GetException(mContext));
         states = JS_UNDEFINED;
     }
-    state = BlockState(identifier, statesFromJs(mContext, states));
+    // the old states a script still reads are not the block's own
+    const Tag given = statesFromJs(mContext, states);
+    const Tag *own = BlockPaletteRegistry::getInstance().getDefaultStates(identifier);
+    Tag kept = Tag::ofCompound();
+    for (size_t index = 0; index < given.getKeys().size(); ++index) {
+        if (own == nullptr || own->contains(given.getKeys()[index]))
+            kept.put(given.getKeys()[index], given.getValues()[index]);
+    }
+    state = BlockState(identifier, kept);
     JS_FreeValue(mContext, states);
     JS_FreeValue(mContext, getAll);
     return true;
 }
 
-BlockState ScriptApi::defaultBlockState(const std::string &identifier) {
+bool ScriptApi::isKnownBlock(const std::string &identifier) {
+    return BlockPaletteRegistry::getInstance().getDefaultStates(identifier) != nullptr
+           || CustomContentRegistry::getInstance().findBlock(identifier) != nullptr;
+}
+
+BlockState ScriptApi::defaultBlockState(const std::string &name) {
+    // the old name of the grass block
+    const std::string identifier = name == "minecraft:grass" ? BlockNames::GRASS_BLOCK : name;
     const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(identifier);
     if (custom != nullptr)
         return BlockState(identifier, CustomContentRegistry::defaultStatesOf(*custom));
-    const Tag *states = BlockPaletteRegistry::getInstance().getDefaultStates(identifier);
+    const Tag *states = BlockPaletteRegistry::getInstance().getScriptStates(identifier);
     return states == nullptr ? BlockState(identifier) : BlockState(identifier, *states);
 }
 

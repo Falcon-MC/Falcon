@@ -116,7 +116,6 @@ namespace {
     const char *TAG_XP_LEVEL = "XpLevel";
     const char *TAG_XP_PROGRESS = "XpP";
     const char *TAG_LIFETIME_XP_TOTAL = "XpTotal";
-    const char *TAG_ACTIVE_EFFECTS = "ActiveEffects";
     const char *TAG_ITEM_COOLDOWNS = "FalconItemCooldowns";
     const char *TAG_SPAWN_X = "SpawnX";
     const char *TAG_SPAWN_Y = "SpawnY";
@@ -252,7 +251,7 @@ JumpRidingScaleComponent &ServerPlayer::getJumpRidingScale() {
 }
 
 float ServerPlayer::getBodyHeight() const {
-    return hasScaleOverride() ? getPoseHeight() : MovementPhysics::PLAYER_HEIGHT;
+    return getPoseHeight();
 }
 
 float ServerPlayer::getPoseHeight() const {
@@ -1408,18 +1407,7 @@ Tag ServerPlayer::saveNbt(const std::string &levelName) const {
     else
         data.put(TAG_ENDER_ITEMS, Tag::ofList(Tag::Type::Compound));
 
-    Tag activeEffects = Tag::ofList(Tag::Type::Compound);
-    for (const auto &entry: getEffects().getAll()) {
-        const MobEffectInstance &effect = entry.second;
-        Tag value = Tag::ofCompound();
-        value.putByte("Id", (int8_t) effect.mId);
-        value.putInt("Duration", effect.mDuration);
-        value.putByte("Amplifier", (int8_t) effect.mAmplifier);
-        value.putByte("Ambient", effect.mAmbient ? 1 : 0);
-        value.putByte("ShowParticles", effect.mParticles ? 1 : 0);
-        activeEffects.addToList(std::move(value));
-    }
-    data.put(TAG_ACTIVE_EFFECTS, activeEffects);
+    data.put(ACTIVE_EFFECTS_TAG, getEffects().saveNbt());
 
     if (const auto *schema = getPropertySchema()) {
         Tag properties = mPropertyComponent->mValues.toNbt(*schema);
@@ -1553,25 +1541,8 @@ void ServerPlayer::loadNbt(const Tag &data, const PacketCodecContext &context) {
         enderChest.loadItems(*enderItems, context);
 
     getEffects().clear();
-    const Tag *activeEffects = data.get(TAG_ACTIVE_EFFECTS);
-    if (activeEffects != nullptr && activeEffects->getType() == Tag::Type::List) {
-        for (const Tag &value: activeEffects->getList()) {
-            if (value.getType() != Tag::Type::Compound)
-                continue;
-            const int id = value.getByte("Id", 0);
-            if (!isKnownMobEffect(id))
-                continue;
-            MobEffectInstance effect;
-            effect.mId = (MobEffectId) id;
-            effect.mDuration = value.getInt("Duration", 0);
-            // a byte on disk; /effect goes up to 255
-            effect.mAmplifier = (uint8_t) value.getByte("Amplifier", 0);
-            effect.mAmbient = value.getByte("Ambient", 0) != 0;
-            effect.mParticles = value.getByte("ShowParticles", 1) != 0;
-            effect.mInfinite = effect.mDuration < 0;
-            getEffects().add(effect, nullptr);
-        }
-    }
+    for (const MobEffectInstance &effect: MobEffectManager::readNbt(data))
+        getEffects().add(effect, nullptr);
     getAttributes().setClamped("minecraft:health", storedHealth);
 }
 

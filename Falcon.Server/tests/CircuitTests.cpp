@@ -579,8 +579,9 @@ namespace {
         fixture.set(east(lower, -1), fixture.block("minecraft:redstone_block"));
         fixture.run(8);
         require(fixture.at(lower).mStates.getByte("rail_data_bit", 0) != 0, "the lower rail had no input");
-        require(fixture.at(upper).mStates.getByte("rail_data_bit", 0) == 0,
-                "two flat rails at different heights shared power");
+        // the game tries the rails one up and one down on every side, whatever the slope
+        require(fixture.at(upper).mStates.getByte("rail_data_bit", 0) != 0,
+                "two flat rails at different heights did not share power");
 
         BlockState slope = flat;
         slope.mStates.putInt("rail_direction", BaseRailBlock::ASCENDING_EAST);

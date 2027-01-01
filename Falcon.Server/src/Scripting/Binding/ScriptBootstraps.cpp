@@ -4,51 +4,251 @@ namespace {
     // native classes the game builds itself: a script calling the constructor gets the game's ReferenceError
     const char *ERRORS = R"JS(
 (function (names) {
-    const token = Symbol();
     const classes = {};
-    const named = (cls, name) => {
-        Object.defineProperty(cls, "name", { value: name });
-        Object.defineProperty(cls.prototype, "name", { value: name, writable: true, configurable: true });
-        classes[name] = cls;
-    };
+    const set = (target, key, value) =>
+        Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
     for (const name of names) {
         if (name === "InvalidArgumentError") {
-            named(class extends Error {
+            const cls = class extends Error {
                 constructor(funcName, argTypeName, errorType, argIndex) {
                     super();
                     Object.defineProperty(this, "index", { value: argIndex, enumerable: true });
                     Object.defineProperty(this, "type", { value: errorType, enumerable: true });
                 }
-            }, name);
+            };
+            Object.defineProperty(cls, "name", { value: name });
+            Object.defineProperty(cls.prototype, "name", { value: name, writable: true, configurable: true });
+            classes[name] = cls;
             continue;
         }
-        named(class extends Error {
-            constructor(key, message) {
-                if (key !== token)
-                    throw new ReferenceError("No constructor for native class '" + name + "'.");
-                super(message);
-            }
-        }, name);
+        // in the game the class itself does not extend Error, its instances do
+        const cls = function () {
+            throw new ReferenceError("No constructor for native error '" + name + "'.");
+        };
+        Object.defineProperty(cls, "name", { value: name });
+        Object.defineProperty(cls, "prototype", { value: Object.create(Error.prototype, {
+            constructor: { value: cls, writable: true, configurable: true } }) });
+        classes[name] = cls;
     }
     const make = (name, message, fields) => {
         const cls = classes[name];
-        let error;
-        if (cls === undefined) {
-            error = new Error(message);
-        } else if (name === "InvalidArgumentError") {
-            // its constructor fixes type and index
-            error = fields ? new cls(undefined, undefined, fields.type, fields.index) : new cls();
-            Object.defineProperty(error, "message", { value: message, writable: true, configurable: true });
-        } else {
-            error = new cls(token, message);
-        }
+        const error = new Error();
+        if (cls !== undefined)
+            Object.setPrototypeOf(error, cls.prototype);
+        // the game gives them in this order
+        const stack = error.stack;
+        delete error.stack;
+        set(error, "name", cls === undefined ? "Error" : name);
+        set(error, "message", message);
+        Object.defineProperty(error, "stack", { value: stack, writable: true, configurable: true });
         if (fields)
             for (const key of Object.keys(fields))
                 if (!Object.prototype.hasOwnProperty.call(error, key))
-                    Object.defineProperty(error, key, { value: fields[key], enumerable: true });
-        return error;
+                    Object.defineProperty(error, key,
+                                          { value: fields[key], enumerable: true, configurable: true });
+        return result.seal === undefined ? error : result.seal(error);
     };
-    return { classes, make };
+    const result = { classes, make };
+    return result;
+})
+)JS";
+
+    // the last step of the binding: every member as the game shows it
+    const char *SHAPE = R"JS(
+(function (native) {
+    const FUNCTION = 1, GETSET = 3, CONSTANT = 4;
+    const define = Object.defineProperty;
+    const isNative = (f) => Function.prototype.toString.call(f).includes("[native code]");
+    // objects filled by the server, whose values the accessors of their class read
+    const filled = /(Event|Events|Error|Response|^CommandResult|^CustomCommandOrigin|^CustomComponentParameters)$/;
+    const values = new WeakMap();
+    const unbound = (kind, cls, key) => new ReferenceError(
+        "Native " + kind + " [" + cls.name + "::" + key + "] object bound to prototype does not exist.");
+    const checkCount = (least, most, count) => {
+        if (count < least || (most !== 255 && count > most))
+            throw new TypeError("Incorrect number of arguments to function. Expected "
+                + (least === most ? least : least + "-" + most) + ", received " + count);
+    };
+    const named = (key, length, f) => {
+        define(f, "name", { value: key, configurable: true });
+        return define(f, "length", { value: length, configurable: true });
+    };
+    const checked = (module, cls, key, isStatic, f, least, most) => named(key, 0, function (...args) {
+        if (!isStatic && !(this instanceof cls))
+            throw unbound("function", cls, key);
+        checkCount(least, most, args.length);
+        return f.apply(this, native.convert(module, cls.name + (isStatic ? ".static " : ".") + key, args));
+    });
+    const kept = (self, kind, cls, key) => {
+        const held = self !== null && typeof self === "object" ? values.get(self) : undefined;
+        if (held === undefined)
+            throw unbound(kind, cls, key);
+        return held;
+    };
+    const constants = new Map();
+    const shapes = new Map();
+
+    const shapeMember = (module, cls, target, key, isStatic, [, kind, least, most]) => {
+        const found = Object.getOwnPropertyDescriptor(target, key);
+        if (found !== undefined && !found.configurable)
+            return;
+        const attributes = { enumerable: true, configurable: true };
+        if (kind === FUNCTION) {
+            let f = found?.value;
+            if (found === undefined && filled.test(cls.name))
+                f = named(key, 0, function (...args) {
+                    const held = kept(this, "function", cls, key);
+                    checkCount(least, most, args.length);
+                    return held[key].apply(this, native.convert(module, cls.name + "." + key, args));
+                });
+            else if (typeof f !== "function")
+                return;
+            else if (!isNative(f))
+                f = checked(module, cls, key, isStatic, f, least, most);
+            define(f, "length", { value: 0, configurable: true });
+            define(target, key, { value: f, writable: true, ...attributes });
+        } else if (kind === CONSTANT) {
+            if (found === undefined && !filled.test(cls.name))
+                return;
+            if (found?.get) {
+                if (!constants.has(target))
+                    constants.set(target, []);
+                constants.get(target).push([key, found.get]);
+            }
+            define(target, key, { value: undefined, enumerable: true, configurable: false, writable: false });
+        } else if (found?.get || found?.set) {
+            const set = found.set === undefined || isNative(found.set) ? found.set
+                : named(key, 1, function (value) {
+                    found.set.call(this, native.convertValue(module, cls.name + "." + key, value));
+                });
+            define(target, key, { get: found.get, set, ...attributes });
+        } else if (found === undefined && filled.test(cls.name)) {
+            define(target, key, {
+                get: named(key, 0, function () { return kept(this, "property getter", cls, key)[key]; }),
+                set: kind !== GETSET ? undefined
+                    : named(key, 1, function (value) {
+                        kept(this, "property setter", cls, key)[key]
+                            = native.convertValue(module, cls.name + "." + key, value);
+                    }),
+                ...attributes });
+        }
+    };
+
+    // a class written in JavaScript takes its arguments like the others
+    const checkedClass = (module, cls, least, most) => {
+        const exported = new Proxy(cls, {
+            construct(target, args, newTarget) {
+                checkCount(least, most, args.length);
+                return Reflect.construct(target, native.convert(module, cls.name + ".constructor", args),
+                                         newTarget === exported ? cls : newTarget);
+            },
+            apply() {
+                throw new TypeError("must be called with new");
+            },
+        });
+        define(cls.prototype, "constructor", { value: exported, writable: true, configurable: true });
+        return exported;
+    };
+    const replaced = [];
+
+    for (const module of ["server", "ui"])
+        for (const row of native.members(module)) {
+            const dot = row[0].indexOf(".");
+            const cls = native[module][row[0].slice(0, dot)];
+            const member = row[0].slice(dot + 1);
+            if (typeof cls !== "function")
+                continue;
+            if (member === "constructor") {
+                if (!isNative(cls))
+                    replaced.push([module, cls.name, checkedClass(module, cls, row[2], row[3])]);
+                continue;
+            }
+            const isStatic = member.startsWith("static ");
+            const key = isStatic ? member.slice(7) : member;
+            if (!isStatic) {
+                if (!shapes.has(cls.prototype))
+                    shapes.set(cls.prototype, new Map());
+                shapes.get(cls.prototype).set(key, row[1]);
+            }
+            shapeMember(module, cls, isStatic ? cls : cls.prototype, key, isStatic, row);
+        }
+
+    // the errors of @minecraft/common
+    for (const [name, ...keys] of [["ArgumentOutOfBoundsError", "index", "maxValue", "minValue", "value"],
+                                   ["ContainerSizeOutOfBoundsError", "maxValue"],
+                                   ["InvalidArgumentError", "index", "type"],
+                                   ["PropertyOutOfBoundsError", "maxValue", "minValue", "value"]]) {
+        const cls = native.errors.classes[name];
+        if (cls === undefined)
+            continue;
+        if (!shapes.has(cls.prototype))
+            shapes.set(cls.prototype, new Map());
+        for (const key of keys) {
+            shapes.get(cls.prototype).set(key, 2);
+            define(cls.prototype, key, {
+                get: named(key, 0, function () { return kept(this, "property getter", cls, key)[key]; }),
+                set: undefined, enumerable: true, configurable: true });
+        }
+    }
+
+    const seal = (object) => {
+        // without values too: an accessor then reads undefined
+        let held = values.get(object);
+        if (held === undefined)
+            values.set(object, held = Object.create(null));
+        for (const key of Object.keys(object)) {
+            let kind;
+            for (let p = Object.getPrototypeOf(object); p !== null && kind === undefined; p = Object.getPrototypeOf(p))
+                kind = shapes.get(p)?.get(key);
+            if (kind === undefined)
+                continue;
+            const value = object[key];
+            if (kind === CONSTANT) {
+                define(object, key, { value, enumerable: true, configurable: false, writable: false });
+                continue;
+            }
+            held[key] = value;
+            delete object[key];
+        }
+        return object;
+    };
+
+    const fixConstants = (object) => {
+        for (let p = Object.getPrototypeOf(object); p !== null; p = Object.getPrototypeOf(p))
+            for (const [key, get] of constants.get(p) ?? []) {
+                let value;
+                try {
+                    value = get.call(object);
+                } catch {
+                    // not known yet: read when a script asks
+                    define(object, key, { get: () => get.call(object), enumerable: true, configurable: false });
+                    continue;
+                }
+                define(object, key, { value, enumerable: true, configurable: false, writable: false });
+            }
+    };
+
+    const constantClasses = [];
+    for (const module of ["server", "ui"])
+        for (const name of Object.keys(native[module])) {
+            const exported = native[module][name];
+            if (typeof exported === "function") {
+                define(exported, "length", { value: 0, configurable: true });
+                for (let p = exported.prototype; p; p = Object.getPrototypeOf(p))
+                    if (constants.has(p)) {
+                        constantClasses.push(name);
+                        break;
+                    }
+            } else if (exported !== null && typeof exported === "object") {
+                fixConstants(exported);
+                for (const held of [exported.afterEvents, exported.beforeEvents])
+                    if (held !== undefined)
+                        seal(held);
+            }
+        }
+    native.errors.seal = seal;
+    native.errors.fixConstants = fixConstants;
+    return { seal, fixConstants, constantClasses, replaced };
 })
 )JS";
 
@@ -64,25 +264,76 @@ namespace {
         return text.includes(":") ? text : "minecraft:" + text;
     };
 
-    // scripts still read this state, with its only value; the block the clients know no longer has it
-    const shownStates = (id, states) => id === "minecraft:cobblestone_wall" && !("wall_block_type" in states)
-        ? Object.assign({}, states, { wall_block_type: "cobblestone" }) : states;
-
     const permutationCache = new Map();
     const permutationsOf = (id) => {
         if (!permutationCache.has(id)) {
             const list = native.permutations(id);
-            permutationCache.set(id, list === undefined ? null : list.map((states) => shownStates(id, states)));
+            permutationCache.set(id, list === undefined || list.length === 0 ? null : list);
         }
         return permutationCache.get(id);
     };
 
-    const infoCache = new Map();
+    // the states a block had before it was split or renamed: scripts still read and give them
+    const legacyCache = new Map();
+    const legacyOf = (id) => {
+        if (!legacyCache.has(id))
+            legacyCache.set(id, native.legacyStates(id) ?? null);
+        return legacyCache.get(id);
+    };
+    // the states of a registered permutation are one object, shared by its copies
+    const shownCache = new WeakMap();
+    const shownStates = (id, states) => {
+        const cached = shownCache.get(states);
+        if (cached !== undefined)
+            return cached;
+        const legacy = legacyOf(id);
+        if (legacy === null)
+            return states;
+        const shown = Object.assign({}, states, legacy.values);
+        for (const name of Object.keys(legacy.states)) {
+            const { by, map } = legacy.states[name];
+            if (by !== undefined)
+                shown[name] = map[states[by]];
+        }
+        shownCache.set(states, shown);
+        return shown;
+    };
+    const known = native.knownStates();
+    const splitBlocks = new Set(native.splitBlocks());
+
+    // the values a state of the block takes
+    const valuesOf = (id, name) => {
+        const list = permutationsOf(id);
+        if (!(name in list[0]))
+            return known[name];
+        return known[name] ?? list.map((states) => states[name]);
+    };
+
+    // gives the state a value the block takes: [block, states], the block changes with the old states of a family
+    const giveState = (id, states, name, value) => {
+        const old = name in states ? undefined : legacyOf(id)?.states[name];
+        if (old === undefined)
+            return [id, Object.assign({}, states, { [name]: value })];
+        if (old.by !== undefined)
+            return [id, Object.assign({}, states, { [old.by]: old.to[value] })];
+        const split = old.blocks[value];
+        const target = split ? "minecraft:" + split : id;
+        const list = target === id ? null : permutationsOf(target);
+        if (list === null)
+            return [id, states];
+        const carried = Object.assign({}, list[0]);
+        for (const key of Object.keys(carried))
+            if (key in states)
+                carried[key] = states[key];
+        return [target, carried];
+    };
+
+    const infoCache = new WeakMap();
     const infoOf = (id, states) => {
-        const key = id + JSON.stringify(states);
-        if (!infoCache.has(key))
-            infoCache.set(key, native.blockInfo(id, states));
-        return infoCache.get(key);
+        let info = infoCache.get(states);
+        if (info === undefined)
+            infoCache.set(states, info = native.blockInfo(id, states));
+        return info;
     };
     const water = (liquidType) => {
         if (liquidType !== "Water")
@@ -94,12 +345,13 @@ namespace {
         constructor(key, id) {
             guard(key, "BlockType");
             this.#id = id;
+            native.errors.fixConstants?.(this);
         }
         get id() {
             return this.#id;
         }
         get localizationKey() {
-            return infoOf(this.#id, {}).localizationKey;
+            return native.blockLocalizationKey(this.#id);
         }
     }
 
@@ -110,7 +362,8 @@ namespace {
             guard(key, "BlockPermutation");
             // the registered type when there is one: permutation.type === BlockTypes.get(id)
             this.#type = allBlockTypes().get(id) || new BlockType(token, id);
-            this.#states = shownStates(id, states);
+            this.#states = states;
+            native.errors.fixConstants?.(this);
         }
 
         get type() {
@@ -118,11 +371,11 @@ namespace {
         }
 
         getAllStates() {
-            return Object.assign({}, this.#states);
+            return Object.assign({}, shownStates(this.#type.id, this.#states));
         }
 
         getState(name) {
-            return this.#states[name];
+            return shownStates(this.#type.id, this.#states)[name];
         }
 
         get localizationKey() {
@@ -162,20 +415,27 @@ namespace {
         }
 
         withState(name, value) {
-            if (!(name in this.#states))
-                throw new Error("Block " + this.#type.id + " has no state " + name);
-            const list = permutationsOf(this.#type.id) || [];
-            if (!list.some((candidate) => candidate[name] === value))
-                return this;
-            return BlockPermutation.resolve(this.#type.id, Object.assign({}, this.#states, { [name]: value }));
+            const id = this.#type.id;
+            const current = shownStates(id, this.#states)[name];
+            let values = current === undefined ? [] : valuesOf(id, name);
+            if (!values.includes(value)) {
+                // a wrong number is refused, anything else gives the first value
+                if (current === undefined || (typeof current === "number" && typeof value === "number"))
+                    throw new Error("Failed to set property '" + name + "' on block '" + id + "'.");
+                value = values[0];
+            }
+            return permutationOf(...giveState(id, this.#states, name, value));
         }
 
         matches(id, states) {
             if (normalizeId(id) !== this.#type.id)
                 return false;
             if (states) {
+                const shown = shownStates(this.#type.id, this.#states);
                 for (const key of Object.keys(states)) {
-                    if (this.#states[key] !== states[key])
+                    if (isDropped(this.#type.id, key, states[key], shown))
+                        continue;
+                    if (shown[key] !== states[key])
                         return false;
                 }
             }
@@ -183,35 +443,47 @@ namespace {
         }
 
         static resolve(id, states) {
-            const blockId = normalizeId(id);
+            let blockId = native.blockType(id);
             const list = permutationsOf(blockId);
-            if (!list || list.length === 0)
-                throw new Error("Unknown block type " + blockId);
+            const names = states ? Object.keys(states) : [];
+            const refused = () => new Error("Failed to resolve block \"" + id + "\"" + (names.length === 0 ? "."
+                : " with properties: " + JSON.stringify(states) + "\n"));
+            if (list === null)
+                throw refused();
 
-            const wanted = Object.assign({}, list[0]);
-            if (states) {
-                for (const key of Object.keys(states)) {
-                    if (!(key in wanted))
-                        throw new Error("Block " + blockId + " has no state " + key);
-                    if (list.some((candidate) => candidate[key] === states[key]))
-                        wanted[key] = states[key];
-                }
+            const shown = shownStates(blockId, list[0]);
+            let wanted = list[0];
+            for (const key of names) {
+                if (isDropped(blockId, key, states[key], shown))
+                    continue;
+                if (!(key in shown))
+                    throw refused();
+                let value = states[key];
+                if (typeof shown[key] === "boolean" && typeof value === "number")
+                    value = value !== 0;
+                if (valuesOf(blockId, key).includes(value))
+                    [blockId, wanted] = giveState(blockId, wanted, key, value);
             }
-
-            for (const candidate of list) {
-                let same = true;
-                for (const key of Object.keys(wanted)) {
-                    if (candidate[key] !== wanted[key]) {
-                        same = false;
-                        break;
-                    }
-                }
-                if (same)
-                    return new BlockPermutation(token, blockId, candidate);
-            }
-            return new BlockPermutation(token, blockId, list[0]);
+            return permutationOf(blockId, wanted);
         }
     }
+
+    // blocks of before the splits let go of a state no block ever had
+    const isDropped = (id, name, value, shown) =>
+        splitBlocks.has(id) && !(name in shown) && !(known[name] ?? []).includes(value)
+        && !(typeof value === "number" && name in known && typeof known[name][0] !== "string");
+
+    // the registered permutation with these states, the first one when there is none
+    const permutationOf = (id, wanted) => {
+        const list = permutationsOf(id);
+        const found = list.find((candidate) => {
+            for (const key of Object.keys(wanted))
+                if (candidate[key] !== wanted[key])
+                    return false;
+            return true;
+        });
+        return new BlockPermutation(token, id, found ?? list[0]);
+    };
 
     let blockTypes = null;
     const allBlockTypes = () => {
@@ -228,7 +500,7 @@ namespace {
             guard(key, "BlockTypes");
         }
         static get(id) {
-            return allBlockTypes().get(normalizeId(id));
+            return allBlockTypes().get(native.blockType(id));
         }
         static getAll() {
             return Array.from(allBlockTypes().values());
@@ -248,6 +520,7 @@ namespace {
             guard(key, "BlockStateType");
             this.#id = id;
             this.#validValues = validValues;
+            native.errors.fixConstants?.(this);
         }
         get id() {
             return this.#id;
@@ -260,21 +533,24 @@ namespace {
     let blockStates = null;
     const allBlockStates = () => {
         if (blockStates === null) {
-            const values = new Map();
+            const values = new Map(Object.entries(known));
             for (const name of native.blockNames()) {
+                if (name.startsWith("minecraft:"))
+                    continue;
                 for (const states of permutationsOf(name) || []) {
                     for (const key of Object.keys(states)) {
                         if (!values.has(key))
                             values.set(key, []);
-                        const known = values.get(key);
-                        if (!known.includes(states[key]))
-                            known.push(states[key]);
+                        const taken = values.get(key);
+                        if (!taken.includes(states[key]))
+                            taken.push(states[key]);
                     }
                 }
             }
             blockStates = new Map();
-            for (const [key, known] of values)
-                blockStates.set(key, new BlockStateType(token, key, known.slice().sort(compareStateValues)));
+            for (const [key, taken] of values)
+                blockStates.set(key, new BlockStateType(token, key,
+                    key in known ? taken : taken.slice().sort(compareStateValues)));
         }
         return blockStates;
     };
@@ -296,6 +572,7 @@ namespace {
         constructor(key, id) {
             guard(key, "ItemType");
             this.#id = id;
+            native.errors.fixConstants?.(this);
         }
         get id() {
             return this.#id;
@@ -322,7 +599,7 @@ namespace {
             guard(key, "ItemTypes");
         }
         static get(id) {
-            return allItemTypes().get(normalizeId(id));
+            return allItemTypes().get(native.itemType(id));
         }
         static getAll() {
             return Array.from(allItemTypes().values());
@@ -343,7 +620,8 @@ namespace {
             }
         };
 
-        Object.defineProperty(system, "runJob", {
+        Object.defineProperty(Object.getPrototypeOf(system), "runJob", {
+            configurable: true, writable: true,
             value: (generator) => {
                 const jobId = nextJobId++;
                 const runId = system.runInterval(() => {
@@ -364,7 +642,8 @@ namespace {
                 return jobId;
             }
         });
-        Object.defineProperty(system, "clearJob", { value: finish });
+        Object.defineProperty(Object.getPrototypeOf(system), "clearJob", {
+            configurable: true, writable: true, value: finish });
     };
 
     return { BlockPermutation, BlockType, BlockTypes, BlockStateType, BlockStates, ItemType, ItemTypes, installJobs };
@@ -384,7 +663,7 @@ namespace {
         const x = Number(value.x), y = Number(value.y), z = Number(value.z);
         if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z))
             throw new TypeError("Native type conversion failed.");
-        return { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
+        return { z: Math.floor(z), y: Math.floor(y), x: Math.floor(x) };
     };
 
     class BlockLocationIterator {
@@ -432,21 +711,23 @@ namespace {
         }
         getSpan() {
             const min = this.getMin(), max = this.getMax();
-            return { x: max.x - min.x + 1, y: max.y - min.y + 1, z: max.z - min.z + 1 };
+            return { z: max.z - min.z + 1, y: max.y - min.y + 1, x: max.x - min.x + 1 };
         }
         // the volume's own bounds, refused while it holds no location
         getBoundingBox() {
             if (this[CAPACITY] !== undefined && this[CAPACITY]() === 0)
                 throw native.error("Error", "Cannot get bounding box of empty block volume.");
             const min = this[MIN](), max = this[MAX]();
-            return { min: { x: min.x, y: min.y, z: min.z }, max: { x: max.x, y: max.y, z: max.z } };
+            return { min: { z: min.z, y: min.y, x: min.x }, max: { z: max.z, y: max.y, x: max.x } };
         }
         // a bounded min-heap over (key, x, y, z) as floats; a location replaces
         // the least kept one only on a strictly larger key, then all come out from the largest
         #nearest(count, location, sign) {
-            const n = Math.max(0, count | 0);
+            const n = Math.max(0, count);
             if (n === 0)
-                throw native.error("ArgumentOutOfBoundsError", "", { minValue: 1, maxValue: 4294967295, value: 0 });
+                throw native.error("ArgumentOutOfBoundsError",
+                    "Unsupported or out of bounds value passed to function argument [0]: count, Value: 0, "
+                    + "Argument bounds: [1, 4294967295.00]", { minValue: 1, maxValue: 4294967295, value: 0 });
             const at = { x: Math.fround(Number(location.x)), y: Math.fround(Number(location.y)),
                          z: Math.fround(Number(location.z)) };
             const f = Math.fround;
@@ -468,7 +749,7 @@ namespace {
                 if (entry[0] > kept[least][0])
                     kept[least] = entry;
             });
-            return kept.sort((a, b) => (less(a, b) ? 1 : less(b, a) ? -1 : 0)).map((e) => ({ x: e[1], y: e[2], z: e[3] }));
+            return kept.sort((a, b) => (less(a, b) ? 1 : less(b, a) ? -1 : 0)).map((e) => ({ z: e[3], y: e[2], x: e[1] }));
         }
         [EACH](visit) {
             for (const location of this.getBlockLocationIterator())
@@ -516,8 +797,8 @@ namespace {
         }
         [MOVE](delta) {
             const d = vector(delta), a = vector(this.from), b = vector(this.to);
-            this.from = { x: a.x + d.x, y: a.y + d.y, z: a.z + d.z };
-            this.to = { x: b.x + d.x, y: b.y + d.y, z: b.z + d.z };
+            this.from = { z: a.z + d.z, y: a.y + d.y, x: a.x + d.x };
+            this.to = { z: b.z + d.z, y: b.y + d.y, x: b.x + d.x };
         }
         doesLocationTouchFaces(pos) {
             const at = vector(pos), min = this.getMin(), max = this.getMax();
@@ -601,14 +882,14 @@ namespace {
         [MIN]() {
             const all = Array.from(this.#locations.values());
             if (all.length === 0)
-                return { x: 0, y: 0, z: 0 };
+                return { z: 0, y: 0, x: 0 };
             return { x: Math.min(...all.map((v) => v.x)), y: Math.min(...all.map((v) => v.y)),
                      z: Math.min(...all.map((v) => v.z)) };
         }
         [MAX]() {
             const all = Array.from(this.#locations.values());
             if (all.length === 0)
-                return { x: 0, y: 0, z: 0 };
+                return { z: 0, y: 0, x: 0 };
             return { x: Math.max(...all.map((v) => v.x)), y: Math.max(...all.map((v) => v.y)),
                      z: Math.max(...all.map((v) => v.z)) };
         }
@@ -619,13 +900,13 @@ namespace {
             const d = vector(delta);
             const moved = new Map();
             for (const v of this.#locations.values()) {
-                const next = { x: v.x + d.x, y: v.y + d.y, z: v.z + d.z };
+                const next = { z: v.z + d.z, y: v.y + d.y, x: v.x + d.x };
                 moved.set(keyOf(next), next);
             }
             this.#locations = moved;
         }
         [ITERATE]() {
-            const values = Array.from(this.#locations.values()).map((v) => ({ x: v.x, y: v.y, z: v.z }));
+            const values = Array.from(this.#locations.values()).map((v) => ({ z: v.z, y: v.y, x: v.x }));
             let index = 0;
             return new BlockLocationIterator(token, () => (index < values.length ? values[index++] : undefined));
         }
@@ -648,7 +929,7 @@ namespace {
     const sealed = (name) => {
         throw new ReferenceError("No constructor for native class '" + name + "'.");
     };
-    const field = (target, key, value) => Object.defineProperty(target, key, { value, enumerable: true });
+    const field = (target, key, value) => Object.defineProperty(target, key, { value, enumerable: true, configurable: true });
     const REJECT_MESSAGES = {
         ServerShutdown: "Server is shutting down.",
         PlayerQuit: "Player quit before responding.",
@@ -662,24 +943,28 @@ namespace {
             // 1.0.0 responses carry neither
             if (native.has("FormResponse.canceled")) field(this, "canceled", canceled);
             if (reason !== undefined && native.has("FormResponse.cancelationReason")) field(this, "cancelationReason", reason);
+            native.errors.seal?.(this);
         }
     }
     class ActionFormResponse extends FormResponse {
         constructor(key, canceled, reason, selection) {
             super(key, canceled, reason);
             if (selection !== undefined) field(this, "selection", selection);
+            native.errors.seal?.(this);
         }
     }
     class MessageFormResponse extends FormResponse {
         constructor(key, canceled, reason, selection) {
             super(key, canceled, reason);
             if (selection !== undefined) field(this, "selection", selection);
+            native.errors.seal?.(this);
         }
     }
     class ModalFormResponse extends FormResponse {
         constructor(key, canceled, reason, formValues) {
             super(key, canceled, reason);
             if (formValues !== undefined) field(this, "formValues", formValues);
+            native.errors.seal?.(this);
         }
     }
 
@@ -1724,6 +2009,10 @@ namespace {
 namespace ScriptBootstraps {
     const char *errors() {
         return ERRORS;
+    }
+
+    const char *shape() {
+        return SHAPE;
     }
 
     const char *data() {

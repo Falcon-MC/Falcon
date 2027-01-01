@@ -42,7 +42,6 @@ namespace {
 
         explicit Arena(const std::filesystem::path &directory) {
             const std::filesystem::path path = directory / "normal.properties";
-            // the seed is random: no golem is built from blocks the spawn protects
             std::ofstream(path) << "difficulty=normal\nspawn-protection=0\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);

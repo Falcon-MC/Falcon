@@ -201,12 +201,6 @@ public:
     struct RandomTickSections {
         uint32_t mNonEmpty = 0;
         uint32_t mEligible = 0;
-        uint16_t mFirstEligibleYMask = 0;
-        uint8_t mNonEmptyCount = 0;
-        // one-based draw among nonempty sections, UINT8_MAX when more than two sections can tick
-        uint8_t mFirstDraw = 0;
-        uint16_t mSecondEligibleYMask = 0;
-        uint8_t mSecondDraw = 0;
     };
 
     void prefetchRandomTickSections() const {

@@ -104,6 +104,7 @@ enum class ActorFlag : int {
     TimerFlag2 = 116,
     TimerFlag3 = 117,
     BodyRotationBlocked = 118,
+    RendersWhenInvisible = 119,
     RotationAxisAligned = 120,
     Collidable = 121,
     WasdFreeCameraControlled = 122,

@@ -96,6 +96,12 @@ bool NoteBlock::instrumentOfSound(const std::string &sound, NoteBlockInstrument 
     return false;
 }
 
+std::string NoteBlock::vanillaSound(const std::string &identifier, bool above) {
+    NoteBlockInstrument instrument;
+    return INSTRUMENT_SOUNDS[(size_t) (vanillaFace(identifier, above, instrument) ? instrument
+                                                                                 : NoteBlockInstrument::None)];
+}
+
 bool NoteBlock::instrumentAt(Level &level, const Vector3i &position, NoteBlockInstrument &instrument) {
     bool declared = false;
     const BlockState above = level.getBlockState(position.x, position.y + 1, position.z);

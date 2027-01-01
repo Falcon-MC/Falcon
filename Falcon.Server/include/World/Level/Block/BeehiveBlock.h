@@ -32,6 +32,10 @@ public:
     void onPlaced(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position, const BlockState &state,
                   const ItemStack &usedItem, int blockFace) const override;
 
+    // only a player who breaks it sets its bees free, and after whoever is near: nothing else that removes it does
+    void onPlayerWillDestroy(ServerNetworkHandler &owner, ServerPlayer &player, Level &level, const Vector3i &position,
+                             const BlockState &state) const override;
+
     void onBroken(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                   const BlockState &state) const override;
 
@@ -39,4 +43,6 @@ public:
                       const std::string &event, MobActor &source) const override;
 
     void writeDropContents(Level &level, const Vector3i &position, ItemStack &drop) const override;
+
+    int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
 };

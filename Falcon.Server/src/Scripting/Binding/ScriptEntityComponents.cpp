@@ -132,7 +132,10 @@ namespace {
             return mob->getComponent(id);
         if (actor.isPlayer())
             return playerDefinitionComponent(id);
-        return nullptr;
+        // a vehicle, a projectile or a prop keeps the definition it came with
+        const json::Value *definition = EntityDefinitions::find(actor.getIdentifier());
+        const json::Value *components = definition == nullptr ? nullptr : definition->get("components");
+        return components == nullptr ? nullptr : components->get(id);
     }
 
     const AttributeData *attributeOf(const Actor &actor, const std::string &id) {
@@ -160,8 +163,9 @@ std::vector<std::string> ScriptApi::entityFamilies(Actor &actor) {
 }
 
 namespace {
-    // every actor keeps a health attribute here; in the game vehicles, projectiles, items and the like have none
-    bool isWithoutHealth(const Actor &actor) {
+    // every actor keeps health and speed attributes here; in the game vehicles, projectiles, items and the like have
+    // none
+    bool isWithoutAttributes(const Actor &actor) {
         static const std::unordered_set<std::string> IDENTIFIERS = {
                 "minecraft:area_effect_cloud", "minecraft:balloon", "minecraft:boat", "minecraft:chest_boat",
                 "minecraft:chest_minecart", "minecraft:command_block_minecart", "minecraft:cushion",
@@ -183,7 +187,7 @@ namespace {
             case Backing::Definition:
                 return definitionOf(actor, component.mId) != nullptr;
             case Backing::Attribute:
-                if (component.mId == std::string_view("minecraft:health") && isWithoutHealth(actor))
+                if (isWithoutAttributes(actor))
                     return false;
                 return attributeOf(actor, component.mId) != nullptr || definitionOf(actor, component.mId) != nullptr;
             case Backing::TypeFamily:
@@ -257,6 +261,8 @@ namespace {
         const char *mClass;
         const char *mProperty;
         const char *mKey;
+        // the value of the game when the definition leaves the key out, in JSON
+        const char *mDefault = nullptr;
     };
 
     // official property, definition key
@@ -265,23 +271,23 @@ namespace {
             {"EntityAddRiderComponent", "spawnEvent", "spawn_event"},
             {"EntityAgeableComponent", "duration", "duration"},
             {"EntityAgeableComponent", "transformToItem", "transform_to_item"},
-            {"EntityBreathableComponent", "breathesAir", "breathes_air"},
-            {"EntityBreathableComponent", "breathesLava", "breathes_lava"},
-            {"EntityBreathableComponent", "breathesSolids", "breathes_solids"},
-            {"EntityBreathableComponent", "breathesWater", "breathes_water"},
-            {"EntityBreathableComponent", "generatesBubbles", "generates_bubbles"},
-            {"EntityBreathableComponent", "inhaleTime", "inhale_time"},
+            {"EntityBreathableComponent", "breathesAir", "breathes_air", "true"},
+            {"EntityBreathableComponent", "breathesLava", "breathes_lava", "true"},
+            {"EntityBreathableComponent", "breathesSolids", "breathes_solids", "false"},
+            {"EntityBreathableComponent", "breathesWater", "breathes_water", "false"},
+            {"EntityBreathableComponent", "generatesBubbles", "generates_bubbles", "true"},
+            {"EntityBreathableComponent", "inhaleTime", "inhale_time", "0"},
             {"EntityBreathableComponent", "suffocateTime", "suffocate_time"},
             {"EntityBreathableComponent", "totalSupply", "total_supply"},
             {"EntityColor2Component", "value", "value"},
             {"EntityFlyingSpeedComponent", "value", "value"},
             {"EntityFrictionModifierComponent", "value", "value"},
             {"EntityGroundOffsetComponent", "value", "value"},
-            {"EntityHealableComponent", "forceUse", "force_use"},
-            {"EntityLeashableComponent", "canBeStolen", "can_be_stolen"},
-            {"EntityLeashableComponent", "hardDistance", "hard_distance"},
-            {"EntityLeashableComponent", "maxDistance", "max_distance"},
-            {"EntityLeashableComponent", "softDistance", "soft_distance"},
+            {"EntityHealableComponent", "forceUse", "force_use", "false"},
+            {"EntityLeashableComponent", "canBeStolen", "can_be_stolen", "true"},
+            {"EntityLeashableComponent", "hardDistance", "hard_distance", "7"},
+            {"EntityLeashableComponent", "maxDistance", "max_distance", "12"},
+            {"EntityLeashableComponent", "softDistance", "soft_distance", "4"},
             {"EntityMarkVariantComponent", "value", "value"},
             {"EntityBaseMovementComponent", "maxTurn", "max_turn"},
             {"EntityMovementGlideComponent", "speedWhenTurning", "speed_when_turning"},
@@ -308,12 +314,12 @@ namespace {
             {"EntityNavigationComponent", "canWalkInLava", "can_walk_in_lava"},
             {"EntityNavigationComponent", "isAmphibious", "is_amphibious"},
             {"EntityPushThroughComponent", "value", "value"},
-            {"EntityRideableComponent", "controllingSeat", "controlling_seat"},
-            {"EntityRideableComponent", "crouchingSkipInteract", "crouching_skip_interact"},
-            {"EntityRideableComponent", "interactText", "interact_text"},
-            {"EntityRideableComponent", "passengerMaxWidth", "passenger_max_width"},
-            {"EntityRideableComponent", "pullInEntities", "pull_in_entities"},
-            {"EntityRideableComponent", "riderCanInteract", "rider_can_interact"},
+            {"EntityRideableComponent", "controllingSeat", "controlling_seat", "0"},
+            {"EntityRideableComponent", "crouchingSkipInteract", "crouching_skip_interact", "true"},
+            {"EntityRideableComponent", "interactText", "interact_text", "\"\""},
+            {"EntityRideableComponent", "passengerMaxWidth", "passenger_max_width", "0"},
+            {"EntityRideableComponent", "pullInEntities", "pull_in_entities", "false"},
+            {"EntityRideableComponent", "riderCanInteract", "rider_can_interact", "false"},
             {"EntityRideableComponent", "seatCount", "seat_count"},
             {"EntityScaleComponent", "value", "value"},
             {"EntitySkinIdComponent", "value", "value"},
@@ -326,7 +332,11 @@ namespace {
         ComponentTarget target;
         if (!componentOf(ctx, thisVal, target))
             return JS_EXCEPTION;
-        return jsonToJs(ctx, fieldOf(target, FIELDS[magic].mKey));
+        const DefinitionField &field = FIELDS[magic];
+        const json::Value *value = fieldOf(target, field.mKey);
+        if (value == nullptr && field.mDefault != nullptr)
+            return JS_ParseJSON(ctx, field.mDefault, std::strlen(field.mDefault), "<default>");
+        return jsonToJs(ctx, value);
     }
 
     JSValue variantGetValue(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
@@ -828,7 +838,7 @@ namespace {
         ServerActor *vehicle = dynamic_cast<ServerActor *>(target.mActor);
         Actor *rider = argc >= 1 ? target.mApi->resolveEntity(argv[0]) : nullptr;
         if (rider == nullptr)
-            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            return target.mApi->throwError("Error", "Failed to call function 'addRider'.");
         return JS_NewBool(ctx, vehicle != nullptr && RideSystem::mount(target.mApi->host(), *rider, *vehicle, false));
     }
 
@@ -838,7 +848,7 @@ namespace {
             return JS_EXCEPTION;
         Actor *rider = argc >= 1 ? target.mApi->resolveEntity(argv[0]) : nullptr;
         if (rider == nullptr)
-            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            return target.mApi->throwError("Error", "Failed to call function 'ejectRider'.");
         if (rider->getVehicleId() == target.mActor->getUniqueId())
             RideSystem::dismount(target.mApi->host(), *rider, false);
         return JS_UNDEFINED;
@@ -942,7 +952,7 @@ namespace {
             return JS_EXCEPTION;
         Actor *holder = argc >= 1 ? target.mApi->resolveEntity(argv[0]) : nullptr;
         if (holder == nullptr)
-            return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            return target.mApi->throwError("Error", "Failed to call function 'leashTo'.");
         if (mob != nullptr)
             mob->getLeash().attach(target.mApi->host(), *mob, holder->getUniqueId());
         return JS_UNDEFINED;
@@ -1122,7 +1132,7 @@ namespace {
                 const int32_t sound = JS_IsUndefined(value) ? LevelSoundEventIds::UNDEFINED
                                                             : LevelSoundEventIds::fromName(name);
                 if (sound == LevelSoundEventIds::UNDEFINED && !JS_IsUndefined(value))
-                    return target.mApi->throwError("InvalidArgumentError", "Invalid sound identifier.");
+                    return target.mApi->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. Invalid sound identifier.");
                 (field == ProjectileField::HitEntitySound ? projectile->mHitSound
                                                           : projectile->mHitGroundSound) = sound;
                 break;
@@ -1131,7 +1141,7 @@ namespace {
                 // undefined clears the particle, a name without a type throws
                 const int32_t type = JS_IsUndefined(value) ? 0 : ProjectileComponent::particleType(name);
                 if (type == 0 && !JS_IsUndefined(value))
-                    return target.mApi->throwError("InvalidArgumentError", "Invalid particle identifier.");
+                    return target.mApi->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. Invalid particle identifier.");
                 projectile->mParticle = type;
                 break;
             }
@@ -1278,7 +1288,8 @@ void ScriptApi::_bindEntityComponents() {
         defineClass(component.mClass);
         if (mSurface.has(std::string(component.mClass) + ".static componentId"))
             JS_DefinePropertyValueStr(mContext, constructorOf(component.mClass), "componentId",
-                                      string(mContext, component.mId), JS_PROP_ENUMERABLE);
+                                      string(mContext, component.mId),
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     for (size_t i = 0; i < sizeof(FIELDS) / sizeof(FIELDS[0]); ++i) {

@@ -463,8 +463,7 @@ int main() {
         verify(1u, 1u);
         require(section.getPotentialRandomTickState(0, 8, 0) == &section.getBlock(0, 8, 0),
                 "reusing a palette entry did not enable random ticks at its new height");
-        require(chunk.getRandomTickSections(mayTick).mFirstEligibleYMask == (1u | 1u << 8),
-                "Chunk metadata did not track eligible heights in the first section");
+        require(section.getRandomTickYMask() == (1u | 1u << 8), "the section did not track the heights that can tick");
 
         chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, water);
         chunk.setBlock(0, LevelChunk::MIN_Y + 16, 0, 1, leaves);
@@ -1106,7 +1105,7 @@ int main() {
                 Level level("PregenResume", 4, 1);
                 require(level.openStorage(WorldManager::getWorldsDirectory()), "Could not open pregen fixture");
                 level.startWorkers(1);
-                require(!level.isPregenActive() && level.startPregen(100, -100, 3), "The pre-generation did not start");
+                require(!level.isPregenActive() && level.startPregen(100, -100, 3, 40), "The pre-generation did not start");
                 total = level.getPregenTotal();
                 require(total == 49, "A radius of 3 is no square of 7 by 7 chunks");
                 level.closeStorage();
@@ -1117,6 +1116,8 @@ int main() {
                 level.startWorkers(1);
                 require(level.isPregenActive() && level.getPregenTotal() == total,
                         "The pre-generation did not go on after a restart");
+                require(level.getPregenLimit() == 40, "The pre-generation lost its limit in the restart");
+                const auto begin = std::chrono::steady_clock::now();
                 for (int wait = 0; wait < 20000 && level.isPregenActive(); ++wait) {
                     level.tick();
                     level.drainCompletedChunks();
@@ -1124,6 +1125,9 @@ int main() {
                 }
                 require(!level.isPregenActive() && level.getPregenRequested() == total,
                         "The pre-generation did not finish");
+                // 49 chunks at 40 a second, four of them at once at most
+                require(std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(1000),
+                        "The pre-generation went over its limit");
                 require(level.isChunkPopulated(97, -103) && level.isChunkPopulated(103, -97),
                         "The corners of the square were left out");
                 level.closeStorage();
@@ -1431,6 +1435,20 @@ int main() {
             leave("LeaverTwo", 5005, 22.5f);
             handler.autoSave(true);
             require(savedX("LeaverTwo") == 22.5f, "A full save missed a player who had just left");
+
+            // what a plugin changes as the player leaves is saved
+            auto &quits = handler.getEventBus().before().mPlayerLeaveMessage;
+            const uint32_t edit = quits.subscribe([&](PlayerLeaveMessageBeforeEvent &event) {
+                event.mPlayer.setPosition(Vector3f(41.5f, 100.0f, 0.5f));
+                handler.killPlayer(event.mPlayer, "death.attack.generic");
+            });
+            leave("LeaverTwo", 5007, 40.5f);
+            quits.unsubscribe(edit);
+            handler.autoSave(true);
+            Tag edited;
+            require(handler.getPlayerDataProvider().loadPlayerData("LeaverTwo", "", edited)
+                            && savedX("LeaverTwo") == 41.5f && edited.getFloat("Health", 20.0f) <= 0.0f,
+                    "A death during the leave was not saved");
 
             // what a plugin does to keep its own data with the player's
             bool savedWhileLeaving = false;

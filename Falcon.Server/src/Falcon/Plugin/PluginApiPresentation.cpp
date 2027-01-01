@@ -188,7 +188,7 @@ namespace {
         if (target == nullptr)
             return 0;
         ServerPlayer &value = *player(target);
-        value.getExperience().addXp(amount);
+        value.addXp(amount);
         owner().syncPlayerAttributes(value);
         return value.getExperience().getCurrentTotalXp();
     }
@@ -197,7 +197,7 @@ namespace {
         if (target == nullptr)
             return 0;
         ServerPlayer &value = *player(target);
-        value.getExperience().addXpLevels(levels);
+        value.addXpLevels(levels);
         owner().syncPlayerAttributes(value);
         return value.getExperience().getXpLevel();
     }
@@ -238,11 +238,11 @@ void PluginServerApi::fillPresentation(FalconServerApi &api) {
     api.playerSendToast = FALCON_API_GUARD(playerSendToast);
     api.playerSetHudVisible = FALCON_API_GUARD(playerSetHudVisible);
     api.playerIsHudElementHidden = FALCON_API_GUARD(playerIsHudElementHidden);
-    api.playerPushFog = FALCON_API_GUARD(playerPushFog);
+    api.playerPushFog = FALCON_API_GUARD_OR(playerPushFog, -1);
     api.playerPopFog = FALCON_API_GUARD(playerPopFog);
     api.playerRemoveFog = FALCON_API_GUARD(playerRemoveFog);
     api.playerSetInputPermission = FALCON_API_GUARD(playerSetInputPermission);
-    api.playerInputPermission = FALCON_API_GUARD(playerInputPermission);
+    api.playerInputPermission = FALCON_API_GUARD_OR(playerInputPermission, -1);
     api.playerPlayMusic = FALCON_API_GUARD(playerPlayMusic);
     api.playerStopMusic = FALCON_API_GUARD(playerStopMusic);
     api.playerInputMode = FALCON_API_GUARD(playerInputMode);

@@ -56,6 +56,10 @@ public:
     static void broadcastBlockUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                      const BlockState &state, uint32_t layer = 0);
 
+    // kelp, seagrass, a living sea pickle and a living coral fan a command or a script puts on dry ground come with a
+    // source of water, which then flows
+    static void fillWaterPlant(ServerNetworkHandler &owner, Level &level, const Vector3i &position);
+
     // a block a command or a script writes over a source of water keeps the water around it when it can hold some
     static void keepReplacedWater(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                                   const BlockState &replaced);

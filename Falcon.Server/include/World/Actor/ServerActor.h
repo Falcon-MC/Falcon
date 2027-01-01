@@ -50,6 +50,10 @@ public:
 
     virtual void tick(ServerNetworkHandler &owner);
 
+    virtual ActorAttributes createDefaultAttributes() const {
+        return ActorAttributes::createActorDefaults();
+    }
+
     // its own values over the defaults every actor starts with
     virtual void initializeAttributes() {}
 
@@ -230,6 +234,9 @@ public:
     virtual Container *getEntityContainer() {
         return nullptr;
     }
+
+    // the inventory key of a player riding it: false when it has nothing to show, the player's own opens then
+    virtual bool openToRider(ServerNetworkHandler &owner, ServerPlayer &player);
 
     // minecraft:leashable of the active definition; nullptr: no lead holds this actor
     virtual const json::Value *getLeashableComponent() const {

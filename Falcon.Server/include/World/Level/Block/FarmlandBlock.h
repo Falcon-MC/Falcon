@@ -28,6 +28,9 @@ public:
                   float fallDistance) const override;
 
 private:
+    // a whole block that lets no light through, and a few that do
+    static bool isCoveredBy(const BlockState &above);
+
     static bool isHydrated(Level &level, const Vector3i &position);
 
     static bool isNearWater(Level &level, const Vector3i &position);

@@ -20,6 +20,10 @@
 
 class ServerTickProbe {
 public:
+    static void sendData(ServerNetworkHandler &owner, ServerPlayer &player) {
+        owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
+    }
+
     static void refreshCounts(ServerNetworkHandler &server) {
         server._updatePlayerCounts();
     }
@@ -116,6 +120,42 @@ namespace {
         server.getNetworkHandler().setOutboundFilter(nullptr);
         require(width == 0.6f && height == 1.8f, "a respawned player was not given its size back");
         require(!player.isDead(), "the dead player was not respawned");
+
+        // the client never works out its own size: it is told when the pose changes it, and only then
+        size_t sizes = 0;
+        const auto sendData = [&] {
+            sizes = 0;
+            server.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+                ReadOnlyBinaryStream header(bytes);
+                unsigned char sender = 0, recipient = 0;
+                if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::SetActorData)
+                    return false;
+                ReadOnlyBinaryStream body(bytes);
+                SetActorDataPacket data;
+                data.readHeader(body);
+                data.read(body, server.getCodecContext());
+                for (const EntityDataEntry &entry: data.mMetadata.mEntries) {
+                    if (entry.mId != ActorFlags::HEIGHT_DATA_ID)
+                        continue;
+                    height = entry.mFloatValue;
+                    ++sizes;
+                }
+                return false;
+            });
+            ServerTickProbe::sendData(server, player);
+            server.getNetworkHandler().setOutboundFilter(nullptr);
+        };
+        for (const auto &[flag, expected]: {std::pair{ActorFlag::Swimming, 0.6f}, std::pair{ActorFlag::Crawling, 0.6f},
+                                            std::pair{ActorFlag::Gliding, 0.6f}, std::pair{ActorFlag::Sneaking, 1.49f}}) {
+            player.getFlags().set(flag, true);
+            sendData();
+            require(sizes == 1 && height == expected, "a new pose did not send its height");
+            sendData();
+            require(sizes == 0, "a height the client knows was sent again");
+            player.getFlags().set(flag, false);
+            sendData();
+            require(sizes == 1 && height == 1.8f, "standing up did not send the full height");
+        }
         require(spawns.size() == 1, "a respawn fired playerSpawn " + std::to_string(spawns.size()) + " times, expected 1");
         require(!spawns.front(), "a respawn fired playerSpawn with initialSpawn true");
 

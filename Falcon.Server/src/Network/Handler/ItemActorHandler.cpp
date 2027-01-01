@@ -1212,7 +1212,7 @@ ItemActor *ItemActorHandler::restoreItem(ServerNetworkHandler &owner, Level &lev
         }
     }
 
-    if (!actor->hasAssignedUniqueId())
+    if (!actor->hasAssignedUniqueId() || owner.isPlayerUniqueId(actor->getUniqueId()))
         actor->setUniqueId(owner.allocateActorUniqueId());
 
     actor->moveToLevel(level);

@@ -130,7 +130,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "negative",
                "ArgumentOutOfBoundsError:Unsupported or out of bounds value passed to function argument [0]: "
                "Invalid skin index, Value: -1, Argument bounds: [0, 59]");
-        expect(*r, "badName", "TypeError:Native type conversion failed.");
+        expect(*r, "badName", "TypeError:Native type conversion failed.\nVariable assignment ('name') for 'EntityNpcComponent::name' expected "
+                              "type: string.");
         expect(*r, "raw", "{\"rawtext\":[{\"text\":\"Sir \"},{\"text\":\"Bob\"}]}");
         require(npc->getSkinIndex() == 3, "the skin index did not reach the actor");
         require(npc->getNameTag() == "Sir Bob", "the raw text name did not resolve into the name tag");

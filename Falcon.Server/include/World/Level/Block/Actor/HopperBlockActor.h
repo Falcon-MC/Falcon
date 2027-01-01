@@ -36,7 +36,8 @@ public:
 
     bool tick(ServerNetworkHandler &owner) override;
 
-    int mTransferCooldown = COOLDOWN_TICKS;
+    // none for a new one: it transfers on its first tick
+    int mTransferCooldown = 0;
 
 private:
     bool _pushItems(Level &level, const BlockState &state);

@@ -423,8 +423,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         engine.tick(++tick);
         const std::unique_ptr<json::Value> report = result(owner, "gametest");
         expect(*report, "builder", "ok");
-        expect(*report, "world", "{\"x\":1,\"y\":101,\"z\":4}");
-        expect(*report, "relative", "{\"x\":2,\"y\":1,\"z\":0}");
+        expect(*report, "world", "{\"z\":4,\"y\":101,\"x\":1}");
+        expect(*report, "relative", "{\"z\":0,\"y\":1,\"x\":2}");
         expect(*report, "direction", "South");
         expect(*report, "passedCleanup", "done;done;");
         expect(*report, "cleanup", "first;second;first;second;");
@@ -433,7 +433,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                "longer access method: succeed");
         expect(*report, "error",
                "true|AssertAtPosition|gameTest.assert.expectBlock|minecraft:diamond_block|"
-               "{\"x\":0,\"y\":1,\"z\":0}");
+               "{\"z\":0,\"y\":1,\"x\":0}");
         expect(*report, "sequence", "false");
         expect(*report, "twice", "Error:GameTest batch  has already been assigned a BeforeBatchCallback.");
         expect(*report, "tags", "suite:default|suite:all");
@@ -461,10 +461,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*report, "simSkin", "Slim|1|0|0");
         expect(*report, "simNav", "true|boolean|true");
         expect(*report, "simNavEntity", "TypeError:Native type conversion failed.");
-        expect(*report, "sculk", "undefined|true|1000|3|2500|true|{\"x\":0,\"y\":0,\"z\":0}");
+        expect(*report, "sculk", "undefined|true|1000|3|2500|true|{\"z\":0,\"y\":0,\"x\":0}");
         expect(*report, "sculkGone", "0|0|0|undefined");
         expect(*report, "fuse",
-               "Assert|gameTest.assert.missingExplosionComponent|minecraft:cow|{\"x\":0,\"y\":0,\"z\":0}");
+               "Assert|gameTest.assert.missingExplosionComponent|minecraft:cow|{\"z\":0,\"y\":0,\"x\":0}");
     }
 }
 

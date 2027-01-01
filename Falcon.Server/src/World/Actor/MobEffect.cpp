@@ -1,5 +1,6 @@
 #include "World/Actor/MobEffect.h"
 
+#include "Core/NBT/Tag.h"
 #include "World/Actor/Actor.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Actor/Mob/MobActor.h"
@@ -555,6 +556,67 @@ bool MobEffectManager::remove(MobEffectId id) {
 void MobEffectManager::clear() {
     while (!_effects().empty())
         remove((MobEffectId) _effects().begin()->first);
+}
+
+Tag MobEffectManager::saveNbt() const {
+    Tag list = Tag::ofList(Tag::Type::Compound);
+    for (const auto &entry: _effects()) {
+        const MobEffectInstance &effect = entry.second;
+        Tag value = Tag::ofCompound();
+        value.putByte("Id", (int8_t) effect.mId);
+        value.putInt("Duration", effect.mDuration);
+        value.putByte("Amplifier", (int8_t) effect.mAmplifier);
+        value.putByte("Ambient", effect.mAmbient ? 1 : 0);
+        value.putByte("ShowParticles", effect.mParticles ? 1 : 0);
+        list.addToList(std::move(value));
+    }
+    return list;
+}
+
+std::vector<MobEffectInstance> MobEffectManager::readNbt(const Tag &data) {
+    std::vector<MobEffectInstance> effects;
+    const Tag *list = data.get(ACTIVE_EFFECTS_TAG);
+    if (list == nullptr || !list->isList())
+        return effects;
+
+    for (const Tag &value: list->getList()) {
+        if (!value.isCompound())
+            continue;
+        const int id = value.getByte("Id", 0);
+        if (!isKnownMobEffect(id))
+            continue;
+        MobEffectInstance effect;
+        effect.mId = (MobEffectId) id;
+        effect.mDuration = value.getInt("Duration", 0);
+        // a byte on disk; /effect goes up to 255
+        effect.mAmplifier = (uint8_t) value.getByte("Amplifier", 0);
+        effect.mAmbient = value.getByte("Ambient", 0) != 0;
+        effect.mParticles = value.getByte("ShowParticles", 1) != 0;
+        effect.mInfinite = effect.mDuration < 0;
+        effects.push_back(effect);
+    }
+    return effects;
+}
+
+void MobEffectManager::restore(const std::vector<MobEffectInstance> &effects) {
+    bool restored = false;
+    for (const MobEffectInstance &instance: effects) {
+        if (instance.mDuration == 0)
+            continue;
+        _effects().insert_or_assign((int32_t) instance.mId, instance);
+        restored = true;
+        if (instance.mId != MobEffectId::HealthBoost)
+            continue;
+        // the maximum read back holds the boost: taken out of the base, so that it leaves with the effect
+        ActorAttributes &attributes = mActor.getAttributes();
+        const float health = mActor.getHealth();
+        const float boost = 4.0f * (float) instance.level();
+        attributes.setBaseMaximum(HEALTH, mActor.getMaxHealth() - boost);
+        attributes.addMaximum(HEALTH, boost);
+        attributes.setClamped(HEALTH, health);
+    }
+    if (restored)
+        refreshDerivedAttributes();
 }
 
 void MobEffectManager::resetFreezing() {

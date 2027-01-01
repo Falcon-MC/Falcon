@@ -1,6 +1,8 @@
 # prints the ENTRIES table of src/World/Level/Block/LiquidProperties.cpp from liquid_blocks.tsv
 # lava is only trusted where water agrees the block is open: blocks that break off unsupported read as lava
-# flowing in; '?' keeps the default of an absent entry: water and lava blocked, solid
+# flowing in, unless it was seen taking the place of a block that stood ('beside'); '?' keeps the default of an
+# absent entry: water and lava blocked. 'broken' marks a block that can hold water and is washed away all the same,
+# 'stays' one that only a flow fills: put over a source, it loses the water
 import sys
 
 LIQUIDS = {'minecraft:air', 'minecraft:water', 'minecraft:lava', 'minecraft:flowing_water',
@@ -16,12 +18,11 @@ for line in open(sys.argv[1] if len(sys.argv) > 1 else 'liquid_blocks.tsv'):
     if blocking == '?' and water == '1':
         flags.append('WATER_BROKEN')
     if blocking == '0':
-        flags.append('WATER_POPPED' if popped == '1' else 'WATER_NO_REACTION' if contains == '1' else 'WATER_BROKEN')
+        stays = popped == 'stays' or contains == '1' and popped != 'broken'
+        flags.append('WATER_POPPED' if popped == '1' else 'WATER_NO_REACTION' if stays else 'WATER_BROKEN')
     if contains == '1':
         flags.append('CONTAINS_WATER')
-    if lava == '1' and (blocking == '0' or (blocking == '?' and water == '1')):
+    if lava == 'beside' or lava == '1' and (blocking == '0' or (blocking == '?' and water == '1')):
         flags.append('LAVA_FLOWS_IN')
-    if solid == '0':
-        flags.append('NOT_SOLID')
     if flags:
         print('            {"%s", %s},' % (name[len('minecraft:'):], ' | '.join(flags)))

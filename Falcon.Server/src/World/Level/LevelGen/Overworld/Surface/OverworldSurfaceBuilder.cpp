@@ -104,7 +104,8 @@ namespace {
 OverworldSurfaceBuilder::OverworldSurfaceBuilder(const XoroshiroPositionalFactory &noiseFactory,
                                                  const OverworldClimate &climate, int64_t levelSeed)
         : mClimate(climate), mIcebergFactory(icebergFactory(levelSeed)),
-          mSulfurCaves(NoiseGradientSurfaceBuilder::sulfurCaves(levelSeed)), mMesa(levelSeed) {
+          mSulfurCaves(NoiseGradientSurfaceBuilder::sulfurCaves(levelSeed)),
+          mIceCaves(NoiseGradientSurfaceBuilder::iceCaves(levelSeed)), mMesa(levelSeed) {
     BiomeChunkGenDataRegistry::buildPackGradients(levelSeed, mPackSurface, mPackSubsurface);
     XoroshiroRandom random = noiseFactory.hashOf("minecraft:surface");
     mSurfaceNoise.reserve(SURFACE_NOISE_OCTAVES);
@@ -201,14 +202,17 @@ const NoiseGradientSurfaceBuilder *OverworldSurfaceBuilder::_noiseGradientFor(in
     const auto &builders = subsurface ? mPackSubsurface : mPackSurface;
     if (const auto found = builders.find(biome); found != builders.end())
         return &found->second;
-    return biome == BiomeIds::SULFUR_CAVES ? &mSulfurCaves : nullptr;
+    if (biome == BiomeIds::SULFUR_CAVES)
+        return &mSulfurCaves;
+    return biome == BiomeIds::ICE_CAVES ? &mIceCaves : nullptr;
 }
 
 // the biomes _noiseGradientFor answers for, under the surface
 bool OverworldSurfaceBuilder::_mayHaveSubsurface(const LevelChunk &chunk) const {
     for (int index = 0; index < LevelChunk::SUB_CHUNK_COUNT; index++) {
         const SubChunk &section = chunk.getSubChunk(index);
-        if (section.mayHoldBiome((uint32_t) BiomeIds::SULFUR_CAVES))
+        if (section.mayHoldBiome((uint32_t) BiomeIds::SULFUR_CAVES)
+            || section.mayHoldBiome((uint32_t) BiomeIds::ICE_CAVES))
             return true;
 
         for (const auto &builder: mPackSubsurface) {

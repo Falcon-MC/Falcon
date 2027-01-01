@@ -300,6 +300,16 @@ void Level::onBlockPlaced(const Vector3i &position, const BlockState &state, boo
     if (placed != nullptr)
         placed->onPlacedInLevel(owner, *this, position, state);
 
+    // a command, a script or a structure places the block actor with the block, as a player does
+    const char *actorId = placed == nullptr ? nullptr : placed->getBlockActorId();
+    if (actorId != nullptr && mBlockActors.find(position) == nullptr
+        && getBlockState(position.x, position.y, position.z).mName == state.mName) {
+        if (std::unique_ptr<BlockActor> created = BlockActorStore::create(actorId)) {
+            created->setPosition(position);
+            mBlockActors.insert(std::move(created));
+        }
+    }
+
     _joinAround(position);
     if (deferNeighbours) {
         DeferredNeighbourUpdate update{position};

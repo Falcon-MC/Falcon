@@ -375,11 +375,6 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
     strikeThorns(player, source);
     knockBackFrom(player, source, amount, knockback);
 
-    // a burning mob's own hit, never its projectile
-    if (source.mAttacker != nullptr && !source.mProjectile
-        && player.catchFireFrom(*source.mAttacker, difficulty))
-        _sendEntityData(player);
-
     _sendHealth(player);
     _broadcastEntityEvent(player, (uint8_t) EntityEventType::HurtAnimation);
     // with the hurt event, from the one hurt
@@ -777,6 +772,7 @@ namespace {
         entry.mId = ActorFlags::HEIGHT_DATA_ID;
         entry.mFloatValue = player.getPoseHeight();
         packet.mMetadata.mEntries.push_back(entry);
+        player.setClientBodySize(player.getBodyWidth(), player.getPoseHeight());
         owner.sendPacketTo(player.getNetworkIdentifier(), packet);
     }
 }

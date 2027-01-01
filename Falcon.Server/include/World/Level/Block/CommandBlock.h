@@ -25,6 +25,8 @@ public:
 
     const char *getBlockActorId() const override;
 
+    int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
+
     bool resistsWither(bool charging) const override {
         (void) charging;
         return true;

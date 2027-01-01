@@ -151,6 +151,12 @@ void OverworldGenerator::placeStructures(Level &level, LevelChunk &chunk,
     JigsawStructures::packStructures().place(*this, level, chunk, overflow);
 }
 
+bool OverworldGenerator::isInStructure(int32_t x, int32_t y, int32_t z) const {
+    return MineshaftStructure::contains(*this, x, y, z) || StrongholdStructure::contains(*this, x, y, z)
+           || AncientCityStructure::contains(*this, x, y, z) || JigsawStructures::get().contains(*this, x, y, z)
+           || JigsawStructures::packStructures().contains(*this, x, y, z);
+}
+
 void OverworldGenerator::decorate(Level &level, LevelChunk &chunk, std::vector<GeneratedBlockChange> *overflow) const {
     OverworldFeatureBuilder::apply(level, chunk, *mClimate, overflow);
 }

@@ -13,6 +13,8 @@
 #include "Core/Math/VectorMath.h"
 #include "Core/Event/Event.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/ScaffoldingBlock.h"
+#include "World/Level/Block/VanillaBlocks.h"
 
 #include <unordered_set>
 
@@ -28,8 +30,6 @@ namespace {
                                      "minecraft:deprecated_anvil",
                                      "minecraft:dragon_egg",
                                      "minecraft:scaffolding",
-                                     "minecraft:pointed_dripstone",
-                                     "minecraft:icicle",
                                      "minecraft:white_concrete_powder",
                                      "minecraft:orange_concrete_powder",
                                      "minecraft:magenta_concrete_powder",
@@ -74,7 +74,8 @@ bool FallingBlockSystem::breaksOnLava(const std::string &identifier) {
 
 bool FallingBlockSystem::breaksOnGround(const std::string &identifier) {
     return identifier == "minecraft:suspicious_sand" || identifier == "minecraft:suspicious_gravel"
-           || identifier == "minecraft:pointed_dripstone";
+           || identifier == "minecraft:pointed_dripstone" || identifier == "minecraft:sulfur_spike"
+           || identifier == "minecraft:icicle";
 }
 
 bool FallingBlockSystem::isConcretePowder(const std::string &identifier) {
@@ -216,15 +217,11 @@ void FallingBlockSystem::onScheduledUpdate(ServerNetworkHandler &owner, Level &l
     if (!isChunkReady(level, position))
         return;
 
-    if (state.mName == "minecraft:icicle" && !state.mStates.getBool("hanging", false))
+    // scaffolding falls where nothing holds it; held, it only notes that it was checked
+    if (const auto *scaffolding = VanillaBlocks::getAs<ScaffoldingBlock>(state.mName); scaffolding != nullptr
+        && !scaffolding->isUnstable(state)) {
+        scaffolding->markChecked(level, position, state);
         return;
-
-    // hanging dripstone and icicles hang from a solid block or the rest of the stalactite
-    if ((state.mName == "minecraft:pointed_dripstone" || state.mName == "minecraft:icicle")
-        && state.mStates.getBool("hanging", false)) {
-        const BlockState above = level.getBlockState(position.x, position.y + 1, position.z);
-        if (level.isSolidAt(position.x, position.y + 1, position.z) || above.mName == state.mName)
-            return;
     }
 
     const Vector3i below(position.x, position.y - 1, position.z);

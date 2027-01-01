@@ -7,6 +7,7 @@
 #include "World/Level/Block/FenceBlock.h"
 #include "World/Level/Block/WallBlock.h"
 #include "World/Level/Block/VanillaBlocks.h"
+#include "World/Level/Block/Systems/PistonSystem.h"
 #include "World/Level/Block/Components/PlacementOrientation.h"
 #include "World/Level/Level.h"
 #include "World/Level/LevelGen/Overworld/Feature/Decoration/DecorationSupport.h"
@@ -49,6 +50,10 @@ namespace BlockSupport {
         if (support.mName == "minecraft:farmland" || support.mName == "minecraft:grass_path")
             return blockFace == FACE_DOWN;
 
+        // on every face, with its arm out too
+        if (PistonSystem::isPiston(support.mName))
+            return true;
+
         if (blockFace == FACE_DOWN)
             return isSolid(support) && !DecorationSupport::isTransparent(support);
 
@@ -63,7 +68,7 @@ namespace BlockSupport {
     }
 
     bool isSolidOrCauldron(const BlockState &support) {
-        return isSolid(support) || support.mName == "minecraft:cauldron";
+        return isSolid(support) || support.mName == "minecraft:cauldron" || PistonSystem::isPiston(support.mName);
     }
 
     // the material flag signs, banners and cakes ask for; the shape speaks for the blocks of a pack

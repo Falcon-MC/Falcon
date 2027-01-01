@@ -186,13 +186,15 @@ namespace {
     }
 
     void playerPlaySound(FalconPlayer *target, const char *sound, FalconVec3 position, float volume, float pitch) {
-        if (sound == nullptr || *sound == '\0')
+        if (sound == nullptr || *sound == '\0' || !isFinite(position) || !std::isfinite(volume)
+            || !std::isfinite(pitch))
             return;
         owner().playSoundFor(*player(target), sound, toVector3f(position), volume, pitch);
     }
 
     void levelPlaySound(FalconLevel *handle, const char *sound, FalconVec3 position, float volume, float pitch) {
-        if (sound == nullptr || *sound == '\0')
+        if (sound == nullptr || *sound == '\0' || !isFinite(position) || !std::isfinite(volume)
+            || !std::isfinite(pitch))
             return;
 
         const Level &target = *level(handle);
@@ -212,7 +214,7 @@ namespace {
     }
 
     void playerSpawnParticle(FalconPlayer *target, const char *particle, FalconVec3 position) {
-        if (particle == nullptr || *particle == '\0')
+        if (particle == nullptr || *particle == '\0' || !isFinite(position))
             return;
 
         ServerPlayer *viewer = player(target);
@@ -220,7 +222,7 @@ namespace {
     }
 
     void levelSpawnParticle(FalconLevel *handle, const char *particle, FalconVec3 position) {
-        if (particle == nullptr || *particle == '\0')
+        if (particle == nullptr || *particle == '\0' || !isFinite(position))
             return;
         owner().spawnParticleEffect(*level(handle), particle, toVector3f(position));
     }

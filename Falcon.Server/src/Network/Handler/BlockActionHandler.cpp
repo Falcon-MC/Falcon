@@ -60,6 +60,7 @@
 #include "Core/Math/VectorMath.h"
 #include "Core/Event/EventBus.h"
 #include "World/Level/Block/BlockNames.h"
+#include "World/Level/Block/CoralBlock.h"
 
 #include <algorithm>
 #include <map>
@@ -601,7 +602,8 @@ namespace {
 
     bool isInSpawnProtection(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
                              const Vector3i &position) {
-        return !player.isOp() && level.isWithinSpawnRadius(position, owner.getProperties().getSpawnProtection());
+        return !PlayerAccess::ignoresSpawnProtection(owner, player)
+               && level.isWithinSpawnRadius(position, owner.getProperties().getSpawnProtection());
     }
 
     bool isChunkReady(Level &level, const Vector3i &position) {
@@ -736,6 +738,24 @@ void BlockActionHandler::keepReplacedWater(ServerNetworkHandler &owner, Level &l
 
     level.setBlockStateAtLayer(position.x, position.y, position.z, 1, replaced);
     broadcastBlockUpdate(owner, level, position, replaced, 1);
+}
+
+void BlockActionHandler::fillWaterPlant(ServerNetworkHandler &owner, Level &level, const Vector3i &position) {
+    const BlockState placed = level.getBlockState(position.x, position.y, position.z);
+    const bool fan = CoralBlock::isLiveCoral(placed.mName)
+                     && BlockIdentifier::endsWithAny(placed.mName, {"_coral_fan", "_coral_wall_fan"});
+    const bool pickle = placed.mName == BlockNames::SEA_PICKLE && !placed.mStates.getBool("dead_bit", false);
+    if (!fan && !pickle && placed.mName != BlockNames::KELP && placed.mName != BlockNames::SEAGRASS)
+        return;
+    const BlockState *held = level.peekBlockPtr(position.x, position.y, position.z, 1);
+    if (held == nullptr || LiquidView(*held).isWater())
+        return;
+
+    Tag source = Tag::ofCompound();
+    source.putInt("liquid_depth", 0);
+    level.setBlockStateAtLayer(position.x, position.y, position.z, 1, BlockState("minecraft:flowing_water", source));
+    if (const BlockState *filled = level.peekBlockPtr(position.x, position.y, position.z, 1))
+        broadcastBlockUpdate(owner, level, position, *filled, 1);
 }
 
 void BlockActionHandler::broadcastBlockUpdate(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
@@ -877,7 +897,7 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
         return;
     }
 
-    if (!player.isOp() && level.isSpawnProtected(position, brokenState)) {
+    if (!PlayerAccess::ignoresSpawnProtection(owner, player) && level.isSpawnProtected(position, brokenState)) {
         sendCurrentBlockState(owner, player, position);
         return;
     }
@@ -1647,13 +1667,13 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return true;
     };
 
-    const bool customBlock = scripts.onCustomBlockUse(player, clickedState.mName, transaction.mBlockPosition, face,
+    bool answered = scripts.onCustomBlockUse(player, clickedState.mName, transaction.mBlockPosition, face,
                                                       transaction.mClickPosition);
     const bool customItem =
             !blockOnly && scripts.onCustomItemUseOnBlock(player, level, transaction, before, clickedState);
     const Block *clickedBlock = VanillaBlocks::fromIdentifier(clickedState.mName);
     if (clickedBlock != nullptr)
-        clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState);
+        answered = clickedBlock->onTouch(owner, player, transaction.mBlockPosition, clickedState) || answered;
 
     const ItemStack &interactItem = inventory.getItemInHand();
     const bool useBlock = blockOnly || !player.getFlags().get(ActorFlag::Sneaking) || interactItem.isAir();
@@ -1685,7 +1705,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
         return finishInteraction();
 
     if (blockOnly)
-        return customBlock && finishInteraction();
+        return answered && finishInteraction();
 
     if (!itemFirst && useItem
         && itemType->onUseOnBlock(owner, player, interactItem, transaction.mBlockPosition, transaction.mBlockFace,
@@ -1719,7 +1739,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
     if (transaction.mClientInteractPrediction != ItemUsePredictedResult::Success && seed == nullptr && !cocoaBeans
         && !evaporatingWater) {
         // Only a no-op can be retried. A handled interaction or a cancelled use must stay deduplicated.
-        if (customBlock || customItem)
+        if (answered || customItem)
             return finishInteraction();
         if (!targetInBounds)
             return false;
@@ -1760,7 +1780,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (heldItem.isAir() || heldItem.mCount <= 0 || heldItem.mDefinition == nullptr
         || (!bucket && heldItem.mBlockDefinition == nullptr && placerDefinition == nullptr))
-        return (customBlock || customItem) && finishInteraction();
+        return (answered || customItem) && finishInteraction();
 
     if (bucket)
         return adventureAllows(owner, player, heldItem, clickedState, target)
@@ -1786,7 +1806,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     // a slab or stackable block may merge into the clicked cell at the height limit
     if (target.y < level.getMinY() || target.y > level.getMaxY())
-        return (customBlock || customItem) && finishInteraction();
+        return (answered || customItem) && finishInteraction();
 
     if (!adventureAllows(owner, player, heldItem, clickedState, target) || !isChunkReady(level, target)
         || !mayChangeBlock(owner, player, target) || PistonSystem::isMovingInto(level, target))
@@ -1816,7 +1836,8 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
                                     : BlockPlacementComponent::apply(
                                               BlockState(definition.getIdentifier(), definition.getState()), &level,
                                               player.getRotation().y, player.getRotation().x, placementFace,
-                                              transaction.mClickPosition, player.getPosition(), target);
+                                              transaction.mClickPosition, player.getPosition(), target,
+                                              player.getBodyHeight());
 
     if (!merged && scripts.beforeCustomBlockPlace(player, level, target, face, placedState))
         return false;
@@ -1836,7 +1857,7 @@ bool BlockActionHandler::interactBlock(ServerNetworkHandler &owner, ServerPlayer
 
     if (isBlockedByActor(owner, level, target, placedState, player)) {
         // The space above the new support can still be occupied until the jump clears it.
-        if (!player.isSimulated() && !customBlock && !customItem
+        if (!player.isSimulated() && !answered && !customItem
             && transaction.mTriggerType == ItemUseTriggerType::SimulationTick)
             player.allowHeldPlacementRetry();
         return false;

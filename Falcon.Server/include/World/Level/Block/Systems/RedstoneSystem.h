@@ -123,6 +123,6 @@ public:
 
 private:
     // the actor standing on it is the push event's source
-    static void _touchPressurePlate(ServerNetworkHandler &owner, Level &level, Actor &actor,
+    static void _touchPressurePlate(ServerNetworkHandler &owner, Level &level, Actor &actor, const Vector3i &position,
                                     std::unordered_set<int64_t> &visited);
 };

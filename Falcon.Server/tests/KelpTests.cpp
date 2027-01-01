@@ -51,25 +51,24 @@ namespace {
         GeneratorChunkSource mSource;
     };
 
-    // columns counted in a BDS world of seed 777 around the monument at chunk (47, -45): the kelp rule right after
-    // the seagrass scatter reads variable.origin* where the scatter left them
-    void kelpFollowsTheSeagrassOrigin() {
-        DecoratedArea area(777);
-        const int32_t full = area.kelpAt(46, -44);
-        require(full == 30, "chunk (46, -44) has " + std::to_string(full) + " kelp columns instead of 30");
-        const int32_t few = area.kelpAt(48, -44);
-        require(few == 7, "chunk (48, -44) has " + std::to_string(few) + " kelp columns instead of 7");
-    }
-
-    // a BDS 1.26.61 world of seed 5002596503772886084: with the pumpkin and brown mushroom rules between the
-    // seagrass and the kelp, the deep oceans read the kelp noise at the chunk origin
-    void kelpReadsTheChunkOrigin() {
-        DecoratedArea area(5002596503772886084LL);
-        const int32_t none = area.kelpAt(61, 64);
-        require(none == 0, "chunk (61, 64) has " + std::to_string(none) + " kelp columns instead of none");
-        const int32_t many = area.kelpAt(63, 65);
-        // 68 in the BDS world, 62 of them grow here
-        require(many >= 60, "chunk (63, 65) has " + std::to_string(many) + " kelp columns instead of about 68");
+    // kelp columns of BDS 1.26.70.3 in the world of seed 12345: how many a chunk gets is read from a noise where the
+    // last scatter before the kelp rule was placed, which differs from one ocean to another
+    void kelpGrowsWhereTheGameGrowsIt() {
+        struct Counted {
+            int32_t mX;
+            int32_t mZ;
+            int32_t mColumns;
+        };
+        static const Counted CHUNKS[] = {{3, 3, 76},      {6, 2, 69},      {1, 1, 0},     {421, 313, 66},
+                                         {418, 312, 0},   {79, -612, 76},  {72, -616, 0}, {259, -187, 45},
+                                         {257, -192, 0}};
+        DecoratedArea area(12345);
+        for (const Counted &chunk: CHUNKS) {
+            const int32_t found = area.kelpAt(chunk.mX, chunk.mZ);
+            require(found == chunk.mColumns, "chunk (" + std::to_string(chunk.mX) + ", " + std::to_string(chunk.mZ)
+                                                     + ") has " + std::to_string(found) + " kelp columns instead of "
+                                                     + std::to_string(chunk.mColumns));
+        }
     }
 }
 
@@ -78,8 +77,7 @@ int main() {
     BlockPaletteRegistry::getInstance().initialize();
     BiomeChunkGenDataRegistry::initialize();
     try {
-        kelpFollowsTheSeagrassOrigin();
-        kelpReadsTheChunkOrigin();
+        kelpGrowsWhereTheGameGrowsIt();
     } catch (const std::exception &exception) {
         std::fprintf(stderr, "FAILED: %s\n", exception.what());
         return 1;

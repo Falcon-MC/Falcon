@@ -888,6 +888,50 @@ namespace {
         }
     }
 
+    // a trapdoor or a block closes on a standing player: the client starts to crawl, and says so once
+    void checkCrawlingUnderACeiling() {
+        ServerNetworkHandler owner("Crawling regression", "", 1);
+        enableMovementSimulation(owner);
+        NetworkIdentifier id;
+        ServerPlayer locator(id, 7362);
+        Level &level = owner.getLevelFor(locator);
+        loadChunksAround(level, 10, 0);
+        level.getBlockActors().loadChunk(10, 0, {}, owner.getCodecContext());
+        for (int x = 164; x <= 168; ++x)
+            for (int z = 0; z <= 4; ++z) {
+                level.setBlockState(x, 249, z, BlockState("minecraft:stone"));
+                level.setBlockState(x, 250, z, BlockState("minecraft:air"));
+                level.setBlockState(x, 251, z, BlockState("minecraft:stone"));
+            }
+        ServerPlayer player(id, 7363);
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setPosition(Vector3f(166.5f, 250.0f, 2.5f));
+        player.getMovementValidator().onMovementEffect(100);
+        PlayerAuthInputPacket packet;
+        packet.mPosition = Vector3f(166.5f, 251.62f, 2.5f);
+        for (int tick = 100; tick <= 110; ++tick) {
+            packet.mTick = tick;
+            packet.mInputData.clear();
+            if (tick == 100)
+                packet.mInputData = {(int32_t) PlayerAuthInputData::StartCrawling};
+            player.getMovementInputs().enqueue(packet);
+            MovementInputProbe::step(owner, player, tick);
+            require(player.getFlags().get(ActorFlag::Crawling), "the player does not crawl under the ceiling");
+            require(!player.getFlags().get(ActorFlag::Sneaking) && player.getPoseHeight() < 0.7f,
+                    "a crawling player keeps a taller box");
+            require(std::fabs(player.getPosition().y - 250.0f) < 0.01f, "crawling moved the player up or down");
+        }
+        for (int x = 164; x <= 168; ++x)
+            for (int z = 0; z <= 4; ++z)
+                level.setBlockState(x, 251, z, BlockState("minecraft:air"));
+        packet.mTick = 111;
+        packet.mInputData = {(int32_t) PlayerAuthInputData::StopCrawling};
+        player.getMovementInputs().enqueue(packet);
+        MovementInputProbe::step(owner, player, 111);
+        require(!player.getFlags().get(ActorFlag::Crawling), "the player crawls on in the open");
+    }
+
     void checkClientAcceptance() {
         ServerNetworkHandler owner("Client acceptance regression", "", 1);
         enableMovementSimulation(owner);
@@ -2210,6 +2254,7 @@ int main() {
         checkDolphinSwimBoost();
         checkAnalogInputSlowdown();
         checkConfinedSwimmingPose();
+        checkCrawlingUnderACeiling();
         checkClientAcceptance();
         checkMovementTrace();
         checkLoadingScreenMovement();

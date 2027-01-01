@@ -34,12 +34,22 @@ public:
         return _of(host).mExtinguished.contains(uniqueId);
     }
 
+    // mobs and items stand on the ground until their first tick tells
+    static void rememberSpawned(const ServerNetworkHandler &host, int64_t uniqueId) {
+        _of(host).mSpawned.insert(uniqueId);
+    }
+
+    static bool hasJustSpawned(const ServerNetworkHandler &host, int64_t uniqueId) {
+        return _of(host).mSpawned.contains(uniqueId);
+    }
+
 private:
     struct State {
         const ServerNetworkHandler *mHost = nullptr;
         int64_t mTick = -1;
         std::unordered_map<int64_t, Vector3f> mVelocities;
         std::unordered_set<int64_t> mExtinguished;
+        std::unordered_set<int64_t> mSpawned;
     };
 
     static State &_of(const ServerNetworkHandler &host) {
@@ -49,6 +59,7 @@ private:
             state.mTick = host.getCurrentTick();
             state.mVelocities.clear();
             state.mExtinguished.clear();
+            state.mSpawned.clear();
         }
         return state;
     }

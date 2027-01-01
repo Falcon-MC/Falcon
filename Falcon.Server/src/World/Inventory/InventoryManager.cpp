@@ -785,7 +785,8 @@ namespace {
                            || currentIdentifier == "minecraft:lit_smoker";
         if (state.mBurnTime > 0 && (previousBurn == 0 || !isLit))
             updateLitState(owner, *level, position, true);
-        else if (state.mBurnTime == 0 && isLit)
+        // one lit by a command or a script, with no fuel, stays lit
+        else if (state.mBurnTime == 0 && previousBurn > 0 && isLit)
             updateLitState(owner, *level, position, false);
 
         if (previousBurn == state.mBurnTime && previousCook == state.mCookTime
@@ -2063,8 +2064,11 @@ void InventoryManager::onClientOpenMainInventory() {
     ContainerOpenPacket open;
     open.mWindowId = (int8_t) mWindowId;
     open.mType = mCurrentWindowType;
-    open.mBlockPosition = Vector3i(0, 0, 0);
-    open.mUniqueActorId = mPlayer->getUniqueId();
+    // no actor, as in the game: the client would look for the window in whatever it knows by that id
+    const Vector3f &position = mPlayer->getPosition();
+    open.mBlockPosition = Vector3i((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
+                                   (int32_t) std::floor(position.z));
+    open.mUniqueActorId = -1;
     mSender->sendPacketTo(mPlayer->getNetworkIdentifier(), open);
 }
 

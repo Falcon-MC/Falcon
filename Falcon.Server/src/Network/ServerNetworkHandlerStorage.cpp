@@ -218,7 +218,8 @@ void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag
 
         // unique ids are unique only per world database: a clashing actor from another world gets a fresh id;
         // generated mobs have none yet: chunk workers can't allocate one
-        const bool idTaken = loaded != mActors.end() || !tag.contains("UniqueID");
+        const bool idTaken = loaded != mActors.end() || !tag.contains("UniqueID")
+                             || isPlayerUniqueId(tag.getLong("UniqueID"));
 
         const uint64_t runtimeId = allocateRuntimeId();
 
@@ -230,7 +231,7 @@ void ServerNetworkHandler::spawnStoredActors(Level &level, const std::vector<Tag
         else
             actor = ActorClassRegistry::create(runtimeId, identifier);
 
-        actor->getAttributes() = ActorAttributes::createActorDefaults();
+        actor->getAttributes() = actor->createDefaultAttributes();
 
         MobActor *mob = dynamic_cast<MobActor *>(actor.get());
         if (mob != nullptr)
@@ -392,7 +393,6 @@ bool ServerNetworkHandler::saveAllActors(SaveTransaction *transaction) {
     for (Level *level: getLevels()) {
         if (!level->isStorageOpen())
             continue;
-        PistonSystem::finishMoves(*this, *level);
         const std::unordered_set<int64_t> &columns = getWorldOf(*level).getActorLoadedChunks(level->getDimensionType());
 
         // keep item NBT live for only one column, after the regular actors as in saveActorsForChunk
@@ -563,7 +563,7 @@ void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wai
     getSaveJournal().finish();
     for (auto &entry: mPlayers) {
         const ServerPlayer &player = entry.second;
-        // a plugin can save while a player leaves: its ender chest is gone by then, the data taken before counts
+        // a player already queued has given its data: its ender chest may be gone
         if (!player.getName().empty() && !player.isSimulated() && !_hasDepartedSave(player))
             _savePlayerData(player, transaction);
     }
@@ -777,7 +777,7 @@ bool ServerNetworkHandler::syncActorPersistence(Level &level, const std::vector<
         }
         // written by now: throws when they could not be
         getSaveJournal().finishWorlds();
-        PistonSystem::finishMoves(*this, level, &leaving);
+        PistonSystem::settleLeaving(*this, level, leaving);
         needing = _columnsNeedingCheckpoint(level, leaving);
         std::erase_if(unloaded, [&](int64_t column) { return needing.contains(column); });
     }

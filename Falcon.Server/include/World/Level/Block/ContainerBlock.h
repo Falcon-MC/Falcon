@@ -92,6 +92,8 @@ public:
 
     int getComparatorSignal(Level &level, const Vector3i &position, const BlockState &state) const override;
 
+    bool isReadByComparatorFrom(const BlockState &state, int direction) const override;
+
     void onRedstonePower(ServerNetworkHandler &owner, Level &level, const Vector3i &position,
                          const BlockState &state) const override;
 };

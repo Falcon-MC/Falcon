@@ -90,6 +90,67 @@ namespace {
     std::map<std::string, std::unique_ptr<json::Value>, std::less<>> pluginDefinitions;
     CompiledDefinitions pluginComponents;
 
+    // the fields the game reads under two names, the old one first
+    const std::pair<const char *, const char *> OLD_FIELD_NAMES[] = {
+            {"allowNameTagRenaming", "allow_name_tag_renaming"},
+            {"allowSitting", "allow_sitting"},
+            {"alwaysShow", "always_show"},
+            {"attemptTemperMod", "attempt_temper_mod"},
+            {"autoRejectItems", "auto_reject_items"},
+            {"breatheBlocks", "breathe_blocks"},
+            {"breathesAir", "breathes_air"},
+            {"breathesLava", "breathes_lava"},
+            {"breathesSolids", "breathes_solids"},
+            {"breathesWater", "breathes_water"},
+            {"breedCooldown", "breed_cooldown"},
+            {"breedItems", "breed_items"},
+            {"causesFire", "causes_fire"},
+            {"damagePerHurt", "damage_per_hurt"},
+            {"destroyAffectedByGriefing", "destroy_affected_by_griefing"},
+            {"extraBabyChance", "extra_baby_chance"},
+            {"feedItems", "feed_items"},
+            {"fireAffectedByGriefing", "fire_affected_by_griefing"},
+            {"fuseLength", "fuse_length"},
+            {"fuseLit", "fuse_lit"},
+            {"generatesBubbles", "generates_bubbles"},
+            {"inhaleTime", "inhale_time"},
+            {"maxResistance", "max_resistance"},
+            {"maxTemper", "max_temper"},
+            {"minTemper", "min_temper"},
+            {"nonBreatheBlocks", "non_breathe_blocks"},
+            {"replaceItem", "replace_item"},
+            {"requireTame", "require_tame"},
+            {"suffocateTime", "suffocate_time"},
+            {"temperMod", "temper_mod"},
+            {"timeBetweenHurt", "time_between_hurt"},
+            {"totalSupply", "total_supply"}};
+
+    // leaves only the new names, which is what everything here reads
+    void useNewFieldNames(json::Value &value) {
+        for (const std::unique_ptr<json::Value> &element: value.mArray)
+            useNewFieldNames(*element);
+        for (const auto &entry: value.mObject)
+            useNewFieldNames(*entry.second);
+        for (const auto &[old, current]: OLD_FIELD_NAMES) {
+            const auto found = value.mObject.find(old);
+            if (found == value.mObject.end() || value.mObject.contains(current))
+                continue;
+            std::unique_ptr<json::Value> field = std::move(found->second);
+            value.mObject.erase(found);
+            std::erase(value.mKeys, old);
+            value.set(current, std::move(field));
+        }
+    }
+
+    // the events are left alone: their names are the pack's own
+    void useNewFieldNamesIn(json::Value &definition) {
+        for (const char *part: {"components", "component_groups"}) {
+            const auto found = definition.mObject.find(part);
+            if (found != definition.mObject.end())
+                useNewFieldNames(*found->second);
+        }
+    }
+
     std::optional<float> number(const json::Value *value) {
         return value != nullptr && value->isNumber() ? std::optional<float>((float) value->number()) : std::nullopt;
     }
@@ -1076,6 +1137,7 @@ void EntityDefinitions::loadPacks(const std::vector<BehaviorPack> &packs) {
             if (stored != nullptr)
                 packFormats.erase(stored.get());
             stored = definition->clone();
+            useNewFieldNamesIn(*stored);
             packFormats[stored.get()] = parseFormatVersion(doc.get("format_version"));
         });
     }
@@ -1094,6 +1156,7 @@ void EntityDefinitions::addPluginDefinition(const std::string &identifier, std::
     std::unique_ptr<json::Value> definition = json::Value::ofObject();
     definition->set("description", std::move(description));
     definition->set("components", std::move(components));
+    useNewFieldNamesIn(*definition);
 
     const auto [stored, added] = pluginDefinitions.try_emplace(identifier, std::move(definition));
     // an actor alive may still point into the first one
@@ -1135,6 +1198,7 @@ const EntityDefinitions::OwnComponent *EntityDefinitions::internOwn(const std::s
     component.mText = text;
     component.mGroup = json::Value::ofObject();
     if (!hides) {
+        useNewFieldNames(*value);
         component.mGroup->set(name, std::move(value));
         compileComponents(*component.mGroup, component.mCompiled);
         EntityFilter::compileOwnComponent(*component.mGroup);

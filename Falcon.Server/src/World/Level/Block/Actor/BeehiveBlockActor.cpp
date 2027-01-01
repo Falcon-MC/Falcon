@@ -30,6 +30,7 @@ namespace {
     const int32_t NECTAR_STAY_TICKS = 2400;
     const int32_t STAY_TICKS = 600;
     const int32_t BLOCKED_EXIT_RETRY_TICKS = 600;
+    const int32_t MISSING_HIVE_TICKS = 200;
     const float WORK_SOUND_CHANCE = 0.005f;
     const float EXIT_DISTANCE = 0.55f;
     const int HORIZONTAL_FACES[] = {PlacementOrientation::FACE_NORTH, PlacementOrientation::FACE_SOUTH,
@@ -168,9 +169,10 @@ bool BeehiveBlockActor::tick(ServerNetworkHandler &owner) {
         return true;
 
     if (VanillaBlocks::getAs<BeehiveBlock>(state->mName) == nullptr) {
-        evacuate(owner, false);
-        return false;
+        // a tree's nest can come after its bees, or never: nobody broke it, they don't come out after the players
+        return ++mTicksWithoutHive < MISSING_HIVE_TICKS;
     }
+    mTicksWithoutHive = 0;
 
     if (mOccupants.empty())
         return true;

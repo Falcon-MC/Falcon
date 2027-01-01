@@ -75,6 +75,13 @@ namespace {
     }
 
     // Entity, ScoreboardIdentity or a fake player's name; 0 when it has no identity and create is false
+    bool isLostEntity(ScriptApi &api, JSValueConst value) {
+        const ScriptEntityRef *ref = api.native<ScriptEntityRef>(value);
+        // one that had scores keeps them
+        return ref != nullptr && api.resolveEntity(*ref) == nullptr
+               && scoreboardOf(api).findActor(std::strtoll(ref->mEntityId.c_str(), nullptr, 10)) == nullptr;
+    }
+
     bool participantOf(ScriptApi &api, JSValueConst value, bool create, int64_t &id) {
         Scoreboard &scoreboard = scoreboardOf(api);
         id = 0;
@@ -256,6 +263,8 @@ namespace {
         if (objective == nullptr)
             return invalidObjective(api, thisVal);
         int64_t id = 0;
+        if (isLostEntity(api, argv[0]))
+            return api.throwError("Error", "Failed to resolve identity for '<invalid actor>'.");
         if (argc < 1 || !participantOf(api, argv[0], false, id))
             return conversionError(ctx);
         const int32_t *score = id == 0 ? nullptr : objective->find(id);
@@ -279,6 +288,8 @@ namespace {
         if (argc < 2 || !readScore(ctx, argv[1], value))
             return conversionError(ctx);
         int64_t id = 0;
+        if (isLostEntity(api, argv[0]))
+            return api.throwError("Error", "Failed to resolve identity for '<invalid actor>'.");
         if (!participantOf(api, argv[0], false, id))
             return conversionError(ctx);
 

@@ -65,7 +65,8 @@ namespace {
             return false;
 
         out.mTrack = major == 1 ? ScriptApiTrack::Stable1 : ScriptApiTrack::Stable2;
-        out.mMinor = minor;
+        // the game binds each major once, at its newest minor: a pack asking for 2.0.0 gets all of 2.x
+        out.mMinor = lastMinor;
         return true;
     }
 

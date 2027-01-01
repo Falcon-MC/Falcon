@@ -173,8 +173,7 @@ file(GLOB_RECURSE FALCON_CORE_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 set(FALCON_EXECUTABLE_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/Server.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/SetupWizard.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/VersionChecker.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/Server/SetupWizard.cpp")
 list(REMOVE_ITEM FALCON_CORE_SOURCES ${FALCON_EXECUTABLE_SOURCES})
 # built as its own library further down: the transport library links against it
 set(FALCON_TRANSPORT_TRANSCRIPT_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Network/TransportTranscript.cpp")
@@ -320,6 +319,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     endfunction()
     falcon_add_test(embedded-lifecycle FalconEmbeddedTests tests/EmbeddedServerTests.cpp TIMEOUT 120)
     falcon_add_test(startup-persistence FalconStartupTests tests/StartupTests.cpp)
+    falcon_add_test(auto-updater FalconAutoUpdaterTests tests/AutoUpdaterTests.cpp)
     falcon_add_test(event-signal FalconEventSignalTests tests/EventSignalTests.cpp)
     falcon_add_test(actor-level-registry FalconActorLevelRegistryTests tests/ActorLevelRegistryTests.cpp)
     falcon_add_test(movement-input-timeline FalconMovementInputTests tests/MovementInputTests.cpp)
@@ -511,6 +511,69 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(packet-middlewares FalconPacketMiddlewareTests tests/PacketMiddlewareTests.cpp)
     falcon_add_test(image-maps FalconImageMapTests tests/ImageMapTests.cpp)
     falcon_add_test(plugin-api FalconPluginApiTests tests/PluginApiTests.cpp)
+    include(cmake/PluginApiInventory.cmake)
+    set(FALCON_PLUGIN_API_INCLUDE "${falcon_plugin_api_SOURCE_DIR}/native/include")
+    falcon_plugin_api_inventory("${FALCON_PLUGIN_API_INCLUDE}/falcon/falcon_api.h"
+            "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests/PluginApiInventory.inc")
+    falcon_add_test(plugin-api-surface FalconPluginApiSurfaceTests tests/PluginApi/PluginApiSurfaceTests.cpp
+            TIMEOUT 300)
+    if(TARGET FalconPluginApiSurfaceTests)
+        target_sources(FalconPluginApiSurfaceTests PRIVATE
+                tests/PluginApi/PluginApiBadArgumentTests.cpp
+                tests/PluginApi/PluginApiBlockEventTests.cpp
+                tests/PluginApi/PluginApiContentTests.cpp
+                tests/PluginApi/PluginApiCoverage.cpp
+                tests/PluginApi/PluginApiEntityEventTests.cpp
+                tests/PluginApi/PluginApiEntityTests.cpp
+                tests/PluginApi/PluginApiInventoryEventTests.cpp
+                tests/PluginApi/PluginApiItemTests.cpp
+                tests/PluginApi/PluginApiLoginEventTests.cpp
+                tests/PluginApi/PluginApiPlayerEventTests.cpp
+                tests/PluginApi/PluginApiPlayerTests.cpp
+                tests/PluginApi/PluginApiPresentationTests.cpp
+                tests/PluginApi/PluginApiServerEventTests.cpp
+                tests/PluginApi/PluginApiServerTests.cpp
+                tests/PluginApi/PluginApiTestSupport.cpp
+                tests/PluginApi/PluginApiWasmEventTests.cpp
+                tests/PluginApi/PluginApiWasmGuest.cpp
+                tests/PluginApi/PluginApiWasmTests.cpp
+                tests/PluginApi/PluginApiWorldTests.cpp)
+        target_include_directories(FalconPluginApiSurfaceTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests")
+        target_compile_definitions(FalconPluginApiSurfaceTests PRIVATE
+                FALCON_PLUGIN_API_HEADERS="${FALCON_PLUGIN_API_INCLUDE}/falcon")
+    endif()
+    # a server starts Java plugins with a runtime of 22 and up: the JDK of JAVA_HOME, or the first one of the path
+    find_package(Java 22 QUIET COMPONENTS Development)
+    if(Java_Development_FOUND)
+        include(cmake/PluginApiJavaTest.cmake)
+        falcon_add_test(plugin-api-java FalconPluginApiJavaTests tests/PluginApi/PluginApiJavaTests.cpp TIMEOUT 300)
+        target_sources(FalconPluginApiJavaTests PRIVATE
+                tests/PluginApi/PluginApiBlockEventTests.cpp
+                tests/PluginApi/PluginApiContentTests.cpp
+                tests/PluginApi/PluginApiCoverage.cpp
+                tests/PluginApi/PluginApiEntityEventTests.cpp
+                tests/PluginApi/PluginApiInventoryEventTests.cpp
+                tests/PluginApi/PluginApiLoginEventTests.cpp
+                tests/PluginApi/PluginApiPlayerEventTests.cpp
+                tests/PluginApi/PluginApiServerEventTests.cpp
+                tests/PluginApi/PluginApiTestSupport.cpp)
+        target_include_directories(FalconPluginApiJavaTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests")
+        target_compile_definitions(FalconPluginApiJavaTests PRIVATE
+                FALCON_PLUGIN_API_HEADERS="${FALCON_PLUGIN_API_INCLUDE}/falcon"
+                FALCON_TEST_JAVA_PLUGINS="${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests/java")
+        falcon_plugin_api_java_plugins(FalconPluginApiJavaTests "${falcon_plugin_api_SOURCE_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/plugin-api-tests/java")
+        get_filename_component(FALCON_TEST_JDK "${Java_JAVAC_EXECUTABLE}" REALPATH)
+        get_filename_component(FALCON_TEST_JDK "${FALCON_TEST_JDK}" DIRECTORY)
+        get_filename_component(FALCON_TEST_JDK "${FALCON_TEST_JDK}" DIRECTORY)
+        if(TEST plugin-api-java)
+            set_tests_properties(plugin-api-java PROPERTIES ENVIRONMENT "FALCON_JAVA_HOME=${FALCON_TEST_JDK}")
+        endif()
+    else()
+        message(STATUS "No JDK 22 or newer: the Java plugin api is not tested")
+    endif()
+    falcon_add_test(plugin-api-internal FalconPluginApiInternalTests tests/PluginApi/PluginApiInternalTests.cpp)
+    target_link_libraries(FalconPluginApiInternalTests PRIVATE Falcon::InternalPluginAPI)
     falcon_add_test(plugin-lifecycle-events FalconPluginLifecycleEventsTests tests/PluginLifecycleEventsTests.cpp)
     falcon_add_test(plugin-generators FalconPluginGeneratorTests tests/PluginGeneratorTests.cpp TIMEOUT 120)
     falcon_add_test(plugin-middlewares FalconPluginMiddlewareTests tests/PluginMiddlewareTests.cpp)
@@ -622,6 +685,7 @@ if(FALCON_BUILD_EMBEDDED_TESTS)
     falcon_add_test(mace FalconMaceTests tests/MaceTests.cpp)
     falcon_add_test(creepers FalconCreeperTests tests/CreeperTests.cpp)
     falcon_add_test(delayed-attack FalconDelayedAttackTests tests/DelayedAttackTests.cpp)
+    falcon_add_test(fire FalconFireTests tests/FireTests.cpp)
     falcon_add_test(fog-stack FalconFogStackTests tests/FogStackTests.cpp)
     falcon_add_test(music-command FalconMusicCommandTests tests/MusicCommandTests.cpp)
     falcon_add_test(hud-command FalconHudCommandTests tests/HudCommandTests.cpp)

@@ -125,6 +125,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"save-journal", "true", PropertyKind::Bool, 0, 0, nullptr,
              "Falcon only: on, a crash during a save never leaves the worlds and the players apart; off, saves write "
              "less to the disk, but a crash can lose or duplicate items. Plugin transactions always use it"},
+            {"max-pending-ticks-per-chunk", "32768", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "Falcon only: block ticks a chunk can have waiting; a machine built to flood it cannot fill the memory. 0 "
+             "sets no limit, as Bedrock Dedicated Server"},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
              "folder of the default world under worlds/"},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr,
@@ -188,6 +191,10 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "on, the server reports its version, system, player count and check counts to the Falcon service"},
             {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,
              "off, the server does not ask GitHub which Falcon release, or nightly for a nightly, is the latest"},
+            {"auto-update", "off", PropertyKind::Enum, 0, 0, "off,release,nightly",
+             "which builds the server installs by itself: the releases, or the nightlies too. It downloads a new one while "
+             "it runs, which starts with the next restart. The build before is kept beside it and comes back by itself "
+             "when the new one crashes as it starts"},
             {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr,
              "on, clients are told not to use vibrant visuals"},
             {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
@@ -201,6 +208,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"spawn-protection-center", "block", PropertyKind::Enum, 0, 0, "block,corner",
              "block: the protected square has the spawn block in its middle, 33 by 33 blocks for 16. corner: its middle is "
              "the exact spawn coordinates, 32 by 32 blocks for 16, for a spawn built around the corner of four blocks"},
+            {"spawn-protection-operators", "always", PropertyKind::Enum, 0, 0, "always,creative",
+             "always: operators build and use blocks in the protected spawn in any game mode. creative: only in creative, "
+             "in survival they are held off like everyone"},
             {"movement-simulation", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, the server replays player movement and corrects the clients that diverge"},
             // former name of movement-simulation: still read, no longer generated
@@ -250,7 +260,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
              "seconds between two compactions of the world's database, done when the world is quiet; 0 never compacts"},
             {"max-inbound-packets-per-second", "2500", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "packets one client may send per second before it is disconnected, 0 for no limit"},
-            {"max-game-packets-per-second", "80", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+            // a new name for max-game-packets-per-second: the 80 it wrote in the files refused players breaking
+            // blocks fast in creative
+            {"max-player-packets-per-second", "400", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "packets one player may send per second on average before being disconnected, with a reserve for lag "
              "spikes; chunk, pack and latency packets are not counted, 0 for no limit"},
             {"max-commands-per-second", "10", PropertyKind::Int, 0, UNBOUNDED, nullptr,

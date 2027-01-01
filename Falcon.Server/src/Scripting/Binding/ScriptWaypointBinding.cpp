@@ -338,16 +338,16 @@ namespace {
         if (actor != nullptr) {
             const Vector3f &position = actor->getPosition();
             JS_SetPropertyStr(ctx, location, "dimension", api->makeDimension(api->host().getLevelFor(*actor)));
-            JS_SetPropertyStr(ctx, location, "x", JS_NewFloat64(ctx, position.x));
-            JS_SetPropertyStr(ctx, location, "y", JS_NewFloat64(ctx, position.y));
             JS_SetPropertyStr(ctx, location, "z", JS_NewFloat64(ctx, position.z));
+            JS_SetPropertyStr(ctx, location, "y", JS_NewFloat64(ctx, position.y));
+            JS_SetPropertyStr(ctx, location, "x", JS_NewFloat64(ctx, position.x));
             return location;
         }
         JS_SetPropertyStr(ctx, location, "dimension",
                           api->makeDimension(api->resolveLevel(state->mWorldId, state->mDimension)));
-        JS_SetPropertyStr(ctx, location, "x", JS_NewFloat64(ctx, state->mX));
-        JS_SetPropertyStr(ctx, location, "y", JS_NewFloat64(ctx, state->mY));
         JS_SetPropertyStr(ctx, location, "z", JS_NewFloat64(ctx, state->mZ));
+        JS_SetPropertyStr(ctx, location, "y", JS_NewFloat64(ctx, state->mY));
+        JS_SetPropertyStr(ctx, location, "x", JS_NewFloat64(ctx, state->mX));
         return location;
     }
 

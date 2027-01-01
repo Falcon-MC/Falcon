@@ -211,7 +211,7 @@ namespace {
     }
 
     bool knownItem(const char *identifier) {
-        return hasText(identifier) && owner().getItemDefinitions().getDefinition(identifier) != nullptr;
+        return hasText(identifier) && owner().getItemDefinitions().getDefinition(withNamespace(identifier)) != nullptr;
     }
 
     bool isVanillaRecipe(const std::string &identifier) {
@@ -288,7 +288,7 @@ namespace {
             } else if (!knownItem(item)) {
                 return 0;
             } else {
-                ingredient.mItemId = item;
+                ingredient.mItemId = withNamespace(item);
                 anyItem = true;
             }
             recipe.mInputs.push_back(std::move(ingredient));
@@ -296,7 +296,7 @@ namespace {
         if (!anyItem)
             return 0;
 
-        recipe.mResultItem = descriptor->result;
+        recipe.mResultItem = withNamespace(descriptor->result);
         recipe.mResultCount = (int32_t) descriptor->resultCount;
         registry.getRecipesMutable().push_back(std::move(recipe));
         plugin(source)->mRecipes.push_back(identifier);

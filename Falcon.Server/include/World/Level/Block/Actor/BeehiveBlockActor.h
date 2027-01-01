@@ -53,4 +53,5 @@ private:
                   const std::string &event, bool deliverNectar);
 
     std::vector<Occupant> mOccupants;
+    int32_t mTicksWithoutHive = 0;
 };

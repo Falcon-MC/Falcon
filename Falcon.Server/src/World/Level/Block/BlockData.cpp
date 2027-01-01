@@ -1494,7 +1494,7 @@ namespace {
             {BlockTypeIds::BLACK_CONCRETE_SLAB, "minecraft:black_concrete_slab", "Black Concrete Slab", 1.8f, 0.36f, BlockToolType::Pickaxe, BlockToolTier::Wooden, false, false, 0, true, true, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::BLACK_CONCRETE_DOUBLE_SLAB, "minecraft:black_concrete_double_slab", "Black Concrete Double Slab", 1.8f, 0.36f, BlockToolType::Pickaxe, BlockToolTier::Wooden, false, false, 0, false, true, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::BLACK_CONCRETE_STAIRS, "minecraft:black_concrete_stairs", "Black Concrete Stairs", 1.8f, 0.36f, BlockToolType::Pickaxe, BlockToolTier::Wooden, false, false, 0, true, true, 0, 0, BlockDropKind::Self, "", 1, 1},
-            {BlockTypeIds::SHELF_MUSHROOM, "minecraft:shelf_mushroom", "Shelf Mushroom", 0.0f, 0.0f, BlockToolType::None, BlockToolTier::None, true, false, 0, true, false, 0, 0, BlockDropKind::Nothing, "", 0, 0},
+            {BlockTypeIds::SHELF_MUSHROOM, "minecraft:shelf_mushroom", "Shelf Mushroom", 0.0f, 0.0f, BlockToolType::None, BlockToolTier::None, true, false, 0, true, false, 0, 0, BlockDropKind::Self, "", 1, 1},
             {BlockTypeIds::RED_SHRUB, "minecraft:red_shrub", "Red Shrub", 0.0f, 0.0f, BlockToolType::Shears, BlockToolTier::None, true, false, 0, true, false, 60, 100, BlockDropKind::Self, "", 1, 1},
     };
 }
