@@ -34,10 +34,9 @@ struct ChunkTask {
         Populate = 2,
         Barrier = 3,
         PersistChanges = 4,
-        EraseEntities = 5,
         // terrain or a decoration another worker's chunk needs, taken ahead of the queue
-        Prepare = 6,
-        SearchSavedPortals = 7
+        Prepare = 5,
+        SearchSavedPortals = 6
     };
 
     Kind mKind = Kind::Load;
@@ -47,8 +46,6 @@ struct ChunkTask {
     std::shared_ptr<std::promise<void>> mBarrier;
     std::vector<GeneratedBlockChange> mChanges;
     std::shared_ptr<std::promise<std::vector<GeneratedBlockChange>>> mChangesResult;
-    std::vector<int64_t> mEntityIds;
-    std::shared_ptr<std::promise<bool>> mEntityEraseResult;
     bool mPrepareDecoration = false;
     // a prepare that failed once: ranks below loads so a missing dependency cannot spin ahead of them
     bool mRetry = false;
@@ -114,9 +111,6 @@ public:
 
     std::future<std::vector<GeneratedBlockChange>> requestPersistChanges(int32_t chunkX, int32_t chunkZ,
                                                                          std::vector<GeneratedBlockChange> changes);
-
-    // off the main thread; the future completes once every deletion ran
-    std::future<bool> requestEraseEntities(std::vector<int64_t> uniqueIds);
 
     std::future<std::vector<Vector3i>> requestSavedPortals(const Vector3i &origin, int32_t minY, int32_t maxY,
                                                           std::vector<std::pair<int32_t, int32_t>> columns);

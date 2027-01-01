@@ -185,7 +185,6 @@ static int rankFor(const ChunkTask &task) {
     switch (task.mKind) {
         case ChunkTask::Kind::Save:
         case ChunkTask::Kind::PersistChanges:
-        case ChunkTask::Kind::EraseEntities:
             return 0;
         case ChunkTask::Kind::Prepare:
             return task.mRetry ? 4 : 1;
@@ -311,20 +310,6 @@ ChunkWorker::requestPersistChanges(int32_t chunkX, int32_t chunkZ, std::vector<G
     }
     mQueues[_queueIndexFor(chunkX, chunkZ)]->push(std::move(task));
     return result;
-}
-
-std::future<bool> ChunkWorker::requestEraseEntities(std::vector<int64_t> uniqueIds) {
-    ChunkTask task;
-    task.mKind = ChunkTask::Kind::EraseEntities;
-    task.mEntityIds = std::move(uniqueIds);
-    task.mEntityEraseResult = std::make_shared<std::promise<bool>>();
-    std::future<bool> done = task.mEntityEraseResult->get_future();
-    if (mQueues.empty() || !mRunning.load()) {
-        task.mEntityEraseResult->set_value(mStorage.eraseEntities(task.mEntityIds));
-        return done;
-    }
-    mQueues[0]->push(std::move(task));
-    return done;
 }
 
 std::future<std::vector<Vector3i>> ChunkWorker::requestSavedPortals(
@@ -587,16 +572,6 @@ void ChunkWorker::_run(size_t queueIndex) {
                 queue.push(std::move(task));
                 task = ChunkTask();
             }
-            continue;
-        }
-        if (task.mKind == ChunkTask::Kind::EraseEntities) {
-            bool saved = false;
-            try {
-                saved = mStorage.eraseEntities(task.mEntityIds);
-            } catch (...) {
-                saved = false;
-            }
-            task.mEntityEraseResult->set_value(saved);
             continue;
         }
         if (task.mKind == ChunkTask::Kind::SearchSavedPortals) {

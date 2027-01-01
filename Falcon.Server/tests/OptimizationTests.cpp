@@ -8,6 +8,7 @@
 #include "Server/ServerPaths.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Network/Handler/ChunkStreamHandler.h"
+#include "Network/Handler/ItemActorHandler.h"
 #include "Server/Commands/KillCommand.h"
 #include "Server/Commands/ServerCommandOrigin.h"
 #include "Server/Commands/ExecuteCommandOrigin.h"
@@ -29,6 +30,7 @@
 #include "World/Level/Chunk/LevelChunk.h"
 #include "World/Level/Chunk/LightStorage.h"
 #include "Core/Utility/BinaryDataException.h"
+#include "World/Level/Storage/SaveJournal.h"
 #include "Core/Utility/BinaryStream.h"
 #include "Core/Utility/ReadOnlyBinaryStream.h"
 #include "World/Level/LevelGen/DimensionFactory.h"
@@ -59,6 +61,10 @@ public:
     static bool savedBlock(Level &level, int32_t x, int32_t y, int32_t z, const std::string &name) {
         LevelChunk chunk(x >> 4, z >> 4);
         return level.mStorage.loadChunk(chunk) && chunk.getBlock(x & 15, y, z & 15).mName == name;
+    }
+
+    static bool storesEntity(Level &level, int64_t uniqueId) {
+        return level.mStorage.hasEntity(uniqueId);
     }
 
     static bool hasPendingSave(Level &level, int32_t x, int32_t z) {
@@ -1323,6 +1329,36 @@ int main() {
             require(!LevelPersistenceProbe::hasPendingSave(level, 0, 0), "Save returned with pending writes");
             require(LevelPersistenceProbe::savedBlock(level, 15, 147, 15, "minecraft:diamond_block"),
                     "Save completed before generation backlog reached storage");
+        });
+        check("an item taken off the ground stays stored until the save of what took it", [&]() {
+            auto &loaded = handler.getWorldOf(level).getActorLoadedChunks(level.getDimensionType());
+            const int64_t column = BlockTickingQueue::column(60, 61);
+            loaded.insert(column);
+            ItemActor *item = handler.dropItem(level, Vector3f(968.5f, 100.0f, 984.5f),
+                                               handler.createItemStack("minecraft:stone", 5), Vector3f(), 10);
+            const int64_t id = item->getUniqueId();
+            handler.saveCheckpoint({}, true);
+            require(LevelPersistenceProbe::storesEntity(level, id), "The dropped item was not saved");
+
+            item->setRemoved(true);
+            ItemActorHandler::tickItemActors(handler);
+            for (int tick = 0; tick < 20; ++tick) {
+                level.processDeferredSaves();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            require(level.loadEntities(60, 61).empty(), "An item taken off the ground came back with its column");
+            require(LevelPersistenceProbe::storesEntity(level, id),
+                    "An item left the disk before the inventory that took it was saved: a crash now would lose it");
+
+            {
+                SaveTransaction abandoned;
+                require(handler.saveAllActors(&abandoned), "Could not collect the save to abandon");
+            }
+            require(level.loadEntities(60, 61).empty(), "An item taken off the ground came back after an abandoned save");
+
+            handler.saveCheckpoint({}, true);
+            require(!LevelPersistenceProbe::storesEntity(level, id), "The item stayed on the disk after the save");
+            loaded.erase(column);
         });
         check("full saves keep dropped items in column order after actors", [&]() {
             auto &loaded = handler.getWorldOf(level).getActorLoadedChunks(level.getDimensionType());

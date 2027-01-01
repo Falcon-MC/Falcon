@@ -421,6 +421,8 @@ bool ServerNetworkHandler::saveAllActors(SaveTransaction *transaction) {
         if (!level->beginStorageBatch())
             return false;
         try {
+            if (transaction != nullptr && !level->flushEntityErasures())
+                saved = false;
             for (const int64_t column: columns) {
                 const int32_t chunkX = (int32_t) (column >> 32);
                 const int32_t chunkZ = (int32_t) (column & 0xffffffff);
@@ -575,6 +577,8 @@ void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wai
         throw std::runtime_error("Could not save world entities");
 
     getSaveJournal().commit(std::move(transaction), wait, mProperties.getSaveJournal());
+    for (Level *level: getLevels())
+        level->clearEntityErasures();
     _rememberSavedItems();
     mState->mDepartedPlayers.clear();
     for (auto &entry: mPlayers)
