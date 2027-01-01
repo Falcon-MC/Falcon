@@ -72,6 +72,9 @@ namespace PluginApiTests {
             sword.setEnchantmentLevel(smite, 1);
             sword.setEnchantmentLevel(sharpness, 0);
             require(sword.enchantmentLevel(sharpness) == 0 && sword.enchantmentLevel(smite) == 1, "the wrong one went");
+            // the tag holds sixteen bits
+            sword.setEnchantmentLevel(sharpness, 70000);
+            same(sword.enchantmentLevel(sharpness), 32767, "a level past what the tag holds");
         }
 
         void data(Server &server) {

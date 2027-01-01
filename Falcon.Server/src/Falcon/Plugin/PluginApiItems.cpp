@@ -16,6 +16,7 @@
 #include "Protocol/Types/ItemStack.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -226,6 +227,8 @@ namespace {
 
         ItemStack &stack = *item(handle);
         const int32_t id = (int32_t) enchantment;
+        // the tag holds sixteen bits
+        level = std::min(level, (int32_t) std::numeric_limits<int16_t>::max());
         std::vector<EnchantmentInstance> enchantments = ItemEnchantments::read(stack);
 
         bool found = false;
