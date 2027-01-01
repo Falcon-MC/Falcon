@@ -741,10 +741,12 @@ void ScriptApi::_bindAimAssist() {
         JSValue constructor = constructorOf(cls);
         if (mSurface.has("AimAssistRegistry.static DefaultCategoryId"))
             JS_DefinePropertyValueStr(mContext, constructor, "DefaultCategoryId",
-                                      JS_NewString(mContext, AimAssistRegistry::DEFAULT_CATEGORY), JS_PROP_ENUMERABLE);
+                                      JS_NewString(mContext, AimAssistRegistry::DEFAULT_CATEGORY),
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (mSurface.has("AimAssistRegistry.static DefaultPresetId"))
             JS_DefinePropertyValueStr(mContext, constructor, "DefaultPresetId",
-                                      JS_NewString(mContext, AimAssistRegistry::DEFAULT_PRESET), JS_PROP_ENUMERABLE);
+                                      JS_NewString(mContext, AimAssistRegistry::DEFAULT_PRESET),
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         JSValue world = prototypeOf("World");
         if (!JS_IsUndefined(world))
             method(world, "World", "getAimAssist", worldGetAimAssist, 0);

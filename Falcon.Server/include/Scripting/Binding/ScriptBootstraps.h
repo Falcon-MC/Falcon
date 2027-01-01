@@ -6,6 +6,9 @@ namespace ScriptBootstraps {
     // (names) => { classes, make(name, message, fields) }
     const char *errors();
 
+    // gives every exported member the shape the game shows
+    const char *shape();
+
     // (native) => { BlockPermutation, BlockType, BlockTypes, BlockStates, ItemType, ItemTypes, installJobs }
     const char *data();
 

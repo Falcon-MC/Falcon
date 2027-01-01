@@ -4,51 +4,207 @@ namespace {
     // native classes the game builds itself: a script calling the constructor gets the game's ReferenceError
     const char *ERRORS = R"JS(
 (function (names) {
-    const token = Symbol();
     const classes = {};
-    const named = (cls, name) => {
-        Object.defineProperty(cls, "name", { value: name });
-        Object.defineProperty(cls.prototype, "name", { value: name, writable: true, configurable: true });
-        classes[name] = cls;
-    };
+    const set = (target, key, value) =>
+        Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
     for (const name of names) {
         if (name === "InvalidArgumentError") {
-            named(class extends Error {
+            const cls = class extends Error {
                 constructor(funcName, argTypeName, errorType, argIndex) {
                     super();
                     Object.defineProperty(this, "index", { value: argIndex, enumerable: true });
                     Object.defineProperty(this, "type", { value: errorType, enumerable: true });
                 }
-            }, name);
+            };
+            Object.defineProperty(cls, "name", { value: name });
+            Object.defineProperty(cls.prototype, "name", { value: name, writable: true, configurable: true });
+            classes[name] = cls;
             continue;
         }
-        named(class extends Error {
-            constructor(key, message) {
-                if (key !== token)
-                    throw new ReferenceError("No constructor for native class '" + name + "'.");
-                super(message);
-            }
-        }, name);
+        // in the game the class itself does not extend Error, its instances do
+        const cls = function () {
+            throw new ReferenceError("No constructor for native error '" + name + "'.");
+        };
+        Object.defineProperty(cls, "name", { value: name });
+        Object.defineProperty(cls, "prototype", { value: Object.create(Error.prototype, {
+            constructor: { value: cls, writable: true, configurable: true } }) });
+        classes[name] = cls;
     }
     const make = (name, message, fields) => {
         const cls = classes[name];
         let error;
-        if (cls === undefined) {
-            error = new Error(message);
-        } else if (name === "InvalidArgumentError") {
+        if (name === "InvalidArgumentError" && cls !== undefined) {
             // its constructor fixes type and index
             error = fields ? new cls(undefined, undefined, fields.type, fields.index) : new cls();
             Object.defineProperty(error, "message", { value: message, writable: true, configurable: true });
         } else {
-            error = new cls(token, message);
+            error = new Error();
+            if (cls !== undefined)
+                Object.setPrototypeOf(error, cls.prototype);
+            set(error, "name", cls === undefined ? "Error" : name);
+            set(error, "message", message);
         }
         if (fields)
             for (const key of Object.keys(fields))
                 if (!Object.prototype.hasOwnProperty.call(error, key))
-                    Object.defineProperty(error, key, { value: fields[key], enumerable: true });
-        return error;
+                    Object.defineProperty(error, key,
+                                          { value: fields[key], enumerable: true, configurable: true });
+        return result.seal === undefined ? error : result.seal(error);
     };
-    return { classes, make };
+    const result = { classes, make };
+    return result;
+})
+)JS";
+
+    // the last step of the binding: every member as the game shows it
+    const char *SHAPE = R"JS(
+(function (native) {
+    const FUNCTION = 1, GETSET = 3, CONSTANT = 4;
+    const define = Object.defineProperty;
+    const isNative = (f) => Function.prototype.toString.call(f).includes("[native code]");
+    // objects filled by the server, whose values the accessors of their class read
+    const filled = /(Event|Events|Error|Response|^CommandResult|^CustomCommandOrigin|^CustomComponentParameters)$/;
+    const values = new WeakMap();
+    const unbound = (kind, cls, key) => new ReferenceError(
+        "Native " + kind + " [" + cls.name + "::" + key + "] object bound to prototype does not exist.");
+    const checkCount = (least, most, count) => {
+        if (count < least || (most !== 255 && count > most))
+            throw new TypeError("Incorrect number of arguments to function. Expected "
+                + (least === most ? least : least + "-" + most) + ", received " + count);
+    };
+    const named = (key, length, f) => {
+        define(f, "name", { value: key, configurable: true });
+        return define(f, "length", { value: length, configurable: true });
+    };
+    const checked = (cls, key, isStatic, f, least, most) => named(key, 0, function (...args) {
+        if (!isStatic && !(this instanceof cls))
+            throw unbound("function", cls, key);
+        checkCount(least, most, args.length);
+        return f.apply(this, args);
+    });
+    const kept = (self, kind, cls, key) => {
+        const held = self !== null && typeof self === "object" ? values.get(self) : undefined;
+        if (held === undefined)
+            throw unbound(kind, cls, key);
+        return held;
+    };
+    const constants = new Map();
+    const shapes = new Map();
+
+    const shapeMember = (cls, target, key, isStatic, [, kind, least, most]) => {
+        const found = Object.getOwnPropertyDescriptor(target, key);
+        if (found !== undefined && !found.configurable)
+            return;
+        const attributes = { enumerable: true, configurable: true };
+        if (kind === FUNCTION) {
+            let f = found?.value;
+            if (found === undefined && filled.test(cls.name))
+                f = named(key, 0, function (...args) {
+                    const held = kept(this, "function", cls, key);
+                    checkCount(least, most, args.length);
+                    return held[key].apply(this, args);
+                });
+            else if (typeof f !== "function")
+                return;
+            else if (!isNative(f))
+                f = checked(cls, key, isStatic, f, least, most);
+            define(f, "length", { value: 0, configurable: true });
+            define(target, key, { value: f, writable: true, ...attributes });
+        } else if (kind === CONSTANT) {
+            if (found === undefined && !filled.test(cls.name))
+                return;
+            if (found?.get) {
+                if (!constants.has(target))
+                    constants.set(target, []);
+                constants.get(target).push([key, found.get]);
+            }
+            define(target, key, { value: undefined, enumerable: true, configurable: false, writable: false });
+        } else if (found?.get || found?.set) {
+            define(target, key, { get: found.get, set: found.set, ...attributes });
+        } else if (found === undefined && filled.test(cls.name)) {
+            define(target, key, {
+                get: named(key, 0, function () { return kept(this, "property getter", cls, key)[key]; }),
+                set: kind !== GETSET ? undefined
+                    : named(key, 1, function (value) { kept(this, "property setter", cls, key)[key] = value; }),
+                ...attributes });
+        }
+    };
+
+    for (const module of ["server", "ui"])
+        for (const row of native.members(module)) {
+            const dot = row[0].indexOf(".");
+            const cls = native[module][row[0].slice(0, dot)];
+            const member = row[0].slice(dot + 1);
+            if (typeof cls !== "function" || member === "constructor")
+                continue;
+            const isStatic = member.startsWith("static ");
+            const key = isStatic ? member.slice(7) : member;
+            if (!isStatic) {
+                if (!shapes.has(cls.prototype))
+                    shapes.set(cls.prototype, new Map());
+                shapes.get(cls.prototype).set(key, row[1]);
+            }
+            shapeMember(cls, isStatic ? cls : cls.prototype, key, isStatic, row);
+        }
+
+    const seal = (object) => {
+        // without values too: an accessor then reads undefined
+        let held = values.get(object);
+        if (held === undefined)
+            values.set(object, held = Object.create(null));
+        for (const key of Object.keys(object)) {
+            let kind;
+            for (let p = Object.getPrototypeOf(object); p !== null && kind === undefined; p = Object.getPrototypeOf(p))
+                kind = shapes.get(p)?.get(key);
+            if (kind === undefined)
+                continue;
+            const value = object[key];
+            if (kind === CONSTANT) {
+                define(object, key, { value, enumerable: true, configurable: false, writable: false });
+                continue;
+            }
+            held[key] = value;
+            delete object[key];
+        }
+        return object;
+    };
+
+    const fixConstants = (object) => {
+        for (let p = Object.getPrototypeOf(object); p !== null; p = Object.getPrototypeOf(p))
+            for (const [key, get] of constants.get(p) ?? []) {
+                let value;
+                try {
+                    value = get.call(object);
+                } catch {
+                    // not known yet: read when a script asks
+                    define(object, key, { get: () => get.call(object), enumerable: true, configurable: false });
+                    continue;
+                }
+                define(object, key, { value, enumerable: true, configurable: false, writable: false });
+            }
+    };
+
+    const constantClasses = [];
+    for (const module of ["server", "ui"])
+        for (const name of Object.keys(native[module])) {
+            const exported = native[module][name];
+            if (typeof exported === "function") {
+                define(exported, "length", { value: 0, configurable: true });
+                for (let p = exported.prototype; p; p = Object.getPrototypeOf(p))
+                    if (constants.has(p)) {
+                        constantClasses.push(name);
+                        break;
+                    }
+            } else if (exported !== null && typeof exported === "object") {
+                fixConstants(exported);
+                for (const held of [exported.afterEvents, exported.beforeEvents])
+                    if (held !== undefined)
+                        seal(held);
+            }
+        }
+    native.errors.seal = seal;
+    native.errors.fixConstants = fixConstants;
+    return { seal, fixConstants, constantClasses };
 })
 )JS";
 
@@ -94,6 +250,7 @@ namespace {
         constructor(key, id) {
             guard(key, "BlockType");
             this.#id = id;
+            native.errors.fixConstants?.(this);
         }
         get id() {
             return this.#id;
@@ -111,6 +268,7 @@ namespace {
             // the registered type when there is one: permutation.type === BlockTypes.get(id)
             this.#type = allBlockTypes().get(id) || new BlockType(token, id);
             this.#states = shownStates(id, states);
+            native.errors.fixConstants?.(this);
         }
 
         get type() {
@@ -248,6 +406,7 @@ namespace {
             guard(key, "BlockStateType");
             this.#id = id;
             this.#validValues = validValues;
+            native.errors.fixConstants?.(this);
         }
         get id() {
             return this.#id;
@@ -296,6 +455,7 @@ namespace {
         constructor(key, id) {
             guard(key, "ItemType");
             this.#id = id;
+            native.errors.fixConstants?.(this);
         }
         get id() {
             return this.#id;
@@ -343,7 +503,8 @@ namespace {
             }
         };
 
-        Object.defineProperty(system, "runJob", {
+        Object.defineProperty(Object.getPrototypeOf(system), "runJob", {
+            configurable: true, writable: true,
             value: (generator) => {
                 const jobId = nextJobId++;
                 const runId = system.runInterval(() => {
@@ -364,7 +525,8 @@ namespace {
                 return jobId;
             }
         });
-        Object.defineProperty(system, "clearJob", { value: finish });
+        Object.defineProperty(Object.getPrototypeOf(system), "clearJob", {
+            configurable: true, writable: true, value: finish });
     };
 
     return { BlockPermutation, BlockType, BlockTypes, BlockStateType, BlockStates, ItemType, ItemTypes, installJobs };
@@ -648,7 +810,7 @@ namespace {
     const sealed = (name) => {
         throw new ReferenceError("No constructor for native class '" + name + "'.");
     };
-    const field = (target, key, value) => Object.defineProperty(target, key, { value, enumerable: true });
+    const field = (target, key, value) => Object.defineProperty(target, key, { value, enumerable: true, configurable: true });
     const REJECT_MESSAGES = {
         ServerShutdown: "Server is shutting down.",
         PlayerQuit: "Player quit before responding.",
@@ -662,24 +824,28 @@ namespace {
             // 1.0.0 responses carry neither
             if (native.has("FormResponse.canceled")) field(this, "canceled", canceled);
             if (reason !== undefined && native.has("FormResponse.cancelationReason")) field(this, "cancelationReason", reason);
+            native.errors.seal?.(this);
         }
     }
     class ActionFormResponse extends FormResponse {
         constructor(key, canceled, reason, selection) {
             super(key, canceled, reason);
             if (selection !== undefined) field(this, "selection", selection);
+            native.errors.seal?.(this);
         }
     }
     class MessageFormResponse extends FormResponse {
         constructor(key, canceled, reason, selection) {
             super(key, canceled, reason);
             if (selection !== undefined) field(this, "selection", selection);
+            native.errors.seal?.(this);
         }
     }
     class ModalFormResponse extends FormResponse {
         constructor(key, canceled, reason, formValues) {
             super(key, canceled, reason);
             if (formValues !== undefined) field(this, "formValues", formValues);
+            native.errors.seal?.(this);
         }
     }
 
@@ -1724,6 +1890,10 @@ namespace {
 namespace ScriptBootstraps {
     const char *errors() {
         return ERRORS;
+    }
+
+    const char *shape() {
+        return SHAPE;
     }
 
     const char *data() {

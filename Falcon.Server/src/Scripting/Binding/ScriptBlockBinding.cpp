@@ -2468,6 +2468,6 @@ void ScriptApi::_bindBlockSurface() {
         JSValue constructor = constructorOf(entry[1]);
         if (!JS_IsUndefined(constructor) && mSurface.has(std::string(entry[1]) + ".static componentId"))
             JS_DefinePropertyValueStr(mContext, constructor, "componentId", string(mContext, entry[0]),
-                                      JS_PROP_ENUMERABLE);
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 }

@@ -362,6 +362,7 @@ void ScriptApi::_installDebugUtilities() {
     }
     if (mSurface.has("World.primitiveShapesManager")) {
         mPrimitiveShapes = JS_GetPropertyStr(mContext, exports, "primitiveShapesManager");
+        _fixConstants("PrimitiveShapesManager", mPrimitiveShapes);
         property(prototypeOf("World"), "World", "primitiveShapesManager", worldGetPrimitiveShapesManager);
     }
 

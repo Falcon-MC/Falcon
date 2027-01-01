@@ -454,13 +454,14 @@ bool ScriptApi::runCustomCommand(const ScriptCustomCommand &command, CommandOrig
     const char *sourceType = "Server";
     if (entity != nullptr) {
         sourceType = "Entity";
-        JS_DefinePropertyValueStr(mContext, origin, "sourceEntity", makeEntity(*entity), JS_PROP_ENUMERABLE);
+        JS_DefinePropertyValueStr(mContext, origin, "sourceEntity", makeEntity(*entity), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     } else if (sender.getSourceBlock(blockLevel, block) && blockLevel != nullptr) {
         sourceType = "Block";
         JS_DefinePropertyValueStr(mContext, origin, "sourceBlock", makeBlock(*blockLevel, block.x, block.y, block.z),
-                                  JS_PROP_ENUMERABLE);
+                                  JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
-    JS_DefinePropertyValueStr(mContext, origin, "sourceType", string(mContext, sourceType), JS_PROP_ENUMERABLE);
+    JS_DefinePropertyValueStr(mContext, origin, "sourceType", string(mContext, sourceType), JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    _sealValues(origin);
 
     std::vector<JSValue> callArgs;
     callArgs.push_back(origin);
@@ -516,7 +517,8 @@ JSValue ScriptApi::runCommand(Level &level, Actor *entity, const std::string &co
         return throwError("CommandError", run.mMessage);
     JSValue result = makeInstance("CommandResult", std::make_unique<ScriptNative>());
     JS_DefinePropertyValueStr(mContext, result, "successCount", JS_NewInt32(mContext, run.mSuccessCount),
-                              JS_PROP_ENUMERABLE);
+                              JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    _sealValues(result);
     return result;
 }
 

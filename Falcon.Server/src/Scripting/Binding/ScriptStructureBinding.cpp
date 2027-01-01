@@ -569,5 +569,5 @@ void ScriptApi::_bindStructures() {
     method(manager, "StructureManager", "placeJigsaw", managerPlaceJigsaw, 6);
     method(manager, "StructureManager", "placeJigsawStructure", managerPlaceJigsawStructure, 4);
     mStructureManager = makeInstance("StructureManager", std::make_unique<ScriptNative>());
-    property(mWorld, "World", "structureManager", structureManagerGetter);
+    property(prototypeOf("World"), "World", "structureManager", structureManagerGetter);
 }

@@ -162,6 +162,7 @@ void ScriptApi::install() {
     _bindCommands();
     _installBootstraps();
     _defineEnums();
+    _shapeExports();
     _registerModules();
     _subscribeGameEvents();
 }

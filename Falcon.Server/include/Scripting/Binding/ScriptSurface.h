@@ -18,6 +18,22 @@ struct ScriptSurfaceEntry {
     bool mBlocked;
 };
 
+// how the game exposes a member: a function, an accessor of the prototype, or a value fixed in each object
+enum class ScriptMemberKind : uint8_t { Absent, Function, Get, GetSet, Constant };
+
+struct ScriptMemberShape {
+    ScriptMemberKind mKind;
+    uint8_t mLeastArguments;
+    // 255: any number
+    uint8_t mMostArguments;
+};
+
+struct ScriptShapeEntry {
+    const char *mName;
+    ScriptMemberShape mStable1;
+    ScriptMemberShape mStable2;
+};
+
 struct ScriptSignalEntry {
     const char *mProperty;
     const char *mSignalClass;
@@ -45,6 +61,12 @@ public:
     ScriptSurface(const std::string &module, const ScriptModuleVersion &version);
 
     bool has(const std::string &name) const;
+
+    // the game's shape of "Class.member", "Class.static member" or "Class.constructor"; nullptr when not measured
+    const ScriptMemberShape *shapeOf(const std::string &name) const;
+
+    // every measured member of this module: "Class.member" and its shape
+    std::vector<std::pair<std::string, ScriptMemberShape>> shapes() const;
 
     // a method callable, or a property readable, in early execution
     bool isEarly(const std::string &name) const;

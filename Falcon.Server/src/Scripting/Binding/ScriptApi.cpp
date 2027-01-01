@@ -29,6 +29,9 @@
 using namespace ScriptValues;
 
 namespace {
+    // what an event not yet given to a script keeps its class under
+    const char *const DRAFT_CLASS = "\x01class";
+
     const char *bindingLabel(ScriptApi::Binding::Kind kind) {
         switch (kind) {
             case ScriptApi::Binding::Kind::Getter:
@@ -165,6 +168,22 @@ namespace {
     }
 
     // native dispatch: private constructor, privilege, bound object, live entity, then the native
+    // false with the game's error thrown when a function gets too few or too many arguments
+    bool takesArguments(JSContext *ctx, const ScriptMemberShape *shape, int argc) {
+        if (shape == nullptr || shape->mKind != ScriptMemberKind::Function)
+            return true;
+        const int least = shape->mLeastArguments;
+        const int most = shape->mMostArguments;
+        if (argc >= least && (most == 255 || argc <= most))
+            return true;
+        if (least == most)
+            JS_ThrowTypeError(ctx, "Incorrect number of arguments to function. Expected %d, received %d", least, argc);
+        else
+            JS_ThrowTypeError(ctx, "Incorrect number of arguments to function. Expected %d-%d, received %d", least, most,
+                              argc);
+        return false;
+    }
+
     JSValue bindingTrampoline(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, int magic) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const ScriptApi::Binding &binding = api->binding(magic);
@@ -181,15 +200,20 @@ namespace {
             return JS_ThrowReferenceError(ctx, "%s [%s] cannot be used in restricted execution.", label,
                                           binding.mName.c_str());
 
-        if (binding.mKind == ScriptApi::Binding::Kind::Constructor)
-            return binding.mFunction(ctx, thisVal, argc, argv);
+        if (binding.mKind == ScriptApi::Binding::Kind::Constructor) {
+            if (JS_IsUndefined(thisVal))
+                return JS_ThrowTypeError(ctx, "must be called with new");
+            return takesArguments(ctx, binding.mShape, argc) ? binding.mFunction(ctx, thisVal, argc, argv)
+                                                             : JS_EXCEPTION;
+        }
 
         const ScriptNative *native = api->native<ScriptNative>(thisVal);
         if (!binding.mStatic && (native == nullptr || !binding.mAccepts(native)))
             return JS_ThrowReferenceError(ctx, "%s [%s] object bound to prototype does not exist.", label,
                                           binding.mName.c_str());
 
-        if (binding.mEntity) {
+        // an entity told of before the server lists it has its id and type already
+        if (binding.mEntity && !api->isFixingConstants()) {
             const ScriptEntityRef *ref = api->native<ScriptEntityRef>(thisVal);
             const std::string member = binding.mName.substr(binding.mName.rfind(':') + 1);
             if (api->resolveEntity(*ref) == nullptr && member != "isValid")
@@ -203,6 +227,9 @@ namespace {
                                        + bindingAction(binding.mKind) + " '" + member
                                        + "' because its world has been unloaded.");
         }
+
+        if (!takesArguments(ctx, binding.mShape, argc))
+            return JS_EXCEPTION;
 
         // Component members stay readable on a dead component, as isValid reports it
         ScriptItemRef *item = binding.mStatic ? nullptr : api->native<ScriptItemRef>(thisVal);
@@ -676,6 +703,10 @@ ScriptApi::ScriptApi(JSContext *context, ServerNetworkHandler &host, PlayerHandl
 }
 
 ScriptApi::~ScriptApi() {
+    for (const auto &entry: mUnfixedObjects)
+        JS_FreeValue(mContext, entry.second);
+    JS_FreeValue(mContext, mSealObject);
+    JS_FreeValue(mContext, mFixConstants);
     mScheduler.clearAll();
     unregisterCustomCommands();
     mTickJobs.clear();
@@ -782,6 +813,7 @@ bool ScriptApi::method(JSValueConst target, const char *cls, const char *name, J
     binding.mFunction = function;
     binding.mEarly = mSurface.isEarly(key);
     binding.mBlocked = mSurface.isBlocked(key);
+    binding.mShape = mSurface.shapeOf(key);
     binding.mEntity = std::strcmp(cls, "Entity") == 0 || std::strcmp(cls, "Player") == 0;
     binding.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     const int index = _addBinding(binding);
@@ -803,6 +835,7 @@ bool ScriptApi::methodMagic(JSValueConst target, const char *cls, const char *na
     binding.mMagic = magic;
     binding.mEarly = mSurface.isEarly(key);
     binding.mBlocked = mSurface.isBlocked(key);
+    binding.mShape = mSurface.shapeOf(key);
     binding.mEntity = std::strcmp(cls, "Entity") == 0 || std::strcmp(cls, "Player") == 0;
     binding.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     const int index = _addBinding(binding);
@@ -916,6 +949,7 @@ JSValue ScriptApi::defineClass(const std::string &name, JSCFunction *constructor
     binding.mFunction = mSurface.has(name + ".constructor") ? constructor : nullptr;
     binding.mEarly = mSurface.isEarly(name + ".constructor");
     binding.mBlocked = mSurface.isBlocked(name + ".constructor");
+    binding.mShape = mSurface.shapeOf(name + ".constructor");
     const int index = _addBinding(binding);
 
     ScriptClass created;
@@ -943,6 +977,26 @@ JSValue ScriptApi::constructorOf(const std::string &className) const {
     return it == mClasses.end() ? JS_UNDEFINED : it->second.mConstructor;
 }
 
+// the values the game reads once and keeps in the object: an entity's id is still there once the entity is gone
+void ScriptApi::_fixConstants(const std::string &className, JSValueConst object) {
+    if (JS_IsUndefined(mFixConstants)) {
+        mUnfixedObjects.emplace_back(className, JS_DupValue(mContext, object));
+        return;
+    }
+    if (!mConstantClasses.contains(className))
+        return;
+
+    const ScriptPrivilege previous = mPrivilege;
+    mPrivilege = ScriptPrivilege::Normal;
+    mFixingConstants = true;
+    JSValue result = JS_Call(mContext, mFixConstants, JS_UNDEFINED, 1, &object);
+    mFixingConstants = false;
+    mPrivilege = previous;
+    if (JS_IsException(result))
+        logException(mContext, mPackName, className);
+    JS_FreeValue(mContext, result);
+}
+
 JSValue ScriptApi::makeInstance(const std::string &className, std::unique_ptr<ScriptNative> data) {
     JSValue prototype = prototypeOf(className);
     if (JS_IsUndefined(prototype))
@@ -954,6 +1008,7 @@ JSValue ScriptApi::makeInstance(const std::string &className, std::unique_ptr<Sc
     ++*data->mHandleCount;
     // the finalizer of the class frees it with the object
     JS_SetOpaque(object, data.release());
+    _fixConstants(className, object);
     return object;
 }
 
@@ -962,10 +1017,42 @@ JSValue ScriptApi::makeEvent(const std::string &signalKey) {
     if (signal == nullptr || signal->mEventClass[0] == '\0')
         return JS_NewObject(mContext);
 
-    JSValue prototype = prototypeOf(signal->mEventClass);
-    if (JS_IsUndefined(prototype))
-        return JS_NewObject(mContext);
-    return JS_NewObjectProto(mContext, prototype);
+    return _draftOf(prototypeOf(signal->mEventClass));
+}
+
+// an event is filled as a plain object: the accessors of its class would refuse the values. _seal() then gives it its
+// class
+JSValue ScriptApi::_draftOf(JSValueConst prototype) {
+    JSValue draft = JS_NewObject(mContext);
+    if (!JS_IsUndefined(prototype))
+        JS_DefinePropertyValueStr(mContext, draft, DRAFT_CLASS, JS_DupValue(mContext, prototype),
+                                  JS_PROP_CONFIGURABLE);
+    return draft;
+}
+
+void ScriptApi::_seal(JSValueConst draft) {
+    JSValue prototype = JS_GetPropertyStr(mContext, draft, DRAFT_CLASS);
+    if (!JS_IsObject(prototype)) {
+        JS_FreeValue(mContext, prototype);
+        _sealValues(draft);
+        return;
+    }
+    JSAtom mark = JS_NewAtom(mContext, DRAFT_CLASS);
+    JS_DeleteProperty(mContext, draft, mark, 0);
+    JS_FreeAtom(mContext, mark);
+    JS_SetPrototype(mContext, draft, prototype);
+    JS_FreeValue(mContext, prototype);
+    _sealValues(draft);
+}
+
+// moves the values the server put in an object behind the accessors of its class
+void ScriptApi::_sealValues(JSValueConst object) {
+    if (!JS_IsFunction(mContext, mSealObject))
+        return;
+    JSValue result = JS_Call(mContext, mSealObject, JS_UNDEFINED, 1, &object);
+    if (JS_IsException(result))
+        logException(mContext, mPackName, "event object");
+    JS_FreeValue(mContext, result);
 }
 
 JSValue ScriptApi::throwError(const std::string &errorClass, const std::string &message, JSValue fields) {
@@ -1072,8 +1159,14 @@ Actor *ScriptApi::resolveEntity(JSValueConst value) {
 JSValue ScriptApi::makePlayer(ServerPlayer &player) {
     const uint32_t handle = mPlayers.acquire(player.getNetworkIdentifier());
     const auto cached = mPlayerObjects.find(handle);
-    if (cached != mPlayerObjects.end())
-        return JS_DupValue(mContext, cached->second);
+    if (cached != mPlayerObjects.end()) {
+        // the id is fixed in the object: another one, read from the player's data, needs another object
+        const ScriptEntityRef *known = native<ScriptEntityRef>(cached->second);
+        if (known != nullptr && known->mEntityId == std::to_string(player.getUniqueId()))
+            return JS_DupValue(mContext, cached->second);
+        JS_FreeValue(mContext, cached->second);
+        mPlayerObjects.erase(cached);
+    }
 
     auto ref = std::make_unique<ScriptEntityRef>();
     ref->mKind = ScriptEntityRef::Kind::Player;
@@ -1087,6 +1180,7 @@ JSValue ScriptApi::makePlayer(ServerPlayer &player) {
         ref->mHandleCount = &(*mHandleCounts)["SimulatedPlayer"];
         ++*ref->mHandleCount;
         JS_SetOpaque(object, ref.release());
+        _fixConstants("Player", object);
     } else {
         object = makeInstance("Player", std::move(ref));
     }
@@ -1445,6 +1539,7 @@ bool ScriptApi::_emitEvent(const std::string &key, JSValue eventObject,
         return false;
     }
 
+    _seal(eventObject);
     // before events and shutdown run their closures restricted, startup runs them early
     ScriptPrivilege privilege = ScriptPrivilege::Normal;
     if (key == "system.before.startup")
@@ -1593,12 +1688,13 @@ bool ScriptApi::handlesHook(bool blocks, const std::vector<CustomComponentUse> &
 JSValue ScriptApi::makeComponentEvent(const char *eventClass) {
     if (!mSurface.has(eventClass))
         return JS_UNDEFINED;
-    return JS_NewObjectProto(mContext, defineClass(eventClass));
+    return _draftOf(defineClass(eventClass));
 }
 
 void ScriptApi::fillBlockEvent(JSValueConst event, const Level &level, const Vector3i &position) {
-    JS_SetPropertyStr(mContext, event, "block", makeBlock(level, position.x, position.y, position.z));
-    JS_SetPropertyStr(mContext, event, "dimension", makeDimension(level));
+    JS_DefinePropertyValueStr(mContext, event, "block", makeBlock(level, position.x, position.y, position.z),
+                              JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(mContext, event, "dimension", makeDimension(level), JS_PROP_C_W_E);
 }
 
 JSValue ScriptApi::makeComponentParameters(const std::string &paramsJson) {
@@ -1611,7 +1707,8 @@ JSValue ScriptApi::makeComponentParameters(const std::string &paramsJson) {
         }
     }
     JSValue parameters = makeInstance("CustomComponentParameters", std::make_unique<ScriptNative>());
-    JS_DefinePropertyValueStr(mContext, parameters, "params", params, JS_PROP_ENUMERABLE);
+    JS_DefinePropertyValueStr(mContext, parameters, "params", params, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+    _sealValues(parameters);
     return parameters;
 }
 
@@ -1628,6 +1725,7 @@ const CustomComponentUse *ScriptApi::customItemComponent(const std::string &type
 
 void ScriptApi::fireComponents(bool blocks, const std::vector<CustomComponentUse> &uses, const char *hook,
                                JSValueConst event) {
+    _seal(event);
     std::unordered_map<std::string, JSValue> &registry = blocks ? mBlockComponents : mItemComponents;
     const bool withParams = mSurface.has("CustomComponentParameters");
     for (const CustomComponentUse &use: uses) {
@@ -1743,7 +1841,7 @@ JSValue ScriptApi::_makeSignalHolder(const char *className, const char *signalOw
         auto ref = std::make_unique<ScriptSignalRef>();
         ref->mKey = std::string(keyPrefix) + property;
         JS_DefinePropertyValueStr(mContext, holder, property, makeInstance(signal->mSignalClass, std::move(ref)),
-                                  JS_PROP_ENUMERABLE);
+                                  JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     return holder;
 }
@@ -1805,9 +1903,11 @@ void ScriptApi::_bindRegistries() {
         defineClass("FluidContainer");
         JSValue fluid = constructorOf("FluidContainer");
         if (mSurface.has("FluidContainer.static maxFillLevel"))
-            JS_DefinePropertyValueStr(mContext, fluid, "maxFillLevel", JS_NewInt32(mContext, 6), JS_PROP_ENUMERABLE);
+            JS_DefinePropertyValueStr(mContext, fluid, "maxFillLevel", JS_NewInt32(mContext, 6),
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         if (mSurface.has("FluidContainer.static minFillLevel"))
-            JS_DefinePropertyValueStr(mContext, fluid, "minFillLevel", JS_NewInt32(mContext, 0), JS_PROP_ENUMERABLE);
+            JS_DefinePropertyValueStr(mContext, fluid, "minFillLevel", JS_NewInt32(mContext, 0),
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
     if (mSurface.has("ISerializable"))
         defineClass("ISerializable");
@@ -1874,6 +1974,7 @@ void ScriptApi::_installBootstraps() {
     addFunction(mContext, data, "permutationItem", ScriptBlockData::permutationItem(), 3);
     addFunction(mContext, data, "itemLocalizationKey", ScriptItemTypeData::localizationKey(), 1);
     addFunction(mContext, data, "has", surfaceHas, 1);
+    JS_SetPropertyStr(mContext, data, "errors", JS_DupValue(mContext, mErrors));
     JSValue dataExports = runBootstrap(mContext, mPackName, ScriptBootstraps::data(), "<data>", data);
     for (const char *name:
          {"BlockPermutation", "BlockType", "BlockTypes", "BlockStateType", "BlockStates", "ItemType", "ItemTypes"}) {
@@ -2011,6 +2112,63 @@ void ScriptApi::_installBootstraps() {
     }
 }
 
+namespace {
+    // every member of a module: [["Class.member", kind, least, most], ...]
+    JSValue memberShapes(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        const ScriptApi &api = *ScriptApi::fromContext(ctx);
+        const ScriptSurface &surface = argc > 0 && toString(ctx, argv[0]) == "ui" ? api.uiSurface() : api.surface();
+        JSValue all = JS_NewArray(ctx);
+        uint32_t index = 0;
+        for (const auto &[name, shape]: surface.shapes()) {
+            JSValue row = JS_NewArray(ctx);
+            JS_SetPropertyUint32(ctx, row, 0, string(ctx, name));
+            JS_SetPropertyUint32(ctx, row, 1, JS_NewInt32(ctx, (int32_t) shape.mKind));
+            JS_SetPropertyUint32(ctx, row, 2, JS_NewInt32(ctx, shape.mLeastArguments));
+            JS_SetPropertyUint32(ctx, row, 3, JS_NewInt32(ctx, shape.mMostArguments));
+            JS_SetPropertyUint32(ctx, all, index++, row);
+        }
+        return all;
+    }
+}
+
+// what a script sees of a class once everything is bound: the attributes and lengths of its members
+void ScriptApi::_shapeExports() {
+    JSValue argument = JS_NewObject(mContext);
+    addFunction(mContext, argument, "members", memberShapes, 1);
+    JS_SetPropertyStr(mContext, argument, "errors", JS_DupValue(mContext, mErrors));
+    for (const auto &[module, exports]: {std::pair{"server", &mServerExports}, std::pair{"ui", &mUiExports}}) {
+        JSValue object = JS_NewObject(mContext);
+        for (const auto &entry: *exports)
+            JS_SetPropertyStr(mContext, object, entry.first.c_str(), JS_DupValue(mContext, entry.second));
+        JS_SetPropertyStr(mContext, argument, module, object);
+    }
+    const ScriptPrivilege previous = mPrivilege;
+    mPrivilege = ScriptPrivilege::Normal;
+    JSValue shape = runBootstrap(mContext, mPackName, ScriptBootstraps::shape(), "<shape>", argument);
+    mPrivilege = previous;
+    if (!JS_IsObject(shape))
+        return;
+    mSealObject = JS_GetPropertyStr(mContext, shape, "seal");
+    mFixConstants = JS_GetPropertyStr(mContext, shape, "fixConstants");
+    JSValue classes = JS_GetPropertyStr(mContext, shape, "constantClasses");
+    JSValue count = JS_GetPropertyStr(mContext, classes, "length");
+    uint32_t size = 0;
+    JS_ToUint32(mContext, &size, count);
+    JS_FreeValue(mContext, count);
+    for (uint32_t index = 0; index < size; ++index) {
+        JSValue name = JS_GetPropertyUint32(mContext, classes, index);
+        mConstantClasses.insert(toString(mContext, name));
+        JS_FreeValue(mContext, name);
+    }
+    JS_FreeValue(mContext, classes);
+    JS_FreeValue(mContext, shape);
+    // those made while the classes were being bound
+    for (const auto &[name, object]: std::exchange(mUnfixedObjects, {})) {
+        _fixConstants(name, object);
+        JS_FreeValue(mContext, object);
+    }
+}
+
 void ScriptApi::_defineEnums() {
     for (const char *name: SERVER_ENUMS) {
         if (!mSurface.has(name))
@@ -2060,7 +2218,7 @@ void ScriptApi::_defineEnums() {
         JSValue constructor = constructorOf(component.first);
         if (!JS_IsUndefined(constructor) && mSurface.has(component.first + ".static componentId"))
             JS_DefinePropertyValueStr(mContext, constructor, "componentId", string(mContext, component.second),
-                                      JS_PROP_ENUMERABLE);
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 }
 

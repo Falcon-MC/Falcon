@@ -1282,7 +1282,8 @@ void ScriptApi::_bindEntityComponents() {
         defineClass(component.mClass);
         if (mSurface.has(std::string(component.mClass) + ".static componentId"))
             JS_DefinePropertyValueStr(mContext, constructorOf(component.mClass), "componentId",
-                                      string(mContext, component.mId), JS_PROP_ENUMERABLE);
+                                      string(mContext, component.mId),
+                                      JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     }
 
     for (size_t i = 0; i < sizeof(FIELDS) / sizeof(FIELDS[0]); ++i) {

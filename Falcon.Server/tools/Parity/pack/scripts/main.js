@@ -7,6 +7,7 @@ import { combatCases } from "./combat.js";
 import { entityCases } from "./entities.js";
 import { itemCases } from "./items.js";
 import { redstoneCases } from "./redstone.js";
+import { surfaceCases } from "./surface.js";
 import { worldCases } from "./world.js";
 
 const emit = record => console.warn("FALCON_PARITY " + JSON.stringify(record));
@@ -367,6 +368,7 @@ for (const suite of [blockCases, entityCases, itemCases, redstoneCases, worldCas
     }
 }
 
+Object.assign(cases, surfaceCases);
 const names = Object.keys(cases);
 function run(index) {
     if (index === names.length) {

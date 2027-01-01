@@ -159,7 +159,7 @@ r.invalidArgument = argument instanceof Error && argument.index === 1 && argumen
 r.enums = [Difficulty.Hard, TimeOfDay.Noon, MoonPhase.NewMoon, WeatherType.Thunder, ScriptEventSource.NPCDialogue,
            GameRule.KeepInventory, MemoryTier.SuperHigh].join(",");
 r.signals = [world.afterEvents, world.beforeEvents, system.afterEvents, system.beforeEvents]
-    .map((holder) => Object.keys(holder).filter((key) => typeof holder[key].subscribe === "function"
+    .map((holder) => Object.keys(Object.getPrototypeOf(holder)).filter((key) => typeof holder[key].subscribe === "function"
         && typeof holder[key].unsubscribe === "function").length).join(",");
 r.v1Signals = ["gameRuleChange", "weatherChange"].every((key) => key in world.afterEvents)
     && "weatherChange" in world.beforeEvents && "scriptEventReceive" in system.afterEvents;
@@ -3652,7 +3652,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         // an older minor gets all of its major, as in the game
         expect(*result(owner, "oldUi"), "members", "function|function");
         expect(*legacyUi, "positional", "object");
-        expect(*legacyUi, "response", "true|false|[\"x\"]");
+        expect(*legacyUi, "response", "true|true|[\"x\"]");
 
         const BlockState stateful = level.getBlockState(at.x, at.y, at.z);
         require(stateful.mName == "test:stateful" && stateful.mStates.get("test:lit") != nullptr
@@ -3714,7 +3714,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         if (e.get("error") != nullptr)
             require(false, "the entities pack threw: " + text(e, "error"));
         expect(e, "idBefore", std::to_string(loadedId - 77));
-        expect(e, "idAfter", "true:" + std::to_string(loadedId));
+        expect(e, "idAfter", "false:" + std::to_string(loadedId));
         expect(e, "enums", "void,entityAttack,Born,SelfHeal,Jump,Pressed,Touch,Attack,2,2");
         if (e.get("sbError") != nullptr)
             require(false, "the scoreboard part threw: " + text(e, "sbError"));
@@ -4065,7 +4065,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*stable2, "chatSend", "false");
         expect(*stable2, "handle", "0");
         expect(*stable2, "legacyExport", "false");
-        expect(*stable2, "engineError", "ReferenceError: No constructor for native class 'EngineError'.");
+        expect(*stable2, "engineError", "ReferenceError: No constructor for native error 'EngineError'.");
         expect(*stable2, "invalidArgument", "true");
         expect(*stable2, "enums", "Hard,6000,4,Thunder,NPCDialogue,keepInventory,4");
         expect(*stable2, "signals", "68,15,1,2");
@@ -4114,8 +4114,8 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
                "ReferenceError: Native property getter [World::gameRules] cannot be used in early execution.");
         expect(w, "editor", "false");
         expect(w, "memoryTier", "true");
-        expect(w, "earlyTier",
-               "ReferenceError: Native property getter [SystemInfo::memoryTier] cannot be used in early execution.");
+        // fixed in the object: no native call to refuse
+        expect(w, "earlyTier", "ok");
         expect(w, "earlySettings", "ok");
         expect(w, "settings", "{\"test:on\":true,\"test:level\":4}");
         expect(w, "waitZero", "EngineError: ");
@@ -4162,33 +4162,33 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(c, "itemDuplicate",
                "ItemCustomComponentAlreadyRegisteredError: Item custom component 'test:wand' was already registered.");
         expect(c, "beforePlace",
-               "BlockComponentPlayerPlaceBeforeEvent|cancel+face+permutationToPlace+player|" + params
+               "BlockComponentPlayerPlaceBeforeEvent||" + params
                        + "|test:block|Up");
-        expect(c, "onPlace", "BlockComponentOnPlaceEvent|previousBlock|" + params + "|minecraft:air");
+        expect(c, "onPlace", "BlockComponentOnPlaceEvent||" + params + "|minecraft:air");
         expect(c, "beforeInteract", "Up|0.25|false");
         expect(c, "onPlayerInteract",
-               "BlockComponentPlayerInteractEvent|face+faceLocation+player|" + params + "|Up|0.25,0.75|truetrue|4");
+               "BlockComponentPlayerInteractEvent||" + params + "|Up|0.25,0.75|truetrue|4");
         expect(c, "onTick", "BlockComponentTickEvent||" + params);
         expect(c, "onRandomTick", "BlockComponentRandomTickEvent||" + params);
-        expect(c, "onStepOn", "BlockComponentStepOnEvent|entity|" + params);
-        expect(c, "onStepOff", "BlockComponentStepOffEvent|entity|" + params);
-        expect(c, "onEntityFallOn", "BlockComponentEntityFallOnEvent|entity+fallDistance|" + params + "|3.5;");
+        expect(c, "onStepOn", "BlockComponentStepOnEvent||" + params);
+        expect(c, "onStepOff", "BlockComponentStepOffEvent||" + params);
+        expect(c, "onEntityFallOn", "BlockComponentEntityFallOnEvent||" + params + "|3.5;");
         expect(c, "onRedstoneUpdate", "2>5;5>9;0>9;0>9;");
-        expect(c, "onBreak", "BlockComponentBlockBreakEvent|brokenBlockPermutation+entitySource|" + params + "|true");
-        expect(c, "onPlayerBreak", "BlockComponentPlayerBreakEvent|brokenBlockPermutation+player|" + params);
+        expect(c, "onBreak", "BlockComponentBlockBreakEvent||" + params + "|true");
+        expect(c, "onPlayerBreak", "BlockComponentPlayerBreakEvent||" + params);
         require(c.get("onPlayerDestroy") == nullptr, "a 2.x pack received the 1.x onPlayerDestroy hook");
-        expect(c, "onUse", "ItemComponentUseEvent|itemStack+source|{}");
+        expect(c, "onUse", "ItemComponentUseEvent||{}");
         expect(c, "onUseOn",
-               "ItemComponentUseOnEvent|blockFace+faceLocation+itemStack+source+usedOnBlockPermutation|{}|Up|1|"
+               "ItemComponentUseOnEvent|blockFace|{}|Up|1|"
                "truetrue");
-        expect(c, "onCompleteUse", "ItemComponentCompleteUseEvent|itemStack+source|{}");
-        expect(c, "onConsume", "ItemComponentConsumeEvent|itemStack+source|{}");
+        expect(c, "onCompleteUse", "ItemComponentCompleteUseEvent||{}");
+        expect(c, "onConsume", "ItemComponentConsumeEvent||{}");
         // onConsume needs minecraft:food and runs before onCompleteUse
         expect(c, "useOrder", "test:wand:complete;test:snack:consume;test:snack:complete;");
-        expect(c, "onHitEntity", "ItemComponentHitEntityEvent|attackingEntity+hadEffect+hitEntity+itemStack|{}");
+        expect(c, "onHitEntity", "ItemComponentHitEntityEvent||{}");
         expect(c, "onBeforeDurabilityDamage",
-               "ItemComponentBeforeDurabilityDamageEvent|attackingEntity+durabilityDamage+hitEntity+itemStack|{}|2");
-        expect(c, "onMineBlock", "ItemComponentMineBlockEvent|itemStack+minedBlockPermutation+source|{}");
+               "ItemComponentBeforeDurabilityDamageEvent||{}|2");
+        expect(c, "onMineBlock", "ItemComponentMineBlockEvent||{}");
         expect(c, "litHook", "ok");
         expect(c, "stateHook", "ok");
         expect(c, "resolve", "2,false");
@@ -4260,7 +4260,7 @@ world.afterEvents.worldLoad.subscribe(() => world.setDynamicProperty("rejected",
         expect(*stable1, "register", "ok");
         expect(*stable1, "legacyName", "CustomComponentNameError,1");
         expect(*stable1, "legacyInteract", "1|BlockComponentPlayerInteractEvent");
-        expect(*stable1, "legacyDestroy", "destroyedBlockPermutation+player");
+        expect(*stable1, "legacyDestroy", "");
         require(stable1->get("legacyBreak") == nullptr, "a 1.x pack received the 2.x onPlayerBreak hook");
 
         const std::unique_ptr<json::Value> beta = result(owner, "beta");

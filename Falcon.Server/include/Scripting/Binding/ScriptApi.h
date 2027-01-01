@@ -100,10 +100,6 @@ public:
         return mPackRoot;
     }
 
-    const ScriptSurface &uiSurface() const {
-        return mUiSurface;
-    }
-
     void setPackUuid(std::string packUuid) {
         mPackUuid = std::move(packUuid);
     }
@@ -151,6 +147,10 @@ public:
 
     const ScriptSurface &surface() const {
         return mSurface;
+    }
+
+    const ScriptSurface &uiSurface() const {
+        return mUiSurface;
     }
 
     bool isStable1() const {
@@ -673,9 +673,15 @@ public:
         bool mPlace = false;
         // on the constructor: no bound object
         bool mStatic = false;
+        // the arguments the game accepts, nullptr when unknown
+        const ScriptMemberShape *mShape = nullptr;
         // the opaque type the native reads: a script can graft any object onto any prototype
         bool (*mAccepts)(const ScriptNative *) = nullptr;
     };
+
+    bool isFixingConstants() const {
+        return mFixingConstants;
+    }
 
     const Binding &binding(int index) const {
         return mBindings[(size_t) index];
@@ -750,6 +756,16 @@ private:
     void _installBootstraps();
 
     void _defineEnums();
+
+    void _shapeExports();
+
+    JSValue _draftOf(JSValueConst prototype);
+
+    void _seal(JSValueConst draft);
+
+    void _sealValues(JSValueConst object);
+
+    void _fixConstants(const std::string &className, JSValueConst object);
 
     void _registerModules();
 
@@ -857,6 +873,12 @@ private:
     ScriptSurface mDiagnosticsSurface;
     ScriptSurface mGameTestSurface;
     ScriptPrivilege mPrivilege = ScriptPrivilege::Normal;
+    bool mFixingConstants = false;
+    JSValue mSealObject = JS_UNDEFINED;
+    JSValue mFixConstants = JS_UNDEFINED;
+    std::vector<std::pair<std::string, JSValue>> mUnfixedObjects;
+    // the classes whose objects carry fixed values
+    std::unordered_set<std::string> mConstantClasses;
 
     struct SteppedBlock {
         std::string mIdentifier;

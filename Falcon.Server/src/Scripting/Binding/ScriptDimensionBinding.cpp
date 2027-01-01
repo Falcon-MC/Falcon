@@ -974,7 +974,7 @@ void ScriptApi::_bindDimensionSurface() {
               std::make_pair("theEnd", "minecraft:the_end")}) {
             if (mSurface.has(std::string("MinecraftDimensionTypes.static ") + entry.first))
                 JS_DefinePropertyValueStr(mContext, types, entry.first, string(mContext, entry.second),
-                                          JS_PROP_ENUMERABLE);
+                                          JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
     }
 }
