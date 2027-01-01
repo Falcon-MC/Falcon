@@ -85,17 +85,21 @@ int main() {
         // a neighbouring level often writes the same bytes: a far one does not
         require(deflated(large, 7) != deflated(large, 1), "the two levels write the same bytes");
 
+        // zlib-ng, the zlib of some distributions, writes other bytes than the game: nothing is compared with it
+        const uint32_t comparable = std::string(zlibVersion()).find("zlib-ng") == std::string::npos ? 1 : 0;
+
         // as the game writes it
         wire->mIncoming.push_back(std::string(1, '\0') + deflated(large, 7));
         require(receive(peer) == large, "the batch changed");
-        require(peer.getBatchTraits().mBatches == 1 && peer.getBatchTraits().mCompared == 1, "the batch was not compared");
+        require(peer.getBatchTraits().mBatches == 1 && peer.getBatchTraits().mCompared == comparable,
+                "the batch was not compared as this zlib allows");
         require(peer.getBatchTraits().mNotReproduced == 0, "the game's own bytes were not reproduced");
         require(peer.getBatchTraits().mCompressedBelowThreshold == 0, "a long batch counted as short");
 
         // another level
         wire->mIncoming.push_back(std::string(1, '\0') + deflated(large, 1));
         require(receive(peer) == large, "the batch changed");
-        require(peer.getBatchTraits().mNotReproduced == 1, "another level was taken for the game's");
+        require(peer.getBatchTraits().mNotReproduced == comparable, "another level was taken for the game's");
 
         // a short batch the game would send as it is
         wire->mIncoming.push_back(std::string(1, '\0') + deflated(small, 7));

@@ -8,6 +8,7 @@
 #include "Protocol/Packets/UpdateBlockPacket.h"
 #include "Protocol/Packets/UpdateSubChunkBlocksPacket.h"
 #include "Server/PropertiesSettings.h"
+#include "Server/ServerPaths.h"
 #include "World/Actor/ActorAttributes.h"
 #include "World/Actor/Definition/EntityDefinitions.h"
 #include "World/Actor/Movement/PlayerMovementSimulator.h"
@@ -21,6 +22,8 @@
 #include "World/Level/World.h"
 #include "World/Level/WorldManager.h"
 
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -46,6 +49,7 @@ namespace {
         static Level &simulatedLevel(ServerNetworkHandler &owner) {
             PropertiesSettings settings;
             settings.setProperty("movement-simulation", "true");
+            settings.setProperty("level-seed", "1");
             owner.setProperties(settings);
             return owner.getWorlds().getDefault().getOverworld();
         }
@@ -271,7 +275,15 @@ namespace {
 }
 
 int main() {
+    // a folder of its own: only one process at a time can open a world
+    const std::filesystem::path originalRoot = ServerPaths::getRoot();
+    const std::filesystem::path directory =
+            std::filesystem::temp_directory_path()
+            / ("falcon-shown-blocks-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    int result = 0;
     try {
+        std::filesystem::create_directories(directory);
+        ServerPaths::setRoot(directory);
         EntityDefinitions::initialize();
         shownWallStopsItsViewerOnly();
         shownAirOpensRealWall();
@@ -280,11 +292,13 @@ int main() {
         shownBlocksInOnePacket();
         pluginsShowBlocksByName();
         shownBlocksAreBounded();
+        std::cout << "shown block tests passed" << std::endl;
     } catch (const std::exception &error) {
         std::cout << "FAILED: " << error.what() << std::endl;
-        return 1;
+        result = 1;
     }
-
-    std::cout << "shown block tests passed" << std::endl;
-    return 0;
+    ServerPaths::setRoot(originalRoot);
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    return result;
 }

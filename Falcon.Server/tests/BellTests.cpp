@@ -46,7 +46,8 @@ namespace {
 
         explicit Arena(const std::filesystem::path &directory) {
             const std::filesystem::path path = directory / "normal.properties";
-            std::ofstream(path) << "difficulty=normal\n";
+            // the seed is random: a spawn among the cases would shield their bells from what happens beside them
+            std::ofstream(path) << "difficulty=normal\nspawn-protection=0\n";
             mOwner.setProperties(PropertiesSettings(path.string()));
             mLevel = &mOwner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
             mLevel->setOwner(&mOwner);

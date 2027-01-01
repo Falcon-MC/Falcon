@@ -268,14 +268,18 @@ namespace {
         require(shulker.getPeek() == ShulkerActor::PEEK_OPEN, "the shulker did not open for its target");
 
         const int32_t before = arena.shulkers();
-        const Vector3i start = shulker.getAttachPosition();
         ServerActor *bullet =
                 arena.mOwner.spawnActor(*arena.mLevel, "minecraft:shulker_bullet", Vector3f(55.5f, 103.5f, -39.5f));
         require(bullet != nullptr, "no shulker bullet");
         ActorDamageSource source = ActorDamageSource::environment("death.attack.bullet", shulker.getName());
         source.asProjectile().withDamager(bullet);
-        arena.mOwner.damageActor(shulker, 4.0f, source);
-        require(!same(shulker.getAttachPosition(), start), "a bullet did not teleport the open shulker");
+        // its five draws can all miss, or land on its own block: the shell that shuts tells it teleported. Three hits
+        // leave it above half health, where it would flee without a copy
+        for (int32_t hit = 0; hit < 3 && shulker.getPeek() == ShulkerActor::PEEK_OPEN; ++hit) {
+            shulker.setNoDamageTicks(0);
+            arena.mOwner.damageActor(shulker, 4.0f, source);
+        }
+        require(shulker.getPeek() == ShulkerActor::PEEK_CLOSED, "a bullet did not teleport the open shulker");
         require(arena.shulkers() == before + 1,
                 "a lone shulker struck by a bullet left no copy: " + std::to_string(arena.shulkers()) + " shulkers");
         arena.mOwner.removeActor(cow.getUniqueId());
