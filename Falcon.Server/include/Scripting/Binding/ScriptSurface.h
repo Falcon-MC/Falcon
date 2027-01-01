@@ -89,6 +89,15 @@ public:
 
     static const char *findParent(const std::string &className);
 
+    // "server:": what the names of this module start with in the tables
+    const std::string &prefix() const {
+        return mPrefix;
+    }
+
+    ScriptApiTrack track() const {
+        return mTrack;
+    }
+
 private:
     const ScriptSurfaceEntry *_find(const std::string &name) const;
 

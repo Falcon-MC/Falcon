@@ -209,7 +209,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
                "ArgumentOutOfBoundsError:getInputItem:0-9@9|ArgumentOutOfBoundsError:setInputItem:0-9@12|"
                "ArgumentOutOfBoundsError:getInputSlotDisabled:0-9@9|"
                "ArgumentOutOfBoundsError:setInputSlotDisabled:0-9@9|"
-               "TypeError:Native type conversion failed.|TypeError:Native type conversion failed.");
+               "TypeError:Native type conversion failed.\nFunction argument [0] ('slot') in function 'BlockRecipeProcessingComponent::getInputItem' expected type: number.|"
+               "TypeError:Native type conversion failed.\nFunction argument [1] ('item') in function 'BlockRecipeProcessingComponent::setInputItem' expected type: ItemStack | undefined.");
         expect(*r, "stoneProcessing", "undefined");
         expect(*r, "vibration", "true:false:false:true:false:minecraft:vibration_properties");
         expect(*r, "vibrationListed", "true");

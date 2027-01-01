@@ -194,17 +194,6 @@ namespace {
         const Vector3i at = toVector3i(position);
         if (!SetBlockCommand::placeBlock(owner(), *value, at, state, "replace"))
             return 0;
-
-        // a chest or a sign a plugin places holds items or text at once, as one a player places does
-        const Block *placed = VanillaBlocks::fromState(state);
-        const char *actorId = placed == nullptr ? nullptr : placed->getBlockActorId();
-        BlockActorStore &actors = value->getBlockActors();
-        if (actorId != nullptr && actors.find(at) == nullptr) {
-            if (std::unique_ptr<BlockActor> created = BlockActorStore::create(actorId)) {
-                created->setPosition(at);
-                actors.insert(std::move(created));
-            }
-        }
         return 1;
     }
 

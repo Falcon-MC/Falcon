@@ -252,15 +252,14 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "clamp", "16:16:1");
         const std::string bounds = ", Property bounds: [-2147483648, 2147483647]";
         expect(*r, "ray",
-               "PropertyOutOfBoundsError:Unsupported or out of bounds value set on Property: maxDistance, Value: "
-               "3000000000"
+               "PropertyOutOfBoundsError:Unsupported or out of bounds value set on Property: maxDistance"
                        + bounds
-                       + "|PropertyOutOfBoundsError:Unsupported or out of bounds value set on Property: maxDistance, "
-                         "Value: -2147483649"
-                       + bounds
-                       + "|PropertyOutOfBoundsError:Unsupported or out of bounds value set on Property: maxDistance, "
-                         "Value: inf"
-                       + bounds + "|minecraft:stone");
+                       + "|ArgumentOutOfBoundsError:Unsupported or out of bounds value passed to function argument [0]. "
+                         "Value: -2147483649.00, Argument bounds: [-2147483648, 2147483647]|TypeError:Infinity value is "
+                         "not supported.\nInterface property ['maxDistance'] in interface 'EntityRaycastOptions' expected "
+                         "type: number | undefined.\nFailed parsing interface to Function argument [2] ('options') in "
+                         "function 'Dimension::getEntitiesFromRay' expected type: EntityRaycastOptions | undefined."
+                         "|minecraft:stone");
         expect(*r, "mapColor", "true:None:0");
         expect(*r, "crate", "test:crate:true:9");
         expect(*r, "pickups",

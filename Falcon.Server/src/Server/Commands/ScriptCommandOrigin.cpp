@@ -27,6 +27,7 @@ void ScriptCommandOrigin::sendMessage(const std::string &message) {
 
 void ScriptCommandOrigin::sendTranslation(const std::string &key, const std::vector<std::string> &parameters) {
     mLastKey = key;
+    mLastParameters = parameters;
     if (key.compare(0, 17, "commands.generic.") != 0)
         ++mOutputCount;
     mLastMessage = Localization::getInstance().translate(getLocale(), key, parameters);

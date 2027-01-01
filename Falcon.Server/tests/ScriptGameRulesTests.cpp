@@ -68,7 +68,7 @@ world.afterEvents.worldLoad.subscribe(() => {
     loads++;
     for (const name of names) {
         const value = world.gameRules[name];
-        const wanted = typeof value === "boolean" ? !value : value + 1;
+        const wanted = typeof value === "boolean" ? !value : value > 0 ? value - 1 : value + 1;
         world.gameRules[name] = wanted;
         if (world.gameRules[name] !== wanted)
             wrong.push(name);

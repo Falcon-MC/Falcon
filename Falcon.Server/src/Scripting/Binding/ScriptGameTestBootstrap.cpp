@@ -46,11 +46,11 @@ namespace {
         if (value === null || typeof value !== "object" || !isNumber(value.x) || !isNumber(value.y)
             || !isNumber(value.z))
             throw conversion();
-        return { x: value.x, y: value.y, z: value.z };
+        return { z: value.z, y: value.y, x: value.x };
     };
     const blockVector = (value) => {
         const v = vector3(value);
-        return { x: Math.floor(v.x), y: Math.floor(v.y), z: Math.floor(v.z) };
+        return { z: Math.floor(v.z), y: Math.floor(v.y), x: Math.floor(v.x) };
     };
     const named = (cls, name) => Object.defineProperty(cls, "name", { value: name });
     const privateClass = (name) => {
@@ -165,20 +165,20 @@ namespace {
         const sx = block ? size.x - 1 : size.x;
         const sz = block ? size.z - 1 : size.z;
         switch (rotation) {
-            case 1: return { x: sz - v.z, y: v.y, z: v.x };
-            case 2: return { x: sx - v.x, y: v.y, z: sz - v.z };
-            case 3: return { x: v.z, y: v.y, z: sx - v.x };
-            default: return { x: v.x, y: v.y, z: v.z };
+            case 1: return { z: v.x, y: v.y, x: sz - v.z };
+            case 2: return { z: sz - v.z, y: v.y, x: sx - v.x };
+            case 3: return { z: sx - v.x, y: v.y, x: v.z };
+            default: return { z: v.z, y: v.y, x: v.x };
         }
     };
     const unrotateCell = (v, rotation, size, block) => {
         const sx = block ? size.x - 1 : size.x;
         const sz = block ? size.z - 1 : size.z;
         switch (rotation) {
-            case 1: return { x: v.z, y: v.y, z: sz - v.x };
-            case 2: return { x: sx - v.x, y: v.y, z: sz - v.z };
-            case 3: return { x: sx - v.z, y: v.y, z: v.x };
-            default: return { x: v.x, y: v.y, z: v.z };
+            case 1: return { z: sz - v.x, y: v.y, x: v.z };
+            case 2: return { z: sz - v.z, y: v.y, x: sx - v.x };
+            case 3: return { z: v.x, y: v.y, x: sx - v.z };
+            default: return { z: v.z, y: v.y, x: v.x };
         }
     };
     const DIRECTIONS = ["South", "West", "North", "East"];
@@ -320,20 +320,20 @@ namespace {
 
     const worldBlock = (inst, rel) => {
         const r = rotateCell(blockVector(rel), inst.rotation, inst.size, true);
-        return { x: inst.origin.x + r.x, y: inst.origin.y + r.y, z: inst.origin.z + r.z };
+        return { z: inst.origin.z + r.z, y: inst.origin.y + r.y, x: inst.origin.x + r.x };
     };
     const worldVec = (inst, rel) => {
         const r = rotateCell(vector3(rel), inst.rotation, inst.size, false);
-        return { x: inst.origin.x + r.x, y: inst.origin.y + r.y, z: inst.origin.z + r.z };
+        return { z: inst.origin.z + r.z, y: inst.origin.y + r.y, x: inst.origin.x + r.x };
     };
     const relativeBlock = (inst, world) => {
         const w = blockVector(world);
-        return unrotateCell({ x: w.x - inst.origin.x, y: w.y - inst.origin.y, z: w.z - inst.origin.z }, inst.rotation,
+        return unrotateCell({ z: w.z - inst.origin.z, y: w.y - inst.origin.y, x: w.x - inst.origin.x }, inst.rotation,
             inst.size, true);
     };
     const relativeVec = (inst, world) => {
         const w = vector3(world);
-        return unrotateCell({ x: w.x - inst.origin.x, y: w.y - inst.origin.y, z: w.z - inst.origin.z }, inst.rotation,
+        return unrotateCell({ z: w.z - inst.origin.z, y: w.y - inst.origin.y, x: w.x - inst.origin.x }, inst.rotation,
             inst.size, false);
     };
     // the test area: the structure over its structure block, turned
@@ -341,8 +341,8 @@ namespace {
         const turned = inst.rotation === 1 || inst.rotation === 3;
         const sx = turned ? inst.size.z : inst.size.x;
         const sz = turned ? inst.size.x : inst.size.z;
-        return { min: { x: inst.origin.x, y: inst.origin.y + 1, z: inst.origin.z },
-            max: { x: inst.origin.x + sx, y: inst.origin.y + 1 + inst.size.y, z: inst.origin.z + sz } };
+        return { min: { z: inst.origin.z, y: inst.origin.y + 1, x: inst.origin.x },
+            max: { z: inst.origin.z + sz, y: inst.origin.y + 1 + inst.size.y, x: inst.origin.x + sx } };
     };
     const atPosition = (inst, key, parameters, rel, type) => {
         const block = blockVector(rel);
@@ -359,8 +359,8 @@ namespace {
     const entitiesAt = (inst, rel, distance, typeId) => {
         const at = worldBlock(inst, rel);
         const d = distance || 0;
-        return entitiesInBox(inst, { x: at.x - d, y: at.y - d, z: at.z - d },
-            { x: at.x + 1 + d, y: at.y + 1 + d, z: at.z + 1 + d }, typeId);
+        return entitiesInBox(inst, { z: at.z - d, y: at.y - d, x: at.x - d },
+            { z: at.z + 1 + d, y: at.y + 1 + d, x: at.x + 1 + d }, typeId);
     };
 
     const testMethod = (member, run, options) => define(Test, "Test", member, (self, ...args) => {
@@ -628,9 +628,9 @@ namespace {
     testMethod("rotateVector", (inst, vector) => {
         const v = vector3(vector);
         switch (inst.rotation) {
-            case 1: return { x: -v.z, y: v.y, z: v.x };
-            case 2: return { x: -v.x, y: v.y, z: -v.z };
-            case 3: return { x: v.z, y: v.y, z: -v.x };
+            case 1: return { z: v.x, y: v.y, x: -v.z };
+            case 2: return { z: -v.z, y: v.y, x: -v.x };
+            case 3: return { z: -v.x, y: v.y, x: v.z };
             default: return v;
         }
     }, world);
@@ -676,7 +676,7 @@ namespace {
         // the explode component first, then the length, both naming the entity type at the
         // test's relative origin
         const result = native.setFuse(entity, ticks);
-        const origin = { x: 0, y: 0, z: 0 };
+        const origin = { z: 0, y: 0, x: 0 };
         if (result === 1)
             throw atPosition(inst, "gameTest.assert.missingExplosionComponent", [entity.typeId], origin, "Assert");
         if (result === 2)
@@ -697,7 +697,7 @@ namespace {
     // a block location spawns at the bottom centre of the block
     const bottomCentre = (inst, location) => {
         const at = worldBlock(inst, location);
-        return { x: at.x + 0.5, y: at.y, z: at.z + 0.5 };
+        return { z: at.z + 0.5, y: at.y, x: at.x + 0.5 };
     };
     testMethod("spawn", (inst, typeId, location) => spawnAt(inst, typeId, bottomCentre(inst, location), true,
         blockVector(location)), world);
@@ -823,8 +823,8 @@ namespace {
         const block = inst.dimension.getBlock(inst.origin);
         if (block === undefined || block.typeId !== "minecraft:structure_block")
             throw gameTestError("AssertAtPosition", "Could not find StructureBlockActor associated to this test", [],
-                { absolutePosition: { x: inst.origin.x, y: inst.origin.y, z: inst.origin.z },
-                    relativePosition: { x: 0, y: 0, z: 0 }, tickCount: inst.tickCount });
+                { absolutePosition: { z: inst.origin.z, y: inst.origin.y, x: inst.origin.x },
+                    relativePosition: { z: 0, y: 0, x: 0 }, tickCount: inst.tickCount });
         return inst;
     };
     const playerWorld = (self, location) => {
@@ -914,7 +914,7 @@ namespace {
     simulatedMethod("moveToBlock", (self, blockLocation, options) => {
         const block = blockVector(blockLocation);
         const opts = moveOptions(options);
-        const at = playerWorld(self, { x: block.x + 0.5, y: block.y, z: block.z + 0.5 });
+        const at = playerWorld(self, { z: block.z + 0.5, y: block.y, x: block.x + 0.5 });
         native.sp.moveTo(self, at.x, at.y, at.z, opts.faceTarget, opts.speed);
     });
     simulatedMethod("moveToLocation", (self, location, options) => {
@@ -954,8 +954,8 @@ namespace {
         return FACES.indexOf(face);
     };
     // without a face location the centre of the (turned) face, a given one unchanged
-    const FACE_CENTRES = [{ x: 0.5, y: 0, z: 0.5 }, { x: 0.5, y: 1, z: 0.5 }, { x: 0.5, y: 0.5, z: 0 },
-        { x: 0.5, y: 0.5, z: 1 }, { x: 0, y: 0.5, z: 0.5 }, { x: 1, y: 0.5, z: 0.5 }];
+    const FACE_CENTRES = [{ z: 0.5, y: 0, x: 0.5 }, { z: 0.5, y: 1, x: 0.5 }, { z: 0, y: 0.5, x: 0.5 },
+        { z: 1, y: 0.5, x: 0.5 }, { z: 0.5, y: 0.5, x: 0 }, { z: 0.5, y: 0.5, x: 1 }];
     const clickOf = (faceLocation, face) => (faceLocation === undefined || faceLocation === null ? FACE_CENTRES[face]
         : vector3(faceLocation));
     const itemStack = (value) => {
@@ -1097,7 +1097,7 @@ namespace {
     };
     define(NavigationResult, "NavigationResult", "isFullPath", (self) => navigationOf(self, "isFullPath").full, true);
     define(NavigationResult, "NavigationResult", "getPath",
-        (self) => navigationOf(self, "getPath").path.map((point) => ({ x: point.x, y: point.y, z: point.z })));
+        (self) => navigationOf(self, "getPath").path.map((point) => ({ z: point.z, y: point.y, x: point.x })));
     const navigationResult = (self, result) => {
         const inst = playerTests.get(self);
         const path = result.path.map((point) => (inst === undefined ? point : relativeBlock(inst, point)));
@@ -1160,8 +1160,8 @@ namespace {
     define(SculkSpreader, "SculkSpreader", "getCursorPosition", (self, index) => {
         const slot = integer(index);
         const { cursors } = cursorsOf(self, "getCursorPosition");
-        const cursor = slot >= 0 && slot < cursors.length ? cursors[slot] : { x: 0, y: 0, z: 0 };
-        return { x: cursor.x, y: cursor.y, z: cursor.z };
+        const cursor = slot >= 0 && slot < cursors.length ? cursors[slot] : { z: 0, y: 0, x: 0 };
+        return { z: cursor.z, y: cursor.y, x: cursor.x };
     });
     define(SculkSpreader, "SculkSpreader", "getNumberOfCursors",
         (self) => cursorsOf(self, "getNumberOfCursors").cursors.length);
@@ -1188,7 +1188,7 @@ namespace {
         const block = blockVector(blockLocation);
         const playerName = name === undefined ? "Simulated Player" : string(name);
         const at = worldBlock(inst, block);
-        const player = spawnPlayer(inst.dimension, { x: at.x + 0.5, y: at.y, z: at.z + 0.5 },
+        const player = spawnPlayer(inst.dimension, { z: at.z + 0.5, y: at.y, x: at.x + 0.5 },
             TEST_YAWS[inst.rotation] || 0, playerName, gameMode === undefined ? "Survival" : gameMode, inst.rotation);
         if (player === undefined)
             throw atPosition(inst, "gameTest.assert.couldNotSpawnEntity", ["Simulated Player"], block,

@@ -14,6 +14,9 @@ public:
     // the instrument of a note.* sound, as minecraft:instrument_sound names them
     static bool instrumentOfSound(const std::string &sound, NoteBlockInstrument &instrument);
 
+    // the sound a vanilla block gives a note block under it (`above`) or over it, note.none without one
+    static std::string vanillaSound(const std::string &identifier, bool above);
+
     // what a note block at `position` plays; false when the block above silences it
     static bool instrumentAt(Level &level, const Vector3i &position, NoteBlockInstrument &instrument);
 

@@ -21,10 +21,11 @@ namespace ScriptValues {
     }
 
     JSValue vector3(JSContext *ctx, float x, float y, float z) {
+        // listed from z to x, as the game does
         JSValue object = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, object, "x", JS_NewFloat64(ctx, x));
-        JS_SetPropertyStr(ctx, object, "y", JS_NewFloat64(ctx, y));
         JS_SetPropertyStr(ctx, object, "z", JS_NewFloat64(ctx, z));
+        JS_SetPropertyStr(ctx, object, "y", JS_NewFloat64(ctx, y));
+        JS_SetPropertyStr(ctx, object, "x", JS_NewFloat64(ctx, x));
         return object;
     }
 

@@ -251,7 +251,7 @@ system.runTimeout(() => {
     empty.setBlockPermutation({ x: 1, y: 2, z: 3 }, BlockPermutation.resolve("minecraft:dirt"), true);
     r.emptySet = empty.getBlockPermutation({ x: 1, y: 2, z: 3 }).type.id + ":" + empty.getIsWaterlogged({ x: 1, y: 2, z: 3 });
 
-    const taken = manager.createFromWorld("house", dim, { x: 10, y: 100, z: 10 }, { x: 11, y: 101, z: 12 },
+    const taken = manager.createFromWorld("mystructure:house", dim, { x: 10, y: 100, z: 10 }, { x: 11, y: 101, z: 12 },
         { includeEntities: false });
     r.taken = taken.id + ":" + JSON.stringify(taken.size) + ":" + taken.getBlockPermutation({ x: 1, y: 1, z: 2 }).type.id;
     manager.place(taken, dim, { x: 30, y: 100, z: 30 }, { rotation: StructureRotation.Rotate90 });
@@ -314,11 +314,8 @@ system.runTimeout(() => {
     const signComponent = signBlock.getComponent("sign");
     r.dye = capture(() => signComponent.setTextDyeColor("Black")) + ":"
         + capture(() => signComponent.setTextDyeColor("Red")) + ":" + signComponent.getTextDyeColor();
-    const store = signBlock.getComponent("dynamic_properties");
-    store.set("visits", 3);
-    store.set("name", "abc");
-    r.dynamic = store.get("visits") + ":" + store.get("name") + ":" + (store.totalByteCount() > 0) + ":"
-        + capture(() => store.set("big", "x".repeat(2000))) + ":" + (stone.getComponent("dynamic_properties") === undefined);
+    // a vanilla block has none
+    r.dynamic = String(signBlock.getComponent("dynamic_properties"));
 
     const here = dim.getBiome({ x: 0, y: 100, z: 0 });
     const origin = new BlockVolume({ x: 0, y: 100, z: 0 }, { x: 1, y: 100, z: 1 });
@@ -901,17 +898,17 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         expect(r, "permutation", "minecraft:stone");
         expect(r, "matches", "true:false");
         expect(r, "tags", "true:true");
-        expect(r, "key", "tile.stone.name");
-        expect(r, "liquid", "false:false:false:true:false");
+        expect(r, "key", "tile.stone.stone.name");
+        expect(r, "liquid", "false:false:false:true:true");
         expect(r, "liquidBad", "throw:TypeError");
-        expect(r, "bottom", "{\"x\":1.5,\"y\":99,\"z\":1.5}");
+        expect(r, "bottom", "{\"z\":1.5,\"y\":99,\"x\":1.5}");
         expect(r, "offset", "2,99,3");
         expect(r, "item", "minecraft:stonex3");
         expect(r, "light", "number:number");
         // stone holds no circuit component
         expect(r, "power", "undefined");
         expect(r, "components",
-               "minecraft:map_color,minecraft:movable,minecraft:precipitation_interactions,"
+               "minecraft:instrument_sound,minecraft:map_color,minecraft:movable,minecraft:precipitation_interactions,"
                "minecraft:vibration_properties");
         expect(r, "movable", "PushPull:None");
         expect(r, "precipitation", "true");
@@ -920,8 +917,8 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         expect(r, "fenceWater", "true");
         expect(r, "waterlogged", "true");
         expect(r, "notWaterloggable", "throw:Error");
-        expect(r, "permutationTags", "true:tile.stone.name:2:false");
-        expect(r, "typeKey", "tile.stone.name");
+        expect(r, "permutationTags", "true:tile.stone.stone.name:2:false");
+        expect(r, "typeKey", "tile.stone.stone.name");
         expect(r, "sign", "true:hello:hello::undefined:false");
         expect(r, "signSideObject", "throw:TypeError");
         expect(r, "signWaxed", "true:minecraft:standing_sign");
@@ -941,15 +938,15 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         expect(r, "atLocation", "1");
         expect(r, "light2", "number:" + std::to_string(level.getSkyLightAt(1, 100, 1)));
         expect(r, "setPermutation", "minecraft:dirt");
-        expect(r, "volume", "12:{\"x\":2,\"y\":2,\"z\":3}:true:true:true");
+        expect(r, "volume", "12:{\"z\":3,\"y\":2,\"x\":2}:true:true:true");
         expect(r, "intersects", "1:0:true");
         expect(r, "fill", "12:minecraft:gold_block:true");
         expect(r, "contains", "true:false");
         expect(r, "list", "2:1");
         expect(r, "unloaded", "throw:UnloadedChunksError");
-        expect(r, "closest", "[{\"x\":10,\"y\":100,\"z\":10}]");
+        expect(r, "closest", "[{\"z\":10,\"y\":100,\"x\":10}]");
         expect(r, "iterated", "12");
-        expect(r, "closestTies", "[{\"x\":1,\"y\":0,\"z\":1},{\"x\":1,\"y\":0,\"z\":0}]");
+        expect(r, "closestTies", "[{\"z\":1,\"y\":0,\"x\":1},{\"z\":0,\"y\":0,\"x\":1}]");
         expect(r, "touch", "true:false:true");
         expect(r, "closestZero", "throw:ArgumentOutOfBoundsError");
         expect(r, "clone", "minecraft:gold_block");
@@ -960,24 +957,24 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         expect(r, "badFeature", "throw:InvalidArgumentError");
         expect(r, "badRule", "throw:InvalidArgumentError");
         expect(r, "manager", "true");
-        expect(r, "empty", "true:{\"x\":2,\"y\":3,\"z\":4}:true:true");
+        expect(r, "empty", "true:{\"z\":4,\"y\":3,\"x\":2}:true:true");
         expect(r, "duplicate", "throw:Error");
-        expect(r, "outside", "throw:ArgumentOutOfBoundsError");
+        expect(r, "outside", "throw:InvalidArgumentError");
         expect(r, "unloadedWrite", "throw:LocationInUnloadedChunkError:throw:LocationInUnloadedChunkError:"
-                                   "throw:TypeError:throw:LocationOutOfWorldBoundariesError:throw:TypeError");
+                                   "throw:TypeError:ok:throw:ArgumentOutOfBoundsError");
         expect(r, "staleFluid", "throw:InvalidBlockComponentError:throw:InvalidBlockComponentError:"
                                 "throw:InvalidBlockComponentError:minecraft:stone");
         expect(r, "tooBig", "throw:InvalidArgumentError:throw:InvalidArgumentError:throw:InvalidArgumentError:"
                             "throw:TypeError:throw:InvalidArgumentError:true");
-        expect(r, "maxSize", "{\"x\":64,\"y\":384,\"z\":64}:true");
+        expect(r, "maxSize", "{\"z\":64,\"y\":384,\"x\":64}:true");
         expect(r, "emptySet", "minecraft:dirt:true");
-        expect(r, "taken", "mystructure:house:{\"x\":2,\"y\":2,\"z\":3}:minecraft:gold_block");
+        expect(r, "taken", "mystructure:house:{\"z\":3,\"y\":2,\"x\":2}:minecraft:gold_block");
         expect(r, "placed", "minecraft:gold_block:minecraft:gold_block");
         expect(r, "integrity", "minecraft:air");
         expect(r, "badPlace", "throw:InvalidStructureError");
         expect(r, "copy", "test:copy:test:copy");
         expect(r, "packIds", "test:next,test:packed,test:start");
-        expect(r, "packStructure", "{\"x\":1,\"y\":2,\"z\":3}");
+        expect(r, "packStructure", "{\"z\":3,\"y\":2,\"x\":1}");
         expect(r, "deleted", "true:false:throw:InvalidStructureError:false");
         expect(r, "explosion", "true");
         expect(r, "explodedBlock", "minecraft:air:minecraft:stone");
@@ -1003,7 +1000,7 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, sourceBlock }) => {
         expect(r, "jukebox", "true:false:true");
         expect(r, "bookshelf", "undefined");
         expect(r, "dye", "ok:ok:Red");
-        expect(r, "dynamic", "3:abc:true:throw:Error:true");
+        expect(r, "dynamic", "undefined");
         expect(r, "containsBiomes", "true:false:false");
         expect(r, "herd", "1");
         expect(r, "jigsaw", "4:true:true:true:false");

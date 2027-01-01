@@ -13,6 +13,7 @@
 #include "Scripting/Binding/PlayerHandleRegistry.h"
 #include "Scripting/Binding/ScriptNatives.h"
 #include "Scripting/Binding/ScriptSurface.h"
+#include "Scripting/Binding/ScriptTypes.h"
 #include "Scripting/ScriptModules.h"
 #include "Scripting/ScriptPackConfiguration.h"
 #include "Scripting/ScriptScheduler.h"
@@ -26,6 +27,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <quickjs.h>
@@ -198,6 +200,15 @@ public:
     // fields: extra properties of the error object, taken
     JSValue throwError(const std::string &errorClass, const std::string &message, JSValue fields = JS_UNDEFINED);
 
+    // a location above, below or beyond the world
+    JSValue throwOutOfWorld(const Vector3f &position);
+
+    JSValue throwOutOfWorld(const Vector3i &position);
+
+    JSValue throwUnloadedChunk(const Vector3f &position);
+
+    JSValue throwUnloadedChunk(const Vector3i &position);
+
     JSValue throwInvalidEntity(const char *action, const std::string &member, const ScriptEntityRef &entity);
 
     // typeId: the stack's type when the component was taken
@@ -283,6 +294,9 @@ public:
     bool readPermutation(JSValueConst permutation, BlockState &state);
 
     // the type's default states, from the palette or the pack block
+    // of the game or of a pack
+    static bool isKnownBlock(const std::string &identifier);
+
     static BlockState defaultBlockState(const std::string &identifier);
 
     // sets and broadcasts the block, then the custom block onPlace or onBlockStateChange hooks
@@ -675,6 +689,8 @@ public:
         bool mStatic = false;
         // the arguments the game accepts, nullptr when unknown
         const ScriptMemberShape *mShape = nullptr;
+        // their types, or the type of the value given to a property; nullptr when unknown
+        const ScriptParameters *mParameters = nullptr;
         // the opaque type the native reads: a script can graft any object onto any prototype
         bool (*mAccepts)(const ScriptNative *) = nullptr;
     };
@@ -710,6 +726,14 @@ public:
     const std::vector<std::pair<std::string, JSValue>> &moduleExports(const std::string &module) const;
 
     JSValue constructorOf(const std::string &className) const;
+
+    // made from a class of the official modules
+    bool isOfficialInstance(JSValueConst value);
+
+    // true also for a class this server does not have
+    bool isOfficialInstance(JSValueConst value, const std::string &className);
+
+    bool isOfficialPrototype(JSValueConst value);
 
 private:
     struct ScriptClass {
@@ -758,6 +782,10 @@ private:
     void _defineEnums();
 
     void _shapeExports();
+
+    JSValue _throwLocation(const char *errorClass, const Vector3f &position, const char *where);
+
+    void _listPrototypes();
 
     JSValue _draftOf(JSValueConst prototype);
 
@@ -896,6 +924,10 @@ private:
     // a deque: a native may define a class, and so a binding, while its own binding is in use
     std::deque<Binding> mBindings;
     std::unordered_map<std::string, ScriptClass> mClasses;
+    // by address: every class of the official modules, listed when first asked for
+    std::unordered_map<std::string, void *> mPrototypeOfClass;
+    std::unordered_set<void *> mPrototypes;
+    JSAtom mConstructorAtom = JS_ATOM_NULL;
     std::vector<std::pair<std::string, JSValue>> mServerExports;
     std::vector<std::pair<std::string, JSValue>> mUiExports;
     std::vector<std::pair<std::string, JSValue>> mCommonExports;

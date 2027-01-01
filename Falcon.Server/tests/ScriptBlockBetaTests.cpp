@@ -312,8 +312,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         expect(*r, "has", "true:false");
         expect(*r, "errors",
                "Error:The scheduled event name is invalid.|Error:The scheduled event name is invalid.|"
-               "ArgumentOutOfBoundsError:|ok|ok|Error:A block cannot have more than four scheduled events.|"
-               "TypeError:Native type conversion failed.");
+               "ArgumentOutOfBoundsError:Unsupported or out of bounds value passed to function argument [1]. Value: 0, "
+               "Argument min: 1|ok|ok|Error:A block cannot have more than four scheduled events.|"
+               "TypeError:Native type conversion failed.\nFunction argument [0] ('eventName') in function "
+               "'Block::scheduleNamedTick' expected type: string.");
         // both "gone" events leave at once; the fifth one was refused
         expect(*r, "listed", "4:gone@2,gone@2,ping@3,pong@5");
         expect(*r, "removed", "false:2:ping@3,pong@5");

@@ -203,8 +203,8 @@ namespace {
             return JS_UNDEFINED;
         const Vector3f &rotation = player->getRotation();
         JSValue result = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, result, "x", JS_NewFloat64(ctx, rotation.x));
         JS_SetPropertyStr(ctx, result, "y", JS_NewFloat64(ctx, rotation.z));
+        JS_SetPropertyStr(ctx, result, "x", JS_NewFloat64(ctx, rotation.x));
         JS_SetPropertyStr(ctx, result, "body", JS_NewFloat64(ctx, rotation.y));
         return result;
     }
@@ -624,9 +624,9 @@ namespace {
         uint32_t index = 0;
         for (const Vector3i &point: path) {
             JSValue entry = JS_NewObject(ctx);
-            JS_SetPropertyStr(ctx, entry, "x", JS_NewInt32(ctx, point.x));
-            JS_SetPropertyStr(ctx, entry, "y", JS_NewInt32(ctx, point.y));
             JS_SetPropertyStr(ctx, entry, "z", JS_NewInt32(ctx, point.z));
+            JS_SetPropertyStr(ctx, entry, "y", JS_NewInt32(ctx, point.y));
+            JS_SetPropertyStr(ctx, entry, "x", JS_NewInt32(ctx, point.x));
             JS_SetPropertyUint32(ctx, points, index++, entry);
         }
         JS_SetPropertyStr(ctx, result, "path", points);

@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptVanillaBlocks.h"
 #include "Scripting/Binding/ScriptActorActions.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 
@@ -28,6 +29,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <set>
+#include <string>
 #include <unordered_set>
 
 using namespace ScriptValues;
@@ -61,6 +64,11 @@ namespace {
         return y >= level.getMinY() && y <= level.getMaxY();
     }
 
+    // the location checks of the script modules also let the block right above the world through
+    bool inWorld(const Level &level, int32_t y) {
+        return y >= level.getMinY() && y <= level.getMaxY() + 1;
+    }
+
     bool loaded(Level &level, const Vector3i &position) {
         return level.peekChunkPtr(position.x >> 4, position.z >> 4) != nullptr;
     }
@@ -84,9 +92,7 @@ namespace {
         }
         if (identifier.empty())
             return false;
-        if (identifier.find(':') == std::string::npos)
-            identifier = "minecraft:" + identifier;
-        state = ScriptApi::defaultBlockState(identifier);
+        state = ScriptApi::defaultBlockState(ScriptVanillaBlocks::blockTypeOf(identifier));
         return true;
     }
 
@@ -127,13 +133,20 @@ namespace {
     }
 
     // a vertical ray from just past the block's face: the block itself is never the hit
+    // in the world and in a loaded chunk, else the game's error
+    JSValue reachable(ScriptApi &api, Level &level, const Vector3f &point) {
+        const Vector3i at((int32_t) std::floor(point.x), (int32_t) std::floor(point.y), (int32_t) std::floor(point.z));
+        if (!inWorld(level, at.y))
+            return api.throwOutOfWorld(at);
+        return loaded(level, at) ? JS_UNDEFINED : api.throwUnloadedChunk(at);
+    }
+
     JSValue dimensionGetBlockVertical(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, int magic) {
-        Vector3i at;
-        if (argc < 1 || !readBlockLocation(ctx, argv[0], at))
+        // the block at the location itself counts
+        Vector3f origin;
+        if (argc < 1 || !readPoint(ctx, argv[0], origin))
             return typeError(ctx);
         const bool up = magic == 0;
-        const Vector3f origin((float) at.x + 0.5f, up ? (float) at.y + 1.001f : (float) at.y - 0.001f,
-                              (float) at.z + 0.5f);
         JSValue hit = ScriptRayQueries::blockFromRay(ctx, levelOf(ctx, thisVal), origin,
                                                      Vector3f(0.0f, up ? 1.0f : -1.0f, 0.0f),
                                                      argc >= 2 ? argv[1] : JS_UNDEFINED, true);
@@ -148,12 +161,9 @@ namespace {
         Vector3i at;
         if (argc < 1 || !readBlockLocation(ctx, argv[0], at))
             return typeError(ctx);
-        ScriptApi *api = ScriptApi::fromContext(ctx);
         Level &level = levelOf(ctx, thisVal);
-        if (!inHeight(level, at.y))
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
-        if (!loaded(level, at))
-            return api->throwError("LocationInUnloadedChunkError", "");
+        if (!inHeight(level, at.y) || !loaded(level, at))
+            return JS_NewInt32(ctx, magic == 1 || at.y >= level.getMinY() ? 15 : 0);
         // as Block.getLightLevel and getSkyLightLevel
         return JS_NewInt32(ctx, ScriptBlockActions::lightLevel(level, at, magic == 1));
     }
@@ -194,10 +204,10 @@ namespace {
             return typeError(ctx);
         Level &level = levelOf(ctx, thisVal);
         if (!inHeight(level, at.y))
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(at);
         const LevelChunk *chunk = level.peekChunkPtr(at.x >> 4, at.z >> 4);
         if (chunk == nullptr)
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(at);
         JSValue names = JS_NewArray(ctx);
         uint32_t index = 0;
         for (const std::string &name: chunk->getStructureBounds().namesAt(at.x, at.y, at.z))
@@ -209,7 +219,8 @@ namespace {
         Vector3i at;
         if (argc < 1 || !readBlockLocation(ctx, argv[0], at))
             return typeError(ctx);
-        return JS_NewBool(ctx, loaded(levelOf(ctx, thisVal), at));
+        const Level &level = levelOf(ctx, thisVal);
+        return JS_NewBool(ctx, inWorld(level, at.y) && loaded(levelOf(ctx, thisVal), at));
     }
 
     JSValue dimensionSetBlockPermutation(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -219,10 +230,11 @@ namespace {
         if (argc < 2 || !readBlockLocation(ctx, argv[0], at) || !api->readPermutation(argv[1], state))
             return typeError(ctx);
         Level &level = levelOf(ctx, thisVal);
+        // out of the world nothing is placed, without an error
         if (!inHeight(level, at.y))
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return JS_UNDEFINED;
         if (!loaded(level, at))
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(at);
         api->setBlock(level, at.x, at.y, at.z, state);
         return JS_UNDEFINED;
     }
@@ -246,6 +258,12 @@ namespace {
         return array;
     }
 
+    JSValue throwUnloadedChunks(ScriptApi &api, size_t unloaded, size_t all) {
+        return api.throwError("UnloadedChunksError", "Block Volume contains (" + std::to_string(unloaded)
+                                                             + ") unloaded chunk(s) out of (" + std::to_string(all)
+                                                             + ").");
+    }
+
     // the volume's locations; unloaded ones throw UnloadedChunksError unless allowed
     bool volumeLocations(ScriptApi &api, Level &level, JSValueConst volume, bool allowUnloaded,
                          std::vector<Vector3i> &locations, JSValue &error) {
@@ -256,15 +274,22 @@ namespace {
         }
         for (const Vector3i &location: locations) {
             if (!inHeight(level, location.y)) {
-                error = api.throwError("LocationOutOfWorldBoundariesError", "");
-                return false;
-            }
-            if (!allowUnloaded && !loaded(level, location)) {
-                error = api.throwError("UnloadedChunksError", "");
+                error = api.throwOutOfWorld(location);
                 return false;
             }
         }
-        return true;
+        if (allowUnloaded)
+            return true;
+        std::set<std::pair<int32_t, int32_t>> chunks;
+        for (const Vector3i &location: locations)
+            chunks.emplace(location.x >> 4, location.z >> 4);
+        size_t unloaded = 0;
+        for (const auto &[x, z]: chunks)
+            unloaded += loaded(level, Vector3i(x * 16, 0, z * 16)) ? 0 : 1;
+        if (unloaded == 0)
+            return true;
+        error = throwUnloadedChunks(api, unloaded, chunks.size());
+        return false;
     }
 
     JSValue dimensionGetBlocks(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -309,6 +334,9 @@ namespace {
         BlockState state;
         if (argc < 2 || !JS_IsObject(argv[0]) || !readBlockArgument(*api, argv[1], state))
             return typeError(ctx);
+        if (JS_IsString(argv[1]) && !ScriptApi::isKnownBlock(state.mName))
+            return api->throwError("Error", "Dimension.fillBlocks: Could not resolve passed in block ["
+                                                    + toString(ctx, argv[1]) + "].");
         Level &level = levelOf(ctx, thisVal);
         JSValueConst options = argc >= 3 ? argv[2] : JS_UNDEFINED;
         JSValue filter = JS_IsObject(options) ? JS_GetPropertyStr(ctx, options, "blockFilter") : JS_UNDEFINED;
@@ -357,9 +385,16 @@ namespace {
                     return !JS_IsObject(filter) || ScriptRayQueries::blockPassesFilter(ctx, state, filter);
                 });
         if (result == ScriptBlockActions::CloneResult::Overlap)
-            return api->throwError("Error", "The source and destination regions overlap.");
+            return api->throwError("Error", "Source and destination can not overlap.");
         if (result == ScriptBlockActions::CloneResult::Unloaded)
-            return api->throwError("UnloadedChunksError", "");
+        {
+            size_t unloaded = 0;
+            size_t all = 0;
+            for (int32_t x = std::min(begin.x, end.x) >> 4; x <= std::max(begin.x, end.x) >> 4; ++x)
+                for (int32_t z = std::min(begin.z, end.z) >> 4; z <= std::max(begin.z, end.z) >> 4; ++z, ++all)
+                    unloaded += loaded(level, Vector3i(x * 16, 0, z * 16)) ? 0 : 1;
+            return throwUnloadedChunks(*api, unloaded, all);
+        }
         return JS_UNDEFINED;
     }
 
@@ -379,10 +414,10 @@ namespace {
         if (argc < 2 || !readPoint(ctx, argv[0], center) || JS_ToFloat64(ctx, &radius, argv[1]) != 0
             || !std::isfinite(radius))
             return typeError(ctx);
-        // argument range of the createExplosion registration
-        if (radius < 0.0 || radius > 1000.0)
-            return api->throwError("ArgumentOutOfBoundsError", "");
         Level &level = levelOf(ctx, thisVal);
+        const JSValue refused = reachable(*api, level, center);
+        if (JS_IsException(refused))
+            return refused;
         JSValueConst options = argc >= 3 ? argv[2] : JS_UNDEFINED;
         const ServerActor *source = nullptr;
         if (JS_IsObject(options)) {
@@ -459,9 +494,11 @@ namespace {
         int32_t amount = 0;
         if (argc < 2 || !readPoint(ctx, argv[0], at) || JS_ToInt32(ctx, &amount, argv[1]) != 0)
             return typeError(ctx);
-        if (amount < 0)
-            return api->throwError("ArgumentOutOfBoundsError", "");
-        api->host().spawnExperienceOrbs(levelOf(ctx, thisVal), at, amount);
+        Level &level = levelOf(ctx, thisVal);
+        const JSValue refused = reachable(*api, level, at);
+        if (JS_IsException(refused))
+            return refused;
+        api->host().spawnExperienceOrbs(level, at, amount);
         return JS_UNDEFINED;
     }
 
@@ -530,13 +567,28 @@ namespace {
         return JS_TRUE;
     }
 
+    // registered without being generated
+    const char *const UNUSED_BIOMES[] = {
+            "bamboo_jungle_hills", "birch_forest_hills", "birch_forest_hills_mutated", "cold_taiga_hills",
+            "cold_taiga_mutated", "deep_warm_ocean", "desert_hills", "desert_mutated",
+            "extreme_hills_edge", "extreme_hills_plus_trees_mutated", "forest_hills", "ice_mountains",
+            "jungle_edge_mutated", "jungle_hills", "jungle_mutated", "mega_taiga_hills",
+            "mesa_plateau", "mesa_plateau_mutated", "mesa_plateau_stone_mutated", "mushroom_island_shore",
+            "redwood_taiga_hills_mutated", "roofed_forest_mutated", "savanna_plateau_mutated", "swampland_mutated",
+            "taiga_hills", "taiga_mutated"};
+
+    bool isUnusedBiome(const std::string &name) {
+        return std::find(std::begin(UNUSED_BIOMES), std::end(UNUSED_BIOMES), biomeShortName(name))
+               != std::end(UNUSED_BIOMES);
+    }
+
     JSValue biomeTypesGet(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         if (argc < 1 || !JS_IsString(argv[0]))
             return typeError(ctx);
         BiomeChunkGenDataRegistry::initialize();
         const std::string name = toString(ctx, argv[0]);
-        if (BiomeChunkGenDataRegistry::getBiomeId(name) < 0)
+        if (BiomeChunkGenDataRegistry::getBiomeId(name) < 0 && !isUnusedBiome(name))
             return JS_UNDEFINED;
         return makeBiomeType(*api, biomeShortName(biomeTypeId(name)));
     }
@@ -547,6 +599,8 @@ namespace {
         JSValue array = JS_NewArray(ctx);
         uint32_t index = 0;
         for (const std::string &name: BiomeChunkGenDataRegistry::getBiomeNames())
+            JS_SetPropertyUint32(ctx, array, index++, makeBiomeType(*api, name));
+        for (const char *name: UNUSED_BIOMES)
             JS_SetPropertyUint32(ctx, array, index++, makeBiomeType(*api, name));
         return array;
     }
@@ -605,11 +659,12 @@ namespace {
         if (argc < 1 || !readBlockLocation(ctx, argv[0], at))
             return typeError(ctx);
         Level &level = levelOf(ctx, thisVal);
-        if (!inHeight(level, at.y))
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+        if (!inWorld(level, at.y))
+            return api->throwOutOfWorld(at);
         LevelChunk *chunk = level.peekChunkPtr(at.x >> 4, at.z >> 4);
-        const int32_t id = chunk != nullptr ? (int32_t) chunk->getBiomeAt(at.x & 15, at.y, at.z & 15)
-                                            : level.pickBiome(at.x, at.y, at.z);
+        if (chunk == nullptr)
+            return api->throwUnloadedChunk(at);
+        const int32_t id = (int32_t) chunk->getBiomeAt(at.x & 15, std::min(at.y, level.getMaxY()), at.z & 15);
         const std::string name = biomeNameById(id);
         if (name.empty())
             return JS_UNDEFINED;
@@ -632,7 +687,7 @@ namespace {
         BiomeChunkGenDataRegistry::initialize();
         const int32_t id = BiomeChunkGenDataRegistry::getBiomeId(name);
         if (id < 0)
-            return api->throwError("Error", "Unknown biome " + name);
+            return JS_UNDEFINED;
         // without boundingSize the box is 8000, 1024, 8000
         Vector3f size(8000.0f, 1024.0f, 8000.0f);
         if (argc >= 3 && JS_IsObject(argv[2])) {
@@ -691,6 +746,11 @@ namespace {
                 api->isBeta() ? stringList(ctx, argv[1], "includeNamespaces") : std::vector<std::string>();
         const std::vector<std::string> excludeNamespaces =
                 api->isBeta() ? stringList(ctx, argv[1], "excludeNamespaces") : std::vector<std::string>();
+
+        if (includeBiomes.empty() && excludeBiomes.empty() && includeTags.empty() && excludeTags.empty()
+            && includeNamespaces.empty() && excludeNamespaces.empty())
+            return api->throwError("InvalidArgumentError", "Invalid value passed to argument [1]. Value did not match "
+                                                           "one of the supported values.");
 
         std::vector<std::string> biomes;
         for (const Vector3i &location: locations) {
@@ -780,14 +840,13 @@ namespace {
         if (argc < 2 || !JS_IsString(argv[0]) || !readBlockLocation(ctx, argv[1], at))
             return typeError(ctx);
         const bool shouldThrow = argc >= 3 && JS_ToBool(ctx, argv[2]) == 1;
-        std::string name = toString(ctx, argv[0]);
-        if (name.find(':') == std::string::npos)
-            name = "minecraft:" + name;
+        const std::string given = toString(ctx, argv[0]);
+        const std::string name = given.find(':') == std::string::npos ? "minecraft:" + given : given;
         Level &level = levelOf(ctx, thisVal);
         if (!inHeight(level, at.y))
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(at);
         if (!loaded(level, at))
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(at);
 
         const TreeFeature *tree = nullptr;
         for (const TreeFeature &candidate: TREE_FEATURES) {
@@ -795,7 +854,7 @@ namespace {
                 tree = &candidate;
         }
         if (tree == nullptr)
-            return api->throwError("InvalidArgumentError", "Feature name " + name + " cannot be found in the registry");
+            return api->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. Feature name " + given + " cannot be found in the registry");
 
         TrackingRoot root(level);
         SimpleRandom random((int64_t) std::chrono::steady_clock::now().time_since_epoch().count());
@@ -817,13 +876,12 @@ namespace {
         Vector3i at;
         if (argc < 2 || !JS_IsString(argv[0]) || !readBlockLocation(ctx, argv[1], at))
             return typeError(ctx);
-        std::string name = toString(ctx, argv[0]);
-        if (name.find(':') == std::string::npos)
-            name = "minecraft:" + name;
+        const std::string given = toString(ctx, argv[0]);
+        const std::string name = given.find(':') == std::string::npos ? "minecraft:" + given : given;
         Level &level = levelOf(ctx, thisVal);
         LevelChunk *chunk = level.peekChunkPtr(at.x >> 4, at.z >> 4);
         if (chunk == nullptr)
-            return api->throwError("LocationInUnloadedChunkError", "");
+            return api->throwUnloadedChunk(at);
 
         BiomeChunkGenDataRegistry::initialize();
         GenerateFeatureRegistry::initialize();
@@ -845,7 +903,7 @@ namespace {
                 break;
         }
         if (feature == nullptr)
-            return api->throwError("InvalidArgumentError", "Feature rule " + name + " cannot be found");
+            return api->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. Feature rule " + given + " cannot be found");
 
         TrackingRoot root(level);
         ChunkGenerateContext context(level, *chunk);

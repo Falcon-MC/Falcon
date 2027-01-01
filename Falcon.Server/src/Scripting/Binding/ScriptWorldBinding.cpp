@@ -1,4 +1,6 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptTickState.h"
+#include "Scripting/Binding/ScriptVanillaBlocks.h"
 #include "Scripting/Binding/ScriptActorActions.h"
 
 #include <functional>
@@ -263,6 +265,13 @@ namespace {
             int32_t number = 0;
             if (!JS_IsNumber(argv[0]) || JS_ToInt32(ctx, &number, argv[0]) != 0)
                 return JS_ThrowTypeError(ctx, "Native type conversion failed.");
+            // a value out of the rule's range changes nothing
+            const int32_t most = key == "functioncommandlimit" ? 10000
+                                 : key == "randomtickspeed"    ? 4096
+                                 : key == "spawnradius"        ? 128
+                                                               : 0;
+            if (most != 0 && (number < 0 || number > most))
+                return JS_UNDEFINED;
             value = std::to_string(number);
         }
         ScriptApi::fromContext(ctx)->host().changeScriptGameRule(key, value);
@@ -371,7 +380,7 @@ namespace {
         Level &level = defaultWorld(ctx).getOverworld();
         const Vector3i spawn((int32_t) std::floor(x), (int32_t) std::floor(y), (int32_t) std::floor(z));
         if (spawn.y < level.getMinY() || spawn.y > level.getMaxY())
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(spawn);
         api->host().changeWorldSpawn(level, spawn);
         return JS_UNDEFINED;
     }
@@ -661,7 +670,13 @@ namespace {
             default:
                 break;
         }
-        return ScriptApi::fromContext(ctx)->makeBlock(blockLevel(ctx, *block), x, y, z);
+        ScriptApi *api = ScriptApi::fromContext(ctx);
+        Level &level = blockLevel(ctx, *block);
+        if (y < level.getMinY() || y > level.getMaxY() + 1)
+            return api->throwOutOfWorld(Vector3i(x, y, z));
+        if (level.peekChunkPtr(x >> 4, z >> 4) == nullptr)
+            return JS_UNDEFINED;
+        return api->makeBlock(level, x, y, z);
     }
 
     std::string typeIdentifier(JSContext *ctx, JSValueConst value) {
@@ -679,11 +694,22 @@ namespace {
     // a block written or an entity spawned by a script: in the world's height, in a loaded chunk (the game
     // throws instead of generating the column)
     JSValue writableAt(ScriptApi &api, Level &level, const Vector3i &position) {
-        if (position.y < level.getMinY() || position.y > level.getMaxY())
-            return api.throwError("LocationOutOfWorldBoundariesError", "");
+        if (position.y < level.getMinY() || position.y > level.getMaxY() + 1)
+            return api.throwOutOfWorld(position);
         if (level.peekChunkPtr(position.x >> 4, position.z >> 4) == nullptr)
-            return api.throwError("LocationInUnloadedChunkError", "");
+            return api.throwUnloadedChunk(position);
         return JS_UNDEFINED;
+    }
+
+    // placing out of the world does nothing, without an error; false with the error when the chunk is not loaded
+    bool placesAt(ScriptApi &api, Level &level, const Vector3i &position, JSValue &answer) {
+        answer = JS_UNDEFINED;
+        if (position.y < level.getMinY() || position.y > level.getMaxY())
+            return false;
+        if (level.peekChunkPtr(position.x >> 4, position.z >> 4) != nullptr)
+            return true;
+        answer = api.throwUnloadedChunk(position);
+        return false;
     }
 
     bool inIntRange(double value) {
@@ -704,9 +730,11 @@ namespace {
         ScriptApi *api = ScriptApi::fromContext(ctx);
         const std::string type = typeIdentifier(ctx, argv[0]);
         Level &level = blockLevel(ctx, *block);
-        JSValue refused = writableAt(*api, level, Vector3i(block->mX, block->mY, block->mZ));
-        if (JS_IsException(refused))
-            return refused;
+        JSValue answer;
+        if (!ScriptApi::isKnownBlock(ScriptVanillaBlocks::blockTypeOf(type)))
+            return api->throwError("Error", "Block type " + type + " not found.");
+        if (!placesAt(*api, level, Vector3i(block->mX, block->mY, block->mZ), answer))
+            return answer;
         api->setBlockType(level, block->mX, block->mY, block->mZ, type);
         return JS_UNDEFINED;
     }
@@ -721,9 +749,9 @@ namespace {
         if (!api->readPermutation(argv[0], state))
             return JS_UNDEFINED;
         Level &level = blockLevel(ctx, *block);
-        JSValue refused = writableAt(*api, level, Vector3i(block->mX, block->mY, block->mZ));
-        if (JS_IsException(refused))
-            return refused;
+        JSValue answer;
+        if (!placesAt(*api, level, Vector3i(block->mX, block->mY, block->mZ), answer))
+            return answer;
         api->setBlock(level, block->mX, block->mY, block->mZ, state);
         return JS_UNDEFINED;
     }
@@ -748,10 +776,10 @@ namespace {
 
         Level &level = api->levelOf(thisVal);
         const Vector3i position((int32_t) std::floor(x), (int32_t) std::floor(y), (int32_t) std::floor(z));
-        if (position.y < level.getMinY() || position.y > level.getMaxY())
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+        if (position.y < level.getMinY() || position.y > level.getMaxY() + 1)
+            return api->throwOutOfWorld(position);
         // an unloaded chunk answers undefined, the way the game does
-        if (level.peekBlockPtr(position.x, position.y, position.z) == nullptr)
+        if (level.peekChunkPtr(position.x >> 4, position.z >> 4) == nullptr)
             return JS_UNDEFINED;
         return api->makeBlock(level, position.x, position.y, position.z);
     }
@@ -765,9 +793,11 @@ namespace {
 
         const std::string type = typeIdentifier(ctx, argv[1]);
         Level &level = api->levelOf(thisVal);
-        JSValue refused = writableAt(*api, level, position);
-        if (JS_IsException(refused))
-            return refused;
+        JSValue answer;
+        if (!ScriptApi::isKnownBlock(ScriptVanillaBlocks::blockTypeOf(type)))
+            return api->throwError("Error", "Block type " + type + " not found.");
+        if (!placesAt(*api, level, position, answer))
+            return answer;
         api->setBlockType(level, position.x, position.y, position.z, type);
         return JS_UNDEFINED;
     }
@@ -789,7 +819,9 @@ namespace {
         if (argc < 2 || !readPosition(ctx, argv[1], x, y, z, position))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
-        const std::string type = typeIdentifier(ctx, argv[0]);
+        std::string type = typeIdentifier(ctx, argv[0]);
+        if (type.find(':') == std::string::npos)
+            type = "minecraft:" + type;
         Level &level = api->levelOf(thisVal);
         JSValue refused = writableAt(*api, level, position);
         if (JS_IsException(refused))
@@ -797,7 +829,8 @@ namespace {
         // a falling block, a painting or a leash knot has no definition: the game doesn't know it as an entity type here
         if (EntityDefinitions::find(type) == nullptr
             && CustomContentRegistry::getInstance().getActorDefinition(type) == nullptr)
-            return api->throwError("InvalidArgumentError", "'" + type + "' is not a valid entity type.");
+            return api->throwError("InvalidArgumentError", "Invalid value passed to argument [0]. '" + type
+                                                                   + "' is not a valid entity type.");
         ServerActor *actor = api->host().spawnActor(level, type, Vector3f((float) x, (float) y, (float) z));
         // the game's messages by failure: only the peaceful refusal and the fallback reach here
         if (actor == nullptr)
@@ -808,6 +841,7 @@ namespace {
         // the script sees the entity its spawn event made, a baby or an adult
         const int64_t uniqueId = actor->getUniqueId();
         if (auto *mob = dynamic_cast<MobActor *>(actor)) {
+            ScriptTickState::rememberSpawned(api->host(), uniqueId);
             mob->startDefinition(api->host());
             actor = api->host().getActor(uniqueId);
             if (actor == nullptr)
@@ -834,7 +868,10 @@ namespace {
         ItemActor *spawned = ItemActorHandler::dropItem(
                 api->host(), api->levelOf(thisVal), Vector3f((float) x, (float) y, (float) z), stack,
                 ItemActorHandler::randomDropMotion(), ItemActorHandler::DROP_PICKUP_DELAY);
-        return spawned == nullptr ? JS_UNDEFINED : api->makeEntity(*spawned);
+        if (spawned == nullptr)
+            return JS_UNDEFINED;
+        ScriptTickState::rememberSpawned(api->host(), spawned->getUniqueId());
+        return api->makeEntity(*spawned);
     }
 
     JSValue dimensionSpawnParticle(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv) {
@@ -843,6 +880,11 @@ namespace {
         if (argc < 2 || !readVector3(ctx, argv[1], x, y, z))
             return JS_ThrowTypeError(ctx, "Native type conversion failed.");
 
+        Level &level = api->levelOf(thisVal);
+        JSValue refused = writableAt(*api, level, Vector3i((int32_t) std::floor(x), (int32_t) std::floor(y),
+                                                           (int32_t) std::floor(z)));
+        if (JS_IsException(refused))
+            return refused;
         std::string molang;
         bool hasMolang = false;
         if (!api->readMolang(argc >= 3 ? argv[2] : JS_UNDEFINED, molang, hasMolang))

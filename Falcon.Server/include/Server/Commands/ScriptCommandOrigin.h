@@ -48,6 +48,10 @@ public:
         return mLastKey;
     }
 
+    const std::vector<std::string> &getLastParameters() const {
+        return mLastParameters;
+    }
+
     const std::string &getLastMessage() const {
         return mLastMessage;
     }
@@ -61,6 +65,7 @@ private:
     Level &mLevel;
     Actor *mEntity;
     std::string mLastKey;
+    std::vector<std::string> mLastParameters;
     std::string mLastMessage;
     int32_t mOutputCount = 0;
 };

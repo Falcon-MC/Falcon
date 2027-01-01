@@ -67,7 +67,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     r.double = describe(double, [0, 1, 2, 30, 40]);
 
     const single = d.getBlock({ x: 4, y: 100, z: 0 }).getComponent("minecraft:inventory").container;
-    r.broken = capture(() => single.getItem({ valueOf() { replace({ x: 4, y: 100, z: 0 }); return 0; } }));
+    r.broken = capture(() => { replace({ x: 4, y: 100, z: 0 }); return single.getItem(0); });
     r.valid = single.isValid;
 
     const sign = d.getBlock({ x: 8, y: 100, z: 0 }).getComponent("minecraft:sign");

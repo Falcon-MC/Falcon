@@ -1,4 +1,5 @@
 #include "Scripting/Binding/ScriptApi.h"
+#include "Scripting/Binding/ScriptVanillaBlocks.h"
 #include "Scripting/Binding/ScriptBlockActions.h"
 
 #include "World/Actor/ServerActor.h"
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -169,11 +171,13 @@ namespace {
 
     // native dispatch: private constructor, privilege, bound object, live entity, then the native
     // false with the game's error thrown when a function gets too few or too many arguments
-    bool takesArguments(JSContext *ctx, const ScriptMemberShape *shape, int argc) {
+    bool takesArguments(JSContext *ctx, const ScriptMemberShape *shape, const ScriptParameters *parameters, int argc) {
         if (shape == nullptr || shape->mKind != ScriptMemberKind::Function)
             return true;
-        const int least = shape->mLeastArguments;
-        const int most = shape->mMostArguments;
+        // the shape is the one of the stable version, the beta may take more
+        const auto [least, most] = parameters == nullptr
+                                           ? std::pair<int, int>(shape->mLeastArguments, shape->mMostArguments)
+                                           : ScriptTypes::countOf(*parameters);
         if (argc >= least && (most == 255 || argc <= most))
             return true;
         if (least == most)
@@ -183,6 +187,23 @@ namespace {
                               argc);
         return false;
     }
+
+    // the converted arguments of one call
+    struct ScriptArguments {
+        explicit ScriptArguments(JSContext *context) : mContext(context) {}
+
+        ScriptArguments(const ScriptArguments &) = delete;
+
+        ScriptArguments &operator=(const ScriptArguments &) = delete;
+
+        ~ScriptArguments() {
+            for (JSValue value: mValues)
+                JS_FreeValue(mContext, value);
+        }
+
+        JSContext *mContext;
+        std::vector<JSValue> mValues;
+    };
 
     JSValue bindingTrampoline(JSContext *ctx, JSValueConst thisVal, int argc, JSValueConst *argv, int magic) {
         ScriptApi *api = ScriptApi::fromContext(ctx);
@@ -203,8 +224,16 @@ namespace {
         if (binding.mKind == ScriptApi::Binding::Kind::Constructor) {
             if (JS_IsUndefined(thisVal))
                 return JS_ThrowTypeError(ctx, "must be called with new");
-            return takesArguments(ctx, binding.mShape, argc) ? binding.mFunction(ctx, thisVal, argc, argv)
-                                                             : JS_EXCEPTION;
+            if (!takesArguments(ctx, binding.mShape, binding.mParameters, argc))
+                return JS_EXCEPTION;
+            if (binding.mParameters == nullptr)
+                return binding.mFunction(ctx, thisVal, argc, argv);
+            ScriptArguments arguments(ctx);
+            if (!ScriptTypes::convertArguments(*api, *binding.mParameters,
+                                               binding.mName.substr(0, binding.mName.find(':')), argc, argv,
+                                               arguments.mValues))
+                return JS_EXCEPTION;
+            return binding.mFunction(ctx, thisVal, argc, arguments.mValues.data());
         }
 
         const ScriptNative *native = api->native<ScriptNative>(thisVal);
@@ -228,8 +257,22 @@ namespace {
                                        + "' because its world has been unloaded.");
         }
 
-        if (!takesArguments(ctx, binding.mShape, argc))
+        if (!takesArguments(ctx, binding.mShape, binding.mParameters, argc))
             return JS_EXCEPTION;
+        ScriptArguments arguments(ctx);
+        if (binding.mParameters != nullptr) {
+            if (binding.mKind == ScriptApi::Binding::Kind::Setter) {
+                arguments.mValues.assign(1, JS_UNDEFINED);
+                if (!ScriptTypes::convertValue(*api, *binding.mParameters, binding.mName,
+                                               argc > 0 ? argv[0] : JS_UNDEFINED, arguments.mValues[0]))
+                    return JS_EXCEPTION;
+                argc = 1;
+            } else if (!ScriptTypes::convertArguments(*api, *binding.mParameters, binding.mName, argc, argv,
+                                                      arguments.mValues)) {
+                return JS_EXCEPTION;
+            }
+            argv = arguments.mValues.data();
+        }
 
         // Component members stay readable on a dead component, as isValid reports it
         ScriptItemRef *item = binding.mStatic ? nullptr : api->native<ScriptItemRef>(thisVal);
@@ -342,8 +385,13 @@ namespace {
                                                                  : CustomContentRegistry::permutationsOf(*custom);
         JSValue list = JS_NewArray(ctx);
         uint32_t index = 0;
-        for (const Tag &states: permutations)
-            JS_SetPropertyUint32(ctx, list, index++, statesToJs(ctx, states));
+        // the one a script gets without giving states comes first
+        const BlockState first = ScriptApi::defaultBlockState(identifier);
+        JS_SetPropertyUint32(ctx, list, index++, statesToJs(ctx, first.mStates));
+        for (const Tag &states: permutations) {
+            if (!(states == first.mStates))
+                JS_SetPropertyUint32(ctx, list, index++, statesToJs(ctx, states));
+        }
         return list;
     }
 
@@ -352,8 +400,17 @@ namespace {
         JSValue names = JS_NewArray(ctx);
         uint32_t index = 0;
         for (const std::shared_ptr<ItemDefinition> &definition: api->host().getItemDefinitions().getAll())
-            JS_SetPropertyUint32(ctx, names, index++, string(ctx, definition->getIdentifier()));
+            if (!ScriptVanillaBlocks::isHiddenItem(definition->getIdentifier()))
+                JS_SetPropertyUint32(ctx, names, index++, string(ctx, definition->getIdentifier()));
         return names;
+    }
+
+    JSValue currentItemType(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        return argc < 1 ? JS_UNDEFINED : string(ctx, ScriptVanillaBlocks::itemTypeOf(toString(ctx, argv[0])));
+    }
+
+    JSValue currentBlockType(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        return argc < 1 ? JS_UNDEFINED : string(ctx, ScriptVanillaBlocks::blockTypeOf(toString(ctx, argv[0])));
     }
 
     JSValue uiShowForm(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -753,6 +810,7 @@ ScriptApi::~ScriptApi() {
         _freeQueuedCommand(command);
     for (auto &entry: mVirtualContainerObjects)
         JS_FreeValue(mContext, entry.second);
+    JS_FreeAtom(mContext, mConstructorAtom);
     for (auto &entry: mClasses) {
         JS_FreeValue(mContext, entry.second.mConstructor);
         JS_FreeValue(mContext, entry.second.mPrototype);
@@ -814,6 +872,7 @@ bool ScriptApi::method(JSValueConst target, const char *cls, const char *name, J
     binding.mEarly = mSurface.isEarly(key);
     binding.mBlocked = mSurface.isBlocked(key);
     binding.mShape = mSurface.shapeOf(key);
+    binding.mParameters = ScriptTypes::argumentsOf(mSurface, key);
     binding.mEntity = std::strcmp(cls, "Entity") == 0 || std::strcmp(cls, "Player") == 0;
     binding.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     const int index = _addBinding(binding);
@@ -836,6 +895,7 @@ bool ScriptApi::methodMagic(JSValueConst target, const char *cls, const char *na
     binding.mEarly = mSurface.isEarly(key);
     binding.mBlocked = mSurface.isBlocked(key);
     binding.mShape = mSurface.shapeOf(key);
+    binding.mParameters = ScriptTypes::argumentsOf(mSurface, key);
     binding.mEntity = std::strcmp(cls, "Entity") == 0 || std::strcmp(cls, "Player") == 0;
     binding.mPlace = std::strcmp(cls, "Dimension") == 0 || std::strcmp(cls, "Block") == 0;
     const int index = _addBinding(binding);
@@ -853,6 +913,8 @@ void ScriptApi::signalMethod(JSValueConst target, const char *cls, const char *n
     binding.mFunction = function;
     binding.mEarly = !mSurface.has(key) || mSurface.isEarly(key);
     binding.mBlocked = !mSurface.has(key) || mSurface.isBlocked(key);
+    binding.mShape = mSurface.shapeOf(key);
+    binding.mParameters = ScriptTypes::argumentsOf(mSurface, key);
     const int index = _addBinding(binding);
     JS_SetPropertyStr(mContext, target, name,
                       JS_NewCFunctionMagic(mContext, bindingTrampoline, name, 1, JS_CFUNC_generic_magic, index));
@@ -884,6 +946,7 @@ bool ScriptApi::property(JSValueConst target, const char *cls, const char *name,
         write.mFunction = setter;
         write.mEarly = false;
         write.mBlocked = mSurface.isBlocked(key);
+        write.mParameters = ScriptTypes::setterOf(mSurface, key);
         setterValue = JS_NewCFunctionMagic(mContext, bindingTrampoline, name, 1, JS_CFUNC_generic_magic,
                                            _addBinding(write));
     }
@@ -919,6 +982,7 @@ bool ScriptApi::propertyMagic(JSValueConst target, const char *cls, const char *
         write.mMagicFunction = setter;
         write.mEarly = false;
         write.mBlocked = mSurface.isBlocked(key);
+        write.mParameters = ScriptTypes::setterOf(mSurface, key);
         setterValue = JS_NewCFunctionMagic(mContext, bindingTrampoline, name, 1, JS_CFUNC_generic_magic,
                                            _addBinding(write));
     }
@@ -950,6 +1014,7 @@ JSValue ScriptApi::defineClass(const std::string &name, JSCFunction *constructor
     binding.mEarly = mSurface.isEarly(name + ".constructor");
     binding.mBlocked = mSurface.isBlocked(name + ".constructor");
     binding.mShape = mSurface.shapeOf(name + ".constructor");
+    binding.mParameters = ScriptTypes::argumentsOf(mSurface, name + ".constructor");
     const int index = _addBinding(binding);
 
     ScriptClass created;
@@ -1055,6 +1120,65 @@ void ScriptApi::_sealValues(JSValueConst object) {
     JS_FreeValue(mContext, result);
 }
 
+void ScriptApi::_listPrototypes() {
+    mConstructorAtom = JS_NewAtom(mContext, "constructor");
+    const auto add = [this](const std::string &name, JSValueConst prototype) {
+        if (!JS_IsObject(prototype))
+            return;
+        void *address = JS_VALUE_GET_PTR(prototype);
+        mPrototypeOfClass.emplace(name, address);
+        mPrototypes.insert(address);
+    };
+    for (const auto &[name, created]: mClasses)
+        add(name, created.mPrototype);
+    for (const auto *exports: {&mServerExports, &mUiExports, &mCommonExports, &mGraphicsExports, &mAdminExports,
+                               &mNetExports, &mDebugExports, &mGameTestExports, &mDiagnosticsExports}) {
+        for (const auto &[name, exported]: *exports) {
+            if (!JS_IsFunction(mContext, exported))
+                continue;
+            JSValue prototype = JS_GetPropertyStr(mContext, exported, "prototype");
+            add(name, prototype);
+            JS_FreeValue(mContext, prototype);
+        }
+    }
+}
+
+bool ScriptApi::isOfficialPrototype(JSValueConst value) {
+    if (mPrototypes.empty())
+        _listPrototypes();
+    return JS_IsObject(value) && mPrototypes.count(JS_VALUE_GET_PTR(value)) != 0;
+}
+
+bool ScriptApi::isOfficialInstance(JSValueConst value) {
+    return isOfficialInstance(value, "");
+}
+
+bool ScriptApi::isOfficialInstance(JSValueConst value, const std::string &className) {
+    if (!JS_IsObject(value) || isOfficialPrototype(value))
+        return false;
+    void *wanted = nullptr;
+    if (!className.empty()) {
+        const auto found = mPrototypeOfClass.find(className);
+        if (found == mPrototypeOfClass.end())
+            return true;
+        wanted = found->second;
+    }
+    JSValue prototype = JS_GetPrototype(mContext, value);
+    bool is = false;
+    while (JS_IsObject(prototype) && !is) {
+        void *address = JS_VALUE_GET_PTR(prototype);
+        is = wanted == nullptr ? mPrototypes.count(address) != 0 : address == wanted;
+        // an object made from an instance is not one
+        JSValue next = is || mPrototypes.count(address) != 0 || JS_GetOwnProperty(mContext, nullptr, prototype, mConstructorAtom) > 0
+                               ? JS_GetPrototype(mContext, prototype)
+                               : JS_NULL;
+        JS_FreeValue(mContext, prototype);
+        prototype = next;
+    }
+    JS_FreeValue(mContext, prototype);
+    return is;
+}
+
 JSValue ScriptApi::throwError(const std::string &errorClass, const std::string &message, JSValue fields) {
     JSValue make = JS_GetPropertyStr(mContext, mErrors, "make");
     JSValue args[3] = {string(mContext, errorClass), string(mContext, message), fields};
@@ -1065,6 +1189,30 @@ JSValue ScriptApi::throwError(const std::string &errorClass, const std::string &
     if (JS_IsException(error))
         return JS_EXCEPTION;
     return JS_Throw(mContext, error);
+}
+
+JSValue ScriptApi::throwOutOfWorld(const Vector3f &position) {
+    return _throwLocation("LocationOutOfWorldBoundariesError", position, "outside of the world boundaries.");
+}
+
+JSValue ScriptApi::throwOutOfWorld(const Vector3i &position) {
+    return throwOutOfWorld(Vector3f((float) position.x, (float) position.y, (float) position.z));
+}
+
+JSValue ScriptApi::throwUnloadedChunk(const Vector3f &position) {
+    return _throwLocation("LocationInUnloadedChunkError", position,
+                          "not in a chunk currently loaded and ticking.");
+}
+
+JSValue ScriptApi::throwUnloadedChunk(const Vector3i &position) {
+    return throwUnloadedChunk(Vector3f((float) position.x, (float) position.y, (float) position.z));
+}
+
+JSValue ScriptApi::_throwLocation(const char *errorClass, const Vector3f &position, const char *where) {
+    char message[256];
+    std::snprintf(message, sizeof message, "Trying to access location (%.1f, %.1f, %.1f) which is %s",
+                  (double) position.x, (double) position.y, (double) position.z, where);
+    return throwError(errorClass, message);
 }
 
 JSValue ScriptApi::throwInvalidEntity(const char *action, const std::string &member, const ScriptEntityRef &entity) {
@@ -1360,10 +1508,7 @@ bool ScriptApi::giveItem(ServerPlayer &player, const std::string &typeId, int32_
 }
 
 bool ScriptApi::setBlockType(Level &level, int32_t x, int32_t y, int32_t z, const std::string &typeId) {
-    std::string identifier = typeId;
-    if (identifier.find(':') == std::string::npos)
-        identifier = "minecraft:" + identifier;
-    return setBlock(level, x, y, z, defaultBlockState(identifier));
+    return setBlock(level, x, y, z, defaultBlockState(ScriptVanillaBlocks::blockTypeOf(typeId)));
 }
 
 bool ScriptApi::setBlock(Level &level, int32_t x, int32_t y, int32_t z, const BlockState &state) {
@@ -1970,6 +2115,11 @@ void ScriptApi::_installBootstraps() {
     addFunction(mContext, data, "blockNames", paletteBlockNames, 0);
     addFunction(mContext, data, "permutations", palettePermutations, 1);
     addFunction(mContext, data, "itemTypeNames", itemTypeNames, 0);
+    addFunction(mContext, data, "itemType", currentItemType, 1);
+    addFunction(mContext, data, "blockType", currentBlockType, 1);
+    addFunction(mContext, data, "legacyStates", ScriptVanillaBlocks::legacyStates, 1);
+    addFunction(mContext, data, "knownStates", ScriptVanillaBlocks::knownStates, 0);
+    addFunction(mContext, data, "splitBlocks", ScriptVanillaBlocks::splitBlocks, 0);
     addFunction(mContext, data, "blockInfo", ScriptBlockData::blockInfo(), 2);
     addFunction(mContext, data, "permutationItem", ScriptBlockData::permutationItem(), 3);
     addFunction(mContext, data, "itemLocalizationKey", ScriptItemTypeData::localizationKey(), 1);
@@ -2123,11 +2273,65 @@ namespace {
             JSValue row = JS_NewArray(ctx);
             JS_SetPropertyUint32(ctx, row, 0, string(ctx, name));
             JS_SetPropertyUint32(ctx, row, 1, JS_NewInt32(ctx, (int32_t) shape.mKind));
-            JS_SetPropertyUint32(ctx, row, 2, JS_NewInt32(ctx, shape.mLeastArguments));
-            JS_SetPropertyUint32(ctx, row, 3, JS_NewInt32(ctx, shape.mMostArguments));
+            const ScriptParameters *parameters = ScriptTypes::argumentsOf(surface, name);
+            const auto [least, most] = parameters == nullptr
+                                               ? std::pair<int, int>(shape.mLeastArguments, shape.mMostArguments)
+                                               : ScriptTypes::countOf(*parameters);
+            JS_SetPropertyUint32(ctx, row, 2, JS_NewInt32(ctx, least));
+            JS_SetPropertyUint32(ctx, row, 3, JS_NewInt32(ctx, most));
             JS_SetPropertyUint32(ctx, all, index++, row);
         }
         return all;
+    }
+
+    // convert(module, "Class.member", args): the arguments as the game converts them
+    JSValue convertArguments(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        ScriptApi &api = *ScriptApi::fromContext(ctx);
+        if (argc < 3)
+            return JS_UNDEFINED;
+        const std::string key = toString(ctx, argv[1]);
+        const ScriptParameters *parameters =
+                ScriptTypes::argumentsOf(toString(ctx, argv[0]) == "ui" ? api.uiSurface() : api.surface(), key);
+        if (parameters == nullptr)
+            return JS_DupValue(ctx, argv[2]);
+
+        const size_t dot = key.find('.');
+        const std::string member = key.substr(dot + 1);
+        const std::string function = member == "constructor" ? key.substr(0, dot)
+                                     : key.substr(0, dot) + "::"
+                                               + (member.compare(0, 7, "static ") == 0 ? member.substr(7) : member);
+        int64_t length = 0;
+        JS_GetLength(ctx, argv[2], &length);
+        std::vector<JSValue> arguments((size_t) length);
+        for (int64_t index = 0; index < length; ++index)
+            arguments[(size_t) index] = JS_GetPropertyInt64(ctx, argv[2], index);
+        std::vector<JSValue> converted;
+        JSValue result = JS_EXCEPTION;
+        if (ScriptTypes::convertArguments(api, *parameters, function, (int) length, arguments.data(), converted)) {
+            result = JS_NewArray(ctx);
+            for (uint32_t index = 0; index < converted.size(); ++index)
+                JS_SetPropertyUint32(ctx, result, index, std::exchange(converted[index], JS_UNDEFINED));
+        }
+        for (JSValue value: converted)
+            JS_FreeValue(ctx, value);
+        for (JSValue argument: arguments)
+            JS_FreeValue(ctx, argument);
+        return result;
+    }
+
+    // convertValue(module, "Class.member", value)
+    JSValue convertValue(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+        ScriptApi &api = *ScriptApi::fromContext(ctx);
+        if (argc < 3)
+            return JS_UNDEFINED;
+        std::string key = toString(ctx, argv[1]);
+        const ScriptParameters *parameters =
+                ScriptTypes::setterOf(toString(ctx, argv[0]) == "ui" ? api.uiSurface() : api.surface(), key);
+        if (parameters == nullptr)
+            return JS_DupValue(ctx, argv[2]);
+        key.replace(key.find('.'), 1, "::");
+        JSValue converted = JS_UNDEFINED;
+        return ScriptTypes::convertValue(api, *parameters, key, argv[2], converted) ? converted : JS_EXCEPTION;
     }
 }
 
@@ -2135,8 +2339,11 @@ namespace {
 void ScriptApi::_shapeExports() {
     JSValue argument = JS_NewObject(mContext);
     addFunction(mContext, argument, "members", memberShapes, 1);
+    addFunction(mContext, argument, "convert", convertArguments, 3);
+    addFunction(mContext, argument, "convertValue", convertValue, 3);
     JS_SetPropertyStr(mContext, argument, "errors", JS_DupValue(mContext, mErrors));
-    for (const auto &[module, exports]: {std::pair{"server", &mServerExports}, std::pair{"ui", &mUiExports}}) {
+    for (const auto &[module, exports]: {std::pair{"server", &mServerExports}, std::pair{"ui", &mUiExports},
+                                          std::pair{"common", &mCommonExports}}) {
         JSValue object = JS_NewObject(mContext);
         for (const auto &entry: *exports)
             JS_SetPropertyStr(mContext, object, entry.first.c_str(), JS_DupValue(mContext, entry.second));
@@ -2161,6 +2368,21 @@ void ScriptApi::_shapeExports() {
         JS_FreeValue(mContext, name);
     }
     JS_FreeValue(mContext, classes);
+    JSValue replaced = JS_GetPropertyStr(mContext, shape, "replaced");
+    int64_t replacedCount = 0;
+    JS_GetLength(mContext, replaced, &replacedCount);
+    for (int64_t index = 0; index < replacedCount; ++index) {
+        JSValue row = JS_GetPropertyInt64(mContext, replaced, index);
+        JSValue module = JS_GetPropertyUint32(mContext, row, 0), name = JS_GetPropertyUint32(mContext, row, 1);
+        JSValue exported = JS_GetPropertyUint32(mContext, row, 2);
+        for (auto &entry: toString(mContext, module) == "ui" ? mUiExports : mServerExports) {
+            if (entry.first == toString(mContext, name))
+                JS_FreeValue(mContext, std::exchange(entry.second, JS_DupValue(mContext, exported)));
+        }
+        for (JSValue value: {exported, name, module, row})
+            JS_FreeValue(mContext, value);
+    }
+    JS_FreeValue(mContext, replaced);
     JS_FreeValue(mContext, shape);
     // those made while the classes were being bound
     for (const auto &[name, object]: std::exchange(mUnfixedObjects, {})) {

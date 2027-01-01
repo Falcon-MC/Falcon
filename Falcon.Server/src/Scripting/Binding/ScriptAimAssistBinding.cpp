@@ -542,8 +542,8 @@ namespace {
         JS_SetPropertyStr(ctx, object, "presetId", string(ctx, settings.mPresetId));
         JS_SetPropertyStr(ctx, object, "targetMode", JS_NewString(ctx, settings.mDistanceMode ? "Distance" : "Angle"));
         JSValue viewAngle = JS_NewObject(ctx);
-        JS_SetPropertyStr(ctx, viewAngle, "x", JS_NewFloat64(ctx, settings.mViewAngleX));
         JS_SetPropertyStr(ctx, viewAngle, "y", JS_NewFloat64(ctx, settings.mViewAngleY));
+        JS_SetPropertyStr(ctx, viewAngle, "x", JS_NewFloat64(ctx, settings.mViewAngleX));
         JS_SetPropertyStr(ctx, object, "viewAngle", viewAngle);
         JS_SetPropertyStr(ctx, object, "distance", JS_NewFloat64(ctx, settings.mDistance));
         return object;

@@ -86,8 +86,16 @@ namespace {
         return result;
     }
 
+    // a script has to name its own namespace
+    bool isScriptIdentifier(const std::string &identifier) {
+        return ScriptStructureRegistry::isValidIdentifier(identifier) && identifier.find(':') != std::string::npos
+               && !identifier.starts_with("minecraft:");
+    }
+
     JSValue invalidIdentifier(ScriptApi &api, const std::string &identifier) {
-        return api.throwError("Error", "Invalid structure identifier " + identifier);
+        (void) identifier;
+        return api.throwError("InvalidArgumentError",
+                              "Invalid value passed to argument [0]. Invalid or missing namespace.");
     }
 
     JSValue managerCreateEmpty(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -98,7 +106,7 @@ namespace {
             || !readSaveMode(ctx, argc >= 3 ? argv[2] : JS_UNDEFINED, toWorld))
             return typeError(ctx);
         const std::string raw = toString(ctx, argv[0]);
-        if (!ScriptStructureRegistry::isValidIdentifier(raw))
+        if (!isScriptIdentifier(raw))
             return invalidIdentifier(*api, raw);
         if (size.x < 1 || size.y < 1 || size.z < 1)
             return api->throwError("InvalidArgumentError", "Structure size must be at least 1 on each axis.");
@@ -127,13 +135,13 @@ namespace {
         if (!validMode)
             return typeError(ctx);
         const std::string raw = toString(ctx, argv[0]);
-        if (!ScriptStructureRegistry::isValidIdentifier(raw))
+        if (!isScriptIdentifier(raw))
             return invalidIdentifier(*api, raw);
 
         Level &level = api->levelOf(argv[1]);
         for (const Vector3i &corner: {from, to}) {
             if (corner.y < level.getMinY() || corner.y > level.getMaxY())
-                return api->throwError("LocationOutOfWorldBoundariesError", "");
+                return api->throwOutOfWorld(corner);
         }
         // the corner spans, before any block is read
         const int32_t height = level.getMaxY() - level.getMinY() + 1;
@@ -235,7 +243,7 @@ namespace {
         const DimensionType dimensionType = dimension->mDimension;
         std::shared_ptr<McStructure> structure = registryOf(*api).find(id);
         if (structure == nullptr)
-            return api->throwError("InvalidStructureError", "Structure " + id + " does not exist.");
+            return api->throwError("InvalidStructureError", "Structure does not exist.");
 
         JSValueConst options = argc >= 4 ? argv[3] : JS_UNDEFINED;
         McStructure::PlaceOptions place;
@@ -273,7 +281,7 @@ namespace {
         const int64_t lastZ = (int64_t) at.z + size.z - 1;
         if (at.y < level.getMinY() || (int64_t) at.y + size.y - 1 > level.getMaxY()
             || lastX > INT32_MAX || lastZ > INT32_MAX)
-            return api->throwError("LocationOutOfWorldBoundariesError", "");
+            return api->throwOutOfWorld(at);
         if (size.x == 0 || size.y == 0 || size.z == 0 || (!place.mBlocks && !place.mEntities))
             return JS_UNDEFINED;
 
@@ -441,7 +449,7 @@ namespace {
         return vector3(ctx, (float) size.x, (float) size.y, (float) size.z);
     }
 
-    // a location inside the structure, else ArgumentOutOfBoundsError
+    // a location inside the structure, else the game's error
     bool readCell(JSContext *ctx, const McStructure &structure, JSValueConst value, Vector3i &cell, JSValue &error) {
         error = JS_UNDEFINED;
         if (!readInts(ctx, value, cell)) {
@@ -449,7 +457,13 @@ namespace {
             return false;
         }
         if (!structure.contains(cell)) {
-            error = ScriptApi::fromContext(ctx)->throwError("ArgumentOutOfBoundsError", "");
+            const auto text = [](const Vector3i &at) {
+                return "(" + std::to_string(at.x) + ", " + std::to_string(at.y) + ", " + std::to_string(at.z) + ")";
+            };
+            error = ScriptApi::fromContext(ctx)->throwError(
+                    "InvalidArgumentError", "Invalid value passed to argument [0]. The provided location " + text(cell)
+                                                    + " is outside the structure bounds " + text(structure.getSize())
+                                                    + ".");
             return false;
         }
         return true;
@@ -516,7 +530,7 @@ namespace {
         if (argc < 1 || !JS_IsString(argv[0]) || !readSaveMode(ctx, argc >= 2 ? argv[1] : JS_UNDEFINED, toWorld))
             return typeError(ctx);
         const std::string raw = toString(ctx, argv[0]);
-        if (!ScriptStructureRegistry::isValidIdentifier(raw))
+        if (!isScriptIdentifier(raw))
             return invalidIdentifier(*api, raw);
         const std::string copy = ScriptStructureRegistry::normalize(raw);
         if (!registryOf(*api).add(copy, std::make_shared<McStructure>(*structure), toWorld))

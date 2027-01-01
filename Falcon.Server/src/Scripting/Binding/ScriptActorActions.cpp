@@ -2,7 +2,9 @@
 
 #include "Core/Math/VectorMath.h"
 #include "Network/ServerNetworkHandler.h"
+#include "Server/Localization.h"
 #include "Server/Commands/CommandMap.h"
+#include "Server/Commands/CommandSyntax.h"
 #include "Server/Commands/ScriptCommandOrigin.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -16,6 +18,34 @@
 #include <cmath>
 
 namespace {
+    // commands.generic.syntax in english, as the game words it for scripts
+    std::string syntaxProblem(const CommandSyntaxError &error) {
+        return "Syntax error: Unexpected \"" + error.mToken + "\": at \"" + error.mBefore + ">>" + error.mToken + "<<"
+               + error.mAfter + "\"";
+    }
+
+    // the game refuses these words while it reads the line; a command here finds them out once it runs
+    bool refusesToken(const std::string &key) {
+        for (const char *refused: {"commands.generic.parameter.invalid", "commands.generic.num.invalid",
+                                   "commands.generic.boolean.invalid", "commands.setblock.notFound",
+                                   "commands.give.item.notFound", "commands.effect.notFound",
+                                   "commands.enchant.notFound"}) {
+            if (key == refused)
+                return true;
+        }
+        return false;
+    }
+
+    std::string tokenProblem(const std::string &line, std::string token) {
+        size_t start = line.rfind(token);
+        if (start == std::string::npos && token.starts_with("minecraft:")) {
+            token.erase(0, 10);
+            start = line.rfind(token);
+        }
+        return start == std::string::npos ? std::string()
+                                          : syntaxProblem(CommandSyntax::around(line, start, start + token.size()));
+    }
+
     const Block *blockAt(Level &level, const Vector3f &position) {
         const BlockState *state = level.peekBlockPtr((int32_t) std::floor(position.x), (int32_t) std::floor(position.y),
                                                      (int32_t) std::floor(position.z));
@@ -101,9 +131,12 @@ ScriptActorActions::DestinationState ScriptActorActions::destinationState(Level 
         for (int32_t y = (int32_t) std::floor(position.y); y <= (int32_t) std::floor(position.y + size.mHeight); ++y) {
             for (int32_t z = (int32_t) std::floor(position.z - half); z <= (int32_t) std::floor(position.z + half);
                  ++z) {
+                if (level.peekChunkPtr(x >> 4, z >> 4) == nullptr)
+                    return DestinationState::Unloaded;
+                // above and below the world there is only air
                 const BlockState *state = level.peekBlockPtr(x, y, z);
                 if (state == nullptr)
-                    return DestinationState::Unloaded;
+                    continue;
                 const BlockData *data = BlockDataTable::find(state->mName.c_str());
                 if (data != nullptr && data->mSolid)
                     result = DestinationState::Blocked;
@@ -136,10 +169,32 @@ ScriptActorActions::CommandRun ScriptActorActions::runCommand(ServerNetworkHandl
     const bool success = host.getCommands().dispatch(sender, line);
     // syntax, permission and unknown command errors throw; a command that ran on nothing counts zero
     const std::string &key = sender.getLastKey();
-    if (!success && key.compare(0, 17, "commands.generic.") == 0 && key != "commands.generic.noTargetMatch") {
-        run.mError = true;
-        run.mMessage = sender.getLastMessage();
-        return run;
+    if (!success) {
+        const std::string blank = line.substr(0, line.find_first_not_of(' '));
+        const size_t start = blank.size();
+        std::string problem;
+        if (key == "commands.generic.unknown" || (start == line.size() && !commandLine.starts_with('/')))
+            problem = syntaxProblem(CommandSyntax::around(line, start, line.find(' ', start)));
+        else if (line.empty())
+            problem = Localization::getInstance().translate(sender.getLocale(), "commands.generic.unknown", {""});
+        else if (key == "commands.generic.syntax" && sender.getLastParameters().size() == 3)
+            problem = syntaxProblem({sender.getLastParameters()[0], sender.getLastParameters()[1],
+                                     sender.getLastParameters()[2]});
+        else if (key == "commands.generic.usage")
+            problem = sender.getLastMessage();
+        else if (refusesToken(key) && !sender.getLastParameters().empty())
+            problem = tokenProblem(line, sender.getLastParameters()[0]);
+        // a pack's command out of the script's reach
+        if (key == "commands.generic.error.permissions" && line.find(':') != std::string::npos) {
+            run.mError = true;
+            run.mMessage = sender.getLastMessage();
+            return run;
+        }
+        if (!problem.empty()) {
+            run.mError = true;
+            run.mMessage = "Error occurred with parsing command params: " + problem + "\n";
+            return run;
+        }
     }
     // commands report no count: each output names one target, a silent success counts one
     run.mSuccessCount = success ? std::max(1, sender.getOutputCount()) : 0;
