@@ -68,7 +68,8 @@ namespace {
 
     bool applyStateValue(Tag &states, const std::string &key, const json::Value &value) {
         Tag *current = states.get(key);
-        if (current == nullptr)
+        // 1.5 or a number past the integers is no state, not the whole part of it
+        if (current == nullptr || (value.isNumber() && value.number(0.0) != (double) value.integer()))
             return false;
 
         switch (current->getType()) {

@@ -24,7 +24,9 @@ namespace PluginApiTests {
             require(!world.setBlock({5, 100, 5}, "no_such_block") && !world.setBlock({5, 9999, 5}, "stone")
                             && !world.setBlock({5000, 100, 5}, "stone") && !world.setBlock({5, 100, 5}, "oak_log", "{")
                             && !world.setBlock({5, 100, 5}, "oak_log", R"({"pillar_axis":"q"})")
-                            && !world.setBlock({5, 100, 5}, "oak_log", R"({"colour":1})"),
+                            && !world.setBlock({5, 100, 5}, "oak_log", R"({"colour":1})")
+                            && !world.setBlock({5, 100, 5}, "wheat", R"({"growth":2.5})")
+                            && !world.setBlock({5, 100, 5}, "wheat", R"({"growth":4294967298})"),
                     "a block that cannot be was placed");
             same(world.blockName({5000, 100, 5}), std::string("minecraft:air"), "a block in no chunk");
 
