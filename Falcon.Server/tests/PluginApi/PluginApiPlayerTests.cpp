@@ -6,6 +6,7 @@
 #include "Protocol/Packets/PlayerSkinPacket.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/TransferPacket.h"
+#include "Protocol/Packets/UpdateAttributesPacket.h"
 #include "Protocol/Packets/UpdateBlockPacket.h"
 #include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/VirtualContainerOpenPacket.h"
@@ -116,6 +117,12 @@ namespace PluginApiTests {
             same(player.xpAtLevel(), 3, "the points of level 1");
             same(player.totalXp(), 10, "the total");
             same(player.addLevels(4), 5, "the level after 4 more");
+            const auto shown = server.sent<UpdateAttributesPacket>().mAttributes;
+            require(std::any_of(shown.begin(), shown.end(),
+                                [](const AttributeData &one) {
+                                    return one.mName == "minecraft:player.level" && one.mValue == 5;
+                                }),
+                    "the client was not told its level");
             same(player.addLevels(-100), 0, "the level after losing them all");
         }
 

@@ -261,12 +261,12 @@ namespace PluginApiTests {
                 event.setCancelled(refuse);
                 event.setAmount(9);
             });
-            server.mPlayer.addXp(5);
-            same(server.player().totalXp(), 0, "the experience after a refused change");
+            same(server.player().addXp(5), 0, "the experience after a refused change");
             refuse = false;
-            server.mPlayer.addXp(5);
-            same(server.player().totalXp(), 9, "the experience a plugin chose");
-            experience.expect(2, "the changes of experience");
+            same(server.player().addXp(5), 9, "the experience a plugin chose");
+            require(server.plugin().commands().execute("xp 5 Tester"), "the command failed");
+            same(server.player().totalXp(), 18, "the experience of the command");
+            experience.expect(3, "the changes of experience");
 
             refuse = true;
             Watch<falcon::PlayerExhaustEvent> exhaust([&](falcon::PlayerExhaustEvent &event) {

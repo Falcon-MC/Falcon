@@ -1650,7 +1650,7 @@ namespace {
         int32_t amount = 0;
         if (argc >= 1)
             JS_ToInt32(ctx, &amount, argv[0]);
-        target.mPlayer->getExperience().addXp(amount);
+        target.mPlayer->addXp(amount);
         target.mApi->host().syncPlayerAttributes(*target.mPlayer);
         return JS_NewInt32(ctx, target.mPlayer->getExperience().getLifetimeTotalXp());
     }
@@ -1660,7 +1660,7 @@ namespace {
         int32_t levels = 0;
         if (argc >= 1)
             JS_ToInt32(ctx, &levels, argv[0]);
-        target.mPlayer->getExperience().addXpLevels(levels);
+        target.mPlayer->addXpLevels(levels);
         target.mApi->host().syncPlayerAttributes(*target.mPlayer);
         return JS_NewInt32(ctx, target.mPlayer->getExperience().getXpLevel());
     }
@@ -1668,6 +1668,7 @@ namespace {
     JSValue playerResetLevel(JSContext *ctx, JSValueConst thisVal, int, JSValueConst *) {
         const EntityTarget target = entityOf(ctx, thisVal);
         target.mPlayer->getExperience().reset();
+        target.mPlayer->syncExperience();
         target.mApi->host().syncPlayerAttributes(*target.mPlayer);
         return JS_UNDEFINED;
     }

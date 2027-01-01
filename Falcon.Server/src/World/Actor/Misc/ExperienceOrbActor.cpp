@@ -105,8 +105,7 @@ bool ExperienceOrbActor::_tryPickup(ServerNetworkHandler &owner, ServerPlayer &p
         || position.y > playerPosition.y + PLAYER_HEIGHT)
         return false;
 
-    player.getExperience().addXp(owner.repairWithMending(player, getExperienceValue()));
-    player.syncExperience();
+    player.addXp(owner.repairWithMending(player, getExperienceValue()));
     owner.syncPlayerAttributes(player);
     owner.playNamedSound(owner.getLevelFor(*this), PlaySoundName::ORB, position, PICKUP_VOLUME, PICKUP_PITCH);
     return true;

@@ -75,11 +75,10 @@ bool XpCommand::execute(CommandOrigin &sender, const std::vector<std::string> &a
 
     for (ServerPlayer *target: targets) {
         if (levels)
-            target->getExperience().addXpLevels(amount);
+            target->addXpLevels(amount);
         else
-            target->getExperience().addXp(amount);
+            target->addXp(amount);
 
-        target->syncExperience();
         mHandler.syncPlayerAttributes(*target);
 
         if (!levels)

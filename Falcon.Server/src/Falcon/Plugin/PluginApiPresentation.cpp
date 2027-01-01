@@ -188,7 +188,7 @@ namespace {
         if (target == nullptr)
             return 0;
         ServerPlayer &value = *player(target);
-        value.getExperience().addXp(amount);
+        value.addXp(amount);
         owner().syncPlayerAttributes(value);
         return value.getExperience().getCurrentTotalXp();
     }
@@ -197,7 +197,7 @@ namespace {
         if (target == nullptr)
             return 0;
         ServerPlayer &value = *player(target);
-        value.getExperience().addXpLevels(levels);
+        value.addXpLevels(levels);
         owner().syncPlayerAttributes(value);
         return value.getExperience().getXpLevel();
     }
