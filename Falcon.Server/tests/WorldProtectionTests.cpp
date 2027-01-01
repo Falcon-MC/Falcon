@@ -127,6 +127,16 @@ namespace {
         fixture.mPlayer->setOp(true);
         fixture.click(lever, UP);
         require(pulled(), "an operator could not use a block of the protected spawn");
+
+        // asked for by a server: an operator in survival is held off as well
+        const_cast<PropertiesSettings &>(fixture.mOwner.getProperties())
+                .setProperty("spawn-protection-operators", "creative");
+        fixture.mLevel.setBlockState(lever.x, lever.y, lever.z, resting);
+        fixture.click(lever, UP);
+        require(!pulled(), "an operator in survival used a block of the protected spawn");
+        fixture.mPlayer->setGameType((int32_t) GameType::Creative);
+        fixture.click(lever, UP);
+        require(pulled(), "an operator in creative could not use a block of the protected spawn");
     }
 
     void bucketsFollowTheProtections() {

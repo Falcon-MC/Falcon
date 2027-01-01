@@ -93,6 +93,8 @@
 #include "Protocol/Packets/CommandOutputPacket.h"
 #include "Protocol/Packets/SetPlayerGameTypePacket.h"
 #include "Protocol/Types/StartGameTypes.h"
+#include "Server/PlayerAccess.h"
+#include "Network/Handler/SpawnDenyBlocks.h"
 
 #include <algorithm>
 #include <climits>
@@ -692,7 +694,10 @@ void ServerNetworkHandler::setPlayerGameMode(ServerPlayer &player, int gameMode)
     }
 
     const bool wasFlying = player.isFlying();
+    const bool ignoredProtection = PlayerAccess::ignoresSpawnProtection(*this, player);
     player.setGameType(gameMode);
+    if (PlayerAccess::ignoresSpawnProtection(*this, player) != ignoredProtection)
+        SpawnDenyBlocks::showAll(*this, player, ignoredProtection);
     player.setHungerEnabled(gameMode == (int32_t) GameType::Survival || gameMode == (int32_t) GameType::Adventure);
 
     // spectating leaves the flight of the mode before as it was: creative finds it again, up or down

@@ -602,7 +602,8 @@ namespace {
 
     bool isInSpawnProtection(ServerNetworkHandler &owner, ServerPlayer &player, Level &level,
                              const Vector3i &position) {
-        return !player.isOp() && level.isWithinSpawnRadius(position, owner.getProperties().getSpawnProtection());
+        return !PlayerAccess::ignoresSpawnProtection(owner, player)
+               && level.isWithinSpawnRadius(position, owner.getProperties().getSpawnProtection());
     }
 
     bool isChunkReady(Level &level, const Vector3i &position) {
@@ -896,7 +897,7 @@ void BlockActionHandler::breakBlock(ServerNetworkHandler &owner, ServerPlayer &p
         return;
     }
 
-    if (!player.isOp() && level.isSpawnProtected(position, brokenState)) {
+    if (!PlayerAccess::ignoresSpawnProtection(owner, player) && level.isSpawnProtected(position, brokenState)) {
         sendCurrentBlockState(owner, player, position);
         return;
     }

@@ -12,6 +12,7 @@
 #include "Protocol/Types/ItemDefinition.h"
 #include "Protocol/Types/ItemStack.h"
 #include "Protocol/Types/StartGameTypes.h"
+#include "Server/PlayerAccess.h"
 
 #include <algorithm>
 #include <string>
@@ -21,6 +22,11 @@ FALCON_REGISTER_BLOCK(EndPortalFrameBlock, 7);
 using namespace PortalHelpers;
 
 namespace {
+    bool mayChange(const Level &level, const ServerPlayer &player) {
+        return level.getOwner() == nullptr ? player.isOp()
+                                           : PlayerAccess::ignoresSpawnProtection(*level.getOwner(), player);
+    }
+
     const char *ENDER_EYE_IDENTIFIER = "minecraft:ender_eye";
 
     int32_t stateFlag(const BlockState &state, const std::string &key) {
@@ -133,7 +139,7 @@ bool EndPortalFrameBlock::tryCompletePortal(Level &level, const Vector3i &frameP
 
             const Vector3i target(center.x + x, center.y, center.z + z);
             if (x != -2 && x != 2 && z != -2 && z != 2) {
-                if ((!player || !player->isOp()) && level.isSpawnProtected(target))
+                if ((!player || !mayChange(level, *player)) && level.isSpawnProtected(target))
                     return false;
                 continue;
             }

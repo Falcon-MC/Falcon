@@ -25,6 +25,7 @@
 #include "Protocol/BlockStateHasher.h"
 #include "Protocol/Packets/LevelEventPacket.h"
 #include "Core/Event/EventBus.h"
+#include "Server/PlayerAccess.h"
 
 namespace {
     const char *HEAD_PIECE_BIT = "head_piece_bit";
@@ -198,7 +199,7 @@ void BedBlock::breakStrawBed(ServerNetworkHandler &owner, Level &level, const Ve
 bool BedBlock::use(ServerNetworkHandler &owner, ServerPlayer &player, const Vector3i &position,
                    const BlockState &state) {
     Level &level = owner.getLevelFor(player);
-    if (!player.isOp() && level.isSpawnProtected(position, state))
+    if (!PlayerAccess::ignoresSpawnProtection(owner, player) && level.isSpawnProtected(position, state))
         return true;
     const bool shouldExplode = player.getDimension() != DimensionType::Overworld;
     const bool willExplode = shouldExplode && level.getGameRules().getBool("respawnblocksexplode");

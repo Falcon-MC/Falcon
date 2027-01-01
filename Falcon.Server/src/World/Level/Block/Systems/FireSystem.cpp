@@ -23,6 +23,7 @@
 #include "World/Level/Block/BlockNames.h"
 #include "World/Level/World.h"
 #include "Core/Event/EventBus.h"
+#include "Server/PlayerAccess.h"
 
 #include <algorithm>
 #include <array>
@@ -336,7 +337,7 @@ bool FireSystem::canSurviveAt(Level &level, const Vector3i &position) {
 
 bool FireSystem::ignite(ServerNetworkHandler &owner, Level &level, const Vector3i &position, bool canLightPortal,
                         ServerPlayer *igniter) {
-    if ((!igniter || !igniter->isOp()) && level.isSpawnProtected(position))
+    if ((!igniter || !PlayerAccess::ignoresSpawnProtection(owner, *igniter)) && level.isSpawnProtected(position))
         return false;
 
     if (!isChunkReady(level, position))

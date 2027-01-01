@@ -138,6 +138,7 @@
 #include <thread>
 #include <utility>
 #include "Protocol/Packets/UpdateAttributesPacket.h"
+#include "Server/PlayerAccess.h"
 
 #include <rtc/global.hpp>
 
@@ -2228,7 +2229,9 @@ bool ServerNetworkHandler::_allowGamePacket(const NetworkIdentifier &id, Minecra
             break;
     }
 
-    if (mGamePacketLimiters.try_emplace(id, perSecond).first->second.tryAcquire())
+    GamePacketLimiter &limiter = mGamePacketLimiters.try_emplace(id, perSecond).first->second;
+    limiter.count((int32_t) packetId);
+    if (limiter.tryAcquire())
         return true;
 
     std::string sent;
@@ -2826,10 +2829,10 @@ void ServerNetworkHandler::kickNotAllowListedPlayers() {
 }
 
 void ServerNetworkHandler::setPlayerOpLevel(ServerPlayer &player, CommandPermission level) {
-    const bool wasOp = player.isOp();
+    const bool ignoredProtection = PlayerAccess::ignoresSpawnProtection(*this, player);
     player.setOpLevel(level);
-    if (player.isOp() != wasOp)
-        SpawnDenyBlocks::showAll(*this, player, wasOp);
+    if (PlayerAccess::ignoresSpawnProtection(*this, player) != ignoredProtection)
+        SpawnDenyBlocks::showAll(*this, player, ignoredProtection);
     mChannels.refresh();
     _sendAbilities(player);
 
@@ -3285,7 +3288,7 @@ void ServerNetworkHandler::changeWorldSpawn(Level &level, const Vector3i &spawn)
     const Vector3i previous = level.getSpawnPosition();
     const auto showDenied = [&](bool denied) {
         for (auto &entry: mPlayers) {
-            if (!entry.second.isOp() && entry.second.isIn(level))
+            if (!PlayerAccess::ignoresSpawnProtection(*this, entry.second) && entry.second.isIn(level))
                 SpawnDenyBlocks::showAll(*this, entry.second, denied);
         }
     };

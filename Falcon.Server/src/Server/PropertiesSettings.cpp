@@ -208,6 +208,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"spawn-protection-center", "block", PropertyKind::Enum, 0, 0, "block,corner",
              "block: the protected square has the spawn block in its middle, 33 by 33 blocks for 16. corner: its middle is "
              "the exact spawn coordinates, 32 by 32 blocks for 16, for a spawn built around the corner of four blocks"},
+            {"spawn-protection-operators", "always", PropertyKind::Enum, 0, 0, "always,creative",
+             "always: operators build and use blocks in the protected spawn in any game mode. creative: only in creative, "
+             "in survival they are held off like everyone"},
             {"movement-simulation", "false", PropertyKind::Bool, 0, 0, nullptr,
              "on, the server replays player movement and corrects the clients that diverge"},
             // former name of movement-simulation: still read, no longer generated
