@@ -1270,9 +1270,10 @@ private:
     // the last hit of a player or of a tamed mob, which claims a death soon after it
     int64_t mClaimTick = INT64_MIN / 2;
     bool mClaimedByPet = false;
-    // who the rewards of its death go to, decided as it dies
+    // who the experience of its death goes to, decided as it dies
     enum class DeathClaim : uint8_t { None, Player, Pet };
     DeathClaim mDeathClaim = DeathClaim::None;
+    bool mKilledByPet = false;
     uint64_t mLastHurtBy = 0;
     uint64_t mLastHurtMob = 0;
     int64_t mLastHurtMobTick = INT64_MIN / 2;

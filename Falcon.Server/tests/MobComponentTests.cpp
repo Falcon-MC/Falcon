@@ -765,8 +765,8 @@ namespace {
             return orbs() > before;
         };
         require(!burn(nullptr, 0), "a mob nobody hit gave experience");
-        require(burn(&player, 90), "a mob hit by a player and finished by fire gave no experience");
-        require(!burn(&player, 100), "a hit claimed a death five seconds later");
+        require(burn(&player, 399), "a mob hit by a player and finished by fire gave no experience");
+        require(!burn(&player, 400), "a hit claimed a death twenty seconds later");
 
         MobActor &wolf = arena.spawn("minecraft:wolf", Vector3f(4.5f, 100.0f, 2.5f));
         require(!burn(&wolf, 0), "a wild wolf claimed experience");
@@ -774,6 +774,38 @@ namespace {
         require(wolf.tameTo(arena.mOwner, player, "minecraft:tameable", false) && wolf.isTamed(),
                 "the wolf was not tamed");
         require(burn(&wolf, 0), "the kill of a tamed wolf gave no experience");
+
+        // the weapon goes only to who strikes the last blow
+        const auto weapons = [&](Actor *first, Actor *last) {
+            const auto swords = [&] {
+                return std::count_if(arena.mOwner.getItemEntities().begin(), arena.mOwner.getItemEntities().end(),
+                                     [](const auto &item) {
+                                         return !item->getItem().isAir()
+                                                && item->getItem().mDefinition->getIdentifier() == "minecraft:iron_sword";
+                                     });
+            };
+            const auto before = swords();
+            for (int32_t kill = 0; kill < 60; ++kill) {
+                MobActor &zombie = arena.spawn("minecraft:zombie", Vector3f(2.5f, 100.0f, 2.5f));
+                zombie.startDefinition(arena.mOwner);
+                for (int slot = 0; slot < MobEquipment::SLOT_COUNT; ++slot)
+                    zombie.getEquipment().setSlot(slot, ItemStack::air());
+                zombie.getEquipment().setSlot(MobEquipment::MAINHAND,
+                                               arena.mOwner.createItemStack("minecraft:iron_sword", 1));
+                if (first != nullptr)
+                    zombie.hurt(arena.mOwner, 1.0f, first);
+                if (last == nullptr)
+                    finish(zombie);
+                else
+                    zombie.hurt(arena.mOwner, 1000.0f, last);
+            }
+            return swords() - before;
+        };
+        require(weapons(&player, nullptr) == 0, "a mob finished by fire dropped its weapon for an earlier hit");
+        require(weapons(&wolf, nullptr) == 0, "a mob finished by fire dropped its weapon for the hit of a pet");
+        require(weapons(nullptr, &player) > 0, "no mob killed by a player dropped its weapon");
+        require(weapons(nullptr, &wolf) > 0, "no mob killed by a pet dropped its weapon");
+
         for (int32_t kill = 0; kill < 60; ++kill) {
             MobActor &blaze = arena.spawn("minecraft:blaze", Vector3f(2.5f, 100.0f, 2.5f));
             blaze.startDefinition(arena.mOwner);
