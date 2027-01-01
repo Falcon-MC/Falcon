@@ -60,6 +60,8 @@ namespace PluginApiTests {
             snack.components = R"({"minecraft:food":{"nutrition":4,"saturation_modifier":0.5},
                                    "minecraft:use_modifiers":{"use_duration":1.0}})";
             require(content.item(snack), "the snack was refused");
+            const auto food = falcon::Server::itemInfo("surface:snack");
+            require(food && food->nutrition == 4 && food->saturation > 0, "the server does not know the snack is food");
             snack.identifier = "surface:broken";
             snack.components = "[]";
             require(!content.item(snack), "components that are no object");
@@ -105,6 +107,9 @@ namespace PluginApiTests {
             const CustomBlockDefinition *stored = CustomContentRegistry::getInstance().findBlock("surface:ice");
             require(stored != nullptr && stored->mFriction == 0.05f && stored->mLightEmission == 3,
                     "the components were lost");
+            const auto info = falcon::Server::blockInfo("surface:lamp");
+            require(info && std::string(info->name) == "Lamp" && info->lightEmission == 9,
+                    "the server knows nothing of the block a plugin made");
             ice.identifier = "surface:bad";
             ice.components = "{";
             require(!content.block(ice), "components that are no json");

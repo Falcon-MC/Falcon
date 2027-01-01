@@ -279,6 +279,11 @@ namespace {
             out->maxStackSize = (uint32_t) std::max(1, custom->mMaxStackSize);
             out->maxDurability = custom->mMaxDurability;
             out->attackDamage = std::max(0, custom->mDamage);
+            out->armorSlot = (uint32_t) custom->mWearableSlot;
+            out->armorPoints = custom->mWearableSlot == ArmorSlot::None ? 0 : custom->mProtection;
+            // as eating it counts them
+            out->nutrition = custom->mIsFood ? custom->mNutrition : 0;
+            out->saturation = (float) out->nutrition * custom->mSaturationModifier * 2.0f;
             return 1;
         }
         out->name = data->mName;
@@ -301,8 +306,20 @@ namespace {
             return 0;
         const std::string name = withNamespace(identifier);
         const BlockData *data = BlockDataTable::find(name.c_str());
-        if (data == nullptr)
-            return 0;
+        if (data == nullptr) {
+            const CustomBlockDefinition *custom = CustomContentRegistry::getInstance().findBlock(name);
+            if (custom == nullptr)
+                return 0;
+            *out = {};
+            out->name = intern(custom->mDisplayName);
+            out->hardness = custom->mDestroyTime;
+            out->blastResistance = custom->mExplosionResistance;
+            out->lightEmission = (uint32_t) std::max(0, custom->mLightEmission);
+            out->transparent = custom->mLightDampening < 15 ? 1 : 0;
+            out->solid = custom->mCollision.mEnabled ? 1 : 0;
+            out->maxStackSize = 64;
+            return 1;
+        }
         out->name = data->mName;
         out->hardness = data->mHardness;
         out->blastResistance = data->mResistance;
