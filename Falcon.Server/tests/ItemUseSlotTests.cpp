@@ -58,6 +58,13 @@ namespace {
         require(owner.getActors().size() == 1, "one rod input must leave one hook in flight");
         auto *hook = dynamic_cast<FishingHookActor *>(owner.getActors().begin()->second.get());
         require(hook != nullptr && hook->isOwnedBy(player), "the hook lost its angler");
+        // the game also sends its start flag without a click, after a click that came in its own packet
+        input.mHasItemUseTransaction = false;
+        ++input.mTick;
+        MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);
+        owner.tickActors();
+        require(owner.getActors().size() == 1 && !hook->isExpired(), "a start flag without a click reeled the line");
+        input.mHasItemUseTransaction = true;
         const Tag &rod = player.getInventory().getItemInHand().mTag;
         require(rod.isCompound() && rod.getLong("FishingHookId") == hook->getUniqueId(),
                 "the rod does not name its hook: the client takes it away");
@@ -175,6 +182,8 @@ namespace {
         start.mTick = 200;
         start.mPosition = Vector3f(0.5f, 101.62f, 0.5f);
         start.mInputData = {(int32_t) PlayerAuthInputData::StartUsingItem};
+        start.mHasItemUseTransaction = true;
+        start.mItemUseTransaction.mActionType = 1;
         const auto startEating = [&] {
             ++start.mTick;
             MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, start);
@@ -251,6 +260,8 @@ namespace {
         input.mTick = 300;
         input.mPosition = Vector3f(0.5f, 101.62f, 0.5f);
         input.mInputData = {(int32_t) PlayerAuthInputData::StartUsingItem};
+        input.mHasItemUseTransaction = true;
+        input.mItemUseTransaction.mActionType = 1;
         const auto start = [&] {
             ++input.mTick;
             MovementHandler::handlePlayerAuthInput(owner, player.getNetworkIdentifier(), player, input);

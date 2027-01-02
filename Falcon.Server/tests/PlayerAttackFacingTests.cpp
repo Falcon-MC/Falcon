@@ -295,8 +295,12 @@ namespace {
         input.mPosition = player.getEyePosition();
         input.mInputData = {(int32_t) PlayerAuthInputData::StartUsingItem};
         MovementHandler::handlePlayerAuthInput(owner, id, player, input);
+        require(!player.getFlags().get(ActorFlag::UsingItem), "the start flag alone started a charge");
+        input.mHasItemUseTransaction = true;
+        input.mItemUseTransaction.mActionType = 1;
+        MovementHandler::handlePlayerAuthInput(owner, id, player, input);
         require(player.getFlags().get(ActorFlag::UsingItem) && player.getItemUseStartTick() == start + 24,
-                "the start flag alone did not start a fresh charge");
+                "a click did not start a fresh charge");
     }
 
     struct Strike {

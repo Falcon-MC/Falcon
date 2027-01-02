@@ -826,7 +826,9 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
             owner._useHeldItem(player, repeat);
         }
     } else if (startsUsingItem) {
-        owner._useHeldItem(player, repeat);
+        // the flag alone is no click: the click it belongs to came in its own packet, and a second one would reel the
+        // line just cast or throw another snowball
+        InventoryHandler::startRiptideUse(owner, player);
     }
     if (startsSpin)
         InventoryHandler::releaseRiptide(owner, player);

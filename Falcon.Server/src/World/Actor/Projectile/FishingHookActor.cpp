@@ -44,14 +44,20 @@ namespace {
     const int32_t FISH_Z_DATA_ID = 34;
     const int32_t FISH_ANGLE_DATA_ID = 35;
 
-    const float CAST_AIM_SPEED = 0.4f;
-    const float CAST_POWER = 1.5f;
-    const float CAST_SPREAD = 0.0075f;
-    using MovementPhysics::PLAYER_EYE_HEIGHT;
+    const float CAST_SPEED = 1.3f;
+    // from the eyes of the angler, turned with it but not tilted
+    const float CAST_FORWARD = 0.15f;
+    const float CAST_DROP = 0.3784f;
 
     const int32_t WATER_SLICES = 5;
     const float WATER_PULL = 0.04f;
     const float AIR_DRAG = 0.92f;
+    // it flies as a projectile too: a second move at the same speed each tick, then this
+    const float FLIGHT_AIR_DRAG = 0.99f;
+    const float FLIGHT_WATER_DRAG = 0.6f;
+    const float FLIGHT_GRAVITY = 0.05f;
+    const float HALF_WIDTH = 0.075f;
+    const int32_t CONTACT_STEPS = 20;
     const float FLOAT_DRAG = 0.9f;
     const float FLOAT_DAMPING = 0.8f;
     const float FLOAT_LIFT = 0.05f;
@@ -147,22 +153,14 @@ void FishingHookActor::cast(ServerNetworkHandler &owner, ServerPlayer &angler) {
     const Vector3f &rotation = angler.getRotation();
     const float pitch = rotation.x * MathConstants::DEGREES_TO_RADIANS_F;
     const float yaw = rotation.y * MathConstants::DEGREES_TO_RADIANS_F;
-    const Vector3f anglerMotion = angler.getMotion();
-
-    Vector3f motion(-std::sin(yaw) * std::cos(pitch) * CAST_AIM_SPEED + anglerMotion.x,
-                    -std::sin(pitch) * CAST_AIM_SPEED + anglerMotion.y,
-                    std::cos(yaw) * std::cos(pitch) * CAST_AIM_SPEED + anglerMotion.z);
-
-    const float length = std::sqrt(motion.x * motion.x + motion.y * motion.y + motion.z * motion.z);
-    if (length > 0.0f) {
-        motion.x = (motion.x / length + randomGaussian() * CAST_SPREAD) * CAST_POWER;
-        motion.y = (motion.y / length + randomGaussian() * CAST_SPREAD) * CAST_POWER;
-        motion.z = (motion.z / length + randomGaussian() * CAST_SPREAD) * CAST_POWER;
-    }
-    setMotion(motion);
+    const Vector3f forward(-std::sin(yaw), 0.0f, std::cos(yaw));
+    setMotion(Vector3f(forward.x * std::cos(pitch) * CAST_SPEED, -std::sin(pitch) * CAST_SPEED,
+                       forward.z * std::cos(pitch) * CAST_SPEED));
 
     Vector3f position = angler.getPosition();
-    position.y += PLAYER_EYE_HEIGHT;
+    position.x += forward.x * CAST_FORWARD;
+    position.y += angler.getEyeHeight() - CAST_DROP;
+    position.z += forward.z * CAST_FORWARD;
     setPosition(position);
 }
 
@@ -283,15 +281,49 @@ void FishingHookActor::_move(Level &level, float waterFraction) {
     }
     motion = Vector3f(motion.x * drag, vertical * drag, motion.z * drag);
 
-    const Vector3f next(previous.x + motion.x, previous.y + motion.y, previous.z + motion.z);
-    if (level.isSolidAt((int32_t) std::floor(next.x), (int32_t) std::floor(next.y), (int32_t) std::floor(next.z))) {
-        mInGround = true;
-        setMotion(Vector3f(0.0f, 0.0f, 0.0f));
-        return;
+    const bool inWater = level.getLiquidInfo(blockX, blockY, blockZ).water;
+    const auto free = [&](const Vector3f &at) {
+        return !level.isSolidAt((int32_t) std::floor(at.x), (int32_t) std::floor(at.y), (int32_t) std::floor(at.z));
+    };
+    for (int32_t step = 0; step < 2; ++step) {
+        const Vector3f from = getPosition();
+        const auto along = [&](float share) {
+            return Vector3f(from.x + motion.x * share, from.y + motion.y * share, from.z + motion.z * share);
+        };
+        if (free(along(1.0f))) {
+            setPosition(along(1.0f));
+            continue;
+        }
+
+        // up to what it meets
+        float reached = 0.0f;
+        float blocked = 1.0f;
+        for (int32_t halving = 0; halving < CONTACT_STEPS; ++halving) {
+            const float middle = (reached + blocked) * 0.5f;
+            (free(along(middle)) ? reached : blocked) = middle;
+        }
+        setPosition(along(reached));
+        if (!inWater) {
+            mInGround = true;
+            setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            return;
+        }
+        // under water it stops at a wall and still rises
+        const Vector3f met = getPosition();
+        Vector3f away = met;
+        if (!free(Vector3f(from.x + motion.x, met.y, met.z)))
+            away.x -= std::copysign(HALF_WIDTH, motion.x);
+        if (!free(Vector3f(met.x, met.y, from.z + motion.z)))
+            away.z -= std::copysign(HALF_WIDTH, motion.z);
+        if (free(away))
+            setPosition(away);
+        motion.x = motion.z = 0.0f;
+        if (motion.y < 0.0f)
+            motion.y = 0.0f;
     }
 
-    setMotion(motion);
-    setPosition(next);
+    const float flightDrag = inWater ? FLIGHT_WATER_DRAG : FLIGHT_AIR_DRAG;
+    setMotion(Vector3f(motion.x * flightDrag, motion.y * flightDrag - FLIGHT_GRAVITY, motion.z * flightDrag));
 }
 
 void FishingHookActor::_tryHookActor(ServerNetworkHandler &owner, const Vector3f &from, const Vector3f &to) {
