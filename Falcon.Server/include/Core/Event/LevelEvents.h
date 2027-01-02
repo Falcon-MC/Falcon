@@ -190,7 +190,10 @@ struct PlayerLevelChangeBeforeEvent : public CancellableEvent {
 struct PlayerDataPrepareBeforeEvent : public Event {
     const ServerPlayer &mPlayer;
 
-    explicit PlayerDataPrepareBeforeEvent(const ServerPlayer &player) : mPlayer(player) {}
+    // the last save of a player who left
+    bool mLeaving;
+
+    PlayerDataPrepareBeforeEvent(const ServerPlayer &player, bool leaving) : mPlayer(player), mLeaving(leaving) {}
 };
 
 // a player's data about to be written; the handler may replace it

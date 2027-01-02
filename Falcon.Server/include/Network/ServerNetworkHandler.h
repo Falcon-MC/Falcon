@@ -1521,7 +1521,8 @@ private:
 
     void _validatePackDependencies();
 
-    Tag _writePlayerData(const ServerPlayer &player);
+    // leaving: the last save of a player who left
+    Tag _writePlayerData(const ServerPlayer &player, bool leaving = false);
 
     void _savePlayerData(const ServerPlayer &player, SaveTransaction &transaction);
 

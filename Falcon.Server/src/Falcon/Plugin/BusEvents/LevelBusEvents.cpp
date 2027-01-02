@@ -434,6 +434,7 @@ void PluginBusEvents::hookLevel(PluginManager &plugins, EventBus &bus) {
                         PluginEvent event;
                         event.mType = FALCON_EVENT_PLAYER_DATA_PREPARE;
                         event.mPlayer = const_cast<ServerPlayer *>(&source.mPlayer);
+                        event.mState = source.mLeaving;
                         plugins.dispatch(event);
                     });
 
