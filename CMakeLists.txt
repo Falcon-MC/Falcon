@@ -179,13 +179,15 @@ else()
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
         libyaml
-        URL https://github.com/yaml/libyaml/releases/download/0.2.7/yaml-0.2.7.tar.gz
-        URL_HASH SHA256=0c39256b8be0fc689f5c7bfdea1bc9f3fb1fd648468fd3cc6fd375e09ffb6f13
+        GIT_REPOSITORY https://github.com/yaml/libyaml.git
+        GIT_TAG 0.2.7
+        GIT_SHALLOW TRUE
     )
     FetchContent_Declare(
         tomlplusplus
-        URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz
-        URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
+        GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
+        GIT_TAG v3.4.0
+        GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(libyaml tomlplusplus)
 endif()
