@@ -69,6 +69,21 @@ namespace {
         return hold(*response);
     }
 
+    int registerServiceValues(FalconPlugin *handle, const char *name, FalconServiceValueHandler handler,
+                              void *userData) {
+        LoadedPlugin *source = plugin(handle);
+        if (source == nullptr || name == nullptr)
+            return 0;
+
+        return PluginManager::getInstance().getServices().registerValues(*source, name, handler, userData) ? 1 : 0;
+    }
+
+    int callServiceValues(const char *name, const FalconServiceValue *arguments, uint32_t count,
+                          FalconServiceReply reply, void *replyData) {
+        return name != nullptr && PluginManager::getInstance().getServices().callValues(name, arguments, count, reply,
+                                                                                       replyData) ? 1 : 0;
+    }
+
     uint64_t subscribeCustomEventWithName(FalconPlugin *handle, std::string_view name, FalconEventPriority priority,
                                           int ignoreCancelled, FalconEventHandler handler, void *userData) {
         LoadedPlugin *source = plugin(handle);
@@ -184,6 +199,8 @@ void PluginServerApi::fillServices(FalconServerApi &api) {
     api.hasService = FALCON_API_GUARD(hasService);
     api.serviceProvider = FALCON_API_GUARD(serviceProvider);
     api.callService = FALCON_API_GUARD(callService);
+    api.registerServiceValues = FALCON_API_GUARD(registerServiceValues);
+    api.callServiceValues = FALCON_API_GUARD(callServiceValues);
     api.subscribeCustomEvent = FALCON_API_GUARD(subscribeCustomEvent);
     api.fireCustomEvent = FALCON_API_GUARD(fireCustomEvent);
     api.eventName = FALCON_API_GUARD(eventName);

@@ -38,6 +38,7 @@ public:
         WindowClose,
         ContainerClose,
         Middleware,
+        ServiceValues,
         GenerateChunk,
         Count
     };
@@ -143,6 +144,9 @@ public:
 
     const char *runService(Binding &binding, const char *request);
 
+    void runServiceValues(const std::string &name, const FalconServiceValue *arguments, uint32_t count,
+                          FalconServiceReply reply, void *replyData);
+
     bool isGenerator() const {
         return mRole == Role::Generator;
     }
@@ -214,6 +218,9 @@ private:
 
     void _fault(const std::string &reason);
 
+    // frees what an export returned; false once it trapped
+    bool _postReturn(wasmtime_func_t &function, uint32_t result);
+
     void _runEvent(uint64_t id, FalconEvent *event);
 
     // a trapped instance is never called again: its listeners, tasks and services stop costing the server
@@ -263,9 +270,11 @@ private:
     wasmtime_memory_t mMemory{};
     wasmtime_func_t mRealloc{};
     wasmtime_func_t mServicePostReturn{};
+    wasmtime_func_t mServiceValuesPostReturn{};
     wasmtime_func_t mChunkPostReturn{};
     bool mHasRealloc = false;
     bool mHasServicePostReturn = false;
+    bool mHasServiceValuesPostReturn = false;
     bool mHasChunkPostReturn = false;
     wasmtime_func_t mExports[(size_t) Export::Count]{};
     bool mHasExport[(size_t) Export::Count]{};
@@ -311,6 +320,9 @@ public:
     }
 
     void fail(const char *message);
+
+    // takes the trap
+    void fail(wasm_trap_t *trap);
 
     wasm_trap_t *takeTrap();
 
