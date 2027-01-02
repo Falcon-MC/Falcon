@@ -33,6 +33,26 @@ PUT_TOKENS = {
     "putUuid": ["i64le", "i64le"],
 }
 
+# the put behind each Wire of PacketFields.h; Nbt, Item, Struct, List and Custom are in label_statement
+WIRE_PUTS = {
+    "Bool": "putBool",
+    "Byte": "putByte",
+    "SignedByte": "putByte",
+    "LShort": "putLShort",
+    "LInt": "putLInt",
+    "LLong": "putLLong",
+    "LFloat": "putLFloat",
+    "VarInt": "putVarInt",
+    "UVarInt": "putUnsignedVarInt",
+    "VarLong": "putVarLong",
+    "UVarLong": "putUnsignedVarLong",
+    "String": "putString",
+    "Vector2f": "putVector2f",
+    "Vector3f": "putVector3f",
+    "BlockPosition": "putBlockPosition",
+    "Uuid": "putUuid",
+}
+
 COMPATIBLE = {("bool", "u8"), ("u8", "bool")}
 INTEGERS = {"u8", "cbyte", "i16le", "i16be", "i32le", "i32be", "i64le", "i64be", "var32", "uvar32", "var64", "uvar64"}
 OPEN = "["
@@ -970,17 +990,94 @@ def merge_length_prefixed(tokens):
     return merged
 
 
+def label_statement(index, owner, text, member, wire, rules):
+    """The C++ that writes one FALCON_FIELD label, without its When."""
+    if wire in WIRE_PUTS:
+        code = f"stream.{WIRE_PUTS[wire]}({member});"
+    elif wire == "Nbt":
+        code = f"NbtIo::writeTag(stream, {member});"
+    elif wire == "Item":
+        code = f"ItemCodec::writeNetworkItemStackDescriptor(stream, context, {member});"
+    elif wire == "Custom":
+        writer = split_arguments(rules["Codec"])[0].lstrip("&").replace("Self::", f"{owner}::")
+        code = f"{writer}(stream, context, {member});"
+    elif wire in ("Struct", "List"):
+        kind = unwrap(re.search(r"([\w:]+(?:\s*<[^;]*>)?)\s+" + member + r"\s*[;=]", text).group(1))
+        code = labelled_body(index, kind) or "entry.write(stream);"
+        code = f"for (const {kind} &entry: {member}) {{ {code} }}" if wire == "List" else \
+            code.replace("entry.", f"{member}.")
+        if wire == "List":
+            code = f"stream.putArrayLength({member}.size()); {code}"
+    else:
+        raise ValueError(f"{owner}::{member}: Wire::{wire} is unknown to this script")
+    if "Optional" in rules:
+        flag = rules["Optional"].replace("&Self::", "")
+        code = f"stream.putOptionalPresent({flag}); if ({flag}) {{ {code} }}"
+    if "DoubledPresence" in rules:
+        code = f"if (context.getCapabilities().mDoubledPresence) {{ stream.putBool(true); }} {code}"
+    if "Since" in rules:
+        capability = rules["Since"].split("::")[-1]
+        code = f"if (context.getCapabilities().{capability}) {{ {code} }}"
+    return code
+
+
+def labelled_body(index, name):
+    """The write function the FALCON_FIELD labels of a type stand for, empty for a type without labels."""
+    definition = re.compile(r"\b(?:class|struct)\s+" + re.escape(name) + r"\b[^;{]*\{")
+    for text in index.headers.values():
+        match = definition.search(text)
+        if match:
+            text = text[match.end():matching(text, match.end() - 1, "{", "}")]
+            break
+    else:
+        return ""
+
+    code = []
+    # labels in a row with a When on the same field are the cases of one switch
+    switched = None
+    cases = {}
+
+    def close_switch():
+        if cases:
+            branches = " ".join(f"case {value}: {' '.join(body)} break;" for value, body in cases.items())
+            code.append(f"switch ({switched}) {{ {branches} default: break; }}")
+            cases.clear()
+
+    for label in re.finditer(r"\bFALCON_FIELD\s*\(", text):
+        arguments = split_arguments(text[label.end():matching(text, label.end() - 1, "(", ")")])
+        member, wire = arguments[0], arguments[1].split("::")[-1]
+        rules = {rule[:rule.index("{")].strip(): rule[rule.index("{") + 1:-1] for rule in arguments[2:]}
+        statement = label_statement(index, name, text, member, wire, rules)
+        if "When" not in rules:
+            close_switch()
+            code.append(statement)
+            continue
+        field, *values = split_arguments(rules["When"])
+        if field != switched:
+            close_switch()
+            switched = field
+        for value in values:
+            cases.setdefault(value, []).append(statement)
+    close_switch()
+    return "\n".join(code)
+
+
 def falcon_packets(root, index):
     packets = {}
     for path in sorted((root / "src" / "Protocol" / "Packets").glob("*.cpp")):
         text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
-        match = re.search(r"void\s+(\w+)::write\s*\(\s*BinaryStream\s*&\s*(?:stream\b)?", text)
+        match = re.search(r"void\s+(\w+Packet)::write\s*\(\s*BinaryStream\s*&\s*(?:stream\b)?", text)
         if not match:
             continue
         open_brace = text.index("{", match.end())
         body = text[open_brace + 1:matching(text, open_brace, "{", "}")]
         scope = Scope(path, body, local_flags(body, index.capabilities, {}))
         packets[match.group(1)] = merge_length_prefixed(falcon_tokens(index, scope, body))
+    for header, text in index.headers.items():
+        for name in re.findall(r"\bclass\s+(\w+)\s*:\s*public\s+LabelledPacket\b", text):
+            body = labelled_body(index, name)
+            path = root / "src" / header.relative_to(root / "include").with_suffix(".cpp")
+            packets[name] = merge_length_prefixed(falcon_tokens(index, Scope(path, body), body))
     return packets
 
 
