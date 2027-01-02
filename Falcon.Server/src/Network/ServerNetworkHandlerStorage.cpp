@@ -53,6 +53,11 @@ namespace {
 }
 
 Tag ServerNetworkHandler::_writePlayerData(const ServerPlayer &player) {
+    EventSignal<PlayerDataPrepareBeforeEvent> &dataPrepare = mEventBus.before().mPlayerDataPrepare;
+    if (dataPrepare.hasSubscribers()) {
+        PlayerDataPrepareBeforeEvent event(player);
+        dataPrepare.emit(event);
+    }
     const World &world = getWorldFor(player);
     Tag data = player.saveNbt(world.getName());
     data.putLong(PlayerDataProvider::TAG_LEVEL_SEED, world.getSeed());

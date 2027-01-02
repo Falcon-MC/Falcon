@@ -39,7 +39,7 @@ namespace {
     std::atomic<PluginManager *> gInstance = nullptr;
 
     // the last id the api defines; raise it with every new event type
-    constexpr FalconEventType LAST_EVENT_TYPE = FALCON_EVENT_PLAYER_EXHAUST;
+    constexpr FalconEventType LAST_EVENT_TYPE = FALCON_EVENT_PLAYER_DATA_PREPARE;
 
     // a second wait after stopPlugin timed out: most stuck jobs finish here, without detaining the plugin
     constexpr std::chrono::seconds STUCK_JOB_GRACE{10};
