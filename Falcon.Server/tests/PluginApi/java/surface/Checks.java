@@ -44,6 +44,9 @@ import falcon.api.WallFacing;
 import falcon.api.command.CommandParamType;
 import falcon.api.command.CommandParameter;
 import falcon.api.command.CommandPermission;
+import falcon.api.config.ConfigException;
+import falcon.api.config.ConfigFile;
+import falcon.api.config.ConfigKey;
 import falcon.api.content.CustomBlock;
 import falcon.api.content.CustomEntity;
 import falcon.api.content.CustomItem;
@@ -58,6 +61,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
@@ -145,7 +149,37 @@ final class Checks {
         is("its biome", level.biome(new BlockPos(40, 64, 40)), "minecraft:desert");
     }
 
-    private void server() {
+    private record Settings(GameMode mode, @ConfigKey(value = "limits.players", min = 1) int players,
+                            @ConfigKey(optional = true) Map<Integer, String> rewards) {
+    }
+
+    private void configuration() throws Exception {
+        Path folder = mPlugin.dataFolder().resolve("surface");
+        Files.createDirectories(folder);
+        // left by the run before
+        Files.deleteIfExists(folder.resolve("wrong.yml"));
+        for (String extension : List.of("yml", "json", "toml")) {
+            String name = "surface/settings." + extension;
+            Files.deleteIfExists(mPlugin.dataFolder().resolve(name));
+            ConfigFile<Settings> file = mPlugin.openConfig(name, Settings.class);
+            Settings settings = new Settings(GameMode.CREATIVE, 5, Map.of(10, "a: b"));
+            file.set(settings);
+            file.save();
+            is("the " + extension + " file", mPlugin.openConfig(name, Settings.class).value(), settings);
+        }
+        is("the files", mPlugin.configNames("surface"),
+                List.of("surface/settings.json", "surface/settings.toml", "surface/settings.yml"));
+        Files.writeString(folder.resolve("wrong.yml"), "mode: creative\nlimits:\n  players: 0\n");
+        try {
+            mPlugin.openConfig("surface/wrong.yml", Settings.class);
+            check("a wrong file was read", false);
+        } catch (ConfigException exception) {
+            check("the error of a wrong file", exception.getMessage().startsWith("surface/wrong.yml:3: limits.players: "));
+        }
+    }
+
+    private void server() throws Exception {
+        configuration();
         Server server = mPlugin.server();
         is("the plugin", mPlugin.name(), "SurfaceJava");
         check("the folder", mPlugin.dataFolder().toString().contains("SurfaceJava"));

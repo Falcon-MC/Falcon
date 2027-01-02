@@ -52,6 +52,15 @@ namespace PluginApiTests {
             same(server.plugin().dataFolder(), server.mLoaded.mDataFolder, "the data folder");
             same(falcon::Server::version(), std::string(FalconBuildInfo::kVersion), "the version");
 
+            std::filesystem::remove_all(server.mLoaded.mDataFolder + "/surface");
+            auto settings = server.plugin().openConfig("surface/settings.yml");
+            settings->set("limits.players", 5);
+            settings.save();
+            const std::vector<std::string> names = server.plugin().configNames("surface");
+            require(names == std::vector<std::string>{"surface/settings.yml"}
+                            && server.plugin().openConfig(names[0])->get<int>("limits.players") == 5,
+                    "a configuration file did not come back");
+
             const auto recorder = std::make_shared<LogRecorder>();
             BedrockLog::addEndPoint(recorder);
             server.plugin().logger().info("an info");

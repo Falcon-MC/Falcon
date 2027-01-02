@@ -825,6 +825,16 @@ namespace {
                 {"server", "plugin-data-folder", "i:", [](Call &call) {
                     call.returnString(0, api().pluginDataFolder(self(call)));
                 }},
+                {"server", "config-read", "iiii:", [](Call &call) {
+                    std::string text;
+                    if (call.string(1, text))
+                        call.returnString(3, api().configRead(call.u32(0), text.c_str()));
+                }},
+                {"server", "config-write", "iiii:", [](Call &call) {
+                    std::string json;
+                    if (call.string(1, json))
+                        call.returnString(3, api().configWrite(call.u32(0), json.c_str()));
+                }},
                 {"server", "online-player-count", ":i", [](Call &call) {
                     call.resultS32((int32_t) api().onlinePlayerCount());
                 }},
