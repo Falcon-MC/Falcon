@@ -1,11 +1,12 @@
 #pragma once
 
 #include "Protocol/Packet.h"
+#include "Protocol/PacketFields.h"
 
 #include <cstdint>
 #include <string>
 
-class ServerboundRequestOnlineMusicPlaybackPacket : public Packet {
+class ServerboundRequestOnlineMusicPlaybackPacket : public LabelledPacket<ServerboundRequestOnlineMusicPlaybackPacket> {
 public:
     static const MinecraftPacketIds ID = MinecraftPacketIds::ServerboundRequestOnlineMusicPlayback;
 
@@ -19,12 +20,11 @@ public:
         return "ServerboundRequestOnlineMusicPlaybackPacket";
     }
 
-    void write(BinaryStream &stream, const PacketCodecContext &context) const override;
-
-    void read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) override;
-
     void handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const override;
 
+    FALCON_FIELD(mRequestId, Wire::LInt)
     uint32_t mRequestId = 0;
+
+    FALCON_FIELD(mSoundEventName, Wire::String, MaxLength{256})
     std::string mSoundEventName;
 };
