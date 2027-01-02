@@ -128,6 +128,9 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"max-pending-ticks-per-chunk", "32768", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "Falcon only: block ticks a chunk can have waiting; a machine built to flood it cannot fill the memory. 0 "
              "sets no limit, as Bedrock Dedicated Server"},
+            {"max-tnt-per-tick", "0", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "Falcon only: lit TNT each dimension moves and burns down in a tick, the oldest first; the others wait, "
+             "which delays their explosion and can upset large TNT cannons. 0 sets no limit, as the official server"},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
              "folder of the default world under worlds/"},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr,

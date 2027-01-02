@@ -13,6 +13,7 @@
 #include "World/Actor/Misc/FallingBlock.h"
 #include "World/Actor/Misc/LightningBoltActor.h"
 #include "World/Actor/Misc/PrimedTntActor.h"
+#include "World/Actor/Misc/TntTickLimit.h"
 
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/ActorClassRegistry.h"
@@ -2237,6 +2238,9 @@ void ServerNetworkHandler::tickActors() {
     for (auto &entry: mActors)
         tickOrder.push_back(entry.first);
 
+    static TntTickLimit tntLimit;
+    tntLimit.begin(*this, mActors, mProperties.getMaxTntPerTick());
+
     for (const int64_t actorId: tickOrder) {
         auto actorEntry = mActors.find(actorId);
         if (actorEntry == mActors.end())
@@ -2274,6 +2278,10 @@ void ServerNetworkHandler::tickActors() {
             actor.tick(*this);
             continue;
         }
+
+        // before the blocks around it: flowing water would push a held one a bit more every tick
+        if (tntLimit.holds(level, actor))
+            continue;
 
         if (actor.hasKind<ExperienceOrbFlagComponent>()
             || actor.hasKind<PaintingFlagComponent>()) {

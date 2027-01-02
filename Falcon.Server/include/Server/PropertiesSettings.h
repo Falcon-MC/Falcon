@@ -208,6 +208,10 @@ public:
         return (size_t) getInt("max-pending-ticks-per-chunk");
     }
 
+    size_t getMaxTntPerTick() const {
+        return (size_t) getInt("max-tnt-per-tick");
+    }
+
     bool getSaveJournal() const {
         return getBool("save-journal");
     }
