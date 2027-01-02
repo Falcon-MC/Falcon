@@ -588,6 +588,8 @@ namespace {
         };
         require(!summonable("minecraft:llama_spit") && summonable("minecraft:pig"),
                 "the entity list does not follow what a pack says of a vanilla entity");
+        require(countOf("minecraft:player") == 1 && !summonable("minecraft:player"),
+                "a selector cannot complete the player type");
     }
 
     void writeNaturalSpawnPack(const std::filesystem::path &pack) {

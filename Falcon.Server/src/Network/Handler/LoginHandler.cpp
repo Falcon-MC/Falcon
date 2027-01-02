@@ -358,6 +358,9 @@ void LoginHandler::handleRequestNetworkSettings(ServerNetworkHandler &owner, con
 }
 
 namespace {
+    // the number of the player in the list of actors
+    const int32_t PLAYER_LIST_ID = 257;
+
     // empty, or hex digits and dashes: 36 characters at most
     bool isUuidShaped(const std::string &uuid) {
         if (uuid.size() > 36)
@@ -1153,6 +1156,16 @@ void LoginHandler::sendActorIdentifiers(ServerNetworkHandler &owner, ServerPlaye
 
                               Tag idlist = Tag::ofList(Tag::Type::Compound);
                               int32_t rid = 1;
+
+                              // the client completes type= in a selector from this list: nobody summons a player
+                              Tag playerEntry = Tag::ofCompound();
+                              playerEntry.putString("bid", "minecraft:");
+                              playerEntry.putByte("hasspawnegg", 0);
+                              playerEntry.putString("id", "minecraft:player");
+                              playerEntry.putInt("rid", PLAYER_LIST_ID);
+                              playerEntry.putByte("summonable", 0);
+                              playerEntry.putByte("experimental", 0);
+                              idlist.addToList(playerEntry);
 
                               const CustomContentRegistry &custom = CustomContentRegistry::getInstance();
                               std::unordered_set<std::string> listed;
