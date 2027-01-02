@@ -123,6 +123,11 @@ namespace PluginApiTests {
 
         std::string readText(uint64_t address, uint64_t length);
 
+        // a variant is its case, then its value
+        uint64_t returnServiceValue(const WitValue &value);
+
+        WitValue readServiceValues(uint64_t address, uint64_t count);
+
         // a guest of its own calls one function with the same word for every argument, wherever that leads
         static void callWith(size_t import, uint64_t word);
 

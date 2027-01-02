@@ -3,6 +3,7 @@
 #include "BuildInfo.h"
 #include "Core/Archive/ZipArchive.h"
 #include "Falcon/Plugin/PluginEvent.h"
+#include "Falcon/Plugin/WasmServiceValues.h"
 #include "Network/Handler/BlockActionHandler.h"
 #include "Protocol/Packets/TextPacket.h"
 #include "Protocol/Packets/VirtualContainerClosePacket.h"
@@ -856,6 +857,70 @@ namespace PluginApiTests {
             guest.is(NOTHING, "call-service", "guest:echo", "gone");
         }
 
+        void serviceValues(Server &server) {
+            Guest guest(server);
+            const falcon::Services &services = server.plugin().services();
+            Value heard;
+            guest.handle([&](const Guest::Callback &callback) -> uint64_t {
+                require(callback.mExport == Export::ServiceValues, "another callback ran");
+                same(guest.readText(callback.mArguments[0], callback.mArguments[1]), "guest:values", "the service");
+                heard = guest.readServiceValues(callback.mArguments[2], callback.mArguments[3]);
+                return guest.returnServiceValue(heard.list().empty() ? rec(0) : heard[0]);
+            });
+            const auto passed = [&](const Value &expected) {
+                require(heard == expected, "the guest got " + heard.describe() + " instead of " + expected.describe());
+            };
+
+            guest.is(1, "register-service-values", "guest:values");
+            guest.is("Guest", "service-provider", "guest:values");
+            require(services.call<int64_t>("guest:values", -5, "hi", 1.5, true, nullptr) == -5, "the integer");
+            passed(rec(rec(2, -5), rec(4, "hi"), rec(3, 1.5), rec(1, 1), rec(0)));
+            const std::vector<std::string> names = {"a", "", "c"};
+            const std::vector<int64_t> longs = {1, INT64_MAX};
+            require(services.call<std::vector<std::string>>("guest:values", names, longs, std::vector<int>{-1, 2},
+                                                            std::vector<float>{0.5f}, std::vector<double>{2.5},
+                                                            std::vector<uint8_t>{7, 0, 9})
+                            == names,
+                    "the texts");
+            passed(rec(rec(10, rec("a", "", "c")), rec(7, rec(1, INT64_MAX)), rec(6, rec(-1, 2)), rec(8, rec(0.5)),
+                       rec(9, rec(2.5)), rec(5, std::vector<uint8_t>{7, 0, 9})));
+            require(services.call<std::vector<int64_t>>("guest:values", longs) == longs, "the longs");
+            const std::map<std::string, int> object = {{"a", 1}};
+            require(services.call<void>("guest:values", object) && heard == rec(rec(0)), "an object entered the guest");
+            require(services.call("guest:values", "text") == "text", "the text call");
+            require(services.call<void>("guest:values") && heard == rec(), "no arguments");
+
+            services.provideValues("surface:values", [](const falcon::ServiceArguments &arguments) {
+                require(arguments.get<std::string>(0) == "hi" && arguments.get<falcon::ServiceArray<double>>(1)
+                                && arguments.get<falcon::ServiceArray<double>>(1)->size() == 2,
+                        "what the guest passed");
+                return std::vector<std::string>{"x", "yz"};
+            });
+            guest.is(rec(10, rec("x", "yz")), "call-service-values", "surface:values",
+                     rec(rec(4, "hi"), rec(9, rec(1.5, 2.5))));
+            guest.is(rec(2, 7), "call-service-values", "guest:values", rec(rec(2, 7)));
+            services.provide("surface:text", [](const std::string &request) { return "<" + request + ">"; });
+            guest.is(rec(4, "<[1,\"a\"]>"), "call-service-values", "surface:text", rec(rec(2, 1), rec(4, "a")));
+            guest.is(NOTHING, "call-service-values", "nobody", rec());
+
+            // 100 lists over the same memory: the server must not copy it 100 times
+            constexpr uint32_t LISTS = 4 * 1024 * 1024;
+            size_t size = 0;
+            uint8_t *memory = guest.plugin().memoryData(size);
+            for (uint32_t index = 0; index < 100; ++index) {
+                const uint32_t entry[] = {FALCON_SERVICE_VALUE_BYTES, 0, 0, (uint32_t) size};
+                std::memcpy(memory + LISTS + index * sizeof(entry), entry, sizeof(entry));
+            }
+            require(WasmServiceValues().read(guest.plugin(), LISTS, 1) == nullptr
+                            && WasmServiceValues().read(guest.plugin(), LISTS, 100) != nullptr
+                            && WasmServiceValues().read(guest.plugin(), (uint32_t) size - 8, 1) != nullptr,
+                    "the limits of what the server copies");
+            guest("unregister-service", "guest:values");
+            require(!services.call<int>("guest:values", 1), "the service stayed");
+            services.withdraw("surface:values");
+            services.withdraw("surface:text");
+        }
+
         void messages(Server &server) {
             Guest guest(server);
             guest.is(1, "register-translations", "en_US", "guest.hi=Hello %1$s\n");
@@ -1078,6 +1143,7 @@ namespace PluginApiTests {
                                    {"scoreboard", &scoreboard},
                                    {"items", &items},
                                    {"callbacks", &callbacks},
+                                   {"service-values", &serviceValues},
                                    {"messages", &messages},
                                    {"content", &content},
                                    {"maps", &maps},

@@ -8,6 +8,7 @@
 #include "Falcon/Plugin/PluginManager.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Falcon/Plugin/PluginText.h"
+#include "Falcon/Plugin/WasmServiceValues.h"
 #include "Network/PacketMiddlewares.h"
 #include "Network/ServerNetworkHandler.h"
 
@@ -22,6 +23,7 @@ namespace {
     const char *const EXPORT_PREFIX = "falcon:plugin/plugin@";
     const char *const POST_RETURN_PREFIX = "cabi_post_falcon:plugin/plugin@";
     const char *const SERVICE_EXPORT = "on-service";
+    const char *const SERVICE_VALUES_EXPORT = "on-service-values";
     const char *const CHUNK_EXPORT = "on-generate-chunk";
 
     // bounds the host memory a plugin can pin by never dropping its handles
@@ -49,6 +51,7 @@ namespace {
             {"on-window-close", "iIi:"},
             {"on-container-close", "iIi:"},
             {"on-middleware", "iIIiiii:"},
+            {"on-service-values", "iiii:i"},
             {"on-generate-chunk", "iIiiii:i"},
     };
 
@@ -278,6 +281,8 @@ bool WasmPlugin::instantiate(const wasmtime_linker_t &linker, const wasmtime_mod
 
     if (!_checkedExport(instance, REALLOC_EXPORT, "iiii:i", mRealloc, mHasRealloc, error)
         || !versioned(POST_RETURN_PREFIX, SERVICE_EXPORT, "i:", mServicePostReturn, mHasServicePostReturn)
+        || !versioned(POST_RETURN_PREFIX, SERVICE_VALUES_EXPORT, "i:", mServiceValuesPostReturn,
+                      mHasServiceValuesPostReturn)
         || !versioned(POST_RETURN_PREFIX, CHUNK_EXPORT, "i:", mChunkPostReturn, mHasChunkPostReturn))
         return false;
 
@@ -526,17 +531,64 @@ const char *WasmPlugin::runService(Binding &binding, const char *request) {
         return nullptr;
     }
 
-    if (mHasServicePostReturn) {
-        wasmtime_val_raw_t postValues[1];
-        postValues[0].i32 = (int32_t) result;
-        wasm_trap_t *postTrap = nullptr;
-        wasmtime_error_t *error = wasmtime_func_call_unchecked(mContext, &mServicePostReturn, postValues, 1, &postTrap);
-        if (error != nullptr || postTrap != nullptr) {
-            _fault(messageOf(error, postTrap));
-            return nullptr;
-        }
-    }
+    if (mHasServicePostReturn && !_postReturn(mServicePostReturn, result))
+        return nullptr;
     return binding.mResponse.c_str();
+}
+
+bool WasmPlugin::_postReturn(wasmtime_func_t &function, uint32_t result) {
+    wasmtime_val_raw_t values[1];
+    values[0].i32 = (int32_t) result;
+    wasm_trap_t *trap = nullptr;
+    wasmtime_error_t *error = wasmtime_func_call_unchecked(mContext, &function, values, 1, &trap);
+    if (error == nullptr && trap == nullptr)
+        return true;
+    _fault(messageOf(error, trap));
+    return false;
+}
+
+void WasmPlugin::runServiceValues(const std::string &name, const FalconServiceValue *arguments, uint32_t count,
+                                  FalconServiceReply reply, void *replyData) {
+    if (mFaulted || !hasExport(Export::ServiceValues))
+        return;
+
+    WasmServiceValues answer;
+    {
+        FuelScope scope(*this);
+        mDepth++;
+        std::vector<uint8_t> entries((size_t) count * WasmServiceValues::GUEST_SIZE);
+        uint32_t nameAddress = 0;
+        uint32_t listAddress = 0;
+        wasm_trap_t *trap = WasmServiceValues::store(*this, name.data(), name.size(), 1, nameAddress);
+        if (trap == nullptr)
+            trap = WasmServiceValues::lower(*this, arguments, count, entries.data());
+        if (trap == nullptr)
+            trap = WasmServiceValues::store(*this, entries.data(), entries.size(), WasmServiceValues::GUEST_ALIGNMENT,
+                                            listAddress);
+        mDepth--;
+        if (trap != nullptr) {
+            _fault(messageOf(nullptr, trap));
+            return;
+        }
+
+        wasmtime_val_raw_t values[4];
+        values[0].i32 = (int32_t) nameAddress;
+        values[1].i32 = (int32_t) name.size();
+        values[2].i32 = (int32_t) listAddress;
+        values[3].i32 = (int32_t) count;
+        if (!call(Export::ServiceValues, values, 4))
+            return;
+
+        const auto result = (uint32_t) values[0].i32;
+        if (const char *problem = answer.read(*this, result, 1)) {
+            _fault(std::string("on-service-values returned a wrong value: ") + problem);
+            return;
+        }
+        if (mHasServiceValuesPostReturn && !_postReturn(mServiceValuesPostReturn, result))
+            return;
+    }
+    // the caller may be another guest: its own fuel pays for what it does with the answer
+    reply(answer.data(), replyData);
 }
 
 // option<record { list<u16>, list<u8> }> at the returned address: a byte, then each list's address and length
@@ -826,6 +878,12 @@ void WasmCall::fail(const char *message) {
         mTrap = wasmtime_trap_new(message, std::strlen(message));
 }
 
+void WasmCall::fail(wasm_trap_t *trap) {
+    if (mTrap != nullptr)
+        wasm_trap_delete(mTrap);
+    mTrap = trap;
+}
+
 wasm_trap_t *WasmCall::takeTrap() {
     wasm_trap_t *trap = mTrap;
     mTrap = nullptr;
@@ -917,9 +975,7 @@ bool WasmCall::lower(const void *data, size_t size, uint32_t alignment, uint32_t
 
     wasm_trap_t *trap = mPlugin.allocate(alignment, (uint32_t) size, address);
     if (trap != nullptr) {
-        if (mTrap != nullptr)
-            wasm_trap_delete(mTrap);
-        mTrap = trap;
+        fail(trap);
         return false;
     }
     return size == 0 || write(address, data, (uint32_t) size);
