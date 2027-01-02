@@ -5,6 +5,7 @@
 #include "Network/Handler/ItemActorHandler.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/LevelEventPacket.h"
+#include "Server/PropertiesSettings.h"
 #include "World/Actor/Misc/ItemActor.h"
 #include "World/Actor/Misc/PrimedTntActor.h"
 #include "World/Actor/Player/ServerPlayer.h"
@@ -452,6 +453,102 @@ namespace {
         require(!level.isChunkResident(5000 >> 4, 0), "a falling item made the terrain under it");
         require(waiting->getPosition().y == beyond.y, "an item fell where no chunk is loaded");
     }
+
+    // how many of them moved in one tick, in the order they were lit; each falls from its first tick on
+    std::vector<bool> movedInOneTick(ServerNetworkHandler &owner, const std::vector<PrimedTntActor *> &lit) {
+        std::vector<float> heights;
+        for (const PrimedTntActor *tnt: lit)
+            heights.push_back(tnt->getPosition().y);
+        owner.tickActors();
+        std::vector<bool> moved;
+        for (size_t index = 0; index < lit.size(); index++)
+            moved.push_back(lit[index]->getPosition().y != heights[index]);
+        return moved;
+    }
+
+    void tntTickLimit() {
+        require(PropertiesSettings().getMaxTntPerTick() == 0, "the tnt of a tick are limited by default");
+
+        ServerNetworkHandler owner("Tnt tick limit", "", 1);
+        PropertiesSettings &settings = const_cast<PropertiesSettings &>(owner.getProperties());
+        World &world = owner.getWorlds().getDefault();
+        Level &overworld = world.getLevel(DimensionType::Overworld);
+        Level &nether = world.getLevel(DimensionType::Nether);
+        overworld.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+        nether.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        const auto light = [&owner](Level &level, float x, int32_t fuse) {
+            return owner.spawnPrimedTnt(level, Vector3f(x, 100.0f, 8.5f), Vector3f(), fuse);
+        };
+        // the oldest of all stands where no chunk is loaded: it takes the place of no other
+        light(overworld, 5000.5f, 80);
+        std::vector<PrimedTntActor *> lit;
+        for (int32_t index = 0; index < 5; index++)
+            lit.push_back(light(overworld, 1.5f + 3.0f * (float) index, index < 2 ? 4 : 80));
+        const std::vector<PrimedTntActor *> other = {light(nether, 8.5f, 80)};
+
+        require(movedInOneTick(owner, lit) == std::vector<bool>(5, true), "a tnt waited with no limit set");
+
+        settings.setProperty("max-tnt-per-tick", "2");
+        require(movedInOneTick(owner, lit) == std::vector<bool>({true, true, false, false, false}),
+                "the two oldest tnt are not the ones ticked");
+        const float netherHeight = other[0]->getPosition().y;
+        owner.tickActors();
+        require(other[0]->getPosition().y != netherHeight, "the tnt of a dimension count in another");
+
+        // the fuse of the first two runs out here: their place goes to the next two
+        owner.tickActors();
+        const std::vector<PrimedTntActor *> left(lit.begin() + 2, lit.end());
+        require(movedInOneTick(owner, left) == std::vector<bool>({true, true, false}),
+                "the next tnt did not take the place of those gone off");
+
+        settings.setProperty("max-tnt-per-tick", "0");
+        require(movedInOneTick(owner, left) == std::vector<bool>(3, true), "a tnt still waits without a limit");
+    }
+
+    void blastsAllowed() {
+        TntBlastTime time;
+        time.record(100, 50.0);
+        require(time.getAllowed(40, 50.0) == 80, "the time left is not shared out between the blasts");
+        require(time.getAllowed(40, 70.0) == 40, "what the rest of the tick takes is not counted");
+        require(time.getAllowed(40, 1000.0) == 20, "a slow server does not keep a share for the blasts");
+        require(time.getAllowed(1, 1000.0) == 4, "no blast is let through");
+
+        for (int32_t tick = 0; tick < 50; tick++)
+            time.record(100, 10.0);
+        const size_t cheaper = time.getAllowed(40, 10.0);
+        require(cheaper >= 399 && cheaper <= 400, "the blasts got cheaper, no more are allowed");
+        time.record(0, 0.0);
+        require(time.getAllowed(40, 20.0) >= 199 && time.getAllowed(40, 20.0) <= 200,
+                "a tick without blasts changed what one takes");
+    }
+
+    void tntTickTime() {
+        require(PropertiesSettings().getMaxTntTickTime() == 0, "the time of the tnt is limited by default");
+
+        ServerNetworkHandler owner("Tnt tick time", "", 1);
+        PropertiesSettings &settings = const_cast<PropertiesSettings &>(owner.getProperties());
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        std::vector<int64_t> due;
+        for (int32_t index = 0; index < 6; index++)
+            due.push_back(owner.spawnPrimedTnt(level, Vector3f(8.5f, 100.0f, 8.5f), Vector3f(), 1)->getUniqueId());
+        PrimedTntActor *burning = owner.spawnPrimedTnt(level, Vector3f(2.5f, 250.0f, 2.5f), Vector3f(), 80);
+
+        // so short a time lets the least number through
+        settings.setProperty("max-tnt-tick-time", "1");
+        const Vector3f waited = owner.getActor(due[5])->getPosition();
+        owner.tickActors();
+        for (size_t index = 0; index < due.size(); index++)
+            require((owner.getActor(due[index]) == nullptr) == (index < 4), "the oldest tnt are not the ones gone off");
+        const Vector3f still = owner.getActor(due[5])->getPosition();
+        require(still.x == waited.x && still.y == waited.y && still.z == waited.z, "a tnt moved while it waits");
+        require(burning->getPosition().y != 250.0f, "a tnt whose fuse still burns waits too");
+
+        owner.tickActors();
+        require(owner.getActor(due[4]) == nullptr && owner.getActor(due[5]) == nullptr, "the tnt left never go off");
+    }
 }
 
 int main() {
@@ -462,6 +559,9 @@ int main() {
         blastResistances();
         creeperCrater();
         run();
+        tntTickLimit();
+        blastsAllowed();
+        tntTickTime();
         LOG_INFO(LogAreaID::Server, "PASS: tnt blast");
     } catch (const std::exception &error) {
         LOG_ERROR(LogAreaID::Server, "FAIL: tnt blast: %s", error.what());

@@ -252,6 +252,15 @@ public:
         mPluginNameTag = std::move(nameTag);
     }
 
+    // the text last given to the clients under the name
+    const std::string &getScoreTag() const {
+        return mScoreTag;
+    }
+
+    void setScoreTag(std::string scoreTag) {
+        mScoreTag = std::move(scoreTag);
+    }
+
     const std::string &getUuid() const {
         return mIdentity->mUuid;
     }
@@ -1766,6 +1775,7 @@ private:
     std::shared_ptr<const ProtocolCodec> mCodec;
     std::string mName;
     std::optional<std::string> mPluginNameTag;
+    std::string mScoreTag;
     UserEntityIdentifierComponent *mIdentity = nullptr;
     DynamicPropertiesComponent *mDynamicPropertiesComponent;
     PropertyComponent *mPropertyComponent;

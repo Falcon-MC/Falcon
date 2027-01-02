@@ -13,6 +13,7 @@
 #include "World/Actor/Misc/FallingBlock.h"
 #include "World/Actor/Misc/LightningBoltActor.h"
 #include "World/Actor/Misc/PrimedTntActor.h"
+#include "World/Actor/Misc/TntTickLimit.h"
 
 #include "World/Actor/Definition/KnockbackRules.h"
 #include "World/Actor/ActorClassRegistry.h"
@@ -2237,6 +2238,13 @@ void ServerNetworkHandler::tickActors() {
     for (auto &entry: mActors)
         tickOrder.push_back(entry.first);
 
+    static TntTickLimit tntLimit;
+    const size_t maxTnt = mProperties.getMaxTntPerTick();
+    const int maxTntTickTime = mProperties.getMaxTntTickTime();
+    tntLimit.begin(*this, mActors, maxTnt == 0 ? TntTickLimit::ANY : maxTnt,
+                   maxTntTickTime == 0 ? TntTickLimit::ANY
+                                       : mTntBlastTime.getAllowed(maxTntTickTime, getLastTickMilliseconds()));
+
     for (const int64_t actorId: tickOrder) {
         auto actorEntry = mActors.find(actorId);
         if (actorEntry == mActors.end())
@@ -2274,6 +2282,10 @@ void ServerNetworkHandler::tickActors() {
             actor.tick(*this);
             continue;
         }
+
+        // before the blocks it stands in: a portal would take a held one away
+        if (tntLimit.holds(level, actor))
+            continue;
 
         if (actor.hasKind<ExperienceOrbFlagComponent>()
             || actor.hasKind<PaintingFlagComponent>()) {
@@ -2557,7 +2569,11 @@ void ServerNetworkHandler::tickActors() {
 
     mTickingActors = false;
     // the block updates and drops of the explosions leave with the moves, in one go
+    const size_t blasts = mPendingExplosions.size() + mConfiguredExplosions.size();
+    const std::chrono::steady_clock::time_point blastsStarted = std::chrono::steady_clock::now();
     _flushExplosions();
+    mTntBlastTime.record(blasts, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()
+                                                                           - blastsStarted).count());
     _sendActorChanges();
     mNetworkHandler->uncork();
 

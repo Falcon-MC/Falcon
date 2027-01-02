@@ -16,6 +16,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPerformanceWarning.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/TntBlastTime.h"
 #include "World/Level/Dimension/Dimension.h"
 
 #include <entt/entity/fwd.hpp>
@@ -715,6 +716,12 @@ public:
     void sendScoreboard(ServerPlayer &player);
 
     void restoreScoreboardSidebar(ServerPlayer &player);
+
+    // sends the score changes kept since the last call, one packet for each objective
+    void flushScoreChanges();
+
+    // the scores below the names that changed since the last call, to the players who see them
+    void updateScoreTags();
 
     // a player's name, an entity's name tag or the fake player's own name; script: no offline placeholder
     std::string getScoreboardName(const ScoreboardIdentity &identity, bool script = false);
@@ -1697,6 +1704,7 @@ private:
         double mFireChance;
     };
     std::vector<ConfiguredExplosion> mConfiguredExplosions;
+    TntBlastTime mTntBlastTime;
     std::chrono::steady_clock::time_point mTickStarted;
     bool mLastTickLate = false;
     int32_t mPackHoldTicks = 0;
@@ -1789,6 +1797,7 @@ private:
     struct DepartedPlayer;
     struct HeldUnload;
     struct HeldLogin;
+    struct ScoreChanges;
     struct State;
     std::unique_ptr<State> mState;
     BlockDefinitionRegistry &mBlockDefinitions;

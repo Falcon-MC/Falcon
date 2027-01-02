@@ -11,6 +11,7 @@
 #include "Protocol/Packets/CraftingDataPacket.h"
 #include "Protocol/Packets/CreativeContentPacket.h"
 #include "Protocol/Packets/LoginPacket.h"
+#include "Protocol/Packets/SetScorePacket.h"
 #include "Protocol/Types/BlockDefinitionRegistry.h"
 #include "Protocol/Types/DataStoreTypes.h"
 #include "Protocol/Types/ItemDefinitionRegistry.h"
@@ -40,6 +41,7 @@
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
 #include "World/Level/WorldManager.h"
+#include "World/Scores/ScoreTags.h"
 #include "World/Scores/Scoreboard.h"
 
 #include <chrono>
@@ -137,6 +139,15 @@ struct ServerNetworkHandler::HeldLogin {
     uint64_t mRuntimeId = 0;
 };
 
+// the scores of one objective that changed since the last flush, each once
+struct ServerNetworkHandler::ScoreChanges {
+    std::string mObjective;
+    bool mSidebarOnly = false;
+    SetScorePacket mPacket;
+    // by identity, its place in the packet
+    std::unordered_map<int64_t, size_t> mPlaces;
+};
+
 // built and destroyed in the order of the members, which name each other: the worlds before the players in them, the actors
 // before the scripts that hold them
 struct ServerNetworkHandler::State {
@@ -197,6 +208,8 @@ struct ServerNetworkHandler::State {
     std::unordered_map<int64_t, LingeringCloud> mLingeringClouds;
     std::unordered_map<std::string, DynamicPropertyValue> mWorldDynamicProperties;
     Scoreboard mScoreboard;
+    std::vector<ScoreChanges> mScoreChanges;
+    ScoreTags mScoreTags;
     std::unordered_map<NetworkIdentifier, std::unordered_map<uint32_t, ModalFormCallback>, NetworkIdentifier::Hasher>
             mModalFormCallbacks;
     std::unordered_map<NetworkIdentifier, std::unordered_map<int32_t, DataDrivenScreen>, NetworkIdentifier::Hasher>
