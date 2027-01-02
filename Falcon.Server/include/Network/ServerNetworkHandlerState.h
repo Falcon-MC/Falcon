@@ -40,6 +40,7 @@
 #include "World/Level/Dimension/Dimension.h"
 #include "World/Level/Storage/PlayerDataProvider.h"
 #include "World/Level/WorldManager.h"
+#include "World/Scores/ScoreTags.h"
 #include "World/Scores/Scoreboard.h"
 
 #include <chrono>
@@ -197,6 +198,7 @@ struct ServerNetworkHandler::State {
     std::unordered_map<int64_t, LingeringCloud> mLingeringClouds;
     std::unordered_map<std::string, DynamicPropertyValue> mWorldDynamicProperties;
     Scoreboard mScoreboard;
+    ScoreTags mScoreTags;
     std::unordered_map<NetworkIdentifier, std::unordered_map<uint32_t, ModalFormCallback>, NetworkIdentifier::Hasher>
             mModalFormCallbacks;
     std::unordered_map<NetworkIdentifier, std::unordered_map<int32_t, DataDrivenScreen>, NetworkIdentifier::Hasher>
