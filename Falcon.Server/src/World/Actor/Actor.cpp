@@ -265,7 +265,7 @@ void Actor::addXpLevels(int amount) {
 }
 
 float Actor::getHealth() const {
-    return getAttributes().get(ATTRIBUTE_HEALTH);
+    return getAttributes().getHealth();
 }
 
 void Actor::setHealth(float health) {
