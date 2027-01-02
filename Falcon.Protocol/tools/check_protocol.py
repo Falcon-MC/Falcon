@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -64,7 +65,14 @@ CONTROL = "ctl"
 NBT = "nbt"
 BYTE_ARRAYS = [[[], [OPEN, "u8", CLOSE]], [[], [OPEN, "cbyte", CLOSE]]]
 ACCEPT = -1
-VERIFIED, OPTIONAL, BYTES, HELPERS = range(4)
+VERIFIED, OPTIONAL, BYTES, HELPERS, LIMITED = range(5)
+# the call put before what a FALCON_FIELD label writes, to know it among the tokens
+LABEL_MARK = "labelledField"
+MARK = "mark"
+LIMIT_RULES = ("MaxLength", "MaxCount", "Range", "OneOf")
+# what an integer holds anyway: a documented bound equal to it limits nothing
+INTEGER_BOUNDS = {f"{sign}int{width}": (0, 2 ** width - 1) if sign else (-2 ** (width - 1), 2 ** (width - 1) - 1)
+                  for sign in ("", "u") for width in (8, 16, 32, 64)}
 
 # fields the documentation gets wrong against the game, by (schema title, field)
 GAME_LAYOUT = {
@@ -86,7 +94,7 @@ OLDER_SERIALIZER = {
                                           "then the bounding box, the movement values, the actor id and the "
                                           "flying flag",
 }
-EMPTY_INFO = (frozenset(), frozenset(), frozenset(), frozenset())
+EMPTY_INFO = (frozenset(),) * 5
 
 STATEMENT = re.compile(
     r"\b(for|while|if|switch|else)\b"
@@ -117,6 +125,10 @@ class Token:
         self.starts = []
         # fields with a default: the game always writes them, never behind a presence flag
         self.fixed = set()
+        # from the documentation, as (rule, value) pairs
+        self.limits = ()
+        # the FieldLabel that writes it, in Falcon
+        self.written_by = None
 
     def label(self):
         if self.kind == OPAQUE:
@@ -128,6 +140,13 @@ class Token:
         if self.kind == CONTROL:
             return "variant index"
         return self.kind
+
+
+class FieldLabel:
+    def __init__(self, member, wire, limits):
+        self.member = member
+        self.wire = wire
+        self.limits = limits
 
 
 def signature(tokens):
@@ -551,6 +570,9 @@ def falcon_tokens(index, scope, code, depth=0, in_case=False):
             close_paren = matching(code, open_paren, "(", ")")
             position = close_paren + 1
             name = scope.bindings.get(call, call)
+            if name == LABEL_MARK:
+                tokens.append(Token(MARK, depth=depth, detail=code[open_paren + 1:close_paren].split(",")[1].strip()))
+                continue
             if name.startswith("NbtIo::write"):
                 tokens.append(Token(NBT, depth=depth))
                 continue
@@ -631,6 +653,28 @@ def primitive_token(schema):
     return None
 
 
+def documented_limits(schema):
+    limits = []
+    if "maxLength" in schema:
+        limits.append(("MaxLength", int(schema["maxLength"])))
+    if "maxItems" in schema and schema.get("minItems") != schema["maxItems"]:
+        limits.append(("MaxCount", int(schema["maxItems"])))
+    if "x-enum-binary-value" in schema and "Enum-as-Value" in schema.get("x-serialization-options", []):
+        limits.append(("OneOf", frozenset(schema["x-enum-binary-value"])))
+    if "x-control-value-type" in schema:
+        limits.append(("OneOf", frozenset(range(len(schema.get("oneOf", schema.get("anyOf", [])))))))
+    if schema.get("type") in ("integer", "number"):
+        lowest, highest = INTEGER_BOUNDS.get(schema.get("x-underlying-type"), (-math.inf, math.inf))
+        bounds = (max(schema.get("minimum", lowest), lowest), min(schema.get("maximum", highest), highest))
+        if bounds != (lowest, highest):
+            limits.append(("Range", bounds))
+    sentence = schema.get("x-runtime-constraint-description")
+    if sentence:
+        count = re.search(r"number of \w+ does not exceed (\d+)", sentence)
+        limits.append(("MaxCount", int(count.group(1))) if count else ("sentence", sentence))
+    return tuple(limits)
+
+
 def fixed_bytes(docs, schema):
     """The size of a fixed-size array of bytes (arrays of them included), None for anything else."""
     if "$ref" in schema:
@@ -658,6 +702,14 @@ def map_tokens(docs, schema, field, depth, seen):
 
 
 def mojang_tokens(docs, schema, field, depth, seen):
+    tokens = layout_tokens(docs, schema, field, depth, seen)
+    limits = documented_limits(schema or {})
+    if tokens and limits:
+        tokens[0].limits += tuple(limit for limit in limits if limit not in tokens[0].limits)
+    return tokens
+
+
+def layout_tokens(docs, schema, field, depth, seen):
     if schema is None:
         return [Token(STOP, field, depth, "missing schema")]
 
@@ -874,6 +926,8 @@ def advance(pattern, states, have, lookahead):
                 info = noted(info, VERIFIED, top_field(want))
             if want.kind == "cbyte":
                 info = noted(info, BYTES, f"`{want.field}` as {have.kind}")
+            if want.limits:
+                info = noted(info, LIMITED, (want, have))
             for target in pattern.nodes[number].following:
                 add_state(result, target, info)
     return result
@@ -966,7 +1020,25 @@ def falcon_protocol(root):
 def as_string(head):
     blob = Token("string", head.field, head.depth)
     blob.starts = head.starts
+    blob.limits = head.limits
+    blob.written_by = head.written_by
     return blob
+
+
+def resolve_marks(tokens, labels, pending=None):
+    """Drops the label marks, each one given to the token behind it."""
+    resolved = []
+    for token in tokens:
+        if token.kind == MARK:
+            pending = labels[int(token.detail)]
+            continue
+        if token.kind == CHOICE:
+            token.alternatives = [resolve_marks(alternative, labels, pending) for alternative in token.alternatives]
+        else:
+            token.written_by = pending
+        pending = None
+        resolved.append(token)
+    return resolved
 
 
 def merge_length_prefixed(tokens):
@@ -990,7 +1062,45 @@ def merge_length_prefixed(tokens):
     return merged
 
 
-def label_statement(index, owner, text, member, wire, rules):
+def constant(index, text, expression):
+    """The number behind an argument of a rule, None when it is neither a number nor an enumerator."""
+    try:
+        return float(expression.rstrip("fF")) if "." in expression else int(expression)
+    except ValueError:
+        pass
+    *scope, name = expression.split("::")
+    if not scope:
+        return None
+    alias = re.search(r"\busing\s+" + re.escape(scope[-1]) + r"\s*=\s*([\w:]+)\s*;", text)
+    kind = alias.group(1).split("::")[-1] if alias else scope[-1]
+    for header in index.headers.values():
+        body = re.search(r"\benum\s+(?:class\s+)?" + re.escape(kind) + r"\b[^;{]*\{([^}]*)\}", header)
+        if not body:
+            continue
+        value = -1
+        for entry in body.group(1).split(","):
+            enumerator = re.fullmatch(r"\s*(\w+)\s*(?:=\s*(-?\w+)\s*)?", entry)
+            if not enumerator:
+                continue
+            value = int(enumerator.group(2), 0) if enumerator.group(2) else value + 1
+            if enumerator.group(1) == name:
+                return value
+    return None
+
+
+def label_limits(index, text, rules):
+    limits = {}
+    for rule in LIMIT_RULES:
+        if rule not in rules:
+            continue
+        values = [constant(index, text, argument) for argument in split_arguments(rules[rule])]
+        if None in values:
+            raise ValueError(f"{rule}{{{rules[rule]}}} can't be read by this script")
+        limits[rule] = frozenset(values) if rule == "OneOf" else tuple(values) if rule == "Range" else values[0]
+    return limits
+
+
+def label_statement(index, owner, text, member, wire, rules, labels):
     """The C++ that writes one FALCON_FIELD label, without its When."""
     if wire in WIRE_PUTS:
         code = f"stream.{WIRE_PUTS[wire]}({member});"
@@ -1003,13 +1113,15 @@ def label_statement(index, owner, text, member, wire, rules):
         code = f"{writer}(stream, context, {member});"
     elif wire in ("Struct", "List"):
         kind = unwrap(re.search(r"([\w:]+(?:\s*<[^;]*>)?)\s+" + member + r"\s*[;=]", text).group(1))
-        code = labelled_body(index, kind) or "entry.write(stream);"
+        code = labelled_body(index, kind, labels) or "entry.write(stream);"
         code = f"for (const {kind} &entry: {member}) {{ {code} }}" if wire == "List" else \
             code.replace("entry.", f"{member}.")
         if wire == "List":
             code = f"stream.putArrayLength({member}.size()); {code}"
     else:
         raise ValueError(f"{owner}::{member}: Wire::{wire} is unknown to this script")
+    code = f"{LABEL_MARK}(stream, {len(labels)}); {code}"
+    labels.append(FieldLabel(f"{owner}::{member}", wire, label_limits(index, text, rules)))
     if "Optional" in rules:
         flag = rules["Optional"].replace("&Self::", "")
         code = f"stream.putOptionalPresent({flag}); if ({flag}) {{ {code} }}"
@@ -1021,8 +1133,9 @@ def label_statement(index, owner, text, member, wire, rules):
     return code
 
 
-def labelled_body(index, name):
-    """The write function the FALCON_FIELD labels of a type stand for, empty for a type without labels."""
+def labelled_body(index, name, labels):
+    """The write function the FALCON_FIELD labels of a type stand for, empty for a type without labels. The labels
+    are added to the list, and their mark in the code gives their place in it."""
     definition = re.compile(r"\b(?:class|struct)\s+" + re.escape(name) + r"\b[^;{]*\{")
     for text in index.headers.values():
         match = definition.search(text)
@@ -1047,7 +1160,7 @@ def labelled_body(index, name):
         arguments = split_arguments(text[label.end():matching(text, label.end() - 1, "(", ")")])
         member, wire = arguments[0], arguments[1].split("::")[-1]
         rules = {rule[:rule.index("{")].strip(): rule[rule.index("{") + 1:-1] for rule in arguments[2:]}
-        statement = label_statement(index, name, text, member, wire, rules)
+        statement = label_statement(index, name, text, member, wire, rules, labels)
         if "When" not in rules:
             close_switch()
             code.append(statement)
@@ -1062,6 +1175,11 @@ def labelled_body(index, name):
     return "\n".join(code)
 
 
+def labelled_packets(index):
+    return [(header, name) for header, text in index.headers.items()
+            for name in re.findall(r"\bclass\s+(\w+)\s*:\s*public\s+LabelledPacket\b", text)]
+
+
 def falcon_packets(root, index):
     packets = {}
     for path in sorted((root / "src" / "Protocol" / "Packets").glob("*.cpp")):
@@ -1073,12 +1191,89 @@ def falcon_packets(root, index):
         body = text[open_brace + 1:matching(text, open_brace, "{", "}")]
         scope = Scope(path, body, local_flags(body, index.capabilities, {}))
         packets[match.group(1)] = merge_length_prefixed(falcon_tokens(index, scope, body))
-    for header, text in index.headers.items():
-        for name in re.findall(r"\bclass\s+(\w+)\s*:\s*public\s+LabelledPacket\b", text):
-            body = labelled_body(index, name)
-            path = root / "src" / header.relative_to(root / "include").with_suffix(".cpp")
-            packets[name] = merge_length_prefixed(falcon_tokens(index, Scope(path, body), body))
+    for header, name in labelled_packets(index):
+        labels = []
+        body = labelled_body(index, name, labels)
+        path = root / "src" / header.relative_to(root / "include").with_suffix(".cpp")
+        tokens = falcon_tokens(index, Scope(path, body), body)
+        packets[name] = merge_length_prefixed(resolve_marks(tokens, labels))
     return packets
+
+
+def limited_tokens(tokens):
+    for token in tokens:
+        if token.limits:
+            yield token
+        for alternative in token.alternatives:
+            yield from limited_tokens(alternative)
+
+
+def same_limit(rule, value, label):
+    if rule == "OneOf" and "Range" in label.limits:
+        lowest, highest = label.limits["Range"]
+        return len(value) == highest - lowest + 1 and min(value) == lowest and max(value) == highest
+    return label.limits.get(rule) == value
+
+
+def limit_text(rule, value):
+    if rule == "OneOf":
+        if len(value) > 2 and len(value) == max(value) - min(value) + 1:
+            return f"OneOf {min(value)} to {max(value)}"
+        return f"OneOf {', '.join(str(entry) for entry in sorted(value))}"
+    if rule == "Range":
+        return f"Range {value[0]:g} to {value[1]:g}"
+    return f"{rule} {value}"
+
+
+def compare_limits(expected, pairs):
+    """Every documented limit of a labelled packet, as (state, documented field, member, documented, Falcon)."""
+    rows = set()
+    followed = {}
+    # a bool and a byte pass for each other: the field of the very kind wins when both were followed
+    exact = {want for want, have in pairs if want.kind == have.kind}
+    for want, have in pairs:
+        if want.kind == have.kind or want not in exact:
+            followed.setdefault(want, set()).add(have.written_by)
+    for want in limited_tokens(expected):
+        for rule, value in want.limits:
+            for label in followed.get(want, {None}):
+                member = label.member if label else ""
+                ours = ", ".join(limit_text(*limit) for limit in label.limits.items()) if label else ""
+                if rule == "sentence":
+                    rows.add(("sentence", want.field, member, value, ours))
+                    continue
+                if label and same_limit(rule, value, label):
+                    state = "same"
+                elif ours:
+                    state = "different"
+                elif label is None or label.wire in ("Custom", "Struct"):
+                    state = "by hand"
+                else:
+                    state = "missing"
+                rows.add((state, want.field, member, limit_text(rule, value), ours))
+    return sorted(rows)
+
+
+def limit_report(rows):
+    """The report lines for (packet, state, field, member, documented, Falcon) rows."""
+    if not rows:
+        return []
+    count = {state: sum(1 for row in rows if row[1] == state)
+             for state in ("same", "different", "missing", "by hand", "sentence")}
+    lines = ["## Limits of the labelled packets", "",
+             f"{count['same']} documented limits have the same rule on their label, **{count['different']} have "
+             f"another one**, {count['missing']} have none. {count['by hand']} are on fields written by hand and "
+             f"{count['sentence']} are sentences: this check can't tell for them.", ""]
+    for state, title in (("different", "Different"), ("missing", "Without a rule"),
+                         ("by hand", "Written by hand"), ("sentence", "Sentences")):
+        found = [row for row in rows if row[1] == state]
+        if found:
+            lines += [f"### {title}", "",
+                      "| Packet | Field | Member | Documentation | Falcon |", "|---|---|---|---|---|"]
+            lines += [f"| {packet} | `{field}` | {member} | {documented} | {ours} |"
+                      for packet, _, field, member, documented, ours in found]
+            lines.append("")
+    return lines
 
 
 def explain(expected, actual):
@@ -1095,7 +1290,8 @@ def main():
     parser.add_argument("--protocol", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--docs", type=Path, required=True, help="the json folder of the protocol documentation")
     parser.add_argument("--report", type=Path, default=Path("protocol-report.md"))
-    parser.add_argument("--strict", action="store_true", help="exit with 1 when a packet mismatches")
+    parser.add_argument("--strict", action="store_true",
+                        help="exit with 1 when a packet mismatches or a label has another limit")
     parser.add_argument("--explain", metavar="PACKET", help="print how both encodings of one packet line up")
     arguments = parser.parse_args()
 
@@ -1113,6 +1309,8 @@ def main():
     results = []
     optional_notes = []
     byte_notes = []
+    limit_rows = []
+    labelled = {name for _, name in labelled_packets(index)}
     for name, tokens in sorted(implemented.items()):
         if name not in documented or name in OLDER_SERIALIZER:
             continue
@@ -1121,6 +1319,8 @@ def main():
         results.append((name, status, detail, info[VERIFIED], info[HELPERS]))
         optional_notes.extend(f"{name}: {field}" for field in sorted(info[OPTIONAL]))
         byte_notes.extend(f"{name}: {field}" for field in sorted(info[BYTES]))
+        if name in labelled and status != "mismatch":
+            limit_rows.extend((name, *row) for row in compare_limits(expected, info[LIMITED]))
 
     id_mismatches = []
     for name, (packet_id, _) in documented.items():
@@ -1159,6 +1359,8 @@ def main():
         lines += [f"| {name} | {len(verified)} | {detail} |" for name, _, detail, verified, _ in partial]
         lines.append("")
 
+    lines += limit_report(limit_rows)
+
     older = sorted(name for name in implemented if name in documented and name in OLDER_SERIALIZER)
     if older:
         lines += ["## Not compared", "",
@@ -1192,7 +1394,8 @@ def main():
     arguments.report.write_text(report, encoding="utf-8")
     print(report)
 
-    if arguments.strict and (mismatches or id_mismatches):
+    wrong_limits = any(row[1] == "different" for row in limit_rows)
+    if arguments.strict and (mismatches or id_mismatches or wrong_limits):
         return 1
     return 0
 
