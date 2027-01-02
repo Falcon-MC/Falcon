@@ -9,6 +9,7 @@
 
 #include <falcon/falcon_api.h>
 
+#include <clocale>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -531,6 +532,8 @@ namespace {
 
         void *env = nullptr;
         const JvmNative::Int result = create(&gVm, &env, &arguments);
+        // java takes the locale of the system for the whole process: strtod then reads "0.5" as 0 where it wants a comma
+        std::setlocale(LC_NUMERIC, "C");
         if (result != JvmNative::RESULT_OK || gVm == nullptr) {
             gVm = nullptr;
             error = "the Java virtual machine in " + home.string() + " failed to start (error " + std::to_string(result)
