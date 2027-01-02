@@ -2283,7 +2283,7 @@ void ServerNetworkHandler::tickActors() {
             continue;
         }
 
-        // before the blocks around it: flowing water would push a held one a bit more every tick
+        // before the blocks it stands in: a portal would take a held one away
         if (tntLimit.holds(level, actor))
             continue;
 
