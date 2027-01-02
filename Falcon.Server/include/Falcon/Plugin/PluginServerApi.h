@@ -72,4 +72,6 @@ public:
     static void fillMessages(FalconServerApi &api);
 
     static void fillMiddlewares(FalconServerApi &api);
+
+    static void fillConfig(FalconServerApi &api);
 };

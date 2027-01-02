@@ -51,6 +51,8 @@ namespace PluginApiTests {
             guest.is("Guest", "plugin-name");
             require(guest("plugin-data-folder").text().find("Guest") != std::string::npos, "the folder of the guest");
             guest.is(FalconBuildInfo::kVersion, "server-version");
+            guest.is(R"({"value":{"a":1},"lines":[1,2]})", "config-read", FALCON_CONFIG_YAML, "# one\na: 1\n");
+            guest.is(R"({"text":"a = 1\n"})", "config-write", FALCON_CONFIG_TOML, R"({"value":{"a":1}})");
             guest("log", 1, "a line of the guest");
             guest.is(1, "online-player-count");
             guest.is(PLAYER, "online-player", 0);

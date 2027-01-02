@@ -26,7 +26,7 @@ endif()
 include(FetchContent)
 
 # only under Conan, which sets it: a copy that happens to be installed on the machine is never picked up
-option(FALCON_USE_CONAN "Take EnTT, snappy, stb, zlib and OpenSSL from Conan" OFF)
+option(FALCON_USE_CONAN "Take EnTT, libyaml, snappy, stb, toml++, zlib and OpenSSL from Conan" OFF)
 
 if(FALCON_USE_CONAN)
     find_package(EnTT CONFIG REQUIRED)
@@ -168,6 +168,26 @@ if(NOT FALCON_USE_CONAN)
         DOWNLOAD_NO_EXTRACT TRUE
     )
     FetchContent_MakeAvailable(stb_image)
+endif()
+
+# the configuration files of plugins
+if(FALCON_USE_CONAN)
+    find_package(yaml CONFIG REQUIRED)
+    find_package(tomlplusplus CONFIG REQUIRED)
+else()
+    # its own tests
+    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        libyaml
+        URL https://github.com/yaml/libyaml/releases/download/0.2.7/yaml-0.2.7.tar.gz
+        URL_HASH SHA256=0c39256b8be0fc689f5c7bfdea1bc9f3fb1fd648468fd3cc6fd375e09ffb6f13
+    )
+    FetchContent_Declare(
+        tomlplusplus
+        URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz
+        URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
+    )
+    FetchContent_MakeAvailable(libyaml tomlplusplus)
 endif()
 
 set(FALCON_PLUGIN_API_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

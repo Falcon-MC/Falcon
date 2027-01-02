@@ -18,6 +18,8 @@ class FalconConan(ConanFile):
         self.requires("entt/3.16.0")
         self.requires("snappy/1.2.1")
         self.requires("stb/cci.20240531")
+        self.requires("libyaml/0.2.5")
+        self.requires("tomlplusplus/3.4.0")
 
     def layout(self):
         cmake_layout(self)

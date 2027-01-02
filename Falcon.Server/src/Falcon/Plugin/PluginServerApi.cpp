@@ -292,6 +292,7 @@ namespace {
         PluginServerApi::fillPresentation(api);
         PluginServerApi::fillMessages(api);
         PluginServerApi::fillMiddlewares(api);
+        PluginServerApi::fillConfig(api);
         return api;
     }
 }

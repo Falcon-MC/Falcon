@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -24,6 +26,10 @@ namespace json {
         bool mBoolean = false;
         double mNumber = 0.0;
         bool mInteger = false;
+        // an integer with all its digits: mNumber rounds the ones above 2^53
+        int64_t mWhole = 0;
+        // where the parser read it, in bytes
+        size_t mPosition = 0;
         std::string mString;
         std::vector<std::unique_ptr<Value>> mArray;
         std::unordered_map<std::string, std::unique_ptr<Value>> mObject;
@@ -45,6 +51,7 @@ namespace json {
             result->mType = Type::Number;
             result->mNumber = (double) value;
             result->mInteger = true;
+            result->mWhole = value;
             return result;
         }
 
@@ -90,6 +97,8 @@ namespace json {
             result->mBoolean = mBoolean;
             result->mNumber = mNumber;
             result->mInteger = mInteger;
+            result->mWhole = mWhole;
+            result->mPosition = mPosition;
             result->mString = mString;
             for (const std::unique_ptr<Value> &element: mArray)
                 result->mArray.push_back(element->clone());
@@ -152,6 +161,11 @@ namespace json {
             return result != nullptr && mPosition == mSource.size() ? std::move(result) : nullptr;
         }
 
+        // where it stopped: about where the mistake is when parse gave nothing
+        size_t position() const {
+            return mPosition;
+        }
+
     private:
         void skipWhitespace() {
             while (mPosition < mSource.size() && std::isspace((unsigned char) mSource[mPosition]))
@@ -160,6 +174,14 @@ namespace json {
 
         std::unique_ptr<Value> parseValue() {
             skipWhitespace();
+            const size_t start = mPosition;
+            std::unique_ptr<Value> result = parseAny();
+            if (result != nullptr)
+                result->mPosition = start;
+            return result;
+        }
+
+        std::unique_ptr<Value> parseAny() {
             if (mPosition >= mSource.size())
                 return nullptr;
 
@@ -391,7 +413,12 @@ namespace json {
             auto result = std::make_unique<Value>();
             result->mType = Value::Type::Number;
             result->mNumber = value;
-            result->mInteger = integer;
+            if (integer) {
+                const size_t first = number[0] == '+' ? 1 : 0;
+                const auto read = std::from_chars(number.data() + first, number.data() + number.size(),
+                                                  result->mWhole);
+                result->mInteger = read.ec == std::errc();
+            }
             return result;
         }
 
