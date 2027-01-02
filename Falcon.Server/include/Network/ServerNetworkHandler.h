@@ -716,6 +716,9 @@ public:
 
     void restoreScoreboardSidebar(ServerPlayer &player);
 
+    // sends the score changes kept since the last call, one packet for each objective
+    void flushScoreChanges();
+
     // a player's name, an entity's name tag or the fake player's own name; script: no offline placeholder
     std::string getScoreboardName(const ScoreboardIdentity &identity, bool script = false);
 
@@ -1789,6 +1792,7 @@ private:
     struct DepartedPlayer;
     struct HeldUnload;
     struct HeldLogin;
+    struct ScoreChanges;
     struct State;
     std::unique_ptr<State> mState;
     BlockDefinitionRegistry &mBlockDefinitions;

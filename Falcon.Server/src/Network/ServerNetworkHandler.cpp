@@ -1092,6 +1092,7 @@ void ServerNetworkHandler::tick(bool paused) {
             }
             player.getAcknowledgements().flush(*this, entry.first);
         }
+        flushScoreChanges();
         _updatePlayerCounts();
         return;
     }
@@ -1418,6 +1419,7 @@ void ServerNetworkHandler::tick(bool paused) {
         if (entry.second.isSpawned())
             entry.second.getInventoryManager().flushOpenContainer();
     }
+    flushScoreChanges();
     mNetworkHandler->uncork();
 
     mProfiler.endSection(ProfilerSection::ClientMaintenance);
