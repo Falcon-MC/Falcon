@@ -5,4 +5,5 @@
 
 void FurnaceSystem::tick(ServerNetworkHandler &owner, ServerPlayer &player) {
     player.getInventoryManager().tickFurnace(owner);
+    player.getInventoryManager().tickContainer(owner);
 }

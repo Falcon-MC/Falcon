@@ -264,6 +264,55 @@ namespace {
         owner.getPlayers().erase(id);
     }
 
+    // the client refuses a close marked as an answer, and keeps the screen of a chest that is gone
+    void goneChestIsClosedByTheServer(ServerNetworkHandler &owner) {
+        Level &level = owner.getWorlds().getDefault().getOverworld();
+        const NetworkIdentifier id("gone-chest", 4103);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 4103).first->second;
+        player.getAttributes() = ActorAttributes::createPlayerDefaults();
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        player.moveToLevel(level);
+        player.setPosition(Vector3f(4.5f, 100.0f, 2.5f));
+        InventoryManager &manager = player.getInventoryManager();
+        manager.attach(&player, &owner);
+        std::vector<bool> closes;
+        owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &bytes) {
+            ReadOnlyBinaryStream header(bytes);
+            unsigned char sender = 0, recipient = 0;
+            if (Packet::peekId(header, sender, recipient) != MinecraftPacketIds::ContainerClose)
+                return false;
+            ReadOnlyBinaryStream body(bytes);
+            ContainerClosePacket close;
+            close.readHeader(body);
+            close.read(body, owner.getCodecContext());
+            closes.push_back(close.mServerInitiated);
+            return false;
+        });
+        const Vector3i position(6, 100, 4);
+        for (const bool pushed: {true, false}) {
+            closes.clear();
+            level.setBlock(position, VanillaBlocks::fromIdentifier("minecraft:chest")->toBlockState(), false);
+            level.getBlockActors().getOrCreate<ChestBlockActor>(position);
+            require(manager.onClientOpenChest(position), pushed ? "the chest did not open" : "the chest did not open again");
+            const int window = manager.getContainerWindowId();
+            manager.tickContainer(owner);
+            require(closes.empty() && manager.isContainerOpen(), "the screen of a chest that is there was closed");
+            if (pushed) {
+                owner.closeContainersAt(level, position);
+            } else {
+                level.getBlockActors().remove(position);
+                manager.tickContainer(owner);
+            }
+            require(!manager.isContainerOpen() && closes == std::vector<bool>({true}),
+                    "the screen of a chest that left was not closed by the server");
+            // what the client answers
+            manager.onClientRemoveWindow(window);
+        }
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+        level.getBlockActors().remove(position);
+        owner.getPlayers().erase(id);
+    }
+
     // a hopper or the other player changing a shared chest syncs every open window at the end of the tick
     void sharedChestSyncsBothViewers(ServerNetworkHandler &owner) {
         Level &level = owner.getWorlds().getDefault().getOverworld();
@@ -558,6 +607,7 @@ namespace {
         liveInventoryTransfer(owner);
         doubleChestTracksBothChunks(owner);
         windowsStayInTheirWorld(owner);
+        goneChestIsClosedByTheServer(owner);
         sharedChestSyncsBothViewers(owner);
         deathDropsCursorAndStationItems(owner);
         keptInventoryKeepsCursorAndGrid(owner);

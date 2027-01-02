@@ -160,6 +160,7 @@ void ServerNetworkHandler::setContainerSlot(ServerPlayer &player, int32_t slot, 
     player.getInventoryManager().syncSlot(InventoryManager::InventoryId::Inventory, slot);
 }
 
+// the server closes them: a client takes a close marked as its own for an answer it never asked, and keeps the screen
 void ServerNetworkHandler::closeContainersAt(Level &level, const Vector3i &position) {
     Vector3i twin = position;
     if (ChestBlockActor *chest = level.getBlockActors().find<ChestBlockActor>(position);
@@ -175,9 +176,9 @@ void ServerNetworkHandler::closeContainersAt(Level &level, const Vector3i &posit
         if (manager.isContainerOpen()) {
             const Vector3i &open = manager.getContainerPosition();
             if (open == position || open == twin)
-                manager.onClientRemoveWindow(manager.getContainerWindowId());
+                manager.onCurrentWindowRemove();
         }
         if (manager.isFurnaceOpen() && manager.getFurnacePosition() == position)
-            manager.onClientRemoveWindow(manager.getFurnaceWindowId());
+            manager.onCurrentWindowRemove();
     }
 }

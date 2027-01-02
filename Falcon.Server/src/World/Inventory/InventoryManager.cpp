@@ -805,6 +805,17 @@ int InventoryManager::getFuelTime(const ItemStack &item) {
     return fuelTime(item);
 }
 
+void InventoryManager::tickContainer(ServerNetworkHandler &owner) {
+    if (mPlayer == nullptr || mPluginWindow != nullptr || mContainerActorId != -1
+        || !isContainerOpenIn(owner.getLevelFor(*mPlayer)))
+        return;
+
+    // whatever took the block away, a command or a script too
+    BlockActorStore *blockActors = _blockActors();
+    if (blockActors != nullptr && blockActors->find(mContainerPosition) == nullptr)
+        onCurrentWindowRemove();
+}
+
 void InventoryManager::tickFurnace(ServerNetworkHandler &owner) {
     if (mPlayer == nullptr || !isFurnaceOpen()) {
         return;
@@ -814,7 +825,7 @@ void InventoryManager::tickFurnace(ServerNetworkHandler &owner) {
     FurnaceBlockActor *furnace = getOpenFurnace();
     if (furnace == nullptr
         || !FurnaceBlock::matches(level.getBlockState(mFurnacePosition.x, mFurnacePosition.y, mFurnacePosition.z))) {
-        onClientRemoveWindow(mWindowId);
+        onCurrentWindowRemove();
         return;
     }
 
@@ -905,7 +916,7 @@ void InventoryManager::onFurnaceBroken(ServerNetworkHandler &owner, Level &level
         InventoryManager &manager = entry.second.getInventoryManager();
         if (manager.isFurnaceOpen() && manager.getFurnacePosition() == position
             && &owner.getLevelFor(entry.second) == &level)
-            manager.onClientRemoveWindow(manager.getFurnaceWindowId());
+            manager.onCurrentWindowRemove();
     }
 
     FurnaceBlockActor *furnace = level.getBlockActors().find<FurnaceBlockActor>(position);

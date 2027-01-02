@@ -194,6 +194,9 @@ public:
 
     void tickFurnace(ServerNetworkHandler &owner);
 
+    // closes the screen of a container that is no longer there
+    void tickContainer(ServerNetworkHandler &owner);
+
     // the furnace of the open window; nullptr once it is gone or the player left its world
     FurnaceBlockActor *getOpenFurnace() const;
 
