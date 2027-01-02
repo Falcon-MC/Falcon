@@ -46,6 +46,13 @@ namespace {
         reads(FALCON_CONFIG_YAML, "a: &x {n: 1}\nb: *x\n",
               R"({"value":{"a":{"n":1},"b":{"n":1}},"lines":[1,1,1,2,1]})");
 
+        reads(FALCON_CONFIG_YAML, "base: &b {n: 1, m: 2}\nmine:\n  <<: *b\n  m: 3\nboth:\n  <<: [{n: 7}, *b]\n",
+              R"({"value":{"base":{"n":1,"m":2},"mine":{"m":3,"n":1},"both":{"n":7,"m":2}},)"
+              R"("lines":[1,1,1,1,2,4,1,5,6,1]})");
+        reads(FALCON_CONFIG_YAML, "a: &a\n  <<: *a\n  k: 1\n'<<': text\n",
+              R"({"value":{"a":{"k":1},"<<":"text"},"lines":[1,1,3,4]})");
+        reads(FALCON_CONFIG_YAML, "a:\n  <<: 5\n", R"({"error":"expected a map to merge","line":2})");
+
         reads(FALCON_CONFIG_YAML, "a: 1\nb: 2\na: 3\n", R"({"error":"the key \"a\" is there twice","line":3})");
         reads(FALCON_CONFIG_YAML, "- a\n", R"({"error":"expected keys with their values","line":1})");
         reads(FALCON_CONFIG_YAML, "a: 1\n---\nb: 2\n", R"({"error":"expected one document, found several","line":3})");
@@ -92,6 +99,11 @@ namespace {
               R"({"value":{"z":1,"a":"x","day":"2026-01-02","t":{"u":{"k":[1,2.5]}},"l":[{"n":1},{"n":2}]},)"
               R"("lines":[1,1,2,3,4,4,5,5,5,6,6,7,8,9]})");
         reads(FALCON_CONFIG_TOML, "a = 1\nb = inf\n", R"({"error":"expected a finite number","line":2})");
+        // toml++ 3.4 ended the program on these
+        for (const std::string text: {"[", "[.]\nk = 1\n", "[..]\nk = 1\n", "[!]\nk = 1\n", "a = ", "= 1", "a.", "[[a]"}) {
+            if (PluginConfigText::read(FALCON_CONFIG_TOML, text).rfind("{\"error\":", 0) != 0)
+                throw std::runtime_error("a broken file was read: " + text);
+        }
         const std::string twice = PluginConfigText::read(FALCON_CONFIG_TOML, "a = 1\na = 2\n");
         if (twice.find("\"line\":2}") == std::string::npos)
             throw std::runtime_error("a broken file has no line: " + twice);

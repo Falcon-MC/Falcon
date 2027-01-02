@@ -246,6 +246,65 @@ namespace {
         return value ? *value : json::quote(text);
     }
 
+    struct YamlEntry {
+        std::string mName;
+        size_t mLine;
+        const yaml_node_t *mValue;
+    };
+
+    // the keys of a map, then those of the maps it merges with "<<", which never replace its own
+    class YamlEntries {
+    public:
+        YamlEntries(YamlDocument &document, const yaml_node_t &map) : mDocument(document) {
+            _add(map, false);
+        }
+
+        std::vector<YamlEntry> mEntries;
+
+    private:
+        void _add(const yaml_node_t &map, bool merged) {
+            // a map may merge itself, or the same one many times over
+            if (!mSeen.insert(&map).second)
+                return;
+            std::vector<YamlEntry> merges;
+            const auto &pairs = map.data.mapping.pairs;
+            for (const yaml_node_pair_t *pair = pairs.start; pair < pairs.top; ++pair) {
+                const yaml_node_t &key = mDocument.node(pair->key);
+                const size_t line = YamlDocument::lineOf(key);
+                if (key.type != YAML_SCALAR_NODE)
+                    throw ReadError("expected a text as a key", line);
+                YamlEntry entry{YamlDocument::textOf(key), line, &mDocument.node(pair->value)};
+                if (entry.mName == "<<" && key.data.scalar.style == YAML_PLAIN_SCALAR_STYLE)
+                    merges.push_back(std::move(entry));
+                else if (mNames.insert(entry.mName).second)
+                    mEntries.push_back(std::move(entry));
+                else if (!merged)
+                    throw ReadError("the key \"" + entry.mName + "\" is there twice", line);
+            }
+            for (const YamlEntry &merge: merges)
+                _merge(merge);
+        }
+
+        void _merge(const YamlEntry &merge) {
+            if (merge.mValue->type == YAML_MAPPING_NODE) {
+                _add(*merge.mValue, true);
+                return;
+            }
+            if (merge.mValue->type != YAML_SEQUENCE_NODE)
+                throw ReadError("expected a map to merge", merge.mLine);
+            const auto &items = merge.mValue->data.sequence.items;
+            for (const int *id = items.start; id < items.top; ++id) {
+                if (mDocument.node(*id).type != YAML_MAPPING_NODE)
+                    throw ReadError("expected a map to merge", merge.mLine);
+                _add(mDocument.node(*id), true);
+            }
+        }
+
+        YamlDocument &mDocument;
+        std::unordered_set<const yaml_node_t *> mSeen;
+        std::unordered_set<std::string> mNames;
+    };
+
     // line is the one of the key: a list, a map or an empty value starts on the next one
     void readYamlNode(YamlDocument &document, const yaml_node_t &node, size_t line, JsonOutput &output) {
         if (node.type == YAML_SEQUENCE_NODE) {
@@ -262,17 +321,9 @@ namespace {
             return;
         }
         output.open('{', line);
-        std::unordered_set<std::string> keys;
-        for (const yaml_node_pair_t *pair = node.data.mapping.pairs.start; pair < node.data.mapping.pairs.top; ++pair) {
-            const yaml_node_t &key = document.node(pair->key);
-            const size_t keyLine = YamlDocument::lineOf(key);
-            if (key.type != YAML_SCALAR_NODE)
-                throw ReadError("expected a text as a key", keyLine);
-            const std::string name = YamlDocument::textOf(key);
-            if (!keys.insert(name).second)
-                throw ReadError("the key \"" + name + "\" is there twice", keyLine);
-            output.key(name);
-            readYamlNode(document, document.node(pair->value), keyLine, output);
+        for (const YamlEntry &entry: YamlEntries(document, node).mEntries) {
+            output.key(entry.mName);
+            readYamlNode(document, *entry.mValue, entry.mLine, output);
         }
         output.close('}');
     }
