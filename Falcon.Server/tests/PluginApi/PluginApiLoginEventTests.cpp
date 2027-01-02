@@ -243,6 +243,11 @@ namespace PluginApiTests {
                             != std::string::npos,
                     "the plugin's message was not sent");
 
+            // what a plugin puts on the player here is part of the save that follows
+            Watch<falcon::PlayerDataPrepareEvent> prepare([&](falcon::PlayerDataPrepareEvent &event) {
+                require(event.player().name() == "Newcomer" && !event.isLeaving(), "who is about to be read");
+                event.player().inventory().setArmor(falcon::ArmorSlot::Feet, *falcon::Item::create("diamond_boots"));
+            });
             Watch<falcon::PlayerDataSaveEvent> save([&](falcon::PlayerDataSaveEvent &event) {
                 require(event.player().name() == "Newcomer" && event.name() == "Newcomer" && !event.data().empty(),
                         "what is saved");
@@ -257,6 +262,11 @@ namespace PluginApiTests {
             });
             const Tag saved = ServerTickProbe::writePlayerData(server.mOwner, *player);
             save.expect(1, "the save");
+            prepare.expect(1, "the reading of a player");
+            BinaryStream written;
+            NbtIo::writeTag(written, saved, NbtVariant::LittleEndian);
+            require(written.getBuffer().find("minecraft:diamond_boots") != std::string::npos,
+                    "what a plugin gave before the save is not in it");
             same(saved.getString("SurfaceMark"), std::string("kept"), "what the plugin wrote in the save");
 
             Watch<falcon::PlayerQuitEvent> quit([&](falcon::PlayerQuitEvent &event) {
