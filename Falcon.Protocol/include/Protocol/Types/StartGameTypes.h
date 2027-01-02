@@ -2,6 +2,7 @@
 
 #include "Core/NBT/Tag.h"
 #include "Core/Utility/BinaryStream.h"
+#include "Protocol/PacketFields.h"
 #include "Protocol/Types/GatheringsConfigurationJoinInfo.h"
 
 #include <string>
@@ -55,12 +56,15 @@ enum class ChatRestrictionLevel : int {
     Disabled = 2
 };
 
-struct EduSharedUriResource {
+struct EduSharedUriResource : Labelled<EduSharedUriResource> {
+    FALCON_FIELD(mButtonName, Wire::String)
     std::string mButtonName;
+    FALCON_FIELD(mLinkUri, Wire::String)
     std::string mLinkUri;
 };
 
-struct NetworkPermissions {
+struct NetworkPermissions : Labelled<NetworkPermissions> {
+    FALCON_FIELD(mServerAuthSounds, Wire::Bool)
     bool mServerAuthSounds = false;
 };
 
@@ -69,8 +73,10 @@ struct ExperimentData {
     bool mEnabled = false;
 };
 
-struct BlockPropertyData {
+struct BlockPropertyData : Labelled<BlockPropertyData> {
+    FALCON_FIELD(mName, Wire::String)
     std::string mName;
+    FALCON_FIELD(mProperties, Wire::Nbt)
     Tag mProperties = Tag::ofCompound();
 };
 

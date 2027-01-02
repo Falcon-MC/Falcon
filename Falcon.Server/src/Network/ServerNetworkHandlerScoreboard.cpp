@@ -7,8 +7,10 @@
 #include "Protocol/Packets/SetScorePacket.h"
 #include "Protocol/Packets/SetScoreboardIdentityPacket.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 
 namespace {
     SetDisplayObjectivePacket displayPacket(const std::string &slot, const ScoreboardObjective *objective,
@@ -83,29 +85,37 @@ void ServerNetworkHandler::_bindScoreboard() {
                 mNetworkHandler->send(id, packet, mCodecContext);
         }
     };
-    const auto broadcastScore = [this, broadcast](const Packet &packet, const std::string &objective) {
-        const bool sidebarOnly = !mScoreboard.isDisplayedOutsideSidebar(objective);
-        broadcast(packet, [sidebarOnly](ServerPlayer &player) {
-            return !sidebarOnly || !player.getPersonalScoreboard().active();
-        });
-    };
 
     Scoreboard::Listener listener;
     // clients only track the objectives shown in a slot
-    listener.mScoreChanged = [this, broadcastScore](const ScoreboardObjective &objective,
-                                                    const ScoreboardIdentity &identity, int32_t score) {
+    listener.mScoreChanged = [this](const ScoreboardObjective &objective, const ScoreboardIdentity &identity,
+                                    int32_t score) {
         if (!mScoreboard.isDisplayed(objective.mName))
             return;
         mState->mScoreTags.invalidate();
-        SetScorePacket packet;
-        packet.mAction = SetScorePacket::Action::Change;
-        packet.mInfos.push_back(scoreEntry(objective, identity, score, identity.mFakeName));
-        broadcastScore(packet, objective.mName);
+        std::vector<ScoreChanges> &pending = mState->mScoreChanges;
+        auto changes = std::find_if(pending.begin(), pending.end(), [&objective](const ScoreChanges &other) {
+            return other.mObjective == objective.mName;
+        });
+        if (changes == pending.end()) {
+            changes = pending.emplace(pending.end());
+            changes->mObjective = objective.mName;
+            changes->mSidebarOnly = !mScoreboard.isDisplayedOutsideSidebar(objective.mName);
+            changes->mPacket.mAction = SetScorePacket::Action::Change;
+        }
+        std::vector<ScoreInfoEntry> &infos = changes->mPacket.mInfos;
+        const auto [place, added] = changes->mPlaces.try_emplace(identity.mId, infos.size());
+        if (added)
+            infos.push_back(scoreEntry(objective, identity, score, identity.mFakeName));
+        else
+            infos[place->second].mScore = score;
     };
-    listener.mScoreRemoved = [this, broadcastScore](const ScoreboardObjective &objective,
-                                                    const ScoreboardIdentity &identity) {
+    // the changes before it first: the client reads them in order
+    listener.mScoreRemoved = [this, broadcast](const ScoreboardObjective &objective,
+                                               const ScoreboardIdentity &identity) {
         if (!mScoreboard.isDisplayed(objective.mName))
             return;
+        flushScoreChanges();
         mState->mScoreTags.invalidate();
         ScoreInfoEntry info;
         info.mScoreboardId = identity.mId;
@@ -114,9 +124,13 @@ void ServerNetworkHandler::_bindScoreboard() {
         SetScorePacket packet;
         packet.mAction = SetScorePacket::Action::Remove;
         packet.mInfos.push_back(info);
-        broadcastScore(packet, objective.mName);
+        const bool sidebarOnly = !mScoreboard.isDisplayedOutsideSidebar(objective.mName);
+        broadcast(packet, [sidebarOnly](ServerPlayer &player) {
+            return !sidebarOnly || !player.getPersonalScoreboard().active();
+        });
     };
     listener.mObjectiveRemoved = [this, broadcast](const std::string &objective) {
+        flushScoreChanges();
         mState->mScoreTags.invalidate();
         RemoveObjectivePacket packet;
         packet.mObjectiveId = objective;
@@ -126,6 +140,7 @@ void ServerNetworkHandler::_bindScoreboard() {
     };
     listener.mDisplayChanged = [this, broadcast](const std::string &slot, const ScoreboardObjective *objective,
                                                  ObjectiveSortOrder order) {
+        flushScoreChanges();
         mState->mScoreTags.invalidate();
         const bool sidebar = slot == Scoreboard::SLOT_SIDEBAR;
         const auto visible = [sidebar](ServerPlayer &player) {
@@ -142,9 +157,11 @@ void ServerNetworkHandler::_bindScoreboard() {
         if (objective != nullptr && !objective->mScores.empty())
             broadcast(scoresPacket(*this, *objective), visible);
     };
-    listener.mIdentityChanged = [broadcast](const ScoreboardIdentity &identity, bool added) {
+    listener.mIdentityChanged = [this, broadcast](const ScoreboardIdentity &identity, bool added) {
         if (identity.mType != ScoreboardIdentityType::Player)
             return;
+        if (!added)
+            flushScoreChanges();
         SetScoreboardIdentityPacket packet;
         packet.mAction = added ? SetScoreboardIdentityPacket::Action::Add : SetScoreboardIdentityPacket::Action::Remove;
         ScoreboardIdentityEntry entry;
@@ -154,6 +171,21 @@ void ServerNetworkHandler::_bindScoreboard() {
         broadcast(packet, [](ServerPlayer &) { return true; });
     };
     mScoreboard.setListener(std::move(listener));
+}
+
+void ServerNetworkHandler::flushScoreChanges() {
+    if (mState->mScoreChanges.empty())
+        return;
+    // a plugin reading the packet may set a score: it goes out with the next ones
+    const std::vector<ScoreChanges> pending = std::exchange(mState->mScoreChanges, {});
+    if (mNetworkHandler == nullptr)
+        return;
+    for (const ScoreChanges &changes: pending) {
+        for (auto &[id, player]: mPlayers) {
+            if (player.isSpawned() && (!changes.mSidebarOnly || !player.getPersonalScoreboard().active()))
+                mNetworkHandler->send(id, changes.mPacket, mCodecContext);
+        }
+    }
 }
 
 void ServerNetworkHandler::loadScoreboard() {

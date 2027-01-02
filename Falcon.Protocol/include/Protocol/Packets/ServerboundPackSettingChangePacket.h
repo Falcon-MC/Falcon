@@ -2,6 +2,7 @@
 
 #include "Core/Utility/UUID.h"
 #include "Protocol/Packet.h"
+#include "Protocol/PacketFields.h"
 
 #include <string>
 #include <vector>
@@ -20,9 +21,13 @@ public:
     bool mBoolValue = false;
     std::string mStringValue;
     std::vector<std::string> mStringArrayValue;
+
+    void write(BinaryStream &stream) const;
+
+    void read(ReadOnlyBinaryStream &stream);
 };
 
-class ServerboundPackSettingChangePacket : public Packet {
+class ServerboundPackSettingChangePacket : public LabelledPacket<ServerboundPackSettingChangePacket> {
 public:
     static const MinecraftPacketIds ID = MinecraftPacketIds::ServerboundPackSettingChange;
 
@@ -36,13 +41,14 @@ public:
         return "ServerboundPackSettingChangePacket";
     }
 
-    void write(BinaryStream &stream, const PacketCodecContext &context) const override;
-
-    void read(ReadOnlyBinaryStream &stream, const PacketCodecContext &context) override;
-
     void handle(const NetworkIdentifier &id, NetworkPacketHandler &handler) const override;
 
+    FALCON_FIELD(mPackId, Wire::Uuid)
     Uuid mPackId;
+
+    FALCON_FIELD(mPackSettingName, Wire::String, MaxLength{128})
     std::string mPackSettingName;
+
+    FALCON_FIELD(mPackSettingValue, Wire::Struct)
     PackSettingValue mPackSettingValue;
 };
