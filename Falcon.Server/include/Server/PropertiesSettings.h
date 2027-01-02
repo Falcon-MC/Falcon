@@ -212,6 +212,10 @@ public:
         return (size_t) getInt("max-tnt-per-tick");
     }
 
+    int getMaxTntTickTime() const {
+        return getInt("max-tnt-tick-time");
+    }
+
     bool getSaveJournal() const {
         return getBool("save-journal");
     }

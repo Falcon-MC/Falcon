@@ -131,6 +131,10 @@ const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
             {"max-tnt-per-tick", "0", PropertyKind::Int, 0, UNBOUNDED, nullptr,
              "Falcon only: lit TNT each dimension moves and burns down in a tick, the oldest first; the others wait, "
              "which delays their explosion and can upset large TNT cannons. 0 sets no limit, as the official server"},
+            {"max-tnt-tick-time", "0", PropertyKind::Int, 0, UNBOUNDED, nullptr,
+             "Falcon only: milliseconds a tick should last at most when TNT goes off, 40 for example; the TNT left go "
+             "off in the next ticks, the oldest first. Nothing waits while the server keeps up. 0 sets no limit, as "
+             "the official server"},
             {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
              "folder of the default world under worlds/"},
             {"level-seed", "", PropertyKind::String, 0, 0, nullptr,

@@ -505,6 +505,50 @@ namespace {
         settings.setProperty("max-tnt-per-tick", "0");
         require(movedInOneTick(owner, left) == std::vector<bool>(3, true), "a tnt still waits without a limit");
     }
+
+    void blastsAllowed() {
+        TntBlastTime time;
+        time.record(100, 50.0);
+        require(time.getAllowed(40, 50.0) == 80, "the time left is not shared out between the blasts");
+        require(time.getAllowed(40, 70.0) == 40, "what the rest of the tick takes is not counted");
+        require(time.getAllowed(40, 1000.0) == 20, "a slow server does not keep a share for the blasts");
+        require(time.getAllowed(1, 1000.0) == 4, "no blast is let through");
+
+        for (int32_t tick = 0; tick < 50; tick++)
+            time.record(100, 10.0);
+        const size_t cheaper = time.getAllowed(40, 10.0);
+        require(cheaper >= 399 && cheaper <= 400, "the blasts got cheaper, no more are allowed");
+        time.record(0, 0.0);
+        require(time.getAllowed(40, 20.0) >= 199 && time.getAllowed(40, 20.0) <= 200,
+                "a tick without blasts changed what one takes");
+    }
+
+    void tntTickTime() {
+        require(PropertiesSettings().getMaxTntTickTime() == 0, "the time of the tnt is limited by default");
+
+        ServerNetworkHandler owner("Tnt tick time", "", 1);
+        PropertiesSettings &settings = const_cast<PropertiesSettings &>(owner.getProperties());
+        Level &level = owner.getWorlds().getDefault().getLevel(DimensionType::Overworld);
+        level.insertChunk(LevelChunk(0, 0)).setPopulated(true);
+
+        std::vector<int64_t> due;
+        for (int32_t index = 0; index < 6; index++)
+            due.push_back(owner.spawnPrimedTnt(level, Vector3f(8.5f, 100.0f, 8.5f), Vector3f(), 1)->getUniqueId());
+        PrimedTntActor *burning = owner.spawnPrimedTnt(level, Vector3f(2.5f, 250.0f, 2.5f), Vector3f(), 80);
+
+        // so short a time lets the least number through
+        settings.setProperty("max-tnt-tick-time", "1");
+        const Vector3f waited = owner.getActor(due[5])->getPosition();
+        owner.tickActors();
+        for (size_t index = 0; index < due.size(); index++)
+            require((owner.getActor(due[index]) == nullptr) == (index < 4), "the oldest tnt are not the ones gone off");
+        const Vector3f still = owner.getActor(due[5])->getPosition();
+        require(still.x == waited.x && still.y == waited.y && still.z == waited.z, "a tnt moved while it waits");
+        require(burning->getPosition().y != 250.0f, "a tnt whose fuse still burns waits too");
+
+        owner.tickActors();
+        require(owner.getActor(due[4]) == nullptr && owner.getActor(due[5]) == nullptr, "the tnt left never go off");
+    }
 }
 
 int main() {
@@ -516,6 +560,8 @@ int main() {
         creeperCrater();
         run();
         tntTickLimit();
+        blastsAllowed();
+        tntTickTime();
         LOG_INFO(LogAreaID::Server, "PASS: tnt blast");
     } catch (const std::exception &error) {
         LOG_ERROR(LogAreaID::Server, "FAIL: tnt blast: %s", error.what());
