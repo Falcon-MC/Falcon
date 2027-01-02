@@ -88,6 +88,20 @@ namespace {
             if (PluginConfigText::read(format, deep).rfind("{\"error\":", 0) != 0)
                 throw std::runtime_error("lists went in each other without a limit");
         }
+        // each map merges the one before it
+        std::string chain = "m0: &m0 {a: 1}\n";
+        for (int index = 1; index < 20000; ++index)
+            chain += "m" + std::to_string(index) + ": &m" + std::to_string(index) + " {<<: *m"
+                     + std::to_string(index - 1) + "}\n";
+        if (PluginConfigText::read(FALCON_CONFIG_YAML, chain).rfind("{\"error\":\"too many maps merged", 0) != 0)
+            throw std::runtime_error("maps merged one another without a limit");
+        // each name between the dots is a table in the one before it
+        std::string dotted = "a";
+        for (int index = 0; index < 100000; ++index)
+            dotted += ".a";
+        if (PluginConfigText::read(FALCON_CONFIG_TOML, dotted + " = 1").rfind("{\"error\":", 0) != 0
+            || PluginConfigText::read(FALCON_CONFIG_TOML, "[" + dotted + "]").rfind("{\"error\":", 0) != 0)
+            throw std::runtime_error("tables went in each other without a limit");
     }
 
     void readsTheOthers() {

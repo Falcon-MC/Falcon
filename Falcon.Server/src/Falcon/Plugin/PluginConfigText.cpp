@@ -257,13 +257,14 @@ namespace {
     class YamlEntries {
     public:
         YamlEntries(YamlDocument &document, const yaml_node_t &map) : mDocument(document) {
-            _add(map, false);
+            _add(map, false, 0);
         }
 
         std::vector<YamlEntry> mEntries;
 
     private:
-        void _add(const yaml_node_t &map, bool merged) {
+        // depth: of the maps that merge one another, each in the next
+        void _add(const yaml_node_t &map, bool merged, size_t depth) {
             // a map may merge itself, or the same one many times over
             if (!mSeen.insert(&map).second)
                 return;
@@ -283,12 +284,14 @@ namespace {
                     throw ReadError("the key \"" + entry.mName + "\" is there twice", line);
             }
             for (const YamlEntry &merge: merges)
-                _merge(merge);
+                _merge(merge, depth + 1);
         }
 
-        void _merge(const YamlEntry &merge) {
+        void _merge(const YamlEntry &merge, size_t depth) {
+            if (depth > MAX_DEPTH)
+                throw ReadError("too many maps merged in each other", merge.mLine);
             if (merge.mValue->type == YAML_MAPPING_NODE) {
-                _add(*merge.mValue, true);
+                _add(*merge.mValue, true, depth);
                 return;
             }
             if (merge.mValue->type != YAML_SEQUENCE_NODE)
@@ -297,7 +300,7 @@ namespace {
             for (const int *id = items.start; id < items.top; ++id) {
                 if (mDocument.node(*id).type != YAML_MAPPING_NODE)
                     throw ReadError("expected a map to merge", merge.mLine);
-                _add(mDocument.node(*id), true);
+                _add(mDocument.node(*id), true, depth);
             }
         }
 
