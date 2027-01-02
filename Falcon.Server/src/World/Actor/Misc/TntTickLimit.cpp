@@ -16,7 +16,7 @@ void TntTickLimit::begin(ServerNetworkHandler &owner,
 
     for (const auto &entry: actors) {
         const auto *tnt = dynamic_cast<const PrimedTntActor *>(entry.second.get());
-        if (tnt == nullptr || !tnt->isAlive())
+        if (tnt == nullptr)
             continue;
 
         // one in a chunk not loaded never burns down: counted, it would keep its place for good
