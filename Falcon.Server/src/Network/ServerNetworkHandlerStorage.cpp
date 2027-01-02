@@ -52,7 +52,12 @@ namespace {
     }
 }
 
-Tag ServerNetworkHandler::_writePlayerData(const ServerPlayer &player) {
+Tag ServerNetworkHandler::_writePlayerData(const ServerPlayer &player, bool leaving) {
+    EventSignal<PlayerDataPrepareBeforeEvent> &dataPrepare = mEventBus.before().mPlayerDataPrepare;
+    if (dataPrepare.hasSubscribers()) {
+        PlayerDataPrepareBeforeEvent event(player, leaving);
+        dataPrepare.emit(event);
+    }
     const World &world = getWorldFor(player);
     Tag data = player.saveNbt(world.getName());
     data.putLong(PlayerDataProvider::TAG_LEVEL_SEED, world.getSeed());
@@ -588,7 +593,7 @@ void ServerNetworkHandler::_saveCheckpoint(SaveTransaction transaction, bool wai
 }
 
 void ServerNetworkHandler::_queueDepartedPlayer(const ServerPlayer &player) {
-    mState->mDepartedPlayers.push_back({player.getName(), player.getXuid(), _writePlayerData(player),
+    mState->mDepartedPlayers.push_back({player.getName(), player.getXuid(), _writePlayerData(player, true),
                                         player.getInventoryManager().getTouchedColumns()});
     mState->mDepartedSaveDue = true;
 }

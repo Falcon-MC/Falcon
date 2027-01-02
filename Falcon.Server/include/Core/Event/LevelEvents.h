@@ -186,6 +186,16 @@ struct PlayerLevelChangeBeforeEvent : public CancellableEvent {
             : mPlayer(player), mDestination(destination), mPosition(position) {}
 };
 
+// a player about to be read for a save: what the handler sets on the player is written by it
+struct PlayerDataPrepareBeforeEvent : public Event {
+    const ServerPlayer &mPlayer;
+
+    // the last save of a player who left
+    bool mLeaving;
+
+    PlayerDataPrepareBeforeEvent(const ServerPlayer &player, bool leaving) : mPlayer(player), mLeaving(leaving) {}
+};
+
 // a player's data about to be written; the handler may replace it
 struct PlayerDataSaveBeforeEvent : public Event {
     const ServerPlayer &mPlayer;
@@ -221,6 +231,7 @@ struct LevelBeforeSignals {
     EventSignal<WeatherChangeBeforeEvent> mThunderChange;
     EventSignal<PlayerLevelChangeBeforeEvent> mPlayerChangeDimension;
     EventSignal<PlayerLevelChangeBeforeEvent> mPlayerChangeWorld;
+    EventSignal<PlayerDataPrepareBeforeEvent> mPlayerDataPrepare;
     EventSignal<PlayerDataSaveBeforeEvent> mPlayerDataSave;
 
     void clearLevelBeforeSignals() {
@@ -240,6 +251,7 @@ struct LevelBeforeSignals {
         mThunderChange.clear();
         mPlayerChangeDimension.clear();
         mPlayerChangeWorld.clear();
+        mPlayerDataPrepare.clear();
         mPlayerDataSave.clear();
     }
 };
