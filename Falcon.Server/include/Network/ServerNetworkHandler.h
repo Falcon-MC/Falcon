@@ -16,6 +16,7 @@
 #include "Protocol/Types/StartGameTypes.h"
 #include "Server/ServerPerformanceWarning.h"
 #include "World/Actor/Definition/KnockbackRules.h"
+#include "World/Actor/Misc/TntBlastTime.h"
 #include "World/Level/Dimension/Dimension.h"
 
 #include <entt/entity/fwd.hpp>
@@ -1697,6 +1698,7 @@ private:
         double mFireChance;
     };
     std::vector<ConfiguredExplosion> mConfiguredExplosions;
+    TntBlastTime mTntBlastTime;
     std::chrono::steady_clock::time_point mTickStarted;
     bool mLastTickLate = false;
     int32_t mPackHoldTicks = 0;
