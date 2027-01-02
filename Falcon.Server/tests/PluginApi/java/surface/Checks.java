@@ -156,6 +156,8 @@ final class Checks {
     private void configuration() throws Exception {
         Path folder = mPlugin.dataFolder().resolve("surface");
         Files.createDirectories(folder);
+        // left by the run before
+        Files.deleteIfExists(folder.resolve("wrong.yml"));
         for (String extension : List.of("yml", "json", "toml")) {
             String name = "surface/settings." + extension;
             Files.deleteIfExists(mPlugin.dataFolder().resolve(name));
