@@ -7,6 +7,8 @@
 #include "Network/ConnectionRequest.h"
 #include "Server/AutoUpdater.h"
 
+#include <openssl/crypto.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -89,6 +91,8 @@ namespace {
 
     // one look at a time: two would write the same files
     std::atomic<bool> gLooking{false};
+    // the checks started and not over yet
+    std::atomic<int32_t> gChecks{0};
 
     struct LookingScope {
         const bool mTaken = !gLooking.exchange(true);
@@ -98,6 +102,20 @@ namespace {
                 gLooking.store(false);
         }
     };
+
+    // a check still running as the process ends would use what the exit has already freed: it is given a moment
+    struct ExitWait {
+        ~ExitWait() {
+            for (int32_t tries = 0; tries < 300 && gChecks.load() > 0; ++tries)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    };
+
+    void waitAtExit() {
+        // OpenSSL frees its own first if it starts after this object
+        OPENSSL_init_crypto(OPENSSL_INIT_LOAD_CONFIG, nullptr);
+        static const ExitWait wait;
+    }
 
     // asked: someone waits for the answer in the console, even when there is nothing new
     void runCheck(AvailableUpdate &update, VersionChecker::Channel channel, bool install, bool asked) {
@@ -152,6 +170,8 @@ VersionChecker::Channel VersionChecker::channelOf(const std::string &setting) {
 }
 
 void VersionChecker::checkForUpdatesAsync(Channel channel, bool install) {
+    waitAtExit();
+    ++gChecks;
     std::thread worker([update = availableUpdate(), channel, install]() {
         falcon::setCurrentThreadName("Falcon-Version");
         for (;;) {
@@ -160,9 +180,11 @@ void VersionChecker::checkForUpdatesAsync(Channel channel, bool install) {
                 if (looking.mTaken)
                     runCheck(*update, channel, install, false);
             }
+            --gChecks;
             if (!install)
                 return;
             std::this_thread::sleep_for(CHECK_INTERVAL);
+            ++gChecks;
         }
     });
 
@@ -173,11 +195,14 @@ bool VersionChecker::updateNow(Channel channel) {
     if (gLooking.load())
         return false;
 
+    waitAtExit();
+    ++gChecks;
     std::thread worker([update = availableUpdate(), channel]() {
         falcon::setCurrentThreadName("Falcon-Version");
         const LookingScope looking;
         if (looking.mTaken)
             runCheck(*update, channel, true, true);
+        --gChecks;
     });
     worker.detach();
     return true;
