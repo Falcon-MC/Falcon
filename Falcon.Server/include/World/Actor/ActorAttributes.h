@@ -2,6 +2,8 @@
 
 #include "Protocol/Types/AttributeData.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -34,6 +36,11 @@ public:
 
     float get(const std::string &name) const;
 
+    // no search by name: asked of every actor, several times a tick
+    float getHealth() const {
+        return mHealthIndex < mAttributes.size() ? mAttributes[mHealthIndex].mValue : 0.0f;
+    }
+
     float getDefault(const std::string &name) const;
 
     float getMinimum(const std::string &name) const;
@@ -61,5 +68,6 @@ private:
     void _assign(float &field, float value);
 
     std::vector<AttributeData> mAttributes;
+    size_t mHealthIndex = SIZE_MAX;
     bool mChanged = false;
 };

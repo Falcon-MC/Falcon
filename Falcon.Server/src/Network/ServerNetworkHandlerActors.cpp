@@ -2243,8 +2243,8 @@ void ServerNetworkHandler::tickActors() {
             continue;
 
         ServerActor &actor = *actorEntry->second;
-        if (mProperties.getDifficulty() == Difficulty::Peaceful
-            && actor.hasKind<MobFlagComponent>()
+        if (actor.hasKind<MobFlagComponent>()
+            && mProperties.getDifficulty() == Difficulty::Peaceful
             && static_cast<const MobActor &>(actor).shouldRemoveInPeaceful()) {
             expired.push_back(actorId);
             continue;

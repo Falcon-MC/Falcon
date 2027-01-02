@@ -19,6 +19,8 @@ void ActorAttributes::_add(const std::string &name, float minimum, float maximum
     attribute.mDefaultMinimum = minimum;
     attribute.mDefaultMaximum = maximum;
     attribute.mDefaultValue = value;
+    if (name == "minecraft:health")
+        mHealthIndex = mAttributes.size();
     mAttributes.push_back(attribute);
 }
 

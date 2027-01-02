@@ -443,6 +443,29 @@ int main() {
             LOG_ERROR(LogAreaID::Server, "FAIL: %s: %s", name, error.what());
         }
     };
+    check("the health of an actor is the one found by name", []() {
+        const std::string health = "minecraft:health";
+        ActorAttributes attributes;
+        require(attributes.getHealth() == 0.0f, "an actor without health has some");
+        attributes.ensure("minecraft:movement", 0.0f, 1.0f, 0.5f);
+        require(attributes.getHealth() == 0.0f, "another attribute passed for the health");
+        attributes.ensure(health, 0.0f, 20.0f, 12.0f);
+        attributes.ensure("minecraft:absorption", 0.0f, 4.0f, 3.0f);
+        require(attributes.getHealth() == 12.0f, "a health added after another attribute is not found");
+
+        const auto follows = [&](const ActorAttributes &read) { return read.getHealth() == read.get(health); };
+        attributes.setClamped(health, 50.0f);
+        require(attributes.getHealth() == 20.0f && follows(attributes), "a new health is not read");
+        attributes.define(health, 0.0f, 8.0f, 8.0f, false);
+        require(attributes.getHealth() == 8.0f && follows(attributes), "a defined health is not read");
+        const ActorAttributes copy = attributes;
+        attributes.set(health, 0.0f);
+        require(attributes.getHealth() == 0.0f && copy.getHealth() == 8.0f, "a copy does not keep its own health");
+        for (const ActorAttributes &defaults: {ActorAttributes::createActorDefaults(),
+                                               ActorAttributes::createMobDefaults(),
+                                               ActorAttributes::createPlayerDefaults()})
+            require(defaults.getHealth() == 20.0f && follows(defaults), "a default health is not read");
+    });
     check("random tick sections react to chunk edits", []() {
         LevelChunk chunk(0, 0);
         const BlockState leaves("minecraft:oak_leaves");
