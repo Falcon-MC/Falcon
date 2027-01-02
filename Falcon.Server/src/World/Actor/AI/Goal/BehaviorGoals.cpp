@@ -2131,7 +2131,8 @@ std::unique_ptr<Goal> BehaviorGoals::_create(const MobActor &mob, const std::str
                 rangeTicks(component, "cooldown_range", "min", TIMER_FLAG_DEFAULT_COOLDOWN),
                 rangeTicks(component, "cooldown_range", "max", TIMER_FLAG_DEFAULT_COOLDOWN),
                 triggerOf(component, "on_start"), triggerOf(component, "on_end"), controlFlagsOf(component), nullptr,
-                false, onEndWhenInterrupted == nullptr || onEndWhenInterrupted->boolean(true));
+                // the first start waits for the cooldown too: an armadillo rests 2.5 seconds before it uncurls
+                true, onEndWhenInterrupted == nullptr || onEndWhenInterrupted->boolean(true));
     }
 
     return nullptr;

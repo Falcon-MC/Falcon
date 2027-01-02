@@ -135,7 +135,55 @@ const struck = mobs => {
 };
 const beside = (type, gap = 3) => mobs => mobs.map(mob => spawn(type, mob.location.x, mob.location.z + gap));
 
+// an armadillo that no threat holds rests 2.5 seconds, then uncurls
+const uncurl = () => {
+    arena();
+    const mob = spawn("armadillo", 0.5, 30.5);
+    const state = () => mob.getProperty("minecraft:armadillo_state");
+    return () => {
+        mob.triggerEvent("minecraft:threat_detected");
+        const states = [state()];
+        return () => {
+            states.push(state());
+            return () => {
+                states.push(state());
+                return () => {
+                    states.push(state());
+                    mob.remove();
+                    return states;
+                };
+            };
+        };
+    };
+};
+
+// which way what hits its side pushes a cow, the shooter standing east of it
+const pushed = (type, owned) => () => {
+    arena();
+    const cow = spawn("cow", -2.5, 30.5);
+    const shooter = spawn("cow", 6.5, 30.5);
+    const shot = dim().spawnEntity("minecraft:" + type, { x: -2.3, y: 211, z: 27.8 });
+    const projectile = shot.getComponent("minecraft:projectile");
+    if (owned) projectile.owner = shooter;
+    projectile.shoot({ x: 0, y: 0.05, z: 1 }, { uncertainty: 0 });
+    let push = null;
+    const watch = system.runInterval(() => {
+        const { y, x, z } = cow.getVelocity();
+        if (push === null && (y > 0.05 || Math.hypot(x, z) > 0.15)) push = [Math.sign(Math.round(x * 20)), Math.sign(Math.round(z * 20))];
+    }, 1);
+    return () => {
+        system.clearRun(watch);
+        for (const entity of [cow, shooter, shot]) if (entity.isValid) entity.remove();
+        return push ?? "not hit";
+    };
+};
+
 export const aiCases = {
+    "ai.armadillo.uncurl": uncurl,
+    "ai.pushed.arrow": pushed("arrow", true),
+    "ai.pushed.arrow_unowned": pushed("arrow", false),
+    "ai.pushed.snowball": pushed("snowball", true),
+    "ai.pushed.egg": pushed("egg", true),
     "ai.wander.cow": wander("cow"),
     "ai.wander.sheep": wander("sheep"),
     "ai.wander.chicken": wander("chicken"),
