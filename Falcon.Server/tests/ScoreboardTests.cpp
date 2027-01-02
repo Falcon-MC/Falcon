@@ -5,12 +5,14 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/RemoveObjectivePacket.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetDisplayObjectivePacket.h"
 #include "Protocol/Packets/SetScorePacket.h"
 #include "Protocol/Packets/SetScoreboardIdentityPacket.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/ActorFlags.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/WorldManager.h"
@@ -436,6 +438,69 @@ namespace {
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
+    // what the official server sends under a name, seen with two clients
+    void testScoreTags() {
+        static constexpr int64_t ALEX = 42, MOB = -7;
+        ServerNetworkHandler owner("Score tags", "", 1);
+        require(owner.isTransportReady(), "the test server has no network handler to observe");
+        const NetworkIdentifier id("Alex", 501);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 501).first->second;
+        player.setUniqueId(ALEX);
+        player.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        std::vector<std::pair<MinecraftPacketIds, std::string>> sent;
+        owner.getNetworkHandler().setOutboundFilter([&sent](const NetworkIdentifier &, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            sent.emplace_back(Packet::peekId(header, sender, client), data);
+            return false;
+        });
+        const auto expectTags = [&](const std::vector<std::string> &expected, const std::string &when) {
+            sent.clear();
+            owner.updateScoreTags();
+            std::vector<std::string> tags;
+            for (const auto &packet: decoded<SetActorDataPacket>(owner, sent, MinecraftPacketIds::SetActorData)) {
+                for (const EntityDataEntry &entry: packet.mMetadata.mEntries) {
+                    require(packet.mRuntimeActorId == 501 && entry.mId == ActorFlags::SCORE_TAG_DATA_ID,
+                            "other data went out with the score");
+                    tags.push_back(entry.mStringValue);
+                }
+            }
+            require(tags == expected, when + ": got [" + joined(tags) + "]");
+        };
+
+        Scoreboard &board = owner.getScoreboard();
+        ScoreboardObjective *health = board.addObjective("health", "HP");
+        const int64_t alex = board.createActor(ALEX, true).mId;
+        const int64_t mob = board.createActor(MOB, false).mId;
+        board.setScore(*health, alex, 20);
+        expectTags({}, "an objective nobody displays");
+        board.setDisplay(Scoreboard::SLOT_SIDEBAR, *health, ObjectiveSortOrder::Descending);
+        expectTags({}, "an objective only in the sidebar");
+        board.setDisplay(Scoreboard::SLOT_BELOW_NAME, *health, ObjectiveSortOrder::Descending);
+        expectTags({"20 HP"}, "an objective put below the names");
+        board.setScore(*health, alex, 20);
+        board.setScore(*health, mob, 7);
+        expectTags({}, "the same score, and the one of an entity");
+        board.setScore(*health, alex, 0);
+        expectTags({"0 HP"}, "a score of 0");
+
+        ScoreboardObjective *kills = board.addObjective("kills", "Kills");
+        board.setScore(*kills, alex, 3);
+        board.setDisplay(Scoreboard::SLOT_BELOW_NAME, *kills, ObjectiveSortOrder::Descending);
+        expectTags({"3 Kills"}, "another objective below the names");
+        board.resetScore(*kills, alex);
+        expectTags({""}, "a score reset");
+        board.setScore(*kills, alex, 4);
+        expectTags({"4 Kills"}, "a score given again");
+        player.setScoreTag("");
+        owner.sendScoreboard(player);
+        require(player.getScoreTag() == "4 Kills", "a player joining has no text until its score changes");
+        board.removeObjective("kills");
+        expectTags({""}, "the objective removed");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
     void testServer() {
         ServerNetworkHandler owner("Scoreboard", "", 2);
         require(owner.isTransportReady(), "the test server has no network handler to observe");
@@ -624,6 +689,7 @@ int main() {
         testPersistence(directory / "worlds");
         testServer();
         testScoreChanges();
+        testScoreTags();
         testPersonalSidebars();
     } catch (const std::exception &error) {
         std::clog << "Scoreboard regression failed: " << error.what() << '\n';

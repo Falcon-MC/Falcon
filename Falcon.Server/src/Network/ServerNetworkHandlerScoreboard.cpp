@@ -92,6 +92,7 @@ void ServerNetworkHandler::_bindScoreboard() {
                                     int32_t score) {
         if (!mScoreboard.isDisplayed(objective.mName))
             return;
+        mState->mScoreTags.invalidate();
         std::vector<ScoreChanges> &pending = mState->mScoreChanges;
         auto changes = std::find_if(pending.begin(), pending.end(), [&objective](const ScoreChanges &other) {
             return other.mObjective == objective.mName;
@@ -115,6 +116,7 @@ void ServerNetworkHandler::_bindScoreboard() {
         if (!mScoreboard.isDisplayed(objective.mName))
             return;
         flushScoreChanges();
+        mState->mScoreTags.invalidate();
         ScoreInfoEntry info;
         info.mScoreboardId = identity.mId;
         info.mObjectiveId = objective.mName;
@@ -129,6 +131,7 @@ void ServerNetworkHandler::_bindScoreboard() {
     };
     listener.mObjectiveRemoved = [this, broadcast](const std::string &objective) {
         flushScoreChanges();
+        mState->mScoreTags.invalidate();
         RemoveObjectivePacket packet;
         packet.mObjectiveId = objective;
         broadcast(packet, [&objective](ServerPlayer &player) {
@@ -138,6 +141,7 @@ void ServerNetworkHandler::_bindScoreboard() {
     listener.mDisplayChanged = [this, broadcast](const std::string &slot, const ScoreboardObjective *objective,
                                                  ObjectiveSortOrder order) {
         flushScoreChanges();
+        mState->mScoreTags.invalidate();
         const bool sidebar = slot == Scoreboard::SLOT_SIDEBAR;
         const auto visible = [sidebar](ServerPlayer &player) {
             return !sidebar || !player.getPersonalScoreboard().active();
@@ -214,9 +218,16 @@ void ServerNetworkHandler::saveScoreboard(bool checked) {
         throw std::runtime_error("Could not save the scoreboard");
 }
 
+void ServerNetworkHandler::updateScoreTags() {
+    mState->mScoreTags.update(*this);
+}
+
 void ServerNetworkHandler::sendScoreboard(ServerPlayer &player) {
     if (mNetworkHandler == nullptr)
         return;
+
+    // before the others see the player: the packet that adds it carries the text
+    player.setScoreTag(ScoreTags::textOf(mScoreboard, player));
 
     SetScoreboardIdentityPacket identities;
     identities.mAction = SetScoreboardIdentityPacket::Action::Add;
