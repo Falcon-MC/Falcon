@@ -1,6 +1,7 @@
 #include "Falcon/Plugin/PluginConfigText.h"
 #include "Falcon/Plugin/PluginServerApi.h"
 
+#include <falcon/Config.hpp>
 #include <falcon/ConfigFile.hpp>
 
 #include <filesystem>
@@ -145,6 +146,52 @@ namespace {
         writes(FALCON_CONFIG_YAML, "nothing", ": expected {\"value\":{...}} and a known format");
     }
 
+    // what Plugin::config() reads and writes, and back
+    void oldFormat(const fs::path &root) {
+        reads(FALCON_CONFIG_OLD, "# a comment\nmessage: Hello: you\ncolor: #ff0000\n\nno colon\n: x\nquoted: \"say \"hi\"\"\n"
+                                 "id: 007\nempty:\na.b: 1\na.c: [x\nid: 8\n",
+              R"({"value":{"message":"Hello: you","color":"#ff0000","quoted":"say \"hi\"","id":"8","empty":"",)"
+              R"("a":{"b":"1","c":"[x"}},"lines":[1,2,3,7,12,9,10,10,11]})");
+        reads(FALCON_CONFIG_OLD, "a: 1\na.b: 2\n.c: 3\nd..e: 4\n",
+              R"({"value":{"a":"1","a.b":"2",".c":"3","d..e":"4"},"lines":[1,1,2,3,4]})");
+        if (PluginConfigText::read(FALCON_CONFIG_OLD, "a" + std::string(100000, '.') + "b: 1").rfind("{\"value\":", 0) != 0)
+            throw std::runtime_error("a key of dots was refused");
+        writes(FALCON_CONFIG_OLD,
+               R"({"value":{"m":"a: b","n":1,"s":{"t":true,"e":""}},"comments":["","the text","","group","one"]})",
+               "# the text\nm: \"a: b\"\nn: 1\n# group\n# one\ns.t: true\ns.e: \"\"\n");
+        writes(FALCON_CONFIG_OLD, R"({"value":{"a":[1]}})", "a: the old format only holds texts, numbers, true and false");
+        writes(FALCON_CONFIG_OLD, R"({"value":{"a:b":1}})", "a:b: the old format cannot hold this name");
+
+        fs::create_directories(root);
+        const std::string path = (root / "config.yml").string();
+        const std::vector<std::string> texts{"", "a", " a ", "#a", "a: b", "say \"hi\"", "\"", "\"\"", "@a", "%d", "[a", "'a'", "1.20",
+                                             "true", "- a", "*", "a\\b", "\xC2\xA7" "a", "http://a.b/c"};
+        falcon::Config old(path);
+        for (size_t index = 0; index < texts.size(); ++index)
+            old.set("group.key" + std::to_string(index), texts[index]);
+        old.set("number", 12);
+        old.set("rate", 0.25);
+        old.set("flag", true);
+        old.save();
+        falcon::detail::gApi = &PluginServerApi::get();
+        falcon::ConfigFile<> now(path, "config.yml", falcon::ConfigFormat::Old);
+        now.load();
+        for (const int round: {1, 2}) {
+            for (size_t index = 0; index < texts.size(); ++index)
+                same(now->get<std::string>("group.key" + std::to_string(index)), texts[index], "a text of the old Config");
+            if (now->get<int>("number") != 12 || now->get<double>("rate") != 0.25 || !now->get<bool>("flag"))
+                throw std::runtime_error("a value of the old Config changed");
+            // written by the new one, then read by both
+            now->set("round", round);
+            now.save();
+            now.load();
+            falcon::Config again(path);
+            again.load();
+            for (const std::string &key: old.keys())
+                same(again.getString(key), old.getString(key), "the old Config after a save");
+        }
+    }
+
     // what is written is read back the same, whatever the texts hold
     void comesBack() {
         const std::vector<std::string> texts{"", " ", "a", " a", "a ", "true", "~", "null", "12", "1e3", "0x1F", "-", "- a",
@@ -263,6 +310,7 @@ int main() {
         readsTheOthers();
         writesEach();
         comesBack();
+        oldFormat(root);
         throughThePluginApi(root);
         std::cout << "plugin configuration checks passed\n";
     } catch (const std::exception &error) {

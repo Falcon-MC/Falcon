@@ -17,6 +17,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -588,6 +589,68 @@ namespace {
         output.close('}');
     }
 
+    void readJsonTree(const json::Value &value, JsonOutput &output) {
+        if (!value.isObject()) {
+            output.string(value.mString, value.mPosition);
+            return;
+        }
+        output.open('{', value.mPosition);
+        for (const std::string &key: value.mKeys) {
+            output.key(key);
+            readJsonTree(*value.get(key), output);
+        }
+        output.close('}');
+    }
+
+    // the config.yml of the plugins' Config class: a text after the first colon of each line, the last one of a key
+    // wins. "a.b" goes in a map "a", as in the other formats, unless "a" has a value too
+    void readOld(const std::string &text, JsonOutput &output) {
+        std::vector<std::string> order;
+        std::unordered_map<std::string, std::pair<std::string, size_t>> values;
+        std::istringstream stream(text);
+        std::string raw;
+        for (size_t line = 1; std::getline(stream, raw); ++line) {
+            const std::string content = trimmed(raw);
+            const size_t separator = content.find(':');
+            if (content.empty() || content[0] == '#' || separator == std::string::npos)
+                continue;
+            const std::string key = trimmed(content.substr(0, separator));
+            if (key.empty())
+                continue;
+            const std::string value = trimmed(content.substr(separator + 1));
+            if (values.count(key) == 0)
+                order.push_back(key);
+            values[key] = {isQuoted(value) ? value.substr(1, value.size() - 2) : value, line};
+        }
+
+        json::Value root;
+        root.mType = json::Value::Type::Object;
+        root.mPosition = 1;
+        for (const std::string &key: order) {
+            bool nests = key.front() != '.' && key.back() != '.' && key.find("..") == std::string::npos
+                         && (size_t) std::count(key.begin(), key.end(), '.') < MAX_DEPTH / 2;
+            for (size_t dot = key.find('.'); nests && dot != std::string::npos; dot = key.find('.', dot + 1))
+                nests = values.count(key.substr(0, dot)) == 0;
+
+            auto &[value, line] = values[key];
+            json::Value *map = &root;
+            size_t start = 0;
+            for (size_t dot = key.find('.'); nests && dot != std::string::npos; dot = key.find('.', start)) {
+                const std::string part = key.substr(start, dot - start);
+                if (map->get(part) == nullptr) {
+                    map->set(part, json::Value::ofObject());
+                    map->mObject[part]->mPosition = line;
+                }
+                map = map->mObject[part].get();
+                start = dot + 1;
+            }
+            auto leaf = json::Value::ofString(std::move(value));
+            leaf->mPosition = line;
+            map->set(key.substr(start), std::move(leaf));
+        }
+        readJsonTree(root, output);
+    }
+
     class TextWriter {
     public:
         explicit TextWriter(const json::Value *comments) {
@@ -608,8 +671,10 @@ namespace {
             _comment("", "#");
             if (format == FALCON_CONFIG_TOML)
                 _tomlTable(root, "", "");
-            else
+            else if (format == FALCON_CONFIG_INI)
                 _iniKeys(root, "");
+            else
+                _oldLines(root, "");
             return mText;
         }
 
@@ -893,6 +958,30 @@ namespace {
             return plain || text.empty() ? text : "\"" + text + "\"";
         }
 
+        void _oldLines(const json::Value &map, const std::string &prefix) {
+            for (const std::string &key: map.mKeys) {
+                const json::Value &value = *map.get(key);
+                const std::string path = _join(prefix, key);
+                if (path.empty() || trimmed(path) != path || path[0] == '#'
+                    || path.find_first_of(":\n\r") != std::string::npos)
+                    throw WriteError("the old format cannot hold this name", path);
+                if (value.isArray() || value.mType == Type::Null)
+                    throw WriteError("the old format only holds texts, numbers, true and false", path);
+                _comment("", "#");
+                if (value.isObject())
+                    _oldLines(value, path);
+                else
+                    mText += path + ": " + (value.isString() ? _oldText(value.mString, path) : _simple(value)) + "\n";
+            }
+        }
+
+        static std::string _oldText(const std::string &text, const std::string &path) {
+            if (text.find_first_of("\n\r") != std::string::npos)
+                throw WriteError("the old format cannot hold a text of several lines", path);
+            const bool plain = !text.empty() && trimmed(text) == text && text.find_first_of(":#\"") == std::string::npos;
+            return plain ? text : "\"" + text + "\"";
+        }
+
         std::vector<std::string> mComments;
         size_t mNextComment = 0;
         std::string mText;
@@ -917,6 +1006,9 @@ std::string PluginConfigText::read(FalconConfigFormat format, const std::string 
             case FALCON_CONFIG_INI:
                 readIni(content, output);
                 break;
+            case FALCON_CONFIG_OLD:
+                readOld(content, output);
+                break;
             default:
                 throw ReadError("unknown format", 0);
         }
@@ -932,7 +1024,7 @@ std::string PluginConfigText::write(FalconConfigFormat format, const std::string
     try {
         const std::unique_ptr<json::Value> request = json::parse(json);
         const json::Value *value = request == nullptr ? nullptr : request->get("value");
-        if (format > FALCON_CONFIG_INI || value == nullptr || !value->isObject())
+        if (format > FALCON_CONFIG_OLD || value == nullptr || !value->isObject())
             throw WriteError("expected {\"value\":{...}} and a known format", "");
         return "{\"text\":" + json::quote(TextWriter(request->get("comments")).write(format, *value)) + "}";
     } catch (const WriteError &error) {
