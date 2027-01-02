@@ -497,6 +497,9 @@ namespace {
                     "under the feet, it does not face up");
             require(facingOf(arena, name, 180.0f, Vector3f(37.5f, 68.0f, 9.5f), at) == FACE_DOWN,
                     "above the head, it does not face down");
+            // the height a client sends, next to it on the same floor
+            require(facingOf(arena, name, 180.0f, Vector3f(37.5f, 70.00002f, 10.5f), at) == FACE_SOUTH,
+                    "a hair above the floor, it faces up");
         }
     }
 

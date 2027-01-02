@@ -202,9 +202,11 @@ namespace PlacementOrientation {
 
         if (std::abs(playerBlockX - blockPosition.x) > 1 || std::abs(playerBlockZ - blockPosition.z) > 1)
             return -1;
-        if (playerPosition.y > (float) blockPosition.y)
+        // the height a client reports is a hair off the floor it stands on, where the game's server has it exact
+        const float tolerance = 0.01f;
+        if (playerPosition.y > (float) blockPosition.y + tolerance)
             return FACE_UP;
-        if ((float) blockPosition.y > playerPosition.y + playerHeight)
+        if ((float) blockPosition.y > playerPosition.y + playerHeight + tolerance)
             return FACE_DOWN;
         return -1;
     }
