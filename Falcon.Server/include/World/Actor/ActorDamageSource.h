@@ -83,6 +83,11 @@ public:
         return *this;
     }
 
+    // who the one hurt is pushed away from, and whose knockback rules count
+    Actor *getPusher() const {
+        return mDamager == nullptr || (mPushesFromAttacker && mAttacker != nullptr) ? mAttacker : mDamager;
+    }
+
     std::string mDeathMessageKey;
     std::string mCause;
     std::vector<std::string> mDeathMessageParameters;
@@ -92,6 +97,8 @@ public:
     std::optional<Vector3i> mBlock;
     bool mProjectile = false;
     bool mScalesWithDifficulty = false;
+    // an arrow or a thrown item pushes away from who sent it, wherever it hits
+    bool mPushesFromAttacker = false;
     float mArmorEfficiency = 1.0f;
     // the one hurt is pushed away from whoever or whatever hurts it
     bool mKnocksBack = true;

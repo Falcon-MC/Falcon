@@ -232,7 +232,7 @@ bool ServerNetworkHandler::allowHit(Actor &victim, const ActorDamageSource &sour
     if (!damage.hasSubscribers())
         return true;
 
-    Actor *damager = source.mDamager != nullptr ? source.mDamager : source.mAttacker;
+    Actor *damager = source.getPusher();
     if (source.mKnocksBack && damager && damager != &victim && !knockback.mOverridden) {
         // expose the primary push without turning a read into an override of the later sprint bonus
         float awayX = 0.0f, awayZ = 0.0f;
@@ -384,7 +384,7 @@ DamageResult ServerNetworkHandler::hurt(ServerPlayer &player, float amount, cons
 
 void ServerNetworkHandler::knockBackFrom(Actor &victim, const ActorDamageSource &source, float damage,
                                         const HitKnockback &knockback) {
-    Actor *damager = source.mDamager != nullptr ? source.mDamager : source.mAttacker;
+    Actor *damager = source.getPusher();
     if (!source.mKnocksBack || damager == nullptr || damager == &victim)
         return;
 

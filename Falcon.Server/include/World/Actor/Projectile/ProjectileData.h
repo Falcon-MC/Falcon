@@ -11,6 +11,8 @@
 struct ProjectileData {
     int32_t mPotionId = -1;
     bool mCritical = false;
+    // a script gave it its speed: nobody threw it
+    bool mShotByScript = false;
     int32_t mPowerLevel = 0;
     int32_t mPunchLevel = 0;
     int32_t mFlameTicks = 0;

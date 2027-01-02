@@ -331,6 +331,38 @@ namespace {
         arena.mOwner.removeActor(id);
     }
 
+    // away from who sent it, and not from the side of the body it hits
+    void pushesAwayFromTheShooter(Arena &arena) {
+        const auto pushed = [&](const char *identifier, bool owned, bool scripted) {
+            ServerActor &cow = arena.spawn("minecraft:cow", Vector3f(-60.5f, 100.0f, 6.5f));
+            ServerActor &shooter = arena.spawn("minecraft:cow", Vector3f(-50.5f, 100.0f, 6.5f));
+            ServerActor &projectile = launch(arena, identifier, Vector3f(-60.3f, 100.4f, 3.5f));
+            if (owned)
+                projectile.setOwnerUniqueId(shooter.getUniqueId());
+            projectile.getProjectileData().mShotByScript = scripted;
+            cow.setMotion(Vector3f(0.0f, 0.0f, 0.0f));
+            cow.setPosition(Vector3f(-60.5f, 100.0f, 6.5f));
+            const int64_t id = projectile.getUniqueId();
+            ProjectileHit hit;
+            hit.mPosition = projectile.getPosition();
+            hit.mTarget = &cow;
+            ProjectileHitSystem::strike(arena.mOwner, projectile, hit);
+            const Vector3f motion = cow.getMotion();
+            arena.mOwner.removeActor(cow.getUniqueId());
+            arena.mOwner.removeActor(shooter.getUniqueId());
+            if (arena.alive(id))
+                arena.mOwner.removeActor(id);
+            return motion;
+        };
+        for (const char *identifier: {"minecraft:arrow", "minecraft:snowball", "minecraft:egg"}) {
+            const Vector3f motion = pushed(identifier, true, false);
+            require(motion.x < -0.39f && std::fabs(motion.z) < 0.05f,
+                    std::string(identifier) + " did not push away from who sent it");
+        }
+        require(pushed("minecraft:arrow", false, false).z > 0.2f, "an arrow nobody shot pushed the wrong way");
+        require(pushed("minecraft:snowball", true, true).z > 0.2f, "a snowball a script shot pushed as a thrown one");
+    }
+
     void llamaSpit(Arena &arena) {
         ServerActor *cow = nullptr;
         const float dealt = hitCow(arena, "minecraft:llama_spit", 20.5f, cow, 101.4f);
@@ -575,6 +607,7 @@ int main() {
         thrownImpaling(arena);
         channelingRod(arena);
         arrowBounces(arena);
+        pushesAwayFromTheShooter(arena);
         shulkerBullet(arena);
         breezeWindCharge(arena);
         iceBall(arena);

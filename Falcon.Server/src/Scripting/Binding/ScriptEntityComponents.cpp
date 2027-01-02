@@ -1176,6 +1176,7 @@ namespace {
         if (actor != nullptr) {
             actor->setMotion(Vector3f((float) x, (float) y, (float) z));
             actor->setProjectile(true);
+            actor->getProjectileData().mShotByScript = true;
             target.mApi->host().sendActorMotion(*actor);
         }
         return JS_UNDEFINED;

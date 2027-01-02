@@ -176,6 +176,11 @@ ActorDamageSource ServerNetworkHandler::projectileHitSource(ServerActor &project
     source.mAttacker = shooter;
     source.fromOrigin(origin).asProjectile().withDamager(&projectile).scalingWithDifficulty(
             settings.mScalesWithDifficulty);
+    const std::string identifier = projectile.getIdentifier();
+    source.mPushesFromAttacker = identifier == "minecraft:arrow"
+                                 || (!projectile.getProjectileData().mShotByScript
+                                     && (identifier == "minecraft:snowball" || identifier == "minecraft:egg"
+                                         || identifier == "minecraft:thrown_trident"));
     return source;
 }
 

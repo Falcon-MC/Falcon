@@ -27,6 +27,9 @@ namespace {
         return value != nullptr && value->isNumber() ? (float) value->number() : fallback;
     }
 
+    // of a preset that gives none: more than the usual push
+    const float PRESET_HORIZONTAL_POWER = 1.0f;
+
     // a projectile has the rules of its base components
     const json::Value *rulesOf(const Actor &attacker) {
         if (const auto *mob = dynamic_cast<const MobActor *>(&attacker))
@@ -75,7 +78,7 @@ bool KnockbackRules::select(ServerNetworkHandler &owner, const Actor &attacker, 
         if (immersed != nullptr && immersed->boolean(false) && !isImmersedInWater(owner, target))
             return false;
 
-        preset.mHorizontalPower = numberOr(*entry, "horizontal_power", preset.mHorizontalPower);
+        preset.mHorizontalPower = numberOr(*entry, "horizontal_power", PRESET_HORIZONTAL_POWER);
         preset.mVerticalPower = numberOr(*entry, "vertical_power", preset.mVerticalPower);
         preset.mVerticalVelocityCap = numberOr(*entry, "vertical_velocity_cap", preset.mVerticalVelocityCap);
         preset.mSlowdownScale = numberOr(*entry, "slowdown_scale", preset.mSlowdownScale);

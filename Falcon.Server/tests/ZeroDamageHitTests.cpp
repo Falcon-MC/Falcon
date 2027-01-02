@@ -133,7 +133,7 @@ namespace {
         require(pushed(zombie), "snowball: the zombie was not knocked back");
     }
 
-    // the mob turns on the thrower and is pushed along the throw, not away from the thrower
+    // the mob turns on the thrower and is pushed away from the thrower, not along the throw
     void thrownByPlayer(const std::filesystem::path &directory) {
         Arena arena(directory);
         ServerPlayer &thrower = arena.player(9006, Vector3f(-5.5f, 100.0f, 0.5f));
@@ -146,8 +146,8 @@ namespace {
         require(zombie.getLastHurtBy() == thrower.getRuntimeId(), "thrown: the zombie did not note its thrower");
         require(thrower.getLastAttackedRuntimeId() == zombie.getRuntimeId(), "thrown: the throw was not the thrower's");
         const Vector3f motion = zombie.getMotion();
-        require(motion.z > 0.0f && std::fabs(motion.x) < 0.0001f,
-                "thrown: the zombie was pushed away from the thrower");
+        require(motion.x > 0.0f && std::fabs(motion.z) < 0.0001f,
+                "thrown: the zombie was not pushed away from the thrower");
     }
 
     void resistantPlayerHitByPlayer(const std::filesystem::path &directory) {
