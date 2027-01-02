@@ -30,10 +30,12 @@ namespace PluginApiTests {
         constexpr size_t MAX_FLAT_PARAMETERS = 16;
 
         struct WitType {
-            enum class Kind { Bool, S32, U32, S64, U64, F32, F64, U8, U16, Text, List, Option, Record, Enum, Handle };
+            enum class Kind {
+                Bool, S32, U32, S64, U64, F32, F64, U8, U16, Text, List, Option, Record, Variant, Enum, Handle
+            };
 
             Kind mKind = Kind::U32;
-            // the element of a list or an option, the fields of a record
+            // the element of a list or an option, the fields of a record, the cases of a variant: null without a value
             std::vector<std::shared_ptr<WitType>> mParts;
 
             uint32_t size() const {
@@ -63,6 +65,12 @@ namespace PluginApiTests {
                             size = align(size, part->alignment()) + part->size();
                         return align(size, alignment());
                     }
+                    case Kind::Variant: {
+                        uint32_t size = 0;
+                        for (const auto &part: mParts)
+                            size = std::max(size, part == nullptr ? 0 : part->size());
+                        return align(align(1, alignment()) + size, alignment());
+                    }
                 }
                 return 0;
             }
@@ -70,11 +78,11 @@ namespace PluginApiTests {
             uint32_t alignment() const {
                 if (mKind == Kind::Text || mKind == Kind::List)
                     return 4;
-                if (mKind != Kind::Option && mKind != Kind::Record)
+                if (mKind != Kind::Option && mKind != Kind::Record && mKind != Kind::Variant)
                     return size();
                 uint32_t alignment = 1;
                 for (const auto &part: mParts)
-                    alignment = std::max(alignment, part->alignment());
+                    alignment = std::max(alignment, part == nullptr ? 1 : part->alignment());
                 return alignment;
             }
 
@@ -101,6 +109,10 @@ namespace PluginApiTests {
                     case Kind::Record:
                         for (const auto &part: mParts)
                             part->flatten(out);
+                        return;
+                    case Kind::Variant:
+                        // only ever behind a pointer: what counts is that it takes more than one word
+                        out += "iIi";
                         return;
                     default:
                         out += 'i';
@@ -254,6 +266,18 @@ namespace PluginApiTests {
                 } else if (word == "enum") {
                     *_named(_take()) = WitType{WitType::Kind::Enum, {}};
                     _skipPast("}");
+                } else if (word == "variant") {
+                    const std::string name = _take();
+                    WitType variant{WitType::Kind::Variant, {}};
+                    _expect("{");
+                    while (!_accept("}")) {
+                        _take();
+                        variant.mParts.push_back(_accept("(") ? _type() : nullptr);
+                        if (variant.mParts.back() != nullptr)
+                            _expect(")");
+                        _accept(",");
+                    }
+                    *_named(name) = variant;
                 } else if (word == "record") {
                     const std::string name = _take();
                     _expect("{");
@@ -348,7 +372,8 @@ namespace PluginApiTests {
                                                                    {"on-entity-interact", "iII:i"},
                                                                    {"on-window-close", "iIi:"},
                                                                    {"on-container-close", "iIi:"},
-                                                                   {"on-middleware", "iIIiiii:"}};
+                                                                   {"on-middleware", "iIIiiii:"},
+                                                                   {"on-service-values", "iiii:i"}};
 
         // the functions a guest imports: the tables and what drops a handle
         const std::vector<WasmImports::Definition> &everyImport() {
@@ -563,6 +588,13 @@ namespace PluginApiTests {
                     }
                     return;
                 }
+                case WitType::Kind::Variant: {
+                    const auto which = (uint8_t) value[0].integer();
+                    mGuest._write(address, &which, 1);
+                    if (const auto &part = type.mParts.at(which))
+                        store(*part, value[1], address + WitType::align(1, type.alignment()));
+                    return;
+                }
                 default: {
                     const uint64_t word = wordOf(type, value);
                     mGuest._write(address, &word, type.size());
@@ -603,6 +635,14 @@ namespace PluginApiTests {
                         out.add(load(*part, address + offset));
                         offset += part->size();
                     }
+                    return out;
+                }
+                case WitType::Kind::Variant: {
+                    uint8_t which = 0;
+                    mGuest._read(address, &which, 1);
+                    WitValue out = WitValue::of((int) which);
+                    if (const auto &part = type.mParts.at(which))
+                        out.add(load(*part, address + WitType::align(1, type.alignment())));
                     return out;
                 }
                 default: {
@@ -780,6 +820,22 @@ namespace PluginApiTests {
         std::string text((uint32_t) length, '\0');
         _read((uint32_t) address, text.data(), text.size());
         return text;
+    }
+
+    uint64_t WasmGuest::returnServiceValue(const WitValue &value) {
+        const WitType &type = *WitFile::get().function("on-service-values").mResult;
+        const uint32_t address = _allocate(type.size(), type.alignment());
+        Codec{*this}.store(type, value, address);
+        return address;
+    }
+
+    WitValue WasmGuest::readServiceValues(uint64_t address, uint64_t count) {
+        const WitType &type = *WitFile::get().function("on-service-values").mResult;
+        require(address % type.alignment() == 0, "the values are at an address of another alignment");
+        WitValue values = WitValue::of();
+        for (uint64_t index = 0; index < count; ++index)
+            values.add(Codec{*this}.load(type, (uint32_t) (address + index * type.size())));
+        return values;
     }
 
     bool WasmGuest::_run(size_t index, const std::vector<uint64_t> &words) {

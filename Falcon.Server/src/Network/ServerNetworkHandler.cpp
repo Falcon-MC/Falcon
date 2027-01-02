@@ -1092,6 +1092,7 @@ void ServerNetworkHandler::tick(bool paused) {
             }
             player.getAcknowledgements().flush(*this, entry.first);
         }
+        flushScoreChanges();
         _updatePlayerCounts();
         return;
     }
@@ -1418,6 +1419,8 @@ void ServerNetworkHandler::tick(bool paused) {
         if (entry.second.isSpawned())
             entry.second.getInventoryManager().flushOpenContainer();
     }
+    flushScoreChanges();
+    updateScoreTags();
     mNetworkHandler->uncork();
 
     mProfiler.endSection(ProfilerSection::ClientMaintenance);
@@ -2727,6 +2730,14 @@ EntityDataMap ServerNetworkHandler::_buildPlayerData(ServerPlayer &player) {
         name.mFormat = EntityDataFormat::String;
         name.mStringValue = *nameTag;
         metadata.mEntries.push_back(std::move(name));
+    }
+
+    if (!player.getScoreTag().empty()) {
+        EntityDataEntry score;
+        score.mId = ActorFlags::SCORE_TAG_DATA_ID;
+        score.mFormat = EntityDataFormat::String;
+        score.mStringValue = player.getScoreTag();
+        metadata.mEntries.push_back(std::move(score));
     }
 
     EntityDataEntry alwaysShowNameTag;

@@ -30,6 +30,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/PlayerAuthInputPacket.h"
 #include "Scripting/ScriptEngine.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetActorMotionPacket.h"
 #include "Protocol/Types/StartGameTypes.h"
 #include "World/Level/Block/BlockNames.h"
@@ -78,6 +79,19 @@ namespace {
     bool mountHoldsAir(ServerNetworkHandler &owner, const ServerPlayer &player) {
         const auto *mount = dynamic_cast<const MobActor *>(RideSystem::resolve(owner, player.getVehicleId()));
         return mount != nullptr && mount->getComponent("minecraft:underwater_mount_breathing") != nullptr;
+    }
+
+    // only the player's own hud shows it: the others need no more than the Breathing flag
+    void sendAirSupply(ServerNetworkHandler &owner, const ServerPlayer &player) {
+        SetActorDataPacket packet;
+        packet.mRuntimeActorId = (int64_t) player.getRuntimeId();
+        packet.mTick = std::max<int64_t>(0, player.getMovementInputs().lastProcessedTick());
+        EntityDataEntry air;
+        air.mId = ActorFlags::AIR_SUPPLY_DATA_ID;
+        air.mFormat = EntityDataFormat::Short;
+        air.mShortValue = (int16_t) player.getAirSupply();
+        packet.mMetadata.mEntries.push_back(air);
+        owner.sendPacketTo(player.getNetworkIdentifier(), packet);
     }
 
     void freezeWaterUnderfoot(ServerNetworkHandler &owner, Level &level, ServerPlayer &player,
@@ -449,8 +463,11 @@ void MovementHandler::tickBreathing(ServerNetworkHandler &owner, ServerPlayer &p
         player.setAirSupply(std::min(ServerPlayer::MAX_AIR_SUPPLY, player.getAirSupply() + AIR_REFILL_PER_TICK));
     }
 
-    if (breathingChanged || player.getAirSupply() != previousAir)
+    const bool airChanged = player.getAirSupply() != previousAir;
+    if (breathingChanged || (airChanged && player.getClientFlags() != player.getFlags()))
         owner._sendEntityData(player, ServerNetworkHandler::OwnFlags::WhenChanged);
+    else if (airChanged)
+        sendAirSupply(owner, player);
 }
 
 bool MovementHandler::requestFlight(ServerNetworkHandler &owner, const NetworkIdentifier &id, ServerPlayer &player,

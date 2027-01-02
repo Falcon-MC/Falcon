@@ -1,5 +1,6 @@
 #include "Falcon/Plugin/WasmPlugin.h"
 #include "Falcon/Plugin/WasmGenerators.h"
+#include "Falcon/Plugin/WasmServiceValues.h"
 
 #include "World/Actor/Mob/MobActor.h"
 #include "World/Level/Map/ImageMap.h"
@@ -457,6 +458,58 @@ namespace {
     const char *runService(const char *request, void *userData) {
         auto &binding = *static_cast<Binding *>(userData);
         return binding.mPlugin->runService(binding, request);
+    }
+
+    void runServiceValues(const FalconServiceValue *arguments, uint32_t count, FalconServiceReply reply,
+                          void *replyData, void *userData) {
+        const auto &binding = *static_cast<const Binding *>(userData);
+        binding.mPlugin->runServiceValues(binding.mName, arguments, count, reply, replyData);
+    }
+
+    void registerServiceValues(Call &call) {
+        std::string name;
+        if (!call.string(0, name))
+            return;
+        if (!call.plugin().hasExport(Export::ServiceValues)) {
+            call.fail("on-service-values is not exported");
+            return;
+        }
+        if (!call.plugin().hasBindingRoom()) {
+            call.fail("the plugin has too many subscriptions, commands or services");
+            return;
+        }
+        Binding &binding = call.plugin().addBinding();
+        binding.mName = name;
+        call.resultS32(api().registerServiceValues(self(call), name.c_str(), &runServiceValues, &binding) != 0);
+    }
+
+    // option<service-value>: a byte, the variant from offset 8
+    void callServiceValues(Call &call) {
+        struct Answer {
+            Call &mCall;
+            uint8_t mOption[8 + WasmServiceValues::GUEST_SIZE] = {};
+
+            static void receive(const FalconServiceValue *value, void *userData) {
+                auto &answer = *static_cast<Answer *>(userData);
+                wasm_trap_t *trap = WasmServiceValues::lower(answer.mCall.plugin(), value, 1, answer.mOption + 8);
+                if (trap != nullptr)
+                    answer.mCall.fail(trap);
+                answer.mOption[0] = 1;
+            }
+        };
+
+        std::string name;
+        if (!call.string(0, name))
+            return;
+        WasmServiceValues arguments;
+        if (const char *problem = arguments.read(call.plugin(), call.u32(2), call.u32(3))) {
+            call.fail(problem);
+            return;
+        }
+        Answer answer{call};
+        api().callServiceValues(name.c_str(), arguments.data(), arguments.size(), &Answer::receive, &answer);
+        if (!call.failed())
+            call.write(call.u32(4), answer.mOption, sizeof(answer.mOption));
     }
 
     int generateChunk(const FalconChunkRequest *request, uint16_t *blocks, uint8_t *biomes, void *userData) {
@@ -3147,6 +3200,8 @@ namespace {
                     const std::string copy = response == nullptr ? std::string() : std::string(response);
                     call.returnOptionalString(4, found != 0 ? copy.c_str() : nullptr);
                 }},
+                {"services", "register-service-values", "ii:i", &registerServiceValues},
+                {"services", "call-service-values", "iiiii:", &callServiceValues},
 
                 {"maps", "map-create-image", "iii:I", [](Call &call) {
                     FalconLevel *target = level(call, 0);

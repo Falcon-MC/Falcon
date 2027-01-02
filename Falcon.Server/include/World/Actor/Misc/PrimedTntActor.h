@@ -25,6 +25,11 @@ public:
         mFuse = fuse;
     }
 
+    // it goes off on its next tick
+    bool isAboutToExplode() const {
+        return mFuse <= 1;
+    }
+
     void setAllowUnderwater(bool allow) {
         mAllowUnderwater = allow;
     }

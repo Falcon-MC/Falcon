@@ -13,6 +13,8 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -276,6 +278,99 @@ namespace PluginApiTests {
             require(!services.has("surface:echo") && !services.call("surface:echo"), "the service stayed");
         }
 
+        void serviceValues(Server &server) {
+            const falcon::Services &services = server.plugin().services();
+            const FalconServerApi &api = PluginServerApi::get();
+            const std::vector<int64_t> numbers = {1, 2, 3};
+            require(services.provideValues("surface:sum", [&](const falcon::ServiceArguments &arguments) {
+                const auto view = arguments.get<falcon::ServiceArray<int64_t>>(0);
+                require(!view || view->data() == numbers.data(), "the server copied the array");
+                int64_t sum = arguments.get<int64_t>(1).value_or(0);
+                for (const int64_t number: view.value_or(falcon::ServiceArray<int64_t>(nullptr, 0)))
+                    sum += number;
+                return sum;
+            }), "the service was refused");
+            require(services.has("surface:sum") && services.provider("surface:sum") == "Surface"
+                            && services.call<int64_t>("surface:sum", numbers, 10) == 16,
+                    "the values were lost");
+            require(!services.call<int64_t>("surface:none", 1) && !services.call<void>("surface:none"),
+                    "a service out of nowhere");
+
+            // a text call on a service of values, and the other way round
+            require(services.call("surface:sum", "text") == "0", "the text call");
+            services.provideValues("surface:same", [](const falcon::ServiceArguments &arguments) {
+                return arguments.get<std::string>(0);
+            });
+            require(services.call("surface:same", "a \"text\"") == "a \"text\"" && services.call("surface:same") == "",
+                    "the text of a text call");
+            services.provide("surface:text", [](const std::string &request) { return request; });
+            const auto text = [&](const std::string &expected, const auto &...arguments) {
+                const auto answer = services.call<std::string>("surface:text", arguments...);
+                require(answer == expected, "the text service got " + answer.value_or("nothing"));
+            };
+            text("");
+            text("plain", "plain");
+            text("[7]", 7);
+            text(R"(["a\"b",-5,1.5,true,null,[1,2,3],[0.5],["x","y"],[255]])", "a\"b", -5, 1.5, true, nullptr, numbers,
+                 std::vector<float>{0.5f}, std::vector<std::string>{"x", "y"}, std::vector<uint8_t>{255});
+            text("[null]", std::numeric_limits<double>::infinity());
+            require(!services.call<std::string>("surface:text", std::map<int, int>{}), "an object as a text");
+            require(services.call<std::string>("falcon:transactions", "{}") == R"({"status":"invalid"})",
+                    "the service of the server");
+
+            // what a plugin gets wrong in C
+            FalconServiceValue value{99, 0, 0, 0, nullptr};
+            require(api.callServiceValues("surface:sum", &value, 1, nullptr, nullptr) == 0, "an unknown type");
+            value = {FALCON_SERVICE_VALUE_TEXT, 4, 0, 0, nullptr};
+            require(api.callServiceValues("surface:sum", &value, 1, nullptr, nullptr) == 0, "a text at null");
+            require(api.callServiceValues("surface:sum", nullptr, 1, nullptr, nullptr) == 0
+                            && api.callServiceValues(nullptr, nullptr, 0, nullptr, nullptr) == 0,
+                    "arguments at null");
+            const std::vector<FalconServiceValue> many(256, FalconServiceValue{});
+            require(api.callServiceValues("surface:sum", many.data(), 255, nullptr, nullptr) == 1
+                            && api.callServiceValues("surface:sum", many.data(), 256, nullptr, nullptr) == 0,
+                    "too many arguments");
+            require(api.registerServiceValues(PluginManager::toHandle(*const_cast<LoadedPlugin *>(
+                                                      server.mOwner.getPluginManager().getServices().getProvider(
+                                                              "surface:sum"))),
+                                              "surface:null", nullptr, nullptr)
+                            == 0,
+                    "a service without a handler");
+
+            LoadedPlugin other;
+            other.mDescription.mName = "Other";
+            other.mEnabled = true;
+            const auto twice = [](const FalconServiceValue *, uint32_t, FalconServiceReply reply, void *replyData,
+                                  void *) {
+                for (const int64_t number: {1, 2}) {
+                    const FalconServiceValue answer{FALCON_SERVICE_VALUE_INTEGER, 0, number, 0, nullptr};
+                    reply(&answer, replyData);
+                }
+            };
+            FalconPlugin *handle = PluginManager::toHandle(other);
+            require(api.registerServiceValues(handle, "surface:sum", twice, nullptr) == 0,
+                    "another plugin took the service");
+            PluginServices &registry = server.mOwner.getPluginManager().getServices();
+            require(registry.registerValues(other, "other:twice", twice, nullptr)
+                            && services.call<int>("other:twice") == 1,
+                    "the second answer counted");
+            other.mEnabled = false;
+            require(!services.call<int>("other:twice"), "a disabled plugin answered");
+            registry.removePlugin(other);
+
+            int depth = 0;
+            services.provideValues("surface:deep", [&](const falcon::ServiceArguments &) {
+                ++depth;
+                return services.call<int>("surface:deep").value_or(depth);
+            });
+            require(services.call<int>("surface:deep") == 16, "a service that calls itself without end");
+
+            for (const char *name: {"surface:sum", "surface:same", "surface:text", "surface:deep"})
+                services.withdraw(name);
+            require(!services.has("surface:sum") && !services.call<int64_t>("surface:sum", numbers),
+                    "the service stayed");
+        }
+
         void customEvents(Server &server) {
             const falcon::Services &services = server.plugin().services();
             std::string order;
@@ -367,6 +462,7 @@ namespace PluginApiTests {
                 {"commands", &commands},
                 {"tasks", &tasks},
                 {"services", &services},
+                {"service-values", &serviceValues},
                 {"custom-events", &customEvents},
                 {"listeners", &listeners}};
     }

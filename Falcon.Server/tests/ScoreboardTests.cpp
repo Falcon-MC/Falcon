@@ -5,12 +5,14 @@
 #include "Falcon/Plugin/PluginServerApi.h"
 #include "Network/ServerNetworkHandler.h"
 #include "Protocol/Packets/RemoveObjectivePacket.h"
+#include "Protocol/Packets/SetActorDataPacket.h"
 #include "Protocol/Packets/SetDisplayObjectivePacket.h"
 #include "Protocol/Packets/SetScorePacket.h"
 #include "Protocol/Packets/SetScoreboardIdentityPacket.h"
 #include "Server/Commands/CommandMap.h"
 #include "Server/Commands/CommandOrigin.h"
 #include "Server/ServerPaths.h"
+#include "World/Actor/ActorFlags.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Storage/LevelStorage.h"
 #include "World/Level/WorldManager.h"
@@ -317,9 +319,13 @@ namespace {
                         && update[1].mInfos[0].mName == "Coins 6", "replaced or deleted rows went stale");
 
         alexPackets.clear();
-        require(api.scoreboardAddObjective("global", "Global") && api.scoreboardSetFakePlayerScore("global", "Top", 7)
-                        && api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_SIDEBAR, "global", 0)
-                        && api.scoreboardSetFakePlayerScore("global", "Top", 8)
+        const auto setTop = [&](int32_t score) {
+            const bool set = api.scoreboardSetFakePlayerScore("global", "Top", score);
+            owner.flushScoreChanges();
+            return set;
+        };
+        require(api.scoreboardAddObjective("global", "Global") && setTop(7)
+                        && api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_SIDEBAR, "global", 0) && setTop(8)
                         && alexPackets.empty() && displays(samPackets).size() == 1 && scores(samPackets).size() == 2,
                 "global sidebar overrode a personal one or stopped updating another player");
         samPackets.clear();
@@ -341,7 +347,7 @@ namespace {
         require(api.scoreboardSetDisplay(FALCON_DISPLAY_SLOT_LIST, "global", 0) && displays(samPackets).size() == 1,
                 "a personal sidebar hid the list");
         samPackets.clear();
-        require(api.scoreboardSetFakePlayerScore("global", "Top", 9) && scores(samPackets).size() == 1,
+        require(setTop(9) && scores(samPackets).size() == 1,
                 "a shared objective no longer updated in the list");
         samPackets.clear();
         const std::string wireName = shown[0].mObjectiveId;
@@ -371,6 +377,127 @@ namespace {
         owner.erasePlayer(alexId);
         alex = join(alexId, 303);
         require(!api.playerRemoveScoreboard(alex), "reconnecting inherited a previous session's sidebar");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
+    void testScoreChanges() {
+        static constexpr int PLAYERS = 3;
+        static constexpr int SCORES = 50;
+        ServerNetworkHandler owner("Score changes", "", PLAYERS);
+        require(owner.isTransportReady(), "the test server has no network handler to observe");
+        for (int index = 0; index < PLAYERS; index++) {
+            const NetworkIdentifier id("Player" + std::to_string(index), (uint16_t) (401 + index));
+            owner.getPlayers().try_emplace(id, id, 401 + index).first->second.setLoginState(
+                    ServerPlayer::LoginState::Spawned);
+        }
+        std::vector<std::pair<MinecraftPacketIds, std::string>> sent;
+        owner.getNetworkHandler().setOutboundFilter([&sent](const NetworkIdentifier &, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            sent.emplace_back(Packet::peekId(header, sender, client), data);
+            return false;
+        });
+        const auto scores = [&] { return decoded<SetScorePacket>(owner, sent, MinecraftPacketIds::SetScore); };
+
+        Scoreboard &board = owner.getScoreboard();
+        ScoreboardObjective *health = board.addObjective("health", "");
+        board.setDisplay(Scoreboard::SLOT_BELOW_NAME, *health, ObjectiveSortOrder::Descending);
+        std::vector<int64_t> ids;
+        for (int index = 0; index < SCORES; index++)
+            ids.push_back(board.createFakePlayer("Fake" + std::to_string(index)).mId);
+        sent.clear();
+        for (int32_t score: {20, 19}) {
+            for (int64_t id: ids)
+                board.setScore(*health, id, score);
+        }
+        require(sent.empty(), "a score did not wait for the others");
+        owner.flushScoreChanges();
+        const auto grouped = scores();
+        require(grouped.size() == PLAYERS && grouped[0].mInfos.size() == SCORES,
+                "the changes of an objective are not one packet for each player");
+        for (const ScoreInfoEntry &info: grouped[0].mInfos)
+            require(info.mScore == 19, "an older score was sent");
+        sent.clear();
+        owner.flushScoreChanges();
+        require(sent.empty(), "the same changes were sent twice");
+
+        board.setScore(*health, ids[0], 5);
+        require(board.resetScore(*health, ids[0]), "the score was not reset");
+        const auto removed = scores();
+        require(removed.size() == 2 * PLAYERS && removed.front().mInfos[0].mType == ScorerType::Fake
+                        && removed.back().mInfos[0].mType == ScorerType::Invalid,
+                "a change was left behind the removal of its score");
+        sent.clear();
+        board.setScore(*health, ids[1], 6);
+        require(board.removeObjective("health") && sent.size() == 2 * PLAYERS
+                        && sent.back().first == MinecraftPacketIds::RemoveObjective,
+                "a change was left behind the removal of its objective");
+        sent.clear();
+        owner.flushScoreChanges();
+        require(sent.empty(), "a removed objective came back");
+        owner.getNetworkHandler().setOutboundFilter(nullptr);
+    }
+
+    // what the official server sends under a name, seen with two clients
+    void testScoreTags() {
+        static constexpr int64_t ALEX = 42, MOB = -7;
+        ServerNetworkHandler owner("Score tags", "", 1);
+        require(owner.isTransportReady(), "the test server has no network handler to observe");
+        const NetworkIdentifier id("Alex", 501);
+        ServerPlayer &player = owner.getPlayers().try_emplace(id, id, 501).first->second;
+        player.setUniqueId(ALEX);
+        player.moveToLevel(owner.getWorlds().getDefault().getOverworld());
+        player.setLoginState(ServerPlayer::LoginState::Spawned);
+        std::vector<std::pair<MinecraftPacketIds, std::string>> sent;
+        owner.getNetworkHandler().setOutboundFilter([&sent](const NetworkIdentifier &, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            sent.emplace_back(Packet::peekId(header, sender, client), data);
+            return false;
+        });
+        const auto expectTags = [&](const std::vector<std::string> &expected, const std::string &when) {
+            sent.clear();
+            owner.updateScoreTags();
+            std::vector<std::string> tags;
+            for (const auto &packet: decoded<SetActorDataPacket>(owner, sent, MinecraftPacketIds::SetActorData)) {
+                for (const EntityDataEntry &entry: packet.mMetadata.mEntries) {
+                    require(packet.mRuntimeActorId == 501 && entry.mId == ActorFlags::SCORE_TAG_DATA_ID,
+                            "other data went out with the score");
+                    tags.push_back(entry.mStringValue);
+                }
+            }
+            require(tags == expected, when + ": got [" + joined(tags) + "]");
+        };
+
+        Scoreboard &board = owner.getScoreboard();
+        ScoreboardObjective *health = board.addObjective("health", "HP");
+        const int64_t alex = board.createActor(ALEX, true).mId;
+        const int64_t mob = board.createActor(MOB, false).mId;
+        board.setScore(*health, alex, 20);
+        expectTags({}, "an objective nobody displays");
+        board.setDisplay(Scoreboard::SLOT_SIDEBAR, *health, ObjectiveSortOrder::Descending);
+        expectTags({}, "an objective only in the sidebar");
+        board.setDisplay(Scoreboard::SLOT_BELOW_NAME, *health, ObjectiveSortOrder::Descending);
+        expectTags({"20 HP"}, "an objective put below the names");
+        board.setScore(*health, alex, 20);
+        board.setScore(*health, mob, 7);
+        expectTags({}, "the same score, and the one of an entity");
+        board.setScore(*health, alex, 0);
+        expectTags({"0 HP"}, "a score of 0");
+
+        ScoreboardObjective *kills = board.addObjective("kills", "Kills");
+        board.setScore(*kills, alex, 3);
+        board.setDisplay(Scoreboard::SLOT_BELOW_NAME, *kills, ObjectiveSortOrder::Descending);
+        expectTags({"3 Kills"}, "another objective below the names");
+        board.resetScore(*kills, alex);
+        expectTags({""}, "a score reset");
+        board.setScore(*kills, alex, 4);
+        expectTags({"4 Kills"}, "a score given again");
+        player.setScoreTag("");
+        owner.sendScoreboard(player);
+        require(player.getScoreTag() == "4 Kills", "a player joining has no text until its score changes");
+        board.removeObjective("kills");
+        expectTags({""}, "the objective removed");
         owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
@@ -472,6 +599,7 @@ namespace {
         expectLine(console, "commands.scoreboard.players.random.invalidRange", "3,3");
         require(!run("scoreboard players random Alex bank 4 3"), "an empty random range was accepted");
         expectLine(console, "commands.scoreboard.players.random.invalidRange", "4,3");
+        owner.flushScoreChanges();
         const auto changed = decoded<SetScorePacket>(owner, sent, MinecraftPacketIds::SetScore);
         require(!changed.empty() && changed.back().mInfos[0].mObjectiveId == "kills",
                 "a displayed objective's change was not sent");
@@ -560,6 +688,8 @@ int main() {
         testModel();
         testPersistence(directory / "worlds");
         testServer();
+        testScoreChanges();
+        testScoreTags();
         testPersonalSidebars();
     } catch (const std::exception &error) {
         std::clog << "Scoreboard regression failed: " << error.what() << '\n';

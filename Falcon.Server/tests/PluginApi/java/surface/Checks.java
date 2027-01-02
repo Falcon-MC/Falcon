@@ -718,6 +718,16 @@ final class Checks {
         is("its answer", mPlugin.services().call("surfacejava:echo", "hi"), Optional.of("<hi>"));
         mPlugin.services().withdraw("surfacejava:echo");
         check("withdrawn", mPlugin.services().call("surfacejava:echo", "hi").isEmpty());
+        check("the service of values", mPlugin.services().provideValues("surfacejava:values", arguments ->
+                arguments.get(0, String.class).orElse("none") + arguments.integer(1).orElse(0)
+                        + arguments.number(2).orElse(0)
+                        + Arrays.toString(arguments.get(3, int[].class).orElse(new int[0]))));
+        is("its answer to values",
+                mPlugin.services().call("surfacejava:values", String.class, "é", 5L, 1.5f, new int[]{1, 2}),
+                Optional.of("é51.5[1, 2]"));
+        is("its answer to a text", mPlugin.services().call("surfacejava:values", "hi"), Optional.of("hi00.0[]"));
+        is("another type", mPlugin.services().call("surfacejava:values", Long.class, "hi"), Optional.empty());
+        mPlugin.services().withdraw("surfacejava:values");
         long news = mPlugin.services().on("surfacejava:news", event -> {
             mCalls.add(event.name() + " " + event.data() + " " + event.source());
             event.setData("changed");
